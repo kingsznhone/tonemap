@@ -78,6 +78,7 @@ int inspect_file(tonemap::Engine& engine, const std::string& utf8_path, bool run
                 case tonemap::AuthenticityVerdict::SuspectTranscode: v_str = "suspect_transcode"; break;
                 case tonemap::AuthenticityVerdict::SuspectPaddedBits: v_str = "suspect_padded_bits"; break;
                 case tonemap::AuthenticityVerdict::LossyNative: v_str = "lossy_native"; break;
+                case tonemap::AuthenticityVerdict::LowSampleRate: v_str = "low_sample_rate"; break;
                 default: break;
             }
             std::cout << "     Metrics (" << metrics_ms << " ms): "

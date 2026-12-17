@@ -344,6 +344,7 @@ std::string RpcDispatcher::make_metrics_event(const AudioMetrics& m) {
         case AuthenticityVerdict::SuspectTranscode: verdict = "suspect_transcode"; break;
         case AuthenticityVerdict::SuspectPaddedBits: verdict = "suspect_padded_bits"; break;
         case AuthenticityVerdict::LossyNative: verdict = "lossy_native"; break;
+        case AuthenticityVerdict::LowSampleRate: verdict = "low_sample_rate"; break;
         case AuthenticityVerdict::Inconclusive: default: break;
     }
 

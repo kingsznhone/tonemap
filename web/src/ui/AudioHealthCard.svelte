@@ -24,6 +24,7 @@
       case "suspect_upsampled":
       case "suspect_transcode":
       case "suspect_padded_bits":
+      case "low_sample_rate":
         return "border-amber-400/55 bg-amber-500/15 text-amber-200";
       case "lossy_native":
         return "border-sky-400/40 bg-sky-400/12 text-sky-200";
@@ -41,6 +42,7 @@
       | "auth.verdict.suspect_transcode"
       | "auth.verdict.suspect_padded_bits"
       | "auth.verdict.lossy_native"
+      | "auth.verdict.low_sample_rate"
       | "auth.verdict.inconclusive";
     return i18n.t(key);
   });

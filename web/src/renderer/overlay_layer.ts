@@ -12,6 +12,18 @@ export interface DragVisualState {
   curY: number;
 }
 
+function formatDeltaSec(dt: number): string {
+  if (dt < 1.0) return `${(dt * 1000).toFixed(1)} ms`;
+  if (dt < 60.0) return `${dt.toFixed(3)} s`;
+  return formatTimeSec(dt, true);
+}
+
+function formatIntervalSpan(fLo: number, fHi: number): string {
+  if (fLo < 16 || fHi <= fLo * 1.003) return "";
+  const st = 12 * Math.log2(fHi / fLo);
+  return st >= 12 ? `  •  ${(st / 12).toFixed(2)} oct` : `  •  ${st.toFixed(1)} st`;
+}
+
 /**
  * Manages the 2D spectrogram overlay canvas:
  * - Offscreen static cache (axes, gridlines, piano markers, colorbar) for zero-overhead 240fps playback
@@ -160,13 +172,37 @@ export class OverlayLayer {
       const lx1 = plot.x + viewport.timeToPlotX(loopRange[1], plot.w);
       const ly0 = bandpassRange ? plot.y + viewport.freqToPlotY(bandpassRange[1], plot.h) : plot.y;
       const ly1 = bandpassRange ? plot.y + viewport.freqToPlotY(bandpassRange[0], plot.h) : plot.y + plot.h;
+      const lw = lx1 - lx0;
+      const lh = ly1 - ly0;
       ctx.fillStyle = "rgba(56, 189, 248, 0.12)";
-      ctx.fillRect(lx0, ly0, lx1 - lx0, ly1 - ly0);
+      ctx.fillRect(lx0, ly0, lw, lh);
       ctx.strokeStyle = "rgba(56, 189, 248, 0.85)";
       ctx.lineWidth = 1.5;
       ctx.setLineDash([5, 3]);
-      ctx.strokeRect(lx0, ly0, lx1 - lx0, ly1 - ly0);
+      ctx.strokeRect(lx0, ly0, lw, lh);
       ctx.setLineDash([]);
+
+      // Compact corner badge showing locked loop duration & bandpass span
+      if (!drag.active && lw >= 96 && lh >= 24) {
+        const dt = Math.max(0, loopRange[1] - loopRange[0]);
+        const badge = bandpassRange
+          ? `${formatDeltaSec(dt)}  •  ${formatFreqHz(bandpassRange[0])}–${formatFreqHz(bandpassRange[1])}`
+          : `${formatDeltaSec(dt)}`;
+        ctx.font = "500 10px 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        const bw = ctx.measureText(badge).width + 12;
+        if (bw + 8 <= lw) {
+          const bx = Math.max(plot.x + 4, lx0 + 4);
+          const by = Math.max(plot.y + 4, ly0 + 4);
+          ctx.fillStyle = "rgba(8, 15, 28, 0.82)";
+          ctx.beginPath();
+          ctx.roundRect(bx, by, bw, 17, 4);
+          ctx.fill();
+          ctx.fillStyle = "#7dd3fc";
+          ctx.fillText(badge, bx + 6, by + 9);
+        }
+      }
     }
 
     // Active drag selection rectangle (Shift+Drag box zoom or Alt+Drag solo/loop)
@@ -201,8 +237,61 @@ export class OverlayLayer {
       ctx.fill();
     }
 
-    // Crosshair lines + optional Harmonic Cursor (1/2f, 2f..8f) + floating HUD pill
-    if (crosshair.active) {
+    // Measurement Ruler HUD while dragging a selection box (drawn above playhead)
+    if (drag.active) {
+      const x0 = Math.min(drag.startX, drag.curX);
+      const x1 = Math.max(drag.startX, drag.curX);
+      const y0 = Math.min(drag.startY, drag.curY);
+      const y1 = Math.max(drag.startY, drag.curY);
+      const t0 = viewport.plotXToTime(x0, plot.w);
+      const t1 = viewport.plotXToTime(x1, plot.w);
+      const dt = Math.max(0, t1 - t0);
+      const fHi = viewport.screenYToFreq(y0, plot.h);
+      const fLo = viewport.screenYToFreq(y1, plot.h);
+      const df = Math.max(0, fHi - fLo);
+
+      let timeExtra = "";
+      if (dt >= 0.2 && dt <= 2.0) {
+        timeExtra = `  •  ${(1 / dt).toFixed(2)} Hz (${Math.round(60 / dt)} BPM)`;
+      } else if (dt >= 0.002 && dt < 0.2) {
+        timeExtra = `  •  ${(1 / dt).toFixed(1)} Hz`;
+      } else if (dt > 2.0) {
+        timeExtra = `  •  ${formatTimeSec(t0, false)}–${formatTimeSec(t1, false)}`;
+      }
+      const line1 = `Δt ${formatDeltaSec(dt)}${timeExtra}`;
+      const line2 = `Δf ${formatFreqHz(df)}${formatIntervalSpan(fLo, fHi)}  (${formatFreqHz(fLo)}–${formatFreqHz(fHi)})`;
+
+      ctx.font = "500 11px 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      const padX = 10;
+      const boxW = Math.max(ctx.measureText(line1).width, ctx.measureText(line2).width) + padX * 2;
+      const boxH = 40;
+      const anchorX = plot.x + drag.curX;
+      const anchorY = plot.y + drag.curY;
+      let bx = drag.curX >= drag.startX ? anchorX + 12 : anchorX - boxW - 12;
+      let by = drag.curY <= drag.startY ? anchorY - boxH - 10 : anchorY + 12;
+      if (bx + boxW > plot.x + plot.w - 6) bx = plot.x + plot.w - boxW - 6;
+      if (bx < plot.x + 6) bx = plot.x + 6;
+      if (by + boxH > plot.y + plot.h - 6) by = anchorY - boxH - 12;
+      if (by < plot.y + 6) by = plot.y + 6;
+
+      ctx.fillStyle = "rgba(11, 13, 18, 0.92)";
+      ctx.strokeStyle = drag.isZoom ? "rgba(245, 158, 11, 0.6)" : "rgba(56, 189, 248, 0.6)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, boxW, boxH, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = drag.isZoom ? "#fbbf24" : "#38bdf8";
+      ctx.fillText(line1, bx + padX, by + 13);
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillText(line2, bx + padX, by + 28);
+    }
+
+    // Crosshair lines + optional Harmonic Cursor (1/2f, 2f..8f) + floating HUD pill (hidden while dragging ruler)
+    if (crosshair.active && !drag.active) {
       const cx = plot.x + pointerPlotX;
       const cy = plot.y + pointerPlotY;
 

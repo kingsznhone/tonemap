@@ -97,7 +97,8 @@ export type AuthenticityVerdict =
   | "suspect_upsampled"
   | "suspect_transcode"
   | "suspect_padded_bits"
-  | "lossy_native";
+  | "lossy_native"
+  | "low_sample_rate";
 
 export interface AudioAuthenticity {
   verdict: AuthenticityVerdict;

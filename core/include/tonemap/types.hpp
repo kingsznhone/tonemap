@@ -118,6 +118,7 @@ enum class AuthenticityVerdict : uint8_t {
     SuspectTranscode = 4,
     SuspectPaddedBits = 5,
     LossyNative = 6,
+    LowSampleRate = 7,
 };
 
 struct AudioAuthenticity {

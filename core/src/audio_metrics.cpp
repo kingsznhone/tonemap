@@ -191,9 +191,13 @@ AudioAuthenticity analyze_authenticity(
         smooth_peak[k] = static_cast<float>(sum / static_cast<double>(hi - lo + 1));
     }
 
-    // Reference mid-band energy (1 kHz .. 8 kHz) to verify track actually has audio content
-    const double mid_peak_db = percentile_of_range(smooth_peak, hz_to_bin(1000.0), hz_to_bin(std::min(8000.0, nyq * 0.8)), 0.75);
-    const double high_mid_db = percentile_of_range(smooth_peak, hz_to_bin(8000.0), hz_to_bin(std::min(14000.0, nyq * 0.85)), 0.75);
+    // Reference bands scale gracefully for low sample rates (e.g. 8 kHz / 16 kHz / 22.05 kHz)
+    const double mid_lo_hz = std::min(1000.0, nyq * 0.12);
+    const double mid_hi_hz = std::min(8000.0, nyq * 0.65);
+    const double high_lo_hz = std::min(8000.0, nyq * 0.55);
+    const double high_hi_hz = std::min(14000.0, nyq * 0.90);
+    const double mid_peak_db = percentile_of_range(smooth_peak, hz_to_bin(mid_lo_hz), hz_to_bin(mid_hi_hz), 0.75);
+    const double high_mid_db = percentile_of_range(smooth_peak, hz_to_bin(high_lo_hz), hz_to_bin(high_hi_hz), 0.75);
 
     // Effective bandwidth: highest frequency where smoothed peak stays above real signal floor
     const double bw_thresh = std::max(-94.0, mid_peak_db - 62.0);
@@ -265,6 +269,12 @@ AudioAuthenticity analyze_authenticity(
     // 3. Synthesize advisory verdict (honest, evidence-driven)
     if (!auth.is_lossless_codec) {
         auth.verdict = AuthenticityVerdict::LossyNative;
+        return auth;
+    }
+
+    // Sub-CD sample rates (< 44.1 kHz, e.g. 8/16/22.05/32 kHz) physically cannot carry full-band lossless audio
+    if (sr < 44100u) {
+        auth.verdict = AuthenticityVerdict::LowSampleRate;
         return auth;
     }
 
