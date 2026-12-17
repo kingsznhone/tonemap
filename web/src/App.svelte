@@ -95,6 +95,15 @@
 
   let configDebounceTimer = 0;
 
+  // Automatically clear transient status-bar toast messages after 3.5 s
+  $effect(() => {
+    if (!liveMessage) return;
+    const timer = window.setTimeout(() => {
+      liveMessage = "";
+    }, 3500);
+    return () => window.clearTimeout(timer);
+  });
+
   // Automatically sync native OS window title via document.title
   $effect(() => {
     if (!activeDoc) {

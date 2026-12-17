@@ -83,7 +83,7 @@
   }
 
   const itemCls =
-    "flex items-center justify-between w-full min-h-8.5 px-3 py-1.5 border-0 rounded-md bg-transparent text-slate-100 text-[13px] text-left cursor-pointer whitespace-nowrap hover:bg-hover focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:-outline-offset-2 focus-visible:bg-hover";
+    "flex items-center justify-start w-full min-h-8.5 px-3 py-1.5 border-0 rounded-md bg-transparent text-slate-100 text-[13px] text-left cursor-pointer whitespace-nowrap hover:bg-hover focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:-outline-offset-2 focus-visible:bg-hover";
 </script>
 
 <span bind:this={anchorEl} class="fixed w-0 h-0 pointer-events-none" aria-hidden="true"></span>

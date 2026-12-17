@@ -121,18 +121,18 @@ body,
   display: block;
 }
 
-[focusgroup~="menu"] {
+.lang-popover [focusgroup~="menu"] {
   --menu-icon-size: 1rem;
 }
 
-[focusgroup~="menu"] > button,
-[focusgroup~="menu"] > [role="group"] > button {
+.lang-popover [focusgroup~="menu"] > button,
+.lang-popover [focusgroup~="menu"] > [role="group"] > button {
   display: flex;
   align-items: center;
   gap: 0.45rem;
 }
 
-[focusgroup~="menu"] button::before {
+.lang-popover [focusgroup~="menu"] button::before {
   content: "";
   flex: none;
   inline-size: var(--menu-icon-size);
@@ -141,7 +141,7 @@ body,
   color: #fbbf24;
 }
 
-[focusgroup~="menu"] button[aria-checked="true"]::before {
+.lang-popover [focusgroup~="menu"] button[aria-checked="true"]::before {
   content: "✓" / "";
 }
 
