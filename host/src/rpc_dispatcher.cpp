@@ -358,6 +358,12 @@ std::string RpcDispatcher::make_metrics_event(const AudioMetrics& m) {
             {"clippedSamples", m.clipped_samples},
             {"peakSpectrumDb", m.peak_spectrum_db},
             {"avgSpectrumDb", m.avg_spectrum_db},
+            {"sideSpectrumDb", m.side_spectrum_db},
+            {"waveformPeak", m.waveform_peak},
+            {"waveformRms", m.waveform_rms},
+            {"shortTermLufs", m.short_term_lufs},
+            {"shortTermStepSec", m.short_term_step_sec},
+            {"clippedTimesSec", m.clipped_times_sec},
             {"authenticity", {
                 {"verdict", verdict},
                 {"isLosslessCodec", a.is_lossless_codec},

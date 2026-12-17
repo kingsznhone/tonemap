@@ -6,9 +6,12 @@
     hasDoc: boolean;
     metrics: AudioMetrics | null;
     decodeProgress: number | null;
+    clipIdx: number;
+    onJumpClip: (delta: -1 | 1) => void;
   }
 
-  let { hasDoc, metrics, decodeProgress }: Props = $props();
+  let { hasDoc, metrics, decodeProgress, clipIdx, onJumpClip }: Props = $props();
+  const clipCount = $derived(metrics?.clippedTimesSec?.length ?? 0);
 
   const statusBadge = $derived(
     !hasDoc ? i18n.t("metrics.idle") : metrics ? i18n.t("metrics.ready") : i18n.t("metrics.scanning"),
@@ -102,9 +105,30 @@
       <dd class="m-0 text-[13.5px] font-semibold font-mono">{metrics ? `DR ${metrics.drScore.toFixed(1)}` : "DR —"}</dd>
     </div>
     <div class="px-2.5 py-2 rounded-md bg-elevated border border-slate-400/15">
-      <dt class="text-[11.5px] text-slate-400 mb-0.5">{i18n.t("metrics.clipped")}</dt>
+      <div class="flex items-center justify-between gap-1 mb-0.5">
+        <dt class="text-[11.5px] text-slate-400">{i18n.t("metrics.clipped")}</dt>
+        {#if clipCount > 0}
+          <span class="inline-flex items-center gap-0.5">
+            <button
+              type="button"
+              class="w-4 h-4 rounded border border-rose-400/40 bg-rose-500/15 text-rose-200 text-[10px] leading-none cursor-pointer hover:bg-rose-500/30"
+              title={i18n.t("wave.clipPrev")}
+              onclick={() => onJumpClip(-1)}
+            >‹</button>
+            <button
+              type="button"
+              class="w-4 h-4 rounded border border-rose-400/40 bg-rose-500/15 text-rose-200 text-[10px] leading-none cursor-pointer hover:bg-rose-500/30"
+              title={i18n.t("wave.clipNext")}
+              onclick={() => onJumpClip(1)}
+            >›</button>
+          </span>
+        {/if}
+      </div>
       <dd class={`m-0 text-[13.5px] font-semibold font-mono ${metrics ? (metrics.clippedSamples > 0 ? "text-rose-400" : "text-emerald-400") : ""}`}>
         {metrics ? metrics.clippedSamples.toLocaleString() : "—"}
+        {#if clipCount > 0 && clipIdx >= 0}
+          <span class="text-[10.5px] text-rose-300/80 font-normal ml-1">({clipIdx + 1}/{clipCount})</span>
+        {/if}
       </dd>
     </div>
   </dl>

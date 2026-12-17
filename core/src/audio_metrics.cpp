@@ -341,9 +341,20 @@ std::optional<AudioMetrics> compute_audio_metrics(
     // True peak + clipping + effective bit-depth quantization probe
     TruePeakDetector tp(ch);
     uint64_t clipped_samples = 0;
+    uint64_t total_frames_seen = 0;
+    std::vector<double> raw_clip_times;
+    double last_clip_sec = -1.0;
     std::array<uint64_t, 24> bit_counts{};
     uint64_t nonzero_samples = 0;
     uint64_t sub24_float_samples = 0;
+
+    // Fine waveform sub-bins (~25 ms each, resampled to <= 1200 bins at end for VBR-safe alignment)
+    const uint32_t wave_sub_len = std::max(128u, sr / 40u);
+    float wave_pk_acc = 0.0f;
+    double wave_sq_acc = 0.0;
+    uint32_t wave_count = 0;
+    std::vector<float> raw_wave_peak;
+    std::vector<float> raw_wave_rms;
 
     // Spectrum envelope (2048-pt FFT -> 1025 bins for crisp brickwall cutoff detection, sampled every ~150 ms)
     SpectrogramConfig env_cfg{};
@@ -354,9 +365,12 @@ std::optional<AudioMetrics> compute_audio_metrics(
     const uint32_t env_hop = std::max(2048u, sr / 7u);
     std::vector<float> peak_spec(env_bins, kDbMin);
     std::vector<double> avg_spec_acc(env_bins, 0.0);
+    std::vector<double> side_spec_acc(ch >= 2 ? env_bins : 0, 0.0);
     uint64_t avg_spec_frames = 0;
     std::vector<float> env_buf;
+    std::vector<float> side_env_buf;
     env_buf.reserve(env_cfg.window_size);
+    if (ch >= 2) side_env_buf.reserve(env_cfg.window_size);
     uint64_t env_skip_counter = 0;
 
     auto visitor = [&](const std::vector<std::vector<float>>& planes, uint32_t count) -> bool {
@@ -365,15 +379,21 @@ std::optional<AudioMetrics> compute_audio_metrics(
         }
 
         const float inv_ch = 1.0f / static_cast<float>(ch);
+        const double inv_sr = 1.0 / static_cast<double>(sr);
         for (uint32_t i = 0; i < count; ++i) {
             float mono = 0.0f;
+            float frame_peak = 0.0f;
+            bool frame_clipped = false;
             for (uint32_t c = 0; c < ch; ++c) {
                 const float s = planes[c][i];
                 mono += s * inv_ch;
+                const float abs_s = std::abs(s);
+                if (abs_s > frame_peak) frame_peak = abs_s;
 
                 // Clipping check
-                if (std::abs(s) >= 0.9999f) {
+                if (abs_s >= 0.9999f) {
                     ++clipped_samples;
+                    frame_clipped = true;
                 }
 
                 // Effective bit depth quantization probe (subsample every 4th sample for zero overhead)
@@ -406,6 +426,27 @@ std::optional<AudioMetrics> compute_audio_metrics(
                 if (ads > dr_peak_acc[c]) dr_peak_acc[c] = ads;
             }
 
+            if (frame_clipped) {
+                const double t_sec = static_cast<double>(total_frames_seen) * inv_sr;
+                if (last_clip_sec < 0.0 || (t_sec - last_clip_sec) >= 0.10) {
+                    raw_clip_times.push_back(t_sec);
+                    last_clip_sec = t_sec;
+                }
+            }
+            ++total_frames_seen;
+
+            if (frame_peak > wave_pk_acc) wave_pk_acc = frame_peak;
+            wave_sq_acc += static_cast<double>(mono) * static_cast<double>(mono);
+            ++wave_count;
+            if (wave_count >= wave_sub_len) {
+                raw_wave_peak.push_back(std::min(1.0f, wave_pk_acc));
+                raw_wave_rms.push_back(
+                    std::min(1.0f, static_cast<float>(std::sqrt(wave_sq_acc / static_cast<double>(wave_count)))));
+                wave_pk_acc = 0.0f;
+                wave_sq_acc = 0.0;
+                wave_count = 0;
+            }
+
             ++sub_count;
             if (sub_count >= sub_block_len) {
                 double weighted_sum = 0.0;
@@ -432,17 +473,27 @@ std::optional<AudioMetrics> compute_audio_metrics(
                 dr_count = 0;
             }
 
-            // Envelope spectrum sampling
+            // Envelope spectrum sampling (mono + stereo side L-R)
             if (env_skip_counter == 0) {
                 env_buf.push_back(mono);
+                if (ch >= 2) {
+                    side_env_buf.push_back(0.5f * (planes[0][i] - planes[1][i]));
+                }
                 if (env_buf.size() >= env_cfg.window_size) {
                     auto spec = dsp::compute_spectrum_db(env_buf.data(), env_buf.size(), env_cfg);
                     for (uint32_t k = 0; k < env_bins; ++k) {
                         if (spec[k] > peak_spec[k]) peak_spec[k] = spec[k];
                         avg_spec_acc[k] += static_cast<double>(spec[k]);
                     }
+                    if (ch >= 2 && side_env_buf.size() >= env_cfg.window_size) {
+                        auto side_spec = dsp::compute_spectrum_db(side_env_buf.data(), side_env_buf.size(), env_cfg);
+                        for (uint32_t k = 0; k < env_bins; ++k) {
+                            side_spec_acc[k] += static_cast<double>(side_spec[k]);
+                        }
+                    }
                     ++avg_spec_frames;
                     env_buf.clear();
+                    side_env_buf.clear();
                     env_skip_counter = env_hop > env_cfg.window_size ? (env_hop - env_cfg.window_size) : 0;
                 }
             } else {
@@ -531,6 +582,75 @@ std::optional<AudioMetrics> compute_audio_metrics(
         const double inv = 1.0 / static_cast<double>(avg_spec_frames);
         for (uint32_t k = 0; k < env_bins; ++k) {
             m.avg_spectrum_db[k] = static_cast<float>(avg_spec_acc[k] * inv);
+        }
+        if (ch >= 2 && side_spec_acc.size() == env_bins) {
+            m.side_spectrum_db.resize(env_bins, kDbMin);
+            for (uint32_t k = 0; k < env_bins; ++k) {
+                m.side_spectrum_db[k] = static_cast<float>(side_spec_acc[k] * inv);
+            }
+        }
+    }
+
+    // Flush trailing partial waveform bin and downsample to <= 1200 bins
+    if (wave_count > 0) {
+        raw_wave_peak.push_back(std::min(1.0f, wave_pk_acc));
+        raw_wave_rms.push_back(
+            std::min(1.0f, static_cast<float>(std::sqrt(wave_sq_acc / static_cast<double>(wave_count)))));
+    }
+    if (!raw_wave_peak.empty()) {
+        constexpr size_t kMaxWaveBins = 1200;
+        const size_t src_n = raw_wave_peak.size();
+        const size_t dst_n = std::min(src_n, kMaxWaveBins);
+        m.waveform_peak.resize(dst_n, 0.0f);
+        m.waveform_rms.resize(dst_n, 0.0f);
+        for (size_t b = 0; b < dst_n; ++b) {
+            const size_t s0 = (b * src_n) / dst_n;
+            const size_t s1 = std::max(s0 + 1, ((b + 1) * src_n) / dst_n);
+            float pk = 0.0f;
+            double sq_sum = 0.0;
+            for (size_t j = s0; j < s1 && j < src_n; ++j) {
+                if (raw_wave_peak[j] > pk) pk = raw_wave_peak[j];
+                const double r = static_cast<double>(raw_wave_rms[j]);
+                sq_sum += r * r;
+            }
+            m.waveform_peak[b] = pk;
+            m.waveform_rms[b] = static_cast<float>(std::sqrt(sq_sum / static_cast<double>(std::max<size_t>(1, s1 - s0))));
+        }
+    }
+
+    // EBU R128 Short-Term Loudness (3.0 s sliding window = 30 x 100 ms sub-blocks)
+    if (!sub_block_mean_sq.empty()) {
+        const size_t n_sub = sub_block_mean_sq.size();
+        const size_t win_sub = 30;  // 3.0 s
+        const size_t stride = std::max<size_t>(2, (n_sub + 599) / 600);  // >= 0.2 s step, <= 600 points
+        m.short_term_step_sec = static_cast<double>(stride) * 0.1;
+        m.short_term_lufs.reserve((n_sub + stride - 1) / stride);
+
+        std::vector<double> prefix(n_sub + 1, 0.0);
+        for (size_t i = 0; i < n_sub; ++i) {
+            prefix[i + 1] = prefix[i] + sub_block_mean_sq[i];
+        }
+        for (size_t center = 0; center < n_sub; center += stride) {
+            const size_t lo = (center >= win_sub / 2) ? (center - win_sub / 2) : 0;
+            const size_t hi = std::min(n_sub, lo + win_sub);
+            const double mean_z = (prefix[hi] - prefix[lo]) / static_cast<double>(std::max<size_t>(1, hi - lo));
+            const float st_lufs = static_cast<float>(std::max(-70.0, -0.691 + 10.0 * std::log10(std::max(mean_z, 1e-12))));
+            m.short_term_lufs.push_back(st_lufs);
+        }
+    }
+
+    // Uniformly cap navigable clipped-transient timestamps at 256 events across full song
+    if (!raw_clip_times.empty()) {
+        constexpr size_t kMaxClipEvents = 256;
+        if (raw_clip_times.size() <= kMaxClipEvents) {
+            m.clipped_times_sec = std::move(raw_clip_times);
+        } else {
+            m.clipped_times_sec.reserve(kMaxClipEvents);
+            const double step = static_cast<double>(raw_clip_times.size() - 1) / static_cast<double>(kMaxClipEvents - 1);
+            for (size_t k = 0; k < kMaxClipEvents; ++k) {
+                const size_t idx = std::min(raw_clip_times.size() - 1, static_cast<size_t>(std::llround(step * static_cast<double>(k))));
+                m.clipped_times_sec.push_back(raw_clip_times[idx]);
+            }
         }
     }
 

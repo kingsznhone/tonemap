@@ -13,8 +13,10 @@
   import { i18n } from "./i18n/i18n.svelte";
   import {
     type CrosshairReadout,
+    type OverviewMode,
     type RendererDiagnostics,
     type SelectionBox,
+    type SliceTilt,
     SpectrogramRenderer,
   } from "./renderer/spectrogram_renderer";
   import { createDemoDocumentMeta, makeSyntheticDemoTile } from "./renderer/synthetic_demo";
@@ -30,10 +32,10 @@
 
   let glCanvas: HTMLCanvasElement;
   let overlayCanvas: HTMLCanvasElement;
-  let minimapCanvas: HTMLCanvasElement;
   let dropZoneEl: HTMLDivElement;
   let slicePaneEl = $state<HTMLElement | undefined>(undefined);
   let sliceCanvas = $state<HTMLCanvasElement | undefined>(undefined);
+  let overviewCanvas = $state<HTMLCanvasElement | undefined>(undefined);
   let contextMenu: ContextMenu;
   let renderer: SpectrogramRenderer | null = null;
 
@@ -54,6 +56,11 @@
   let showHarmonics = $state(false);
   let showGrid = $state(true);
   let showEnvelope = $state(true);
+  let showOverview = $state(true);
+  let overviewMode = $state<OverviewMode>("all");
+  let sliceTilt = $state<SliceTilt>(0);
+  let sliceFrozen = $state(false);
+  let clipIdx = $state(-1);
   let showSlice = $state(true);
   let showInspector = $state(true);
   let volumePct = $state(100);
@@ -98,10 +105,12 @@
     }
   });
 
-  // Resize canvases cleanly when toggling side panes
+  // Resize canvases cleanly when toggling side panes / overview strip
   $effect(() => {
     void showSlice;
     void showInspector;
+    void showOverview;
+    renderer?.setOverviewCanvas(showOverview ? (overviewCanvas ?? null) : null);
     queueMicrotask(() => renderer?.resize());
   });
 
@@ -122,6 +131,7 @@
       decodeProgress = 0;
       playing = false;
       soloBox = null;
+      clipIdx = -1;
       renderer?.setDocument(meta);
       liveMessage = i18n.t("status.loaded", { name: meta.filePath.split(/[\\/]/).pop() ?? meta.filePath });
     } catch (err) {
@@ -136,6 +146,7 @@
     metrics = null;
     decodeProgress = null;
     soloBox = null;
+    clipIdx = -1;
     renderer?.setDocument(demoMeta);
     liveMessage = i18n.t("status.demoLoaded");
   }
@@ -242,6 +253,84 @@
     liveMessage = i18n.t("status.scaleChanged", { scale: i18n.t(labelKey) });
   }
 
+  function cycleSliceTilt(): void {
+    sliceTilt = sliceTilt === 0 ? 3 : sliceTilt === 3 ? 4.5 : 0;
+    renderer?.updateParams({ sliceTilt });
+  }
+
+  function handleToggleSliceFreeze(): void {
+    if (!renderer) return;
+    sliceFrozen = renderer.toggleSliceFreeze();
+  }
+
+  function cycleOverviewMode(): void {
+    overviewMode =
+      overviewMode === "all" ? "wave" : overviewMode === "wave" ? "lufs" : overviewMode === "lufs" ? "spec" : "all";
+    renderer?.updateParams({ overviewMode });
+  }
+
+  function jumpClip(delta: -1 | 1): void {
+    const clips = metrics?.clippedTimesSec;
+    if (!clips || clips.length === 0 || !renderer) return;
+    const next = clipIdx < 0 ? (delta > 0 ? 0 : clips.length - 1) : (clipIdx + delta + clips.length) % clips.length;
+    clipIdx = next;
+    const t = clips[next]!;
+    renderer.focusTimePoint(t, 0.45);
+    if (playing && activeDoc && !isDemoMode) {
+      void client.seek(activeDoc.docId, t).then((a) => renderer?.setPlaybackAnchor(a));
+    }
+    liveMessage = `${i18n.t("wave.clipJump", { idx: next + 1, total: clips.length })} @ ${formatTimeSec(t, true)}`;
+  }
+
+  let overviewDragging = false;
+  let overviewDownX = 0;
+  let overviewMoved = false;
+
+  function handleOverviewPointerDown(ev: PointerEvent): void {
+    if (ev.button !== 0 || !renderer || !activeDoc) return;
+    overviewDragging = true;
+    overviewDownX = ev.clientX;
+    overviewMoved = false;
+    (ev.currentTarget as HTMLCanvasElement).setPointerCapture(ev.pointerId);
+  }
+
+  function handleOverviewPointerMove(ev: PointerEvent): void {
+    if (!overviewDragging || !renderer) return;
+    if (Math.abs(ev.clientX - overviewDownX) > 3) overviewMoved = true;
+    if (overviewMoved && renderer.isTimeZoomed()) {
+      renderer.panOverviewToClientX(ev.clientX);
+    }
+  }
+
+  function handleOverviewPointerUp(ev: PointerEvent): void {
+    if (!overviewDragging) return;
+    overviewDragging = false;
+    const el = ev.currentTarget as HTMLCanvasElement;
+    if (el.hasPointerCapture(ev.pointerId)) el.releasePointerCapture(ev.pointerId);
+    if (!renderer) return;
+
+    if (!overviewMoved) {
+      const hit = renderer.hitTestOverview(ev.clientX);
+      if (!hit) return;
+      if (hit.isClip) {
+        const clips = metrics?.clippedTimesSec ?? [];
+        const idx = clips.findIndex((c) => Math.abs(c - hit.timeSec) < 1e-4);
+        if (idx >= 0) clipIdx = idx;
+        renderer.focusTimePoint(hit.timeSec, 0.45);
+        if (playing && activeDoc && !isDemoMode) {
+          void client.seek(activeDoc.docId, hit.timeSec).then((a) => renderer?.setPlaybackAnchor(a));
+        }
+        if (idx >= 0) {
+          liveMessage = `${i18n.t("wave.clipJump", { idx: idx + 1, total: clips.length })} @ ${formatTimeSec(hit.timeSec, true)}`;
+        }
+      } else if (renderer.isTimeZoomed()) {
+        renderer.panOverviewToClientX(ev.clientX);
+      } else {
+        playOrSeek(hit.timeSec);
+      }
+    }
+  }
+
   function handleToneChange(
     patch: Partial<{ colormap: ColormapId; floorDb: number; ceilingDb: number; gamma: number }>,
   ): void {
@@ -300,7 +389,6 @@
       glCanvas,
       overlayCanvas,
       sliceCanvas ?? null,
-      minimapCanvas,
       async (docId, gen, lod, tileX, signal) =>
         isDemoMode
           ? makeSyntheticDemoTile(gen, lod, tileX, activeDoc?.durationSec ?? 24)
@@ -338,7 +426,9 @@
       },
     );
 
-    const unsubs = [
+      renderer?.setOverviewCanvas(showOverview ? (overviewCanvas ?? null) : null);
+
+      const unsubs = [
       client.on("file.dropped", ({ paths }) => {
         if (paths[0]) void openPath(paths[0]);
       }),
@@ -413,7 +503,7 @@
     const ro = new ResizeObserver(() => renderer?.resize());
     ro.observe(dropZoneEl);
     if (slicePaneEl) ro.observe(slicePaneEl);
-    ro.observe(minimapCanvas);
+    if (overviewCanvas) ro.observe(overviewCanvas);
 
     return () => {
       for (const off of unsubs) off();
@@ -440,6 +530,7 @@
     {showHarmonics}
     {showGrid}
     {showEnvelope}
+    showWaveStrip={showOverview}
     {showSlice}
     {showInspector}
     onOpen={triggerOpenDialog}
@@ -459,6 +550,7 @@
     }}
     onToggleGrid={() => { showGrid = !showGrid; renderer?.updateParams({ showGrid }); }}
     onToggleEnvelope={() => { showEnvelope = !showEnvelope; renderer?.updateParams({ showEnvelope }); }}
+    onToggleWaveStrip={() => { showOverview = !showOverview; }}
     onToggleSlice={() => { showSlice = !showSlice; }}
     onToggleInspector={() => { showInspector = !showInspector; }}
     onToggleLocale={() => { i18n.toggle(); liveMessage = i18n.t("status.langSwitched"); }}
@@ -466,13 +558,61 @@
 
   <div class="flex min-h-0 min-w-0">
     <main class="flex flex-col flex-1 min-w-0 min-h-0">
-      <div class="h-9 bg-[#080a10] border-b border-slate-400/15 shrink-0">
-        <canvas
-          bind:this={minimapCanvas}
-          class="block w-full h-full cursor-ew-resize"
-          aria-label="Overview spectrogram minimap"
-        ></canvas>
-      </div>
+      {#if showOverview}
+        <div class="flex h-12 bg-[#090c13] border-b border-slate-400/15 shrink-0">
+          <div class="relative flex-1 min-w-0 h-full">
+            <canvas
+              bind:this={overviewCanvas}
+              class="block w-full h-full cursor-ew-resize touch-none"
+              aria-label="Unified full-song overview strip"
+              onpointerdown={handleOverviewPointerDown}
+              onpointermove={handleOverviewPointerMove}
+              onpointerup={handleOverviewPointerUp}
+              ondblclick={() => renderer?.resetZoom()}
+            ></canvas>
+            <button
+              type="button"
+              class="absolute left-1.5 top-1/2 -translate-y-1/2 w-[52px] py-1 px-1 rounded border border-slate-400/25 bg-elevated/90 text-[11px] font-medium text-slate-200 hover:bg-hover hover:text-white cursor-pointer"
+              title={i18n.t("wave.mode.tip")}
+              onclick={cycleOverviewMode}
+            >
+              {overviewMode === "all"
+                ? i18n.t("wave.mode.all")
+                : overviewMode === "wave"
+                  ? i18n.t("wave.mode.wave")
+                  : overviewMode === "lufs"
+                    ? i18n.t("wave.mode.lufs")
+                    : i18n.t("wave.mode.spec")}
+            </button>
+          </div>
+          {#if showSlice}
+            {@const clips = metrics?.clippedTimesSec ?? []}
+            <div class="w-56 shrink-0 flex items-center justify-between gap-1.5 px-2.5 bg-[#0b0e15] border-l border-slate-400/15 text-[11px]">
+              {#if clips.length > 0}
+                <span class="text-rose-300 font-mono truncate">
+                  {i18n.t("wave.clipJump", { idx: clipIdx >= 0 ? clipIdx + 1 : 1, total: clips.length })}
+                </span>
+                <span class="inline-flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    class="px-1.5 py-0.5 rounded border border-rose-400/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/30 cursor-pointer"
+                    title={i18n.t("wave.clipPrev")}
+                    onclick={() => jumpClip(-1)}
+                  >‹</button>
+                  <button
+                    type="button"
+                    class="px-1.5 py-0.5 rounded border border-rose-400/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/30 cursor-pointer"
+                    title={i18n.t("wave.clipNext")}
+                    onclick={() => jumpClip(1)}
+                  >›</button>
+                </span>
+              {:else}
+                <span class="text-slate-400 font-mono truncate">{i18n.t("wave.clipNone")}</span>
+              {/if}
+            </div>
+          {/if}
+        </div>
+      {/if}
 
       <div class="flex flex-1 min-h-0 min-w-0">
         <div bind:this={dropZoneEl} class="relative flex-1 min-w-0 min-h-0 bg-canvas">
@@ -505,7 +645,17 @@
           />
         </div>
 
-        <SlicePane visible={showSlice} bind:paneEl={slicePaneEl} bind:canvasEl={sliceCanvas} />
+        <SlicePane
+          visible={showSlice}
+          hasDoc={Boolean(activeDoc)}
+          hasSide={Boolean(metrics?.sideSpectrumDb && metrics.sideSpectrumDb.length > 1)}
+          tilt={sliceTilt}
+          frozen={sliceFrozen}
+          onCycleTilt={cycleSliceTilt}
+          onToggleFreeze={handleToggleSliceFreeze}
+          bind:paneEl={slicePaneEl}
+          bind:canvasEl={sliceCanvas}
+        />
       </div>
     </main>
 
@@ -521,6 +671,7 @@
         {stft}
         {metrics}
         {decodeProgress}
+        {clipIdx}
         {volumePct}
         {soloBox}
         getSampleTime={() => renderer?.getActiveSampleTime() ?? 0}
@@ -528,6 +679,7 @@
         onToneChange={handleToneChange}
         onResetTone={() => handleToneChange({ floorDb: -110, ceilingDb: 0, gamma: 1.0 })}
         onStftChange={handleStftChange}
+        onJumpClip={jumpClip}
         onVolumeChange={(pct) => { volumePct = pct; if (client.isNativeHost) void client.setVolume(pct / 100); }}
         onExitSolo={clearLoopAndSolo}
       />

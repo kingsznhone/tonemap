@@ -120,6 +120,12 @@ export interface AudioMetrics {
   clippedSamples: number;
   peakSpectrumDb?: number[];
   avgSpectrumDb?: number[];
+  sideSpectrumDb?: number[];
+  waveformPeak?: number[];
+  waveformRms?: number[];
+  shortTermLufs?: number[];
+  shortTermStepSec?: number;
+  clippedTimesSec?: number[];
   authenticity?: AudioAuthenticity;
 }
 

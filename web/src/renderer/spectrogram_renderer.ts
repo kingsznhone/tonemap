@@ -10,10 +10,13 @@ import { type PlotRect, renderMinimapBitmap } from "./axis_drawing";
 import { InputController } from "./input_controller";
 import { OverlayLayer } from "./overlay_layer";
 import { blobToDataUrl, compositeCanvasToSrgbPngBlob } from "./png_export";
-import { SliceLayer } from "./slice_layer";
+import { SliceLayer, type SliceTilt } from "./slice_layer";
 import { type TileFetcher, TileManager } from "./tile_manager";
 import { MARGIN_LEFT, MARGIN_TOP, Viewport } from "./viewport";
+import { type OverviewMode, OverviewStripLayer } from "./waveform_strip";
 import { WebGLLayer } from "./webgl_layer";
+
+export type { OverviewMode, SliceTilt };
 
 export interface ToneMapParams {
   floorDb: number;
@@ -26,6 +29,8 @@ export interface ToneMapParams {
   showEnvelope: boolean;
   stereoPanMode: boolean;
   showHarmonics: boolean;
+  sliceTilt: SliceTilt;
+  overviewMode: OverviewMode;
 }
 
 export interface CrosshairReadout {
@@ -68,8 +73,6 @@ export class SpectrogramRenderer {
   private readonly glCanvas: HTMLCanvasElement;
   private readonly overlayCanvas: HTMLCanvasElement;
   private readonly sliceCanvas: HTMLCanvasElement | null;
-  private readonly minimapCanvas: HTMLCanvasElement | null;
-  private readonly minimapCtx: CanvasRenderingContext2D | null;
   private readonly minimapCacheCanvas: HTMLCanvasElement;
   private readonly minimapCacheCtx: CanvasRenderingContext2D;
 
@@ -77,6 +80,9 @@ export class SpectrogramRenderer {
   private readonly webgl: WebGLLayer;
   private readonly overlay: OverlayLayer;
   private readonly slice: SliceLayer | null;
+  private overviewCanvas: HTMLCanvasElement | null = null;
+  private overviewStrip: OverviewStripLayer | null = null;
+  private overviewWheelHandler: ((ev: WheelEvent) => void) | null = null;
   private readonly tileManager: TileManager;
   private readonly input: InputController;
   private readonly callbacks: RendererCallbacks;
@@ -94,6 +100,8 @@ export class SpectrogramRenderer {
     showEnvelope: true,
     stereoPanMode: false,
     showHarmonics: false,
+    sliceTilt: 0,
+    overviewMode: "all",
   };
 
   private anchor: PlaybackClockAnchor | null = null;
@@ -136,15 +144,12 @@ export class SpectrogramRenderer {
     glCanvas: HTMLCanvasElement,
     overlayCanvas: HTMLCanvasElement,
     sliceCanvas: HTMLCanvasElement | null,
-    minimapCanvas: HTMLCanvasElement | null,
     tileFetcher: TileFetcher,
     callbacks: RendererCallbacks = {},
   ) {
     this.glCanvas = glCanvas;
     this.overlayCanvas = overlayCanvas;
     this.sliceCanvas = sliceCanvas;
-    this.minimapCanvas = minimapCanvas;
-    this.minimapCtx = minimapCanvas ? minimapCanvas.getContext("2d") : null;
     this.minimapCacheCanvas = document.createElement("canvas");
     this.minimapCacheCtx = this.minimapCacheCanvas.getContext("2d")!;
     this.callbacks = callbacks;
@@ -163,7 +168,7 @@ export class SpectrogramRenderer {
       this.dirty = true;
     });
 
-    this.input = new InputController(overlayCanvas, minimapCanvas, {
+    this.input = new InputController(overlayCanvas, {
       hasDocument: () => this.doc !== null,
       getPlotRect: () => this.getPlotRect(),
       getViewport: () => this.viewport,
@@ -221,6 +226,7 @@ export class SpectrogramRenderer {
 
   destroy(): void {
     cancelAnimationFrame(this.rafId);
+    this.setOverviewCanvas(null);
     this.tileManager.clearAll();
     this.webgl.destroy();
   }
@@ -243,16 +249,122 @@ export class SpectrogramRenderer {
       const sr = this.sliceCanvas.getBoundingClientRect();
       this.slice.resize(Math.max(1, Math.round(sr.width * this.dpr)), Math.max(1, Math.round(sr.height * this.dpr)));
     }
-    if (this.minimapCanvas) {
-      const mr = this.minimapCanvas.getBoundingClientRect();
-      const mpw = Math.max(1, Math.round(mr.width * this.dpr));
-      const mph = Math.max(1, Math.round(mr.height * this.dpr));
-      if (this.minimapCanvas.width !== mpw || this.minimapCanvas.height !== mph) {
-        this.minimapCanvas.width = mpw;
-        this.minimapCanvas.height = mph;
-      }
+    if (this.overviewCanvas && this.overviewStrip) {
+      const or = this.overviewCanvas.getBoundingClientRect();
+      this.overviewStrip.resize(Math.max(1, Math.round(or.width * this.dpr)), Math.max(1, Math.round(or.height * this.dpr)));
     }
     this.invalidateAll();
+  }
+
+  setOverviewCanvas(canvas: HTMLCanvasElement | null): void {
+    if (this.overviewCanvas === canvas) return;
+    if (this.overviewCanvas && this.overviewWheelHandler) {
+      this.overviewCanvas.removeEventListener("wheel", this.overviewWheelHandler);
+      this.overviewWheelHandler = null;
+    }
+    this.overviewCanvas = canvas;
+    this.overviewStrip = canvas ? new OverviewStripLayer(canvas) : null;
+    if (canvas && this.overviewStrip) {
+      const or = canvas.getBoundingClientRect();
+      this.overviewStrip.resize(Math.max(1, Math.round(or.width * this.dpr)), Math.max(1, Math.round(or.height * this.dpr)));
+      this.overviewWheelHandler = (ev: WheelEvent) => {
+        if (!this.doc) return;
+        ev.preventDefault();
+        this.handleOverviewWheel(ev.clientX, ev.deltaY, ev.shiftKey);
+      };
+      canvas.addEventListener("wheel", this.overviewWheelHandler, { passive: false });
+    }
+    this.dirty = true;
+  }
+
+  private handleOverviewWheel(clientX: number, deltaY: number, shiftKey: boolean): void {
+    if (!this.overviewCanvas || !this.doc) return;
+    const vp = this.viewport;
+    if (shiftKey) {
+      const delta = (deltaY > 0 ? 1 : -1) * (vp.tEnd - vp.tStart) * 0.14;
+      vp.tStart += delta;
+      vp.tEnd += delta;
+      vp.clamp();
+      this.invalidateViewport();
+      return;
+    }
+
+    const rect = this.overviewCanvas.getBoundingClientRect();
+    const plot = this.getPlotRect();
+    const mx = clientX - rect.left - plot.x;
+    const factor = deltaY > 0 ? 1.28 : 1 / 1.28;
+    const centerT = 0.5 * (vp.tStart + vp.tEnd);
+
+    if (mx >= 0 && mx <= plot.w) {
+      const hoverT = (mx / Math.max(1, plot.w)) * vp.durationSec;
+      if (hoverT >= vp.tStart && hoverT <= vp.tEnd) {
+        vp.zoomTime(factor, hoverT);
+      } else if (factor < 1) {
+        // Zooming in while pointing outside current amber box: smoothly focus onto pointed region
+        const newSpan = Math.min(vp.durationSec, Math.max(0.02, (vp.tEnd - vp.tStart) * factor));
+        vp.tStart = hoverT - newSpan * 0.5;
+        vp.tEnd = hoverT + newSpan * 0.5;
+        vp.clamp();
+      } else {
+        vp.zoomTime(factor, centerT);
+      }
+    } else {
+      vp.zoomTime(factor, centerT);
+    }
+    this.invalidateViewport();
+  }
+
+  isTimeZoomed(): boolean {
+    return this.doc !== null && this.viewport.tEnd - this.viewport.tStart < this.viewport.durationSec * 0.995;
+  }
+
+  panOverviewToClientX(clientX: number): boolean {
+    if (!this.overviewCanvas || !this.doc) return false;
+    const rect = this.overviewCanvas.getBoundingClientRect();
+    const plot = this.getPlotRect();
+    const mx = clientX - rect.left - plot.x;
+    if (mx < -12 || mx > plot.w + 12) return false;
+    const frac = Math.min(1, Math.max(0, mx / Math.max(1, plot.w)));
+    const centerT = frac * this.viewport.durationSec;
+    const span = this.viewport.tEnd - this.viewport.tStart;
+    this.viewport.tStart = centerT - span * 0.5;
+    this.viewport.tEnd = centerT + span * 0.5;
+    this.viewport.clamp();
+    this.invalidateViewport();
+    return true;
+  }
+
+  hitTestOverview(clientX: number): { timeSec: number; isClip: boolean } | null {
+    if (!this.overviewStrip || !this.doc) return null;
+    return this.overviewStrip.hitTest(clientX, this.getPlotRect(), this.viewport, this.metrics);
+  }
+
+  toggleSliceFreeze(): boolean {
+    if (!this.slice || !this.doc) return false;
+    const frozen = this.slice.toggleFreeze(this.metrics, this.viewport.nyquistHz);
+    this.dirty = true;
+    return frozen;
+  }
+
+  focusTimePoint(timeSec: number, halfSpanSec = 0.45): void {
+    if (!this.doc) return;
+    const dur = this.viewport.durationSec;
+    const span = Math.min(dur, Math.max(0.05, halfSpanSec * 2));
+    let t0 = timeSec - span * 0.5;
+    let t1 = timeSec + span * 0.5;
+    if (t0 < 0) {
+      t1 -= t0;
+      t0 = 0;
+    }
+    if (t1 > dur) {
+      t0 = Math.max(0, t0 - (t1 - dur));
+      t1 = dur;
+    }
+    this.viewport.tStart = t0;
+    this.viewport.tEnd = t1;
+    this.viewport.clamp();
+    this.playheadSec = timeSec;
+    this.invalidateViewport();
   }
 
   setDocument(meta: AudioDocumentMeta): void {
@@ -327,6 +439,7 @@ export class SpectrogramRenderer {
     this.params = { ...this.params, ...patch };
     if (this.params.colormap !== prevMap) this.webgl.uploadColormapLut(this.params.colormap);
     if (this.params.freqScale !== prevScale) this.viewport.setFreqScale(this.params.freqScale);
+    if (patch.sliceTilt !== undefined) this.slice?.setTilt(patch.sliceTilt);
     this.invalidateAll();
   }
 
@@ -526,11 +639,11 @@ export class SpectrogramRenderer {
       dtSec,
     );
 
-    this.drawMinimap();
+    this.drawOverview(plot, hasDoc, sampleT);
   }
 
-  private drawMinimap(): void {
-    if (!this.minimapCanvas || !this.minimapCtx) return;
+  private drawOverview(plot: PlotRect, hasDoc: boolean, sampleT: number): void {
+    if (!this.overviewStrip) return;
     if (this.minimapDirty) {
       this.minimapDirty = false;
       renderMinimapBitmap(
@@ -545,33 +658,19 @@ export class SpectrogramRenderer {
       );
     }
 
-    const ctx = this.minimapCtx;
-    const cw = this.minimapCanvas.width / this.dpr;
-    const ch = this.minimapCanvas.height / this.dpr;
-    ctx.save();
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.drawImage(this.minimapCacheCanvas, 0, 0, cw, ch);
-
-    if (this.doc) {
-      const dur = this.viewport.durationSec;
-      const vx0 = (this.viewport.tStart / dur) * cw;
-      const vx1 = (this.viewport.tEnd / dur) * cw;
-      ctx.fillStyle = "rgba(4, 6, 12, 0.62)";
-      ctx.fillRect(0, 0, vx0, ch);
-      ctx.fillRect(vx1, 0, cw - vx1, ch);
-
-      ctx.strokeStyle = "#f59e0b";
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(vx0 + 0.5, 1, Math.max(4, vx1 - vx0 - 1), ch - 2);
-
-      const px = (this.playheadSec / dur) * cw;
-      ctx.strokeStyle = "#22d3ee";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(px, 0);
-      ctx.lineTo(px, ch);
-      ctx.stroke();
-    }
-    ctx.restore();
+    this.overviewStrip.render(
+      plot,
+      this.dpr,
+      this.viewport,
+      this.metrics,
+      this.minimapCacheCanvas,
+      this.params.overviewMode,
+      hasDoc,
+      this.playheadSec,
+      this.loopRange,
+      this.crosshair.active,
+      this.crosshair.timeSec,
+      sampleT,
+    );
   }
 }

@@ -25,6 +25,7 @@
     stft: SpectrogramConfig;
     metrics: AudioMetrics | null;
     decodeProgress: number | null;
+    clipIdx: number;
     volumePct: number;
     soloBox: SelectionBox | null;
     getSampleTime: () => number;
@@ -32,6 +33,7 @@
     onToneChange: (patch: Partial<{ colormap: ColormapId; floorDb: number; ceilingDb: number; gamma: number }>) => void;
     onResetTone: () => void;
     onStftChange: (patch: Partial<SpectrogramConfig>) => void;
+    onJumpClip: (delta: -1 | 1) => void;
     onVolumeChange: (pct: number) => void;
     onExitSolo: () => void;
   }
@@ -47,6 +49,7 @@
     stft,
     metrics,
     decodeProgress,
+    clipIdx,
     volumePct,
     soloBox,
     getSampleTime,
@@ -54,6 +57,7 @@
     onToneChange,
     onResetTone,
     onStftChange,
+    onJumpClip,
     onVolumeChange,
     onExitSolo,
   }: Props = $props();
@@ -77,7 +81,7 @@
   <ToneMappingCard {colormap} {floorDb} {ceilingDb} {gamma} onChange={onToneChange} onReset={onResetTone} />
   <StftConfigCard {stft} onChange={onStftChange} />
   <Vectorscope {docId} {playing} visible={true} {getSampleTime} {fetchScope} />
-  <AudioHealthCard {hasDoc} {metrics} {decodeProgress} />
+  <AudioHealthCard {hasDoc} {metrics} {decodeProgress} {clipIdx} {onJumpClip} />
 
   <!-- Playback & Solo -->
   <section class="pb-3.5 mb-3.5 border-b border-slate-400/15">

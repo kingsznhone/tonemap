@@ -3,9 +3,18 @@ import type { PlotRect } from "./axis_drawing";
 import type { TileAxisMeta, TileManager } from "./tile_manager";
 import type { Viewport } from "./viewport";
 
+export type SliceTilt = 0 | 3 | 4.5;
+
+interface FrozenSlice {
+  data: Float32Array;
+  axisMeta?: TileAxisMeta;
+  nyquistHz: number;
+}
+
 /**
  * Renders the live 2D vertical spectrum cross-section pane with:
- * - Offscreen static backdrop cache (dB gridlines + full-song Peak/Avg envelopes + dB labels)
+ * - Offscreen static backdrop cache (dB gridlines + Peak/Avg/Side envelopes + Frozen snapshot)
+ * - Optional Tilt slope calibration (0 / +3 / +4.5 dB/oct anchored at 1 kHz, Pro-Q/SPAN style)
  * - Frame-rate-independent RTA ballistic smoothing (14ms attack / 85ms release) during playback
  * - Zero-GC pre-allocated Float32Array working buffers
  */
@@ -18,6 +27,11 @@ export class SliceLayer {
   private readonly rawBuf = new Float32Array(65536);
   private readonly smoothBuf = new Float32Array(65536);
   private smoothBins = 0;
+  private lastLiveBins = 0;
+  private lastLiveAxisMeta: TileAxisMeta | undefined = undefined;
+  private lastNyquistHz = 24000;
+  private frozen: FrozenSlice | null = null;
+  private tiltDbPerOct: SliceTilt = 0;
   private bgDirty = true;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -48,6 +62,54 @@ export class SliceLayer {
 
   resetSmoothing(): void {
     this.smoothBins = 0;
+    this.lastLiveBins = 0;
+  }
+
+  setTilt(tilt: SliceTilt): void {
+    if (this.tiltDbPerOct !== tilt) {
+      this.tiltDbPerOct = tilt;
+      this.bgDirty = true;
+    }
+  }
+
+  get hasFrozen(): boolean {
+    return this.frozen !== null;
+  }
+
+  toggleFreeze(metrics: AudioMetrics | null, nyquistHz: number): boolean {
+    if (this.frozen !== null) {
+      this.frozen = null;
+      this.bgDirty = true;
+      return false;
+    }
+    if (this.lastLiveBins > 1) {
+      const src = this.smoothBins === this.lastLiveBins ? this.smoothBuf : this.rawBuf;
+      const copy = new Float32Array(this.lastLiveBins);
+      copy.set(src.subarray(0, this.lastLiveBins));
+      this.frozen = {
+        data: copy,
+        axisMeta: this.lastLiveAxisMeta ? { ...this.lastLiveAxisMeta } : undefined,
+        nyquistHz: this.lastNyquistHz,
+      };
+      this.bgDirty = true;
+      return true;
+    }
+    if (metrics?.avgSpectrumDb && metrics.avgSpectrumDb.length > 1) {
+      this.frozen = {
+        data: Float32Array.from(metrics.avgSpectrumDb),
+        nyquistHz,
+      };
+      this.bgDirty = true;
+      return true;
+    }
+    return false;
+  }
+
+  clearFrozen(): void {
+    if (this.frozen !== null) {
+      this.frozen = null;
+      this.bgDirty = true;
+    }
   }
 
   render(
@@ -117,7 +179,23 @@ export class SliceLayer {
       }
 
       const axisMeta = tileManager.getTileAxisMeta(viewport.nyquistHz);
-      this.traceCurve(ctx, curveData, viewport, plot, floorDb, dbToX, "#f8fafc", 1.4, true, bins, axisMeta);
+      this.lastLiveBins = bins;
+      this.lastLiveAxisMeta = axisMeta;
+      this.lastNyquistHz = viewport.nyquistHz;
+      this.traceCurve(
+        ctx,
+        curveData,
+        viewport,
+        plot,
+        floorDb,
+        dbToX,
+        "#f8fafc",
+        1.4,
+        true,
+        bins,
+        axisMeta,
+        viewport.nyquistHz,
+      );
     }
 
     if (hovering) {
@@ -173,16 +251,81 @@ export class SliceLayer {
       ctx.stroke();
     }
 
+    // Subtle 1 kHz tilt pivot line when slope calibration is active
+    if (this.tiltDbPerOct > 0 && viewport.fMin < 1000 && viewport.fMax > 1000) {
+      const py1k = plot.y + viewport.freqToPlotY(1000, plot.h);
+      ctx.strokeStyle = "rgba(167, 139, 250, 0.25)";
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(padX, py1k);
+      ctx.lineTo(padX + innerW, py1k);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
     ctx.save();
     ctx.beginPath();
     ctx.rect(padX, plot.y, innerW, plot.h);
     ctx.clip();
 
     if (showEnvelope && metrics?.peakSpectrumDb && metrics.peakSpectrumDb.length > 1) {
-      this.traceCurve(ctx, metrics.peakSpectrumDb, viewport, plot, floorDb, dbToX, "rgba(245, 158, 11, 0.5)", 1.1, false);
+      this.traceCurve(
+        ctx,
+        metrics.peakSpectrumDb,
+        viewport,
+        plot,
+        floorDb,
+        dbToX,
+        "rgba(245, 158, 11, 0.5)",
+        1.1,
+        false,
+      );
     }
     if (showEnvelope && metrics?.avgSpectrumDb && metrics.avgSpectrumDb.length > 1) {
-      this.traceCurve(ctx, metrics.avgSpectrumDb, viewport, plot, floorDb, dbToX, "rgba(56, 189, 248, 0.45)", 1.0, false);
+      this.traceCurve(
+        ctx,
+        metrics.avgSpectrumDb,
+        viewport,
+        plot,
+        floorDb,
+        dbToX,
+        "rgba(56, 189, 248, 0.48)",
+        1.05,
+        false,
+      );
+    }
+    if (showEnvelope && metrics?.sideSpectrumDb && metrics.sideSpectrumDb.length > 1) {
+      ctx.setLineDash([3, 3]);
+      this.traceCurve(
+        ctx,
+        metrics.sideSpectrumDb,
+        viewport,
+        plot,
+        floorDb,
+        dbToX,
+        "rgba(244, 114, 182, 0.62)",
+        1.05,
+        false,
+      );
+      ctx.setLineDash([]);
+    }
+    if (this.frozen && this.frozen.data.length > 1) {
+      ctx.setLineDash([5, 3]);
+      this.traceCurve(
+        ctx,
+        this.frozen.data,
+        viewport,
+        plot,
+        floorDb,
+        dbToX,
+        "rgba(192, 132, 252, 0.92)",
+        1.35,
+        false,
+        this.frozen.data.length,
+        this.frozen.axisMeta,
+        this.frozen.nyquistHz,
+      );
+      ctx.setLineDash([]);
     }
     ctx.restore();
 
@@ -191,6 +334,12 @@ export class SliceLayer {
     ctx.textBaseline = "top";
     ctx.textAlign = "left";
     ctx.fillText(`${Math.round(floorDb)} dB`, padX, plot.y + plot.h + 8);
+    if (this.tiltDbPerOct > 0) {
+      ctx.fillStyle = "#c4b5fd";
+      ctx.textAlign = "center";
+      ctx.fillText(`+${this.tiltDbPerOct}/oct`, padX + innerW * 0.5, plot.y + plot.h + 8);
+      ctx.fillStyle = "#94a3b8";
+    }
     ctx.textAlign = "right";
     ctx.fillText(`${Math.round(ceilingDb)} dB`, padX + innerW, plot.y + plot.h + 8);
 
@@ -209,16 +358,18 @@ export class SliceLayer {
     fillUnder: boolean,
     explicitLen?: number,
     axisMeta?: TileAxisMeta,
+    sourceNyquistHz?: number,
   ): void {
     const len = explicitLen ?? data.length;
     if (len < 2) return;
 
     const samples = Math.min(Math.round(plot.h), 260);
-    const nyq = Math.max(1, viewport.nyquistHz);
+    const nyq = Math.max(1, sourceNyquistHz ?? viewport.nyquistHz);
     const isLogTile = axisMeta?.freqAxis === "log" && axisMeta.freqMaxHz > axisMeta.freqMinHz;
     const tLo = isLogTile ? Math.max(1, axisMeta.freqMinHz) : 0;
     const tHi = isLogTile ? axisMeta.freqMaxHz : nyq;
     const logSpan = isLogTile ? Math.log(tHi / tLo) : 1;
+    const tilt = this.tiltDbPerOct;
 
     ctx.beginPath();
     for (let i = 0; i <= samples; i++) {
@@ -234,12 +385,15 @@ export class SliceLayer {
           const frac = binF - b0;
           db = (data[b0] ?? -160) * (1 - frac) + (data[b1] ?? -160) * frac;
         }
-      } else {
+      } else if (hz <= nyq) {
         const binF = Math.min(len - 1, Math.max(0, (hz / nyq) * (len - 1)));
         const b0 = Math.floor(binF);
         const b1 = Math.min(len - 1, b0 + 1);
         const frac = binF - b0;
         db = (data[b0] ?? -160) * (1 - frac) + (data[b1] ?? -160) * frac;
+      }
+      if (tilt > 0 && db > -159) {
+        db += tilt * Math.log2(Math.max(20, hz) / 1000.0);
       }
       const x = dbToX(db);
       const y = plot.y + py;

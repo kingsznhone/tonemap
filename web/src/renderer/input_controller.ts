@@ -22,7 +22,6 @@ export interface InputHost {
  */
 export class InputController {
   private readonly overlay: HTMLCanvasElement;
-  private readonly minimap: HTMLCanvasElement | null;
   private readonly host: InputHost;
 
   private dragMode: "none" | "pan" | "box_zoom" | "loop_band" = "none";
@@ -35,7 +34,6 @@ export class InputController {
   private origFMin = 0;
   private origFMax = 0;
   private dragMoved = false;
-  private minimapDragging = false;
 
   readonly dragVisual: DragVisualState = {
     active: false,
@@ -46,9 +44,8 @@ export class InputController {
     curY: 0,
   };
 
-  constructor(overlay: HTMLCanvasElement, minimap: HTMLCanvasElement | null, host: InputHost) {
+  constructor(overlay: HTMLCanvasElement, host: InputHost) {
     this.overlay = overlay;
-    this.minimap = minimap;
     this.host = host;
     this.bind();
   }
@@ -215,34 +212,5 @@ export class InputController {
     el.addEventListener("pointerleave", () => this.host.onPointerLeave());
     el.addEventListener("dblclick", () => this.host.onResetZoom());
     el.addEventListener("contextmenu", (ev: MouseEvent) => ev.preventDefault());
-
-    if (this.minimap) {
-      const mm = this.minimap;
-      const panMinimap = (clientX: number): void => {
-        if (!this.host.hasDocument()) return;
-        const rect = mm.getBoundingClientRect();
-        const vp = this.host.getViewport();
-        const frac = Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)));
-        const centerT = frac * vp.durationSec;
-        const span = vp.tEnd - vp.tStart;
-        vp.tStart = centerT - span * 0.5;
-        vp.tEnd = centerT + span * 0.5;
-        vp.clamp();
-        this.host.onViewportChanged();
-      };
-      mm.addEventListener("pointerdown", (ev: PointerEvent) => {
-        if (!this.host.hasDocument()) return;
-        this.minimapDragging = true;
-        mm.setPointerCapture(ev.pointerId);
-        panMinimap(ev.clientX);
-      });
-      mm.addEventListener("pointermove", (ev: PointerEvent) => {
-        if (this.minimapDragging) panMinimap(ev.clientX);
-      });
-      mm.addEventListener("pointerup", (ev: PointerEvent) => {
-        this.minimapDragging = false;
-        if (mm.hasPointerCapture(ev.pointerId)) mm.releasePointerCapture(ev.pointerId);
-      });
-    }
   }
 }

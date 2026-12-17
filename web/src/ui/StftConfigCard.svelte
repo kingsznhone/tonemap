@@ -191,19 +191,34 @@
   </div>
 
   <div>
-    <label class="block text-[13px] text-slate-300 mb-1.5" for="sel-ch">{i18n.t("lbl.channel")}</label>
-    <select
-      id="sel-ch"
-      class={selectCls}
-      value={stft.channelMode}
-      onchange={(e) => onChange({ channelMode: (e.currentTarget as HTMLSelectElement).value as ChannelMode })}
-    >
-      <option value="mono_mix">{i18n.t("opt.ch.mono")}</option>
-      <option value="stereo_pan">{i18n.t("opt.ch.stereoPan")}</option>
-      <option value="left">{i18n.t("opt.ch.left")}</option>
-      <option value="right">{i18n.t("opt.ch.right")}</option>
-      <option value="mid">{i18n.t("opt.ch.mid")}</option>
-      <option value="side">{i18n.t("opt.ch.side")}</option>
-    </select>
+    <div class="text-[13px] text-slate-300 mb-1.5">{i18n.t("lbl.channel")}</div>
+    <div class="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#0d1119] border border-slate-400/15" role="group" aria-label={i18n.t("lbl.channel")}>
+      {#each [
+        { id: "mono_mix" as ChannelMode, shortKey: "opt.ch.short.mono" as const, tipKey: "opt.ch.mono" as const },
+        { id: "stereo_pan" as ChannelMode, shortKey: "opt.ch.short.stereoPan" as const, tipKey: "opt.ch.stereoPan" as const },
+        { id: "mid" as ChannelMode, shortKey: "opt.ch.short.mid" as const, tipKey: "opt.ch.mid" as const },
+        { id: "side" as ChannelMode, shortKey: "opt.ch.short.side" as const, tipKey: "opt.ch.side" as const },
+        { id: "left" as ChannelMode, shortKey: "opt.ch.short.left" as const, tipKey: "opt.ch.left" as const },
+        { id: "right" as ChannelMode, shortKey: "opt.ch.short.right" as const, tipKey: "opt.ch.right" as const },
+      ] as ch (ch.id)}
+        <button
+          type="button"
+          class={`min-w-0 truncate py-1 px-1.5 rounded-md text-[12px] font-medium cursor-pointer transition-colors ${
+            stft.channelMode === ch.id
+              ? ch.id === "side"
+                ? "bg-pink-500/20 border border-pink-400/70 text-pink-100"
+                : ch.id === "stereo_pan"
+                  ? "bg-cyan-500/20 border border-cyan-400/70 text-cyan-100"
+                  : "bg-amber-500/25 border border-amber-500/70 text-amber-100"
+              : "border border-transparent text-slate-400 hover:text-slate-100 hover:bg-hover/60"
+          }`}
+          aria-pressed={stft.channelMode === ch.id}
+          title={i18n.t(ch.tipKey)}
+          onclick={() => onChange({ channelMode: ch.id })}
+        >
+          {i18n.t(ch.shortKey)}
+        </button>
+      {/each}
+    </div>
   </div>
 </section>

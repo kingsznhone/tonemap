@@ -18,6 +18,7 @@
     showHarmonics: boolean;
     showGrid: boolean;
     showEnvelope: boolean;
+    showWaveStrip: boolean;
     showSlice: boolean;
     showInspector: boolean;
     onOpen: () => void;
@@ -32,6 +33,7 @@
     onToggleHarmonics: () => void;
     onToggleGrid: () => void;
     onToggleEnvelope: () => void;
+    onToggleWaveStrip: () => void;
     onToggleSlice: () => void;
     onToggleInspector: () => void;
     onToggleLocale: () => void;
@@ -46,6 +48,7 @@
     showHarmonics,
     showGrid,
     showEnvelope,
+    showWaveStrip,
     showSlice,
     showInspector,
     onOpen,
@@ -60,6 +63,7 @@
     onToggleHarmonics,
     onToggleGrid,
     onToggleEnvelope,
+    onToggleWaveStrip,
     onToggleSlice,
     onToggleInspector,
     onToggleLocale,
@@ -261,6 +265,9 @@
       </button>
       <button type="button" class={btnDefault} aria-pressed={showEnvelope} title={i18n.t("btn.env.tip")} onclick={onToggleEnvelope}>
         {i18n.t("btn.env")}
+      </button>
+      <button type="button" class={btnDefault} aria-pressed={showWaveStrip} title={i18n.t("btn.wave.tip")} onclick={onToggleWaveStrip}>
+        {i18n.t("btn.wave")}
       </button>
       <button type="button" class={btnDefault} aria-pressed={showSlice} title={i18n.t("btn.slice.tip")} onclick={onToggleSlice}>
         {i18n.t("btn.slice")}

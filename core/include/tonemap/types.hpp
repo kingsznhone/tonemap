@@ -141,6 +141,12 @@ struct AudioMetrics {
     uint64_t clipped_samples = 0;
     std::vector<float> peak_spectrum_db;
     std::vector<float> avg_spectrum_db;
+    std::vector<float> side_spectrum_db;
+    std::vector<float> waveform_peak;      // [0..1] linear peak per bin across full track
+    std::vector<float> waveform_rms;       // [0..1] linear RMS per bin across full track
+    std::vector<float> short_term_lufs;    // EBU R128 3s sliding window LUFS timeline
+    double short_term_step_sec = 0.5;
+    std::vector<double> clipped_times_sec; // Coalesced timestamps (sec) of clipped transients
     AudioAuthenticity authenticity{};
 };
 
