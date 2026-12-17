@@ -36,6 +36,7 @@ struct WindowData {
 struct RenderedTile {
     TileHeader header{};
     std::vector<uint16_t> quantized_db;  // row-major [y * width + x]
+    std::vector<uint8_t> stereo_pan;     // optional: 0=Left, 128=Center, 255=Right (non-empty for StereoPan)
 };
 
 /// Renders a single tile `(lod, tile_x)` from `decoder`.

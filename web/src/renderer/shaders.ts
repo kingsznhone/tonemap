@@ -49,13 +49,14 @@ uniform float u_nyquist;         // sampleRate / 2
 uniform int u_tileAxisMode;      // 0 = linear [0..nyquist], 1 = log [u_tileFMin..u_tileFMax]
 uniform float u_tileFMin;        // tile min Hz (for log/wavelet tiles)
 uniform float u_tileFMax;        // tile max Hz (for log/wavelet tiles)
+uniform int u_isStereoTile;      // 0 = RG8 mono, 1 = RGBA8 stereo pan (B = L/R pan)
 
 float decodeRG8Db(vec2 rg) {
   float norm = (rg.g * 65280.0 + rg.r * 255.0) / 65535.0;
   return -160.0 + norm * 180.0;
 }
 
-float sampleDbBilinear(vec2 uv) {
+vec2 sampleDbPanBilinear(vec2 uv) {
   vec2 clampedUv = clamp(uv, vec2(0.0), vec2(1.0));
   vec2 p = clampedUv * (u_texSize - vec2(1.0));
   vec2 p0 = floor(p);
@@ -68,12 +69,36 @@ float sampleDbBilinear(vec2 uv) {
   vec2 uv01 = (vec2(p0.x, p1.y) + vec2(0.5)) * invSize;
   vec2 uv11 = (p1 + vec2(0.5)) * invSize;
 
-  float d00 = decodeRG8Db(texture(u_tileTex, uv00).rg);
-  float d10 = decodeRG8Db(texture(u_tileTex, uv10).rg);
-  float d01 = decodeRG8Db(texture(u_tileTex, uv01).rg);
-  float d11 = decodeRG8Db(texture(u_tileTex, uv11).rg);
+  vec4 t00 = texture(u_tileTex, uv00);
+  vec4 t10 = texture(u_tileTex, uv10);
+  vec4 t01 = texture(u_tileTex, uv01);
+  vec4 t11 = texture(u_tileTex, uv11);
 
-  return mix(mix(d00, d10, f.x), mix(d01, d11, f.x), f.y);
+  float d00 = decodeRG8Db(t00.rg);
+  float d10 = decodeRG8Db(t10.rg);
+  float d01 = decodeRG8Db(t01.rg);
+  float d11 = decodeRG8Db(t11.rg);
+
+  float db = mix(mix(d00, d10, f.x), mix(d01, d11, f.x), f.y);
+  float pan = mix(mix(t00.b, t10.b, f.x), mix(t01.b, t11.b, f.x), f.y) * 2.0 - 1.0;
+  return vec2(db, pan);
+}
+
+vec3 stereoPanColor(float t, float pan) {
+  // Left (-1): Electric Cyan-Blue | Center (0): Warm Gold-Amber | Right (+1): Vivid Coral-Magenta
+  vec3 cLeft   = vec3(0.10, 0.80, 0.98);
+  vec3 cCenter = vec3(0.98, 0.72, 0.16);
+  vec3 cRight  = vec3(0.98, 0.28, 0.56);
+
+  // Enhance subtle stereo separation near center with smooth perceptual curve
+  float p = sign(pan) * pow(clamp(abs(pan), 0.0, 1.0), 0.72);
+  vec3 hue = p < 0.0 ? mix(cCenter, cLeft, -p) : mix(cCenter, cRight, p);
+
+  // Deep obsidian background -> rich mid-tone hue -> glowing incandescent peak
+  vec3 bg = vec3(0.024, 0.028, 0.046);
+  vec3 mid = mix(bg, hue, smoothstep(0.0, 0.78, t));
+  float hot = smoothstep(0.72, 1.0, t);
+  return mix(mid, mix(hue, vec3(1.0, 0.98, 0.94), 0.72), hot * 0.85);
 }
 
 float hzToMel(float hz) {
@@ -100,22 +125,31 @@ float mapScreenYToHz(float y) {
 void main() {
   float hz = mapScreenYToHz(v_uv.y);
   float db = -160.0;
+  float pan = 0.0;
 
   if (u_tileAxisMode == 1) {
     float tLo = max(u_tileFMin, 1.0);
     float tHi = max(u_tileFMax, tLo + 1.0);
     if (hz >= tLo * 0.98 && hz <= tHi * 1.02) {
       float normV = clamp(log(max(hz, tLo) / tLo) / log(tHi / tLo), 0.0, 1.0);
-      db = sampleDbBilinear(vec2(v_uv.x, normV));
+      vec2 sp = sampleDbPanBilinear(vec2(v_uv.x, normV));
+      db = sp.x;
+      pan = sp.y;
     }
   } else {
     float normFreq = clamp(hz / max(u_nyquist, 1.0), 0.0, 1.0);
-    db = sampleDbBilinear(vec2(v_uv.x, normFreq));
+    vec2 sp = sampleDbPanBilinear(vec2(v_uv.x, normFreq));
+    db = sp.x;
+    pan = sp.y;
   }
 
   float t = clamp((db - u_floorDb) / max(u_ceilingDb - u_floorDb, 1.0), 0.0, 1.0);
   t = pow(t, u_gamma);
 
-  fragColor = texture(u_colormapLut, vec2(t, 0.5));
+  if (u_isStereoTile == 1) {
+    fragColor = vec4(stereoPanColor(t, pan), 1.0);
+  } else {
+    fragColor = texture(u_colormapLut, vec2(t, 0.5));
+  }
 }
 `;

@@ -28,8 +28,10 @@ export interface GpuTile {
   freqAxis: TileFreqAxis;
   freqMinHz: number;
   freqMaxHz: number;
+  isStereo: boolean;
   texture: WebGLTexture;
   quantizedDb: Uint16Array;
+  stereoPan?: Uint8Array;
   byteSize: number;
   lastUsedFrame: number;
 }
@@ -286,6 +288,43 @@ export class TileManager {
     return { freqAxis: "linear", freqMinHz: 0, freqMaxHz: Math.max(1, nyquist) };
   }
 
+  /** Zero-IPC exact L/R pan lookup in [-1, +1] (-1=Left, 0=Center, +1=Right) when in Stereo Pan mode. */
+  samplePanAt(timeSec: number, hz: number, nyquist: number): number | null {
+    if (nyquist <= 0 || this.lodLevels.length === 0) return null;
+
+    for (let lod = this.lodLevels.length - 1; lod >= 0; lod--) {
+      const info = this.lodLevels[lod]!;
+      const tileDur = info.tileWidth * info.stepSec;
+      const tx = Math.floor(timeSec / tileDur);
+      if (tx < 0 || tx >= info.numTiles) continue;
+
+      const tile = this.cache.get(this.makeKey(lod, tx));
+      if (!tile || !tile.isStereo || !tile.stereoPan || tile.width === 0 || tile.height === 0) continue;
+
+      let normFreq: number;
+      if (tile.freqAxis === "log" && tile.freqMaxHz > tile.freqMinHz) {
+        if (hz < tile.freqMinHz * 0.98 || hz > tile.freqMaxHz * 1.02) return null;
+        normFreq = Math.min(
+          1,
+          Math.max(0, Math.log(Math.max(hz, tile.freqMinHz) / tile.freqMinHz) / Math.log(tile.freqMaxHz / tile.freqMinHz)),
+        );
+      } else {
+        normFreq = Math.min(1, Math.max(0, hz / nyquist));
+      }
+
+      const col = Math.min(
+        tile.width - 1,
+        Math.max(0, Math.round((timeSec - tile.startSec) / tile.stepSec)),
+      );
+      const bin = Math.min(tile.height - 1, Math.max(0, Math.round(normFreq * (tile.height - 1))));
+      const raw = tile.stereoPan[bin * tile.width + col];
+      if (raw !== undefined) {
+        return (raw / 255.0) * 2.0 - 1.0;
+      }
+    }
+    return null;
+  }
+
   /** Zero-IPC exact dBFS lookup at (timeSec, hz) from the finest cached tile available. */
   sampleDbAt(timeSec: number, hz: number, nyquist: number): number | null {
     if (nyquist <= 0 || this.lodLevels.length === 0) return null;
@@ -428,44 +467,73 @@ export class TileManager {
 
     let uploadHeight = parsed.height;
     let uploadBytes: Uint8Array = parsed.rg8Bytes;
+    const bpp = parsed.isStereo ? 4 : 2;
 
     // Guard against GPU GL_MAX_TEXTURE_SIZE (typically 16384 on D3D11/ANGLE;
     // e.g. 16384×2x or 8192×4x produces 16385 bins = 1 pixel over 16384!)
     if (parsed.height === this.maxTextureSize + 1) {
       // Exact Nyquist +1 overflow: drop the single top Nyquist bin (zero-copy, full native resolution)
       uploadHeight = this.maxTextureSize;
-      uploadBytes = parsed.rg8Bytes.subarray(0, parsed.width * uploadHeight * 2);
+      uploadBytes = parsed.rg8Bytes.subarray(0, parsed.width * uploadHeight * bpp);
     } else if (parsed.height > this.maxTextureSize) {
       // Peak-preserving vertical max-pooling downsample so GPU texture always fits within hardware limits
       uploadHeight = this.maxTextureSize;
       const w = parsed.width;
       const srcH = parsed.height;
       const qSrc = parsed.quantizedDb;
-      const downQ = new Uint16Array(w * uploadHeight);
-      for (let dstY = 0; dstY < uploadHeight; dstY++) {
-        const y0 = Math.floor((dstY * srcH) / uploadHeight);
-        const y1 = Math.max(y0 + 1, Math.floor(((dstY + 1) * srcH) / uploadHeight));
-        const dstRow = dstY * w;
-        for (let x = 0; x < w; x++) {
-          let maxQ = 0;
-          for (let y = y0; y < y1; y++) {
-            const v = qSrc[y * w + x] ?? 0;
-            if (v > maxQ) maxQ = v;
+      if (parsed.isStereo && parsed.stereoPan) {
+        const pSrc = parsed.stereoPan;
+        const downRgba = new Uint8Array(w * uploadHeight * 4);
+        for (let dstY = 0; dstY < uploadHeight; dstY++) {
+          const y0 = Math.floor((dstY * srcH) / uploadHeight);
+          const y1 = Math.max(y0 + 1, Math.floor(((dstY + 1) * srcH) / uploadHeight));
+          const dstRow = dstY * w;
+          for (let x = 0; x < w; x++) {
+            let maxQ = 0;
+            let bestPan = 128;
+            for (let y = y0; y < y1; y++) {
+              const idx = y * w + x;
+              const v = qSrc[idx] ?? 0;
+              if (v >= maxQ) {
+                maxQ = v;
+                bestPan = pSrc[idx] ?? 128;
+              }
+            }
+            const o = (dstRow + x) * 4;
+            downRgba[o] = maxQ & 0xff;
+            downRgba[o + 1] = (maxQ >> 8) & 0xff;
+            downRgba[o + 2] = bestPan;
+            downRgba[o + 3] = 255;
           }
-          downQ[dstRow + x] = maxQ;
         }
+        uploadBytes = downRgba;
+      } else {
+        const downQ = new Uint16Array(w * uploadHeight);
+        for (let dstY = 0; dstY < uploadHeight; dstY++) {
+          const y0 = Math.floor((dstY * srcH) / uploadHeight);
+          const y1 = Math.max(y0 + 1, Math.floor(((dstY + 1) * srcH) / uploadHeight));
+          const dstRow = dstY * w;
+          for (let x = 0; x < w; x++) {
+            let maxQ = 0;
+            for (let y = y0; y < y1; y++) {
+              const v = qSrc[y * w + x] ?? 0;
+              if (v > maxQ) maxQ = v;
+            }
+            downQ[dstRow + x] = maxQ;
+          }
+        }
+        uploadBytes = new Uint8Array(downQ.buffer);
       }
-      uploadBytes = new Uint8Array(downQ.buffer);
     }
 
     gl.texImage2D(
       gl.TEXTURE_2D,
       0,
-      gl.RG8,
+      parsed.isStereo ? gl.RGBA8 : gl.RG8,
       parsed.width,
       uploadHeight,
       0,
-      gl.RG,
+      parsed.isStereo ? gl.RGBA : gl.RG,
       gl.UNSIGNED_BYTE,
       uploadBytes,
     );
@@ -476,7 +544,7 @@ export class TileManager {
     const freqMinHz = lodInfo?.freqMinHz ?? 0;
     const freqMaxHz = lodInfo?.freqMaxHz ?? 0;
 
-    const byteSize = parsed.width * uploadHeight * 2;
+    const byteSize = parsed.width * uploadHeight * bpp;
     const gpuTile: GpuTile = {
       key,
       docId,
@@ -492,8 +560,10 @@ export class TileManager {
       freqAxis,
       freqMinHz,
       freqMaxHz,
+      isStereo: parsed.isStereo,
       texture: tex,
       quantizedDb: parsed.quantizedDb,
+      stereoPan: parsed.stereoPan,
       byteSize,
       lastUsedFrame: this.frameCounter,
     };

@@ -17,10 +17,10 @@
     labelKey: "mode.stft" | "mode.multires" | "mode.wavelet" | "mode.reassigned";
     tipKey: "mode.stft.tip" | "mode.multires.tip" | "mode.wavelet.tip" | "mode.reassigned.tip";
   }[] = [
+    { id: "reassigned", labelKey: "mode.reassigned", tipKey: "mode.reassigned.tip" },
+    { id: "wavelet", labelKey: "mode.wavelet", tipKey: "mode.wavelet.tip" },
     { id: "stft", labelKey: "mode.stft", tipKey: "mode.stft.tip" },
     { id: "multires", labelKey: "mode.multires", tipKey: "mode.multires.tip" },
-    { id: "wavelet", labelKey: "mode.wavelet", tipKey: "mode.wavelet.tip" },
-    { id: "reassigned", labelKey: "mode.reassigned", tipKey: "mode.reassigned.tip" },
   ];
 
   const badgeText = $derived(
@@ -199,6 +199,7 @@
       onchange={(e) => onChange({ channelMode: (e.currentTarget as HTMLSelectElement).value as ChannelMode })}
     >
       <option value="mono_mix">{i18n.t("opt.ch.mono")}</option>
+      <option value="stereo_pan">{i18n.t("opt.ch.stereoPan")}</option>
       <option value="left">{i18n.t("opt.ch.left")}</option>
       <option value="right">{i18n.t("opt.ch.right")}</option>
       <option value="mid">{i18n.t("opt.ch.mid")}</option>

@@ -51,6 +51,7 @@
   let ceilingDb = $state(0);
   let gamma = $state(1.0);
   let freqScale = $state<FrequencyScale>("mel");
+  let showHarmonics = $state(false);
   let showGrid = $state(true);
   let showEnvelope = $state(true);
   let showSlice = $state(true);
@@ -254,6 +255,9 @@
   function handleStftChange(patch: Partial<SpectrogramConfig>): void {
     const prevMode = stft.transformMode;
     stft = { ...stft, ...patch };
+    if (patch.channelMode !== undefined) {
+      renderer?.updateParams({ stereoPanMode: stft.channelMode === "stereo_pan" });
+    }
     // Auto-switch from Linear to Log when entering Wavelet / Synchrosqueezed mode
     if (
       (patch.transformMode === "wavelet" || patch.transformMode === "reassigned") &&
@@ -389,6 +393,11 @@
       onExport: () => void handleExportPng(),
       onSetScale: setFrequencyScale,
       onSetTransformMode: (mode) => handleStftChange({ transformMode: mode }),
+      onToggleHarmonics: () => {
+        showHarmonics = !showHarmonics;
+        renderer?.updateParams({ showHarmonics });
+        liveMessage = i18n.t(showHarmonics ? "status.harmonicsOn" : "status.harmonicsOff");
+      },
       onZoomTime: (f) => renderer?.zoomTimeBy(f),
       onZoomFreq: (f) => renderer?.zoomFreqBy(f),
       onResetZoom: () => renderer?.resetZoom(),
@@ -427,6 +436,8 @@
     {playing}
     hasSolo={Boolean(soloBox)}
     {freqScale}
+    stereoPanMode={stft.channelMode === "stereo_pan"}
+    {showHarmonics}
     {showGrid}
     {showEnvelope}
     {showSlice}
@@ -439,6 +450,13 @@
     onZoomIn={() => renderer?.zoomTimeBy(0.55)}
     onZoomOut={() => renderer?.zoomTimeBy(1.8)}
     onResetZoom={() => renderer?.resetZoom()}
+    onToggleStereoPan={() =>
+      handleStftChange({ channelMode: stft.channelMode === "stereo_pan" ? "mono_mix" : "stereo_pan" })}
+    onToggleHarmonics={() => {
+      showHarmonics = !showHarmonics;
+      renderer?.updateParams({ showHarmonics });
+      liveMessage = i18n.t(showHarmonics ? "status.harmonicsOn" : "status.harmonicsOff");
+    }}
     onToggleGrid={() => { showGrid = !showGrid; renderer?.updateParams({ showGrid }); }}
     onToggleEnvelope={() => { showEnvelope = !showEnvelope; renderer?.updateParams({ showEnvelope }); }}
     onToggleSlice={() => { showSlice = !showSlice; }}
@@ -494,6 +512,8 @@
     {#if showInspector}
       <Inspector
         hasDoc={Boolean(activeDoc)}
+        docId={activeDoc && !isDemoMode ? activeDoc.docId : null}
+        {playing}
         {colormap}
         {floorDb}
         {ceilingDb}
@@ -503,6 +523,8 @@
         {decodeProgress}
         {volumePct}
         {soloBox}
+        getSampleTime={() => renderer?.getActiveSampleTime() ?? 0}
+        fetchScope={(id, t, sig) => client.fetchStereoScope(id, t, sig)}
         onToneChange={handleToneChange}
         onResetTone={() => handleToneChange({ floorDb: -110, ceilingDb: 0, gamma: 1.0 })}
         onStftChange={handleStftChange}

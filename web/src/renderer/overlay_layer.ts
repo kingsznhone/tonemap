@@ -65,6 +65,7 @@ export class OverlayLayer {
     showGrid: boolean,
     showPianoNotes: boolean,
     hasDoc: boolean,
+    stereoPanMode = false,
   ): void {
     this.staticDirty = false;
     const ctx = this.staticCtx;
@@ -76,7 +77,7 @@ export class OverlayLayer {
     ctx.lineWidth = 1;
     ctx.strokeRect(plot.x - 0.5, plot.y - 0.5, plot.w + 1, plot.h + 1);
 
-    drawColorbar(ctx, plot, colormap, floorDb, ceilingDb, gamma);
+    drawColorbar(ctx, plot, colormap, floorDb, ceilingDb, gamma, stereoPanMode);
     if (hasDoc) {
       drawFrequencyAxis(
         ctx,
@@ -115,6 +116,8 @@ export class OverlayLayer {
     crosshair: CrosshairReadout,
     pointerPlotX: number,
     pointerPlotY: number,
+    stereoPanMode = false,
+    showHarmonics = false,
   ): void {
     if (this.staticDirty) {
       this.rebuildStatic(
@@ -130,6 +133,7 @@ export class OverlayLayer {
         showGrid,
         showPianoNotes,
         hasDoc,
+        stereoPanMode,
       );
     }
 
@@ -197,10 +201,79 @@ export class OverlayLayer {
       ctx.fill();
     }
 
-    // Crosshair lines + floating HUD pill
+    // Crosshair lines + optional Harmonic Cursor (1/2f, 2f..8f) + floating HUD pill
     if (crosshair.active) {
       const cx = plot.x + pointerPlotX;
       const cy = plot.y + pointerPlotY;
+
+      if (showHarmonics && crosshair.freqHz >= 20) {
+        const f0 = crosshair.freqHz;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(plot.x, plot.y, plot.w, plot.h);
+        ctx.clip();
+
+        ctx.font = "600 9.5px 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+
+        const partials: { mult: number; label: string; color: string; labelBg: string }[] = [
+          { mult: 0.5, label: "½f", color: "rgba(56, 189, 248, 0.36)", labelBg: "rgba(14, 116, 144, 0.72)" },
+        ];
+        for (let k = 2; k <= 8; k++) {
+          const alpha = Math.max(0.22, 0.68 - (k - 2) * 0.075);
+          partials.push({
+            mult: k,
+            label: `${k}f`,
+            color: `rgba(251, 191, 36, ${alpha.toFixed(2)})`,
+            labelBg: "rgba(120, 53, 15, 0.78)",
+          });
+        }
+
+        let lastLabelY = -1e9;
+        for (let i = 0; i < partials.length; i++) {
+          const p = partials[i]!;
+          const fh = f0 * p.mult;
+          if (fh < viewport.fMin || fh > viewport.fMax) continue;
+          const hy = plot.y + viewport.freqToPlotY(fh, plot.h);
+          if (hy < plot.y + 1 || hy > plot.y + plot.h - 1) continue;
+
+          // Harmonic horizontal reference line
+          ctx.strokeStyle = p.color;
+          ctx.lineWidth = p.mult === 2 ? 1.15 : 0.9;
+          ctx.setLineDash(p.mult < 1 ? [2, 4] : [4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(plot.x, hy);
+          ctx.lineTo(plot.x + plot.w, hy);
+          ctx.stroke();
+
+          // Small diamond marker along the cursor X vertical line
+          ctx.setLineDash([]);
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.moveTo(cx, hy - 3);
+          ctx.lineTo(cx + 3, hy);
+          ctx.lineTo(cx, hy + 3);
+          ctx.lineTo(cx - 3, hy);
+          ctx.closePath();
+          ctx.fill();
+
+          // Right-edge harmonic badge (skip if too close to previous badge)
+          if (Math.abs(hy - lastLabelY) >= 14) {
+            lastLabelY = hy;
+            const lw = ctx.measureText(p.label).width + 8;
+            const lx = plot.x + plot.w - lw - 4;
+            ctx.fillStyle = p.labelBg;
+            ctx.beginPath();
+            ctx.roundRect(lx, hy - 7, lw, 14, 3);
+            ctx.fill();
+            ctx.fillStyle = p.mult < 1 ? "#bae6fd" : "#fef3c7";
+            ctx.fillText(p.label, plot.x + plot.w - 8, hy + 0.5);
+          }
+        }
+        ctx.restore();
+      }
+
       ctx.strokeStyle = "rgba(248, 250, 252, 0.45)";
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
@@ -213,8 +286,16 @@ export class OverlayLayer {
       ctx.setLineDash([]);
 
       const dbText = crosshair.db !== null ? `${crosshair.db.toFixed(1)} dBFS` : "— dBFS";
+      const panText =
+        crosshair.pan !== undefined && crosshair.pan !== null
+          ? Math.abs(crosshair.pan) < 0.04
+            ? "  •  C"
+            : crosshair.pan < 0
+              ? `  •  L ${Math.round(-crosshair.pan * 100)}%`
+              : `  •  R ${Math.round(crosshair.pan * 100)}%`
+          : "";
       const line1 = `${formatTimeSec(crosshair.timeSec, true)}  •  ${formatFreqHz(crosshair.freqHz)}`;
-      const line2 = `${dbText}  •  ${crosshair.pitch}`;
+      const line2 = `${dbText}  •  ${crosshair.pitch}${panText}`;
       ctx.font = "500 11px 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";

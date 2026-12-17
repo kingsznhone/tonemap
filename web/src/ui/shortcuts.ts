@@ -7,6 +7,7 @@ export interface ShortcutHandlers {
   onExport: () => void;
   onSetScale: (scale: FrequencyScale) => void;
   onSetTransformMode: (mode: TransformMode) => void;
+  onToggleHarmonics: () => void;
   onZoomTime: (factor: number) => void;
   onZoomFreq: (factor: number) => void;
   onResetZoom: () => void;
@@ -57,28 +58,31 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
     } else if (ctrl && !ev.altKey && ev.key === "1") {
       ev.preventDefault();
       blurToolbarButton();
-      h.onSetTransformMode("stft");
+      h.onSetTransformMode("reassigned");
     } else if (ctrl && !ev.altKey && ev.key === "2") {
       ev.preventDefault();
       blurToolbarButton();
-      h.onSetTransformMode("multires");
+      h.onSetTransformMode("wavelet");
     } else if (ctrl && !ev.altKey && ev.key === "3") {
       ev.preventDefault();
       blurToolbarButton();
-      h.onSetTransformMode("wavelet");
+      h.onSetTransformMode("stft");
     } else if (ctrl && !ev.altKey && ev.key === "4") {
       ev.preventDefault();
       blurToolbarButton();
-      h.onSetTransformMode("reassigned");
+      h.onSetTransformMode("multires");
     } else if (noMod && ev.key === "1") {
       blurToolbarButton();
-      h.onSetScale("linear");
+      h.onSetScale("mel");
     } else if (noMod && ev.key === "2") {
       blurToolbarButton();
-      h.onSetScale("log");
+      h.onSetScale("linear");
     } else if (noMod && ev.key === "3") {
       blurToolbarButton();
-      h.onSetScale("mel");
+      h.onSetScale("log");
+    } else if (noMod && ev.key.toLowerCase() === "h") {
+      blurToolbarButton();
+      h.onToggleHarmonics();
     } else if (noMod && ev.key === "0") {
       blurToolbarButton();
       h.onResetZoom();

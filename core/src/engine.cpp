@@ -39,9 +39,10 @@ struct TileCacheKeyHash {
 struct CachedTilePayload {
     TileHeader header{};
     std::vector<uint16_t> quantized_db;
+    std::vector<uint8_t> stereo_pan;
 
     [[nodiscard]] size_t memory_bytes() const noexcept {
-        return sizeof(TileHeader) + quantized_db.size() * sizeof(uint16_t);
+        return sizeof(TileHeader) + quantized_db.size() * sizeof(uint16_t) + stereo_pan.size();
     }
 };
 
@@ -370,7 +371,10 @@ TileResult Engine::render_tile(
     if (auto cached = impl_->tile_cache.get(key)) {
         TileHeader hdr = cached->header;
         hdr.generation_id = generation_id;
-        return {TileStatus::Ok, serialize_tile(hdr, cached->quantized_db)};
+        auto bytes = cached->stereo_pan.empty()
+            ? serialize_tile(hdr, cached->quantized_db)
+            : serialize_stereo_tile(hdr, cached->quantized_db, cached->stereo_pan);
+        return {TileStatus::Ok, std::move(bytes)};
     }
 
     auto is_cancelled = [&doc, generation_id]() noexcept -> bool {
@@ -387,8 +391,11 @@ TileResult Engine::render_tile(
     auto payload = std::make_shared<CachedTilePayload>();
     payload->header = rendered->header;
     payload->quantized_db = std::move(rendered->quantized_db);
+    payload->stereo_pan = std::move(rendered->stereo_pan);
 
-    auto serialized = serialize_tile(payload->header, payload->quantized_db);
+    auto serialized = payload->stereo_pan.empty()
+        ? serialize_tile(payload->header, payload->quantized_db)
+        : serialize_stereo_tile(payload->header, payload->quantized_db, payload->stereo_pan);
     impl_->tile_cache.put(key, std::move(payload));
     return {TileStatus::Ok, std::move(serialized)};
 }
@@ -432,6 +439,74 @@ std::optional<AudioMetrics> Engine::compute_metrics_sync(const std::string& doc_
     if (!doc) return std::nullopt;
     std::atomic<bool> never_cancel{false};
     return compute_audio_metrics(*doc->decoder, doc_id, never_cancel);
+}
+
+std::vector<uint8_t> Engine::sample_stereo_scope(
+    const std::string& doc_id,
+    double time_sec,
+    uint32_t max_points) {
+    auto doc = impl_->find_doc(doc_id);
+    if (!doc || doc->closed.load(std::memory_order_acquire)) return {};
+
+    const uint32_t sr = std::max(1u, doc->decoder->sample_rate());
+    const uint32_t pts = std::clamp(max_points, 64u, 1024u);
+    // ~24 ms stereo window so Lissajous loops show rich phase geometry across bass & mids
+    const uint32_t window_frames = std::clamp(static_cast<uint32_t>(sr / 40u), pts, 4096u);
+    const int64_t center = static_cast<int64_t>(std::llround(std::max(0.0, time_sec) * static_cast<double>(sr)));
+    const int64_t start = std::max<int64_t>(0, center - static_cast<int64_t>(window_frames / 2u));
+
+    std::vector<float> interleaved(static_cast<size_t>(window_frames) * 2u, 0.0f);
+    const size_t read = doc->decoder->read_stereo_interleaved(start, window_frames, interleaved.data());
+    if (read == 0) return {};
+
+    // Compute exact Pearson L/R phase correlation and L/R RMS balance across the full 24ms window
+    double sum_ll = 0.0;
+    double sum_rr = 0.0;
+    double sum_lr = 0.0;
+    for (size_t i = 0; i < read; ++i) {
+        const double l = static_cast<double>(interleaved[i * 2u]);
+        const double r = static_cast<double>(interleaved[i * 2u + 1u]);
+        sum_ll += l * l;
+        sum_rr += r * r;
+        sum_lr += l * r;
+    }
+    const double denom = std::sqrt(sum_ll * sum_rr);
+    const float correlation = (denom > 1e-12)
+        ? static_cast<float>(std::clamp(sum_lr / denom, -1.0, 1.0))
+        : 0.0f;
+    const double energy_sum = sum_ll + sum_rr;
+    const float balance = (energy_sum > 1e-12)
+        ? static_cast<float>(std::clamp((sum_rr - sum_ll) / energy_sum, -1.0, 1.0))
+        : 0.0f;
+
+    const uint32_t out_count = static_cast<uint32_t>(std::min<size_t>(read, pts));
+    std::vector<uint8_t> out;
+    out.reserve(16 + static_cast<size_t>(out_count) * 8u);
+
+    auto append_u32 = [&out](uint32_t v) {
+        out.push_back(static_cast<uint8_t>(v & 0xFFu));
+        out.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+        out.push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
+        out.push_back(static_cast<uint8_t>((v >> 24) & 0xFFu));
+    };
+    auto append_f32 = [&out, &append_u32](float v) {
+        uint32_t bits = 0;
+        std::memcpy(&bits, &v, sizeof(bits));
+        append_u32(bits);
+    };
+
+    out.insert(out.end(), kScopeMagic.begin(), kScopeMagic.end());
+    append_u32(out_count);
+    append_f32(correlation);
+    append_f32(balance);
+
+    const double stride = static_cast<double>(read) / static_cast<double>(out_count);
+    for (uint32_t i = 0; i < out_count; ++i) {
+        const size_t idx = std::min(read - 1, static_cast<size_t>(std::floor(static_cast<double>(i) * stride)));
+        append_f32(interleaved[idx * 2u]);
+        append_f32(interleaved[idx * 2u + 1u]);
+    }
+    return out;
 }
 
 PlaybackClockAnchor Engine::playback_play(

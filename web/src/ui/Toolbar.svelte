@@ -14,6 +14,8 @@
     playing: boolean;
     hasSolo: boolean;
     freqScale: FrequencyScale;
+    stereoPanMode: boolean;
+    showHarmonics: boolean;
     showGrid: boolean;
     showEnvelope: boolean;
     showSlice: boolean;
@@ -26,6 +28,8 @@
     onZoomIn: () => void;
     onZoomOut: () => void;
     onResetZoom: () => void;
+    onToggleStereoPan: () => void;
+    onToggleHarmonics: () => void;
     onToggleGrid: () => void;
     onToggleEnvelope: () => void;
     onToggleSlice: () => void;
@@ -38,6 +42,8 @@
     playing,
     hasSolo,
     freqScale,
+    stereoPanMode,
+    showHarmonics,
     showGrid,
     showEnvelope,
     showSlice,
@@ -50,6 +56,8 @@
     onZoomIn,
     onZoomOut,
     onResetZoom,
+    onToggleStereoPan,
+    onToggleHarmonics,
     onToggleGrid,
     onToggleEnvelope,
     onToggleSlice,
@@ -117,9 +125,9 @@
   const sepClass = "inline-block h-5 w-0 border-l border-slate-400/30 mx-1 shrink-0";
 
   const scales: { id: FrequencyScale; labelKey: "scale.linear" | "scale.log" | "scale.mel"; tipKey: "scale.linear.tip" | "scale.log.tip" | "scale.mel.tip" }[] = [
+    { id: "mel", labelKey: "scale.mel", tipKey: "scale.mel.tip" },
     { id: "linear", labelKey: "scale.linear", tipKey: "scale.linear.tip" },
     { id: "log", labelKey: "scale.log", tipKey: "scale.log.tip" },
-    { id: "mel", labelKey: "scale.mel", tipKey: "scale.mel.tip" },
   ];
 </script>
 
@@ -230,6 +238,24 @@
     <span role="separator" aria-orientation="vertical" class={sepClass}></span>
 
     <div role="group" class="inline-flex items-center gap-1" aria-label={i18n.t("toolbar.group.overlays")}>
+      <button
+        type="button"
+        class={`${btnDefault} ${stereoPanMode ? "!border-cyan-400/75 !bg-cyan-400/15 !text-cyan-100" : ""}`}
+        aria-pressed={stereoPanMode}
+        title={i18n.t("btn.stereoPan.tip")}
+        onclick={onToggleStereoPan}
+      >
+        {i18n.t("btn.stereoPan")}
+      </button>
+      <button
+        type="button"
+        class={btnDefault}
+        aria-pressed={showHarmonics}
+        title={i18n.t("btn.harmonics.tip")}
+        onclick={onToggleHarmonics}
+      >
+        {i18n.t("btn.harmonics")}
+      </button>
       <button type="button" class={btnDefault} aria-pressed={showGrid} title={i18n.t("btn.grid.tip")} onclick={onToggleGrid}>
         {i18n.t("btn.grid")}
       </button>

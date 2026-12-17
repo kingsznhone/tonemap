@@ -3,6 +3,7 @@
     type AudioMetrics,
     type ColormapId,
     type SpectrogramConfig,
+    type StereoScopeFrame,
     formatFreqHz,
     formatTimeSec,
   } from "../bridge/protocol";
@@ -11,9 +12,12 @@
   import AudioHealthCard from "./AudioHealthCard.svelte";
   import StftConfigCard from "./StftConfigCard.svelte";
   import ToneMappingCard from "./ToneMappingCard.svelte";
+  import Vectorscope from "./Vectorscope.svelte";
 
   interface Props {
     hasDoc: boolean;
+    docId: string | null;
+    playing: boolean;
     colormap: ColormapId;
     floorDb: number;
     ceilingDb: number;
@@ -23,6 +27,8 @@
     decodeProgress: number | null;
     volumePct: number;
     soloBox: SelectionBox | null;
+    getSampleTime: () => number;
+    fetchScope: (docId: string, timeSec: number, signal?: AbortSignal) => Promise<StereoScopeFrame | null>;
     onToneChange: (patch: Partial<{ colormap: ColormapId; floorDb: number; ceilingDb: number; gamma: number }>) => void;
     onResetTone: () => void;
     onStftChange: (patch: Partial<SpectrogramConfig>) => void;
@@ -32,6 +38,8 @@
 
   let {
     hasDoc,
+    docId,
+    playing,
     colormap,
     floorDb,
     ceilingDb,
@@ -41,6 +49,8 @@
     decodeProgress,
     volumePct,
     soloBox,
+    getSampleTime,
+    fetchScope,
     onToneChange,
     onResetTone,
     onStftChange,
@@ -66,6 +76,7 @@
 <aside class="w-74 shrink-0 overflow-y-auto bg-surface border-l border-slate-400/15 px-3.5 py-3 pb-6 scroller" aria-label="Analysis settings">
   <ToneMappingCard {colormap} {floorDb} {ceilingDb} {gamma} onChange={onToneChange} onReset={onResetTone} />
   <StftConfigCard {stft} onChange={onStftChange} />
+  <Vectorscope {docId} {playing} visible={true} {getSampleTime} {fetchScope} />
   <AudioHealthCard {hasDoc} {metrics} {decodeProgress} />
 
   <!-- Playback & Solo -->
@@ -107,6 +118,7 @@
     <ul class="list-none m-0 p-0 grid gap-2 text-[12.5px] text-slate-400">
       <li class="flex justify-between items-center"><kbd class={kbdCls}>1 / 2 / 3</kbd><span>{i18n.t("sc.scale")}</span></li>
       <li class="flex justify-between items-center"><kbd class={kbdCls}>Ctrl+1..4</kbd><span>{i18n.t("sc.transform")}</span></li>
+      <li class="flex justify-between items-center"><kbd class={kbdCls}>H</kbd><span>{i18n.t("sc.harmonics")}</span></li>
       <li class="flex justify-between items-center"><kbd class={kbdCls}>Esc</kbd><span>{i18n.t("sc.esc")}</span></li>
       <li class="flex justify-between items-center"><kbd class={kbdCls}>Wheel</kbd><span>{i18n.t("sc.wheel")}</span></li>
       <li class="flex justify-between items-center"><kbd class={kbdCls}>Ctrl+Wheel / ↑↓</kbd><span>{i18n.t("sc.ctrlWheel")}</span></li>

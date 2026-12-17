@@ -23,7 +23,8 @@ export type ChannelMode =
   | "right"
   | "mid"
   | "side"
-  | "channel_index";
+  | "channel_index"
+  | "stereo_pan";
 
 export type FrequencyScale = "linear" | "log" | "mel";
 
@@ -135,10 +136,43 @@ export interface ParsedTile {
   height: number;
   startSec: number;
   stepSec: number;
-  /** Raw little-endian bytes for direct WebGL2 RG8 upload (zero-copy slice). */
+  /** True when payload is TMT2 RGBA8 stereo pan tile; false for TMT1 RG8 mono tile. */
+  isStereo: boolean;
+  /** Raw bytes for direct WebGL2 upload (RG8 if !isStereo, RGBA8 if isStereo). */
   rg8Bytes: Uint8Array;
   /** 16-bit view for zero-IPC crosshair dBFS lookup. */
   quantizedDb: Uint16Array;
+  /** Optional L/R pan byte per pixel (0=Left, 128=Center, 255=Right) when isStereo. */
+  stereoPan?: Uint8Array;
+}
+
+export interface StereoScopeFrame {
+  count: number;
+  correlation: number; // -1 (out-of-phase) .. +1 (mono/in-phase)
+  balance: number;     // -1 (hard Left) .. +1 (hard Right)
+  samples: Float32Array; // interleaved [L0, R0, L1, R1, ...]
+}
+
+export function parseScopeBuffer(buffer: ArrayBuffer): StereoScopeFrame | null {
+  if (buffer.byteLength < 16) return null;
+  const view = new DataView(buffer);
+  const magic = String.fromCharCode(
+    view.getUint8(0),
+    view.getUint8(1),
+    view.getUint8(2),
+    view.getUint8(3),
+  );
+  if (magic !== "TMS1") return null;
+  const count = view.getUint32(4, true);
+  const correlation = view.getFloat32(8, true);
+  const balance = view.getFloat32(12, true);
+  if (buffer.byteLength < 16 + count * 8) return null;
+  return {
+    count,
+    correlation,
+    balance,
+    samples: new Float32Array(buffer, 16, count * 2),
+  };
 }
 
 export function parseTileBuffer(buffer: ArrayBuffer): ParsedTile {
@@ -153,19 +187,43 @@ export function parseTileBuffer(buffer: ArrayBuffer): ParsedTile {
     view.getUint8(2),
     view.getUint8(3),
   );
-  if (magic !== "TMT1") {
+  if (magic !== "TMT1" && magic !== "TMT2") {
     throw new Error(`Invalid tile magic: ${magic}`);
   }
 
+  const isStereo = magic === "TMT2";
   const generationId = view.getUint32(4, true);
   const width = view.getUint32(8, true);
   const height = view.getUint32(12, true);
   const startSec = view.getFloat64(16, true);
   const stepSec = view.getFloat64(24, true);
 
-  const expectedPayload = width * height * 2;
+  const pixels = width * height;
+  const expectedPayload = pixels * (isStereo ? 4 : 2);
   if (buffer.byteLength < TILE_HEADER_BYTES + expectedPayload) {
     throw new Error("Truncated tile payload");
+  }
+
+  if (isStereo) {
+    const rgba = new Uint8Array(buffer, TILE_HEADER_BYTES, expectedPayload);
+    const quantizedDb = new Uint16Array(pixels);
+    const stereoPan = new Uint8Array(pixels);
+    for (let i = 0; i < pixels; i++) {
+      const off = i * 4;
+      quantizedDb[i] = (rgba[off] ?? 0) | ((rgba[off + 1] ?? 0) << 8);
+      stereoPan[i] = rgba[off + 2] ?? 128;
+    }
+    return {
+      generationId,
+      width,
+      height,
+      startSec,
+      stepSec,
+      isStereo: true,
+      rg8Bytes: rgba,
+      quantizedDb,
+      stereoPan,
+    };
   }
 
   return {
@@ -174,8 +232,9 @@ export function parseTileBuffer(buffer: ArrayBuffer): ParsedTile {
     height,
     startSec,
     stepSec,
+    isStereo: false,
     rg8Bytes: new Uint8Array(buffer, TILE_HEADER_BYTES, expectedPayload),
-    quantizedDb: new Uint16Array(buffer, TILE_HEADER_BYTES, width * height),
+    quantizedDb: new Uint16Array(buffer, TILE_HEADER_BYTES, pixels),
   };
 }
 

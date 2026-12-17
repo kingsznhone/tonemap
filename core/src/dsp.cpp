@@ -334,6 +334,43 @@ std::optional<RenderedTile> compute_tile(
     }
 
     const SpectrogramConfig cfg = sanitize_config(raw_config);
+
+    // Stereo Pan color mode: fuse Left and Right channels seamlessly across ALL 4 transform modes!
+    if (cfg.channel_mode == ChannelMode::StereoPan) {
+        SpectrogramConfig left_cfg = cfg;
+        left_cfg.channel_mode = (decoder.channels() >= 2u) ? ChannelMode::Left : ChannelMode::MonoMix;
+        auto tile_l = compute_tile(decoder, left_cfg, lod_levels, generation_id, lod, tile_x, is_cancelled);
+        if (!tile_l.has_value()) return std::nullopt;
+
+        if (decoder.channels() < 2u) {
+            tile_l->stereo_pan.assign(tile_l->quantized_db.size(), 128u);
+            return tile_l;
+        }
+
+        SpectrogramConfig right_cfg = cfg;
+        right_cfg.channel_mode = ChannelMode::Right;
+        auto tile_r = compute_tile(decoder, right_cfg, lod_levels, generation_id, lod, tile_x, is_cancelled);
+        if (!tile_r.has_value()) return std::nullopt;
+
+        const size_t n = std::min(tile_l->quantized_db.size(), tile_r->quantized_db.size());
+        tile_l->stereo_pan.resize(n, 128u);
+        for (size_t i = 0; i < n; ++i) {
+            const float db_l = decode_db(tile_l->quantized_db[i]);
+            const float db_r = decode_db(tile_r->quantized_db[i]);
+            const double p_l = std::pow(10.0, static_cast<double>(db_l) * 0.1);
+            const double p_r = std::pow(10.0, static_cast<double>(db_r) * 0.1);
+            const double p_sum = p_l + p_r;
+            const float db_avg = static_cast<float>(10.0 * std::log10(std::max(0.5 * p_sum, 1e-16)));
+            tile_l->quantized_db[i] = encode_db(db_avg);
+
+            // Pan in [-1, +1] (-1 = hard Left, 0 = Center, +1 = hard Right)
+            const double pan = (p_sum > 1e-15) ? ((p_r - p_l) / p_sum) : 0.0;
+            const int pan_q = static_cast<int>(std::lround((pan * 0.5 + 0.5) * 255.0));
+            tile_l->stereo_pan[i] = static_cast<uint8_t>(std::clamp(pan_q, 0, 255));
+        }
+        return tile_l;
+    }
+
     if (cfg.transform_mode == TransformMode::MultiRes) {
         return detail::compute_tile_multires(decoder, cfg, info, generation_id, tile_x, is_cancelled);
     }

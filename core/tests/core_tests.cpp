@@ -353,6 +353,44 @@ TEST_CASE("Engine concurrent async tiles, generation cancellation, and metrics",
         REQUIRE((best_db - tonemap::decode_db(q_far)) > 20.0f);
     }
 
+    // Stereo Pan TMT2 tile + TMS1 phase scope check on dual-mono (L == R) sine
+    {
+        tonemap::SpectrogramConfig sp_cfg{};
+        sp_cfg.transform_mode = tonemap::TransformMode::Stft;
+        sp_cfg.channel_mode = tonemap::ChannelMode::StereoPan;
+        auto sp_conf = engine.configure(meta->doc_id, sp_cfg);
+        REQUIRE(sp_conf.has_value());
+
+        auto sp_tile = engine.render_tile(meta->doc_id, sp_conf->generation_id, 0, 0);
+        REQUIRE(sp_tile.status == tonemap::TileStatus::Ok);
+        REQUIRE(sp_tile.payload.size() > 32);
+        REQUIRE(sp_tile.payload[0] == 'T');
+        REQUIRE(sp_tile.payload[1] == 'M');
+        REQUIRE(sp_tile.payload[2] == 'T');
+        REQUIRE(sp_tile.payload[3] == '2');
+
+        uint32_t w = 0, h = 0;
+        std::memcpy(&w, sp_tile.payload.data() + 8, 4);
+        std::memcpy(&h, sp_tile.payload.data() + 12, 4);
+        REQUIRE(sp_tile.payload.size() == 32 + static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+        // Center pan byte at mid pixel should be ~128 (L == R)
+        const uint8_t pan_byte = sp_tile.payload[32 + (static_cast<size_t>(h / 2) * w + (w / 2)) * 4 + 2];
+        REQUIRE(std::abs(static_cast<int>(pan_byte) - 128) <= 2);
+
+        // Stereo scope TMS1 check: L == R sine -> correlation ~ +1.0, balance ~ 0.0
+        auto scope = engine.sample_stereo_scope(meta->doc_id, 1.0, 256);
+        REQUIRE(scope.size() >= 16 + 256 * 8);
+        REQUIRE(scope[0] == 'T');
+        REQUIRE(scope[1] == 'M');
+        REQUIRE(scope[2] == 'S');
+        REQUIRE(scope[3] == '1');
+        float corr = 0.0f, bal = 0.0f;
+        std::memcpy(&corr, scope.data() + 8, 4);
+        std::memcpy(&bal, scope.data() + 12, 4);
+        REQUIRE(corr == Catch::Approx(1.0f).margin(0.02f));
+        REQUIRE(bal == Catch::Approx(0.0f).margin(0.02f));
+    }
+
     REQUIRE(engine.close_document(meta->doc_id));
     std::error_code ec;
     std::filesystem::remove(tmp, ec);

@@ -160,6 +160,29 @@ std::optional<std::string> show_save_png_dialog(HWND owner, const std::string& d
     return std::nullopt;
 }
 
+struct ParsedScopeUri {
+    std::string doc_id;
+    double time_sec = 0.0;
+};
+
+std::optional<ParsedScopeUri> parse_scope_uri(const std::string& uri) {
+    constexpr std::string_view kPrefix = "tonemap://scope/";
+    if (uri.rfind(kPrefix, 0) != 0) return std::nullopt;
+    std::string rest = uri.substr(kPrefix.size());
+    const size_t qpos = rest.find('?');
+    if (qpos != std::string::npos) rest.resize(qpos);
+    const size_t slash = rest.find('/');
+    if (slash == std::string::npos || slash == 0 || slash + 1 >= rest.size()) return std::nullopt;
+    try {
+        ParsedScopeUri out;
+        out.doc_id = rest.substr(0, slash);
+        out.time_sec = std::stod(rest.substr(slash + 1)) * 0.001;
+        return out;
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
 struct ParsedTileUri {
     std::string doc_id;
     uint32_t generation_id = 0;
@@ -249,6 +272,30 @@ struct AppState {
         RECT bounds{};
         GetClientRect(hwnd, &bounds);
         controller->put_Bounds(bounds);
+    }
+
+    void handle_scope_request(
+        const ParsedScopeUri& parsed,
+        ICoreWebView2WebResourceRequestedEventArgs* args) {
+        if (!env || !engine) return;
+        const auto payload = engine->sample_stereo_scope(parsed.doc_id, parsed.time_sec, 512u);
+        wil::com_ptr<ICoreWebView2WebResourceResponse> resp;
+        if (!payload.empty()) {
+            wil::com_ptr<IStream> stream;
+            stream.attach(SHCreateMemStream(payload.data(), static_cast<UINT>(payload.size())));
+            env->CreateWebResourceResponse(
+                stream.get(),
+                200,
+                L"OK",
+                L"Content-Type: application/octet-stream\r\n"
+                L"Access-Control-Allow-Origin: *\r\n"
+                L"Cache-Control: no-store",
+                &resp);
+        } else {
+            env->CreateWebResourceResponse(
+                nullptr, 404, L"Not Found", L"Access-Control-Allow-Origin: *", &resp);
+        }
+        if (resp) args->put_Response(resp.get());
     }
 
     void handle_tile_request(
@@ -620,6 +667,8 @@ int run_native_host(Engine& engine, const HostOptions& options) {
                                         const std::string uri = wide_to_utf8(uri_w.get());
                                         if (auto parsed = parse_tile_uri(uri)) {
                                             raw_state->handle_tile_request(*parsed, args);
+                                        } else if (auto scope = parse_scope_uri(uri)) {
+                                            raw_state->handle_scope_request(*scope, args);
                                         } else if (uri.rfind("tonemap://app/", 0) == 0) {
                                             raw_state->handle_app_asset_request(uri, args);
                                         }

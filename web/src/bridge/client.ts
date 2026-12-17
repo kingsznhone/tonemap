@@ -5,6 +5,8 @@ import {
   type ParsedTile,
   type PlaybackClockAnchor,
   type SpectrogramConfig,
+  type StereoScopeFrame,
+  parseScopeBuffer,
   parseTileBuffer,
 } from "./protocol";
 
@@ -212,5 +214,19 @@ export class TonemapClient {
     }
     const buf = await resp.arrayBuffer();
     return parseTileBuffer(buf);
+  }
+
+  async fetchStereoScope(
+    docId: string,
+    timeSec: number,
+    signal?: AbortSignal,
+  ): Promise<StereoScopeFrame | null> {
+    if (!this.isNativeHost) return null;
+    const ms = Math.max(0, Math.round(timeSec * 1000));
+    const url = `tonemap://scope/${encodeURIComponent(docId)}/${ms}`;
+    const resp = await fetch(url, signal ? { signal } : undefined);
+    if (!resp.ok) return null;
+    const buf = await resp.arrayBuffer();
+    return parseScopeBuffer(buf);
   }
 }

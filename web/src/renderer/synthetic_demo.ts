@@ -59,6 +59,7 @@ export function makeSyntheticDemoTile(
     height,
     startSec,
     stepSec,
+    isStereo: false,
     rg8Bytes: new Uint8Array(quantizedDb.buffer),
     quantizedDb,
   };

@@ -15,6 +15,8 @@ inline constexpr float kDbMax = 20.0f;
 inline constexpr float kDbRange = kDbMax - kDbMin;
 inline constexpr uint32_t kDefaultTileWidth = 512;
 inline constexpr std::array<char, 4> kTileMagic = {'T', 'M', 'T', '1'};
+inline constexpr std::array<char, 4> kTileMagicStereo = {'T', 'M', 'T', '2'};
+inline constexpr std::array<char, 4> kScopeMagic = {'T', 'M', 'S', '1'};
 
 enum class TransformMode : uint8_t {
     Stft = 0,
@@ -43,6 +45,7 @@ enum class ChannelMode : uint8_t {
     Mid = 3,
     Side = 4,
     ChannelIndex = 5,
+    StereoPan = 6,
 };
 
 struct SpectrogramConfig {
@@ -243,6 +246,51 @@ struct TileHeader {
     for (uint16_t q : quantized_db) {
         out.push_back(static_cast<uint8_t>(q & 0xFFu));
         out.push_back(static_cast<uint8_t>((q >> 8) & 0xFFu));
+    }
+
+    return out;
+}
+
+/// Serializes a Stereo Pan tile (`TMT2`): 32-byte header + RGBA8 little-endian pixels
+/// where R,G = 16-bit dBFS, B = L/R pan (0=Left, 128=Center, 255=Right), A = 255.
+[[nodiscard]] inline std::vector<uint8_t> serialize_stereo_tile(
+    const TileHeader& header,
+    const std::vector<uint16_t>& quantized_db,
+    const std::vector<uint8_t>& stereo_pan) {
+    std::vector<uint8_t> out;
+    out.reserve(32 + quantized_db.size() * 4);
+
+    auto append_u32 = [&out](uint32_t v) {
+        out.push_back(static_cast<uint8_t>(v & 0xFFu));
+        out.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+        out.push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
+        out.push_back(static_cast<uint8_t>((v >> 24) & 0xFFu));
+    };
+
+    auto append_f64 = [&out](double v) {
+        uint64_t bits = 0;
+        static_assert(sizeof(double) == sizeof(uint64_t));
+        std::memcpy(&bits, &v, sizeof(bits));
+        for (int i = 0; i < 8; ++i) {
+            out.push_back(static_cast<uint8_t>((bits >> (i * 8)) & 0xFFu));
+        }
+    };
+
+    out.insert(out.end(), kTileMagicStereo.begin(), kTileMagicStereo.end());
+    append_u32(header.generation_id);
+    append_u32(header.width);
+    append_u32(header.height);
+    append_f64(header.start_sec);
+    append_f64(header.step_sec);
+
+    const size_t n = quantized_db.size();
+    for (size_t i = 0; i < n; ++i) {
+        const uint16_t q = quantized_db[i];
+        const uint8_t pan = (i < stereo_pan.size()) ? stereo_pan[i] : 128u;
+        out.push_back(static_cast<uint8_t>(q & 0xFFu));
+        out.push_back(static_cast<uint8_t>((q >> 8) & 0xFFu));
+        out.push_back(pan);
+        out.push_back(255u);
     }
 
     return out;

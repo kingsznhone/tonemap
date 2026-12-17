@@ -170,9 +170,36 @@ export function drawColorbar(
   floorDb: number,
   ceilingDb: number,
   gamma: number,
+  stereoPanMode = false,
 ): void {
   const barX = plot.x + plot.w + 10;
   const barW = 12;
+
+  if (stereoPanMode) {
+    // Vertical stereo pan legend: Top = Right (Magenta), Middle = Center (Gold), Bottom = Left (Cyan)
+    const grad = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
+    grad.addColorStop(0.0, "#fa478f");
+    grad.addColorStop(0.5, "#fab829");
+    grad.addColorStop(1.0, "#1accfa");
+    ctx.fillStyle = grad;
+    ctx.fillRect(barX, plot.y, barW, plot.h);
+
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(barX - 0.5, plot.y - 0.5, barW + 1, plot.h + 1);
+
+    ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#fb7185";
+    ctx.fillText("R", barX + barW + 5, plot.y + 6);
+    ctx.fillStyle = "#fbbf24";
+    ctx.fillText("C", barX + barW + 5, plot.y + plot.h * 0.5);
+    ctx.fillStyle = "#38bdf8";
+    ctx.fillText("L", barX + barW + 5, plot.y + plot.h - 6);
+    return;
+  }
+
   const lut = COLORMAPS[colormap].lut;
 
   const steps = Math.max(32, Math.min(256, Math.round(plot.h)));

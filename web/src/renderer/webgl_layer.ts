@@ -60,6 +60,7 @@ export class WebGLLayer {
   private readonly uTileAxisMode: WebGLUniformLocation | null;
   private readonly uTileFMin: WebGLUniformLocation | null;
   private readonly uTileFMax: WebGLUniformLocation | null;
+  private readonly uIsStereoTile: WebGLUniformLocation | null;
 
   constructor(canvas: HTMLCanvasElement, initialColormap: ColormapId) {
     this.canvas = canvas;
@@ -91,6 +92,7 @@ export class WebGLLayer {
     this.uTileAxisMode = gl.getUniformLocation(this.program, "u_tileAxisMode");
     this.uTileFMin = gl.getUniformLocation(this.program, "u_tileFMin");
     this.uTileFMax = gl.getUniformLocation(this.program, "u_tileFMax");
+    this.uIsStereoTile = gl.getUniformLocation(this.program, "u_isStereoTile");
 
     const lutTex = gl.createTexture();
     if (!lutTex) throw new Error("Failed to create LUT texture");
@@ -171,6 +173,7 @@ export class WebGLLayer {
         gl.uniform1i(this.uTileAxisMode, tile.freqAxis === "log" ? 1 : 0);
         gl.uniform1f(this.uTileFMin, tile.freqMinHz);
         gl.uniform1f(this.uTileFMax, tile.freqMaxHz);
+        gl.uniform1i(this.uIsStereoTile, tile.isStereo ? 1 : 0);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
       gl.bindVertexArray(null);

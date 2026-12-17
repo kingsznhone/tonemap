@@ -24,6 +24,8 @@ export interface ToneMapParams {
   showGrid: boolean;
   showPianoNotes: boolean;
   showEnvelope: boolean;
+  stereoPanMode: boolean;
+  showHarmonics: boolean;
 }
 
 export interface CrosshairReadout {
@@ -32,6 +34,7 @@ export interface CrosshairReadout {
   freqHz: number;
   db: number | null;
   pitch: string;
+  pan?: number | null;
 }
 
 export interface RendererDiagnostics {
@@ -89,6 +92,8 @@ export class SpectrogramRenderer {
     showGrid: true,
     showPianoNotes: true,
     showEnvelope: true,
+    stereoPanMode: false,
+    showHarmonics: false,
   };
 
   private anchor: PlaybackClockAnchor | null = null;
@@ -312,6 +317,10 @@ export class SpectrogramRenderer {
     return this.input.cancelActiveDrag();
   }
 
+  getActiveSampleTime(): number {
+    return this.crosshair.active ? this.crosshair.timeSec : this.playheadSec;
+  }
+
   updateParams(patch: Partial<ToneMapParams>): void {
     const prevMap = this.params.colormap;
     const prevScale = this.params.freqScale;
@@ -410,6 +419,9 @@ export class SpectrogramRenderer {
     this.crosshair.timeSec = t;
     this.crosshair.freqHz = hz;
     this.crosshair.db = this.tileManager.sampleDbAt(t, hz, this.viewport.nyquistHz);
+    this.crosshair.pan = this.params.stereoPanMode
+      ? this.tileManager.samplePanAt(t, hz, this.viewport.nyquistHz)
+      : null;
     this.crosshair.pitch = formatPitchNote(hz);
     this.callbacks.onCrosshair?.(this.crosshair);
   }
@@ -492,6 +504,8 @@ export class SpectrogramRenderer {
       this.crosshair,
       this.pointerPlotX,
       this.pointerPlotY,
+      this.params.stereoPanMode,
+      this.params.showHarmonics,
     );
 
     const sampleT = this.crosshair.active ? this.crosshair.timeSec : this.playheadSec;

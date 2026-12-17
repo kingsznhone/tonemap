@@ -36,6 +36,7 @@ ChannelMode parse_channel_mode(const std::string& s) {
     if (s == "mid") return ChannelMode::Mid;
     if (s == "side") return ChannelMode::Side;
     if (s == "channel_index") return ChannelMode::ChannelIndex;
+    if (s == "stereo_pan") return ChannelMode::StereoPan;
     return ChannelMode::MonoMix;
 }
 
