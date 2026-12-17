@@ -553,7 +553,7 @@
     onToggleWaveStrip={() => { showOverview = !showOverview; }}
     onToggleSlice={() => { showSlice = !showSlice; }}
     onToggleInspector={() => { showInspector = !showInspector; }}
-    onToggleLocale={() => { i18n.toggle(); liveMessage = i18n.t("status.langSwitched"); }}
+    onSelectLocale={() => { liveMessage = i18n.t("status.langSwitched"); }}
   />
 
   <div class="flex min-h-0 min-w-0">

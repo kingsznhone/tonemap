@@ -7,7 +7,8 @@
   import ZoomIn from "@lucide/svelte/icons/zoom-in";
   import ZoomOut from "@lucide/svelte/icons/zoom-out";
   import type { AudioDocumentMeta, FrequencyScale } from "../bridge/protocol";
-  import { i18n } from "../i18n/i18n.svelte";
+  import { i18n, type Locale } from "../i18n/i18n.svelte";
+  import LanguageMenu from "./LanguageMenu.svelte";
 
   interface Props {
     doc: AudioDocumentMeta | null;
@@ -36,7 +37,7 @@
     onToggleWaveStrip: () => void;
     onToggleSlice: () => void;
     onToggleInspector: () => void;
-    onToggleLocale: () => void;
+    onSelectLocale: (locale: Locale) => void;
   }
 
   let {
@@ -66,7 +67,7 @@
     onToggleWaveStrip,
     onToggleSlice,
     onToggleInspector,
-    onToggleLocale,
+    onSelectLocale,
   }: Props = $props();
 
   let toolbarEl: HTMLDivElement | undefined;
@@ -282,13 +283,6 @@
     <div class="text-[12.5px] text-slate-400 max-w-80 truncate" title={doc?.filePath ?? ""}>
       {fileBadgeText}
     </div>
-    <button
-      type="button"
-      class={`${btnBase} min-w-10.5 px-2.5 text-[12.5px] text-slate-300 bg-transparent border-slate-400/20 hover:bg-hover hover:text-slate-100`}
-      title={i18n.t("btn.lang.tip")}
-      onclick={onToggleLocale}
-    >
-      {i18n.t("btn.lang")}
-    </button>
+    <LanguageMenu onSelect={onSelectLocale} />
   </div>
 </header>

@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     type AudioMetrics,
+    type ChannelMode,
     type ColormapId,
     type SpectrogramConfig,
     type StereoScopeFrame,
@@ -78,8 +79,39 @@
 </script>
 
 <aside class="w-74 shrink-0 overflow-y-auto bg-surface border-l border-slate-400/15 px-3.5 py-3 pb-6 scroller" aria-label="Analysis settings">
-  <ToneMappingCard {colormap} {floorDb} {ceilingDb} {gamma} onChange={onToneChange} onReset={onResetTone} />
-  <StftConfigCard {stft} onChange={onStftChange} />
+  <!-- Channel Mode directly above Phase Scope -->
+  <section class="pb-3.5 mb-3.5 border-b border-slate-400/15">
+    <div class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">{i18n.t("lbl.channel")}</div>
+    <div class="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#0d1119] border border-slate-400/15" role="group" aria-label={i18n.t("lbl.channel")}>
+      {#each [
+        { id: "mono_mix" as ChannelMode, shortKey: "opt.ch.short.mono" as const, tipKey: "opt.ch.mono" as const },
+        { id: "stereo_pan" as ChannelMode, shortKey: "opt.ch.short.stereoPan" as const, tipKey: "opt.ch.stereoPan" as const },
+        { id: "mid" as ChannelMode, shortKey: "opt.ch.short.mid" as const, tipKey: "opt.ch.mid" as const },
+        { id: "side" as ChannelMode, shortKey: "opt.ch.short.side" as const, tipKey: "opt.ch.side" as const },
+        { id: "left" as ChannelMode, shortKey: "opt.ch.short.left" as const, tipKey: "opt.ch.left" as const },
+        { id: "right" as ChannelMode, shortKey: "opt.ch.short.right" as const, tipKey: "opt.ch.right" as const },
+      ] as ch (ch.id)}
+        <button
+          type="button"
+          class={`min-w-0 truncate py-1 px-1.5 rounded-md text-[12px] font-medium cursor-pointer transition-colors ${
+            stft.channelMode === ch.id
+              ? ch.id === "side"
+                ? "bg-pink-500/20 border border-pink-400/70 text-pink-100"
+                : ch.id === "stereo_pan"
+                  ? "bg-cyan-500/20 border border-cyan-400/70 text-cyan-100"
+                  : "bg-amber-500/25 border border-amber-500/70 text-amber-100"
+              : "border border-transparent text-slate-400 hover:text-slate-100 hover:bg-hover/60"
+          }`}
+          aria-pressed={stft.channelMode === ch.id}
+          title={i18n.t(ch.tipKey)}
+          onclick={() => onStftChange({ channelMode: ch.id })}
+        >
+          {i18n.t(ch.shortKey)}
+        </button>
+      {/each}
+    </div>
+  </section>
+
   <Vectorscope {docId} {playing} visible={true} {getSampleTime} {fetchScope} />
   <AudioHealthCard {hasDoc} {metrics} {decodeProgress} {clipIdx} {onJumpClip} />
 
@@ -115,6 +147,9 @@
       </button>
     {/if}
   </section>
+
+  <ToneMappingCard {colormap} {floorDb} {ceilingDb} {gamma} onChange={onToneChange} onReset={onResetTone} />
+  <StftConfigCard {stft} onChange={onStftChange} />
 
   <!-- Shortcuts -->
   <section>
