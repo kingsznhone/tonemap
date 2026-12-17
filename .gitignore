@@ -1,0 +1,51 @@
+# Build outputs
+/build/
+/out/
+/cmake-build-*/
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+*.pdb
+*.ilk
+*.exp
+
+# vcpkg
+/vcpkg_installed/
+
+# Node / Web frontend
+/web/node_modules/
+/web/dist/
+/web/.vite/
+npm-debug.log*
+pnpm-debug.log*
+yarn-error.log*
+
+# IDE / Editor
+/.vscode/
+/.idea/
+/.vs/
+*.suo
+*.user
+*.sln
+*.vcxproj*
+.DS_Store
+Thumbs.db
+
+# Local test audio samples (avoid committing large copyrighted audio)
+/samples/
+*.wav
+*.flac
+*.mp3
+*.ape
+*.tak
+*.wv
+*.dsf
+*.dff
+*.m4a
+*.ogg
+*.opus

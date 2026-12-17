@@ -1,0 +1,23 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "tonemap",
+  "version-semver": "0.1.0",
+  "description": "High-performance cross-platform interactive audio spectrogram analyzer",
+  "license": "GPL-3.0-or-later",
+  "dependencies": [
+    "nlohmann-json",
+    "fftw3",
+    {
+      "name": "ffmpeg",
+      "default-features": false,
+      "features": [
+        "avcodec",
+        "avformat",
+        "swresample",
+        "opus",
+        "vorbis",
+        "mp3lame"
+      ]
+    }
+  ]
+}
