@@ -1,0 +1,502 @@
+#include "tonemap/playback_engine.hpp"
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#endif
+
+#ifdef _MSC_VER
+#pragma warning(push, 0)
+#endif
+#define MINIAUDIO_IMPLEMENTATION
+#define MA_NO_DECODING
+#define MA_NO_ENCODING
+#include <miniaudio.h>
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+namespace tonemap {
+
+namespace {
+
+constexpr double kPi = 3.141592653589793238462643383279502884;
+constexpr size_t kRingCapacityFrames = 32768;  // Power of two
+constexpr size_t kRingMask = kRingCapacityFrames - 1;
+
+struct StereoBiquad {
+    float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f;
+    float a1 = 0.0f, a2 = 0.0f;
+    float z1[2] = {0.0f, 0.0f};
+    float z2[2] = {0.0f, 0.0f};
+
+    void reset() noexcept {
+        z1[0] = z1[1] = 0.0f;
+        z2[0] = z2[1] = 0.0f;
+    }
+
+    void set_highpass(double fs, double fc, double q) noexcept {
+        const double clamped = std::clamp(fc, 10.0, fs * 0.48);
+        const double w0 = 2.0 * kPi * clamped / fs;
+        const double cos_w = std::cos(w0);
+        const double alpha = std::sin(w0) / (2.0 * q);
+        const double a0 = 1.0 + alpha;
+        b0 = static_cast<float>(((1.0 + cos_w) * 0.5) / a0);
+        b1 = static_cast<float>((-(1.0 + cos_w)) / a0);
+        b2 = static_cast<float>(((1.0 + cos_w) * 0.5) / a0);
+        a1 = static_cast<float>((-2.0 * cos_w) / a0);
+        a2 = static_cast<float>((1.0 - alpha) / a0);
+    }
+
+    void set_lowpass(double fs, double fc, double q) noexcept {
+        const double clamped = std::clamp(fc, 20.0, fs * 0.48);
+        const double w0 = 2.0 * kPi * clamped / fs;
+        const double cos_w = std::cos(w0);
+        const double alpha = std::sin(w0) / (2.0 * q);
+        const double a0 = 1.0 + alpha;
+        b0 = static_cast<float>(((1.0 - cos_w) * 0.5) / a0);
+        b1 = static_cast<float>((1.0 - cos_w) / a0);
+        b2 = static_cast<float>(((1.0 - cos_w) * 0.5) / a0);
+        a1 = static_cast<float>((-2.0 * cos_w) / a0);
+        a2 = static_cast<float>((1.0 - alpha) / a0);
+    }
+
+    inline float process(int ch, float x) noexcept {
+        const float y = b0 * x + z1[ch];
+        z1[ch] = b1 * x - a1 * y + z2[ch];
+        z2[ch] = b2 * x - a2 * y;
+        return y;
+    }
+};
+
+struct RingSlot {
+    float l = 0.0f;
+    float r = 0.0f;
+    int64_t sample_pos = 0;
+};
+
+}  // namespace
+
+struct PlaybackEngine::Impl {
+    // Control mutex (NEVER acquired on the real-time audio callback thread!)
+    mutable std::mutex ctrl_mutex;
+    std::string active_doc_id;
+    std::shared_ptr<AudioDecoder> decoder;
+    uint32_t sample_rate = 48000;
+    bool device_initialized = false;
+    ma_device device{};
+
+    // Lock-free SPSC ring buffer (Producer = feeder thread, Consumer = miniaudio callback)
+    std::array<RingSlot, kRingCapacityFrames> ring{};
+    std::atomic<size_t> ring_read{0};
+    std::atomic<size_t> ring_write{0};
+
+    // Atomic state shared with audio callback (zero locks)
+    std::atomic<bool> playing{false};
+    std::atomic<bool> flush_requested{false};
+    std::atomic<int64_t> played_sample_pos{0};
+    std::atomic<float> volume{1.0f};
+    std::atomic<bool> reached_eof{false};
+
+    // Bandpass solo filter parameters (atomic snapshot)
+    std::atomic<bool> bp_enabled{false};
+    std::atomic<double> bp_low_hz{20.0};
+    std::atomic<double> bp_high_hz{20000.0};
+    std::atomic<uint32_t> bp_version{0};
+
+    // Audio-thread-only filter state (4th-order Butterworth HP + LP = 24 dB/oct)
+    uint32_t audio_bp_version = 0;
+    bool audio_bp_active = false;
+    StereoBiquad hp1{}, hp2{}, lp1{}, lp2{};
+
+    // Feeder thread state
+    std::atomic<bool> feeder_stop{false};
+    std::atomic<bool> seek_pending{false};
+    std::atomic<int64_t> seek_target_sample{0};
+    std::atomic<bool> loop_enabled{false};
+    std::atomic<int64_t> loop_start_sample{0};
+    std::atomic<int64_t> loop_end_sample{0};
+    std::jthread feeder_thread;
+
+    // Sync callback
+    mutable std::mutex sync_mutex;
+    SyncCallback sync_cb;
+
+    static void audio_callback(ma_device* pDevice, void* pOutput, const void* /*pInput*/, ma_uint32 frameCount) {
+        auto* self = static_cast<Impl*>(pDevice->pUserData);
+        auto* out = static_cast<float*>(pOutput);
+        if (self == nullptr || out == nullptr) {
+            return;
+        }
+
+        if (self->flush_requested.exchange(false, std::memory_order_acq_rel)) {
+            self->ring_read.store(self->ring_write.load(std::memory_order_acquire), std::memory_order_release);
+            self->hp1.reset();
+            self->hp2.reset();
+            self->lp1.reset();
+            self->lp2.reset();
+        }
+
+        // Check bandpass filter update (lock-free)
+        const uint32_t ver = self->bp_version.load(std::memory_order_acquire);
+        if (ver != self->audio_bp_version) {
+            self->audio_bp_version = ver;
+            self->audio_bp_active = self->bp_enabled.load(std::memory_order_relaxed);
+            if (self->audio_bp_active) {
+                const double fs = static_cast<double>(pDevice->sampleRate);
+                const double lo = self->bp_low_hz.load(std::memory_order_relaxed);
+                const double hi = self->bp_high_hz.load(std::memory_order_relaxed);
+                // 4th-order Butterworth Q values: 0.54119610, 1.30656296
+                self->hp1.set_highpass(fs, lo, 0.54119610);
+                self->hp2.set_highpass(fs, lo, 1.30656296);
+                self->lp1.set_lowpass(fs, hi, 0.54119610);
+                self->lp2.set_lowpass(fs, hi, 1.30656296);
+            } else {
+                self->hp1.reset();
+                self->hp2.reset();
+                self->lp1.reset();
+                self->lp2.reset();
+            }
+        }
+
+        if (!self->playing.load(std::memory_order_acquire)) {
+            std::memset(out, 0, static_cast<size_t>(frameCount) * 2 * sizeof(float));
+            return;
+        }
+
+        const float gain = self->volume.load(std::memory_order_relaxed);
+        const bool bp = self->audio_bp_active;
+        size_t r = self->ring_read.load(std::memory_order_relaxed);
+        const size_t w = self->ring_write.load(std::memory_order_acquire);
+        int64_t last_pos = self->played_sample_pos.load(std::memory_order_relaxed);
+
+        ma_uint32 produced = 0;
+        while (produced < frameCount && r != w) {
+            const RingSlot& slot = self->ring[r & kRingMask];
+            float l = slot.l;
+            float ri = slot.r;
+            if (bp) {
+                l = self->lp2.process(0, self->lp1.process(0, self->hp2.process(0, self->hp1.process(0, l))));
+                ri = self->lp2.process(1, self->lp1.process(1, self->hp2.process(1, self->hp1.process(1, ri))));
+            }
+            out[produced * 2 + 0] = l * gain;
+            out[produced * 2 + 1] = ri * gain;
+            last_pos = slot.sample_pos;
+            ++r;
+            ++produced;
+        }
+
+        self->ring_read.store(r, std::memory_order_release);
+        self->played_sample_pos.store(last_pos, std::memory_order_release);
+
+        if (produced < frameCount) {
+            std::memset(out + produced * 2, 0, static_cast<size_t>(frameCount - produced) * 2 * sizeof(float));
+            if (self->reached_eof.load(std::memory_order_acquire)) {
+                self->playing.store(false, std::memory_order_release);
+            }
+        }
+    }
+
+    void stop_device_locked() {
+        playing.store(false, std::memory_order_release);
+        feeder_stop.store(true, std::memory_order_release);
+        if (feeder_thread.joinable()) {
+            feeder_thread.join();
+        }
+        if (device_initialized) {
+            ma_device_uninit(&device);
+            device_initialized = false;
+        }
+        ring_read.store(0, std::memory_order_relaxed);
+        ring_write.store(0, std::memory_order_relaxed);
+        reached_eof.store(false, std::memory_order_relaxed);
+    }
+
+    bool ensure_device_locked(uint32_t sr) {
+        if (device_initialized && sample_rate == sr) {
+            return true;
+        }
+        stop_device_locked();
+
+        sample_rate = std::max(8000u, sr);
+        ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
+        cfg.playback.format = ma_format_f32;
+        cfg.playback.channels = 2;
+        cfg.sampleRate = sample_rate;
+        cfg.dataCallback = &Impl::audio_callback;
+        cfg.pUserData = this;
+
+        if (ma_device_init(nullptr, &cfg, &device) != MA_SUCCESS) {
+            return false;
+        }
+        if (ma_device_start(&device) != MA_SUCCESS) {
+            ma_device_uninit(&device);
+            return false;
+        }
+        device_initialized = true;
+        return true;
+    }
+
+    void start_feeder_locked(std::shared_ptr<AudioDecoder> dec, int64_t initial_pos) {
+        feeder_stop.store(true, std::memory_order_release);
+        if (feeder_thread.joinable()) {
+            feeder_thread.join();
+        }
+
+        ring_read.store(0, std::memory_order_relaxed);
+        ring_write.store(0, std::memory_order_relaxed);
+        reached_eof.store(false, std::memory_order_release);
+        played_sample_pos.store(initial_pos, std::memory_order_release);
+        seek_pending.store(false, std::memory_order_release);
+        feeder_stop.store(false, std::memory_order_release);
+
+        feeder_thread = std::jthread([this, dec = std::move(dec), pos = initial_pos]() mutable {
+            constexpr size_t kBlockFrames = 1024;
+            std::vector<float> tmp(kBlockFrames * 2, 0.0f);
+            auto last_sync = std::chrono::steady_clock::now();
+            bool prev_playing = false;
+
+            while (!feeder_stop.load(std::memory_order_acquire)) {
+                if (seek_pending.exchange(false, std::memory_order_acq_rel)) {
+                    pos = std::max<int64_t>(0, seek_target_sample.load(std::memory_order_acquire));
+                    reached_eof.store(false, std::memory_order_release);
+                    flush_requested.store(true, std::memory_order_release);
+                    // Brief yield so audio callback drains flush flag
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                    ring_read.store(0, std::memory_order_relaxed);
+                    ring_write.store(0, std::memory_order_relaxed);
+                    played_sample_pos.store(pos, std::memory_order_release);
+                }
+
+                const bool is_playing = playing.load(std::memory_order_acquire);
+                const auto now = std::chrono::steady_clock::now();
+
+                // Emit 500ms calibration anchor while playing or immediately on playback stop (EOF)
+                if ((is_playing && (now - last_sync) >= std::chrono::milliseconds(500)) ||
+                    (prev_playing && !is_playing)) {
+                    last_sync = now;
+                    emit_sync();
+                }
+                prev_playing = is_playing;
+
+                const size_t w = ring_write.load(std::memory_order_relaxed);
+                const size_t r = ring_read.load(std::memory_order_acquire);
+                const size_t used = w - r;
+                const size_t free_space = (kRingCapacityFrames - 1) - used;
+
+                if (free_space < kBlockFrames || reached_eof.load(std::memory_order_acquire)) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    continue;
+                }
+
+                const bool loop = loop_enabled.load(std::memory_order_acquire);
+                const int64_t loop_s = loop_start_sample.load(std::memory_order_acquire);
+                const int64_t loop_e = loop_end_sample.load(std::memory_order_acquire);
+
+                size_t to_read = kBlockFrames;
+                if (loop && loop_e > loop_s) {
+                    if (pos >= loop_e || pos < loop_s) {
+                        pos = loop_s;
+                    }
+                    to_read = static_cast<size_t>(std::min<int64_t>(static_cast<int64_t>(kBlockFrames), loop_e - pos));
+                }
+
+                const size_t got = dec->read_stereo_interleaved(pos, to_read, tmp.data());
+                if (got == 0) {
+                    if (loop && loop_e > loop_s) {
+                        pos = loop_s;
+                        continue;
+                    }
+                    reached_eof.store(true, std::memory_order_release);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    continue;
+                }
+
+                size_t cur_w = w;
+                for (size_t i = 0; i < got; ++i) {
+                    RingSlot& slot = ring[cur_w & kRingMask];
+                    slot.l = tmp[i * 2 + 0];
+                    slot.r = tmp[i * 2 + 1];
+                    slot.sample_pos = pos + static_cast<int64_t>(i);
+                    ++cur_w;
+                }
+                ring_write.store(cur_w, std::memory_order_release);
+                pos += static_cast<int64_t>(got);
+
+                if (loop && loop_e > loop_s && pos >= loop_e) {
+                    pos = loop_s;
+                    emit_sync();
+                }
+            }
+        });
+    }
+
+    PlaybackClockAnchor make_anchor_nolock(const std::string& doc_id, uint32_t sr) const {
+        PlaybackClockAnchor a{};
+        a.doc_id = doc_id;
+        a.playing = playing.load(std::memory_order_acquire);
+        const int64_t s = played_sample_pos.load(std::memory_order_acquire);
+        a.audio_time_sec = sr > 0 ? static_cast<double>(s) / static_cast<double>(sr) : 0.0;
+        a.host_mono_ms = PlaybackEngine::monotonic_ms();
+        a.playback_rate = 1.0;
+        return a;
+    }
+
+    void emit_sync() const {
+        SyncCallback cb;
+        {
+            std::lock_guard<std::mutex> lock(sync_mutex);
+            cb = sync_cb;
+        }
+        if (!cb) return;
+
+        std::string doc_id;
+        uint32_t sr = 48000;
+        {
+            std::lock_guard<std::mutex> lock(ctrl_mutex);
+            doc_id = active_doc_id;
+            sr = sample_rate;
+        }
+        if (!doc_id.empty()) {
+            cb(make_anchor_nolock(doc_id, sr));
+        }
+    }
+};
+
+PlaybackEngine::PlaybackEngine() : impl_(std::make_unique<Impl>()) {}
+
+PlaybackEngine::~PlaybackEngine() {
+    stop();
+}
+
+void PlaybackEngine::set_sync_callback(SyncCallback cb) {
+    std::lock_guard<std::mutex> lock(impl_->sync_mutex);
+    impl_->sync_cb = std::move(cb);
+}
+
+double PlaybackEngine::monotonic_ms() noexcept {
+    using namespace std::chrono;
+    return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
+}
+
+PlaybackClockAnchor PlaybackEngine::play(
+    const std::string& doc_id,
+    std::shared_ptr<AudioDecoder> decoder,
+    std::optional<double> start_sec,
+    std::optional<std::pair<double, double>> loop_range) {
+    std::lock_guard<std::mutex> lock(impl_->ctrl_mutex);
+    if (!decoder || decoder->sample_rate() == 0) {
+        return impl_->make_anchor_nolock(doc_id, impl_->sample_rate);
+    }
+
+    const uint32_t sr = decoder->sample_rate();
+    const bool doc_changed = (impl_->active_doc_id != doc_id) || (impl_->decoder != decoder);
+
+    if (!impl_->ensure_device_locked(sr)) {
+        return impl_->make_anchor_nolock(doc_id, sr);
+    }
+
+    if (loop_range.has_value() && loop_range->second > loop_range->first + 0.01) {
+        impl_->loop_start_sample.store(
+            std::max<int64_t>(0, static_cast<int64_t>(std::llround(loop_range->first * static_cast<double>(sr)))),
+            std::memory_order_release);
+        impl_->loop_end_sample.store(
+            std::max<int64_t>(1, static_cast<int64_t>(std::llround(loop_range->second * static_cast<double>(sr)))),
+            std::memory_order_release);
+        impl_->loop_enabled.store(true, std::memory_order_release);
+    } else if (loop_range.has_value()) {
+        impl_->loop_enabled.store(false, std::memory_order_release);
+    } else if (doc_changed) {
+        impl_->loop_enabled.store(false, std::memory_order_release);
+    }
+
+    int64_t target_sample = impl_->played_sample_pos.load(std::memory_order_acquire);
+    if (start_sec.has_value()) {
+        target_sample = std::max<int64_t>(0, static_cast<int64_t>(std::llround(*start_sec * static_cast<double>(sr))));
+    } else if (doc_changed || impl_->reached_eof.load(std::memory_order_acquire)) {
+        target_sample = impl_->loop_enabled.load(std::memory_order_acquire)
+            ? impl_->loop_start_sample.load(std::memory_order_acquire)
+            : 0;
+    }
+
+    if (doc_changed || !impl_->feeder_thread.joinable()) {
+        impl_->active_doc_id = doc_id;
+        impl_->decoder = decoder;
+        impl_->start_feeder_locked(decoder, target_sample);
+    } else if (start_sec.has_value() || impl_->reached_eof.load(std::memory_order_acquire)) {
+        impl_->seek_target_sample.store(target_sample, std::memory_order_release);
+        impl_->seek_pending.store(true, std::memory_order_release);
+        impl_->played_sample_pos.store(target_sample, std::memory_order_release);
+    }
+
+    impl_->playing.store(true, std::memory_order_release);
+    return impl_->make_anchor_nolock(doc_id, sr);
+}
+
+PlaybackClockAnchor PlaybackEngine::pause(const std::string& doc_id) {
+    std::lock_guard<std::mutex> lock(impl_->ctrl_mutex);
+    if (impl_->active_doc_id == doc_id || doc_id.empty()) {
+        impl_->playing.store(false, std::memory_order_release);
+    }
+    return impl_->make_anchor_nolock(impl_->active_doc_id, impl_->sample_rate);
+}
+
+PlaybackClockAnchor PlaybackEngine::seek(const std::string& doc_id, double time_sec) {
+    std::lock_guard<std::mutex> lock(impl_->ctrl_mutex);
+    if (impl_->active_doc_id == doc_id && impl_->decoder) {
+        const int64_t target = std::max<int64_t>(
+            0, static_cast<int64_t>(std::llround(time_sec * static_cast<double>(impl_->sample_rate))));
+        impl_->seek_target_sample.store(target, std::memory_order_release);
+        impl_->seek_pending.store(true, std::memory_order_release);
+        impl_->played_sample_pos.store(target, std::memory_order_release);
+    }
+    return impl_->make_anchor_nolock(impl_->active_doc_id, impl_->sample_rate);
+}
+
+void PlaybackEngine::stop_if_document(const std::string& doc_id) {
+    std::lock_guard<std::mutex> lock(impl_->ctrl_mutex);
+    if (impl_->active_doc_id == doc_id) {
+        impl_->stop_device_locked();
+        impl_->active_doc_id.clear();
+        impl_->decoder.reset();
+    }
+}
+
+void PlaybackEngine::stop() {
+    std::lock_guard<std::mutex> lock(impl_->ctrl_mutex);
+    impl_->stop_device_locked();
+    impl_->active_doc_id.clear();
+    impl_->decoder.reset();
+}
+
+bool PlaybackEngine::set_bandpass(const std::string& /*doc_id*/, bool enabled, double low_hz, double high_hz) {
+    const double lo = std::max(10.0, std::min(low_hz, high_hz));
+    const double hi = std::max(lo + 20.0, std::max(low_hz, high_hz));
+    impl_->bp_enabled.store(enabled, std::memory_order_relaxed);
+    impl_->bp_low_hz.store(lo, std::memory_order_relaxed);
+    impl_->bp_high_hz.store(hi, std::memory_order_relaxed);
+    impl_->bp_version.fetch_add(1, std::memory_order_release);
+    return true;
+}
+
+void PlaybackEngine::set_volume(float gain) {
+    impl_->volume.store(std::clamp(gain, 0.0f, 2.0f), std::memory_order_release);
+}
+
+PlaybackClockAnchor PlaybackEngine::current_anchor() const {
+    std::lock_guard<std::mutex> lock(impl_->ctrl_mutex);
+    return impl_->make_anchor_nolock(impl_->active_doc_id, impl_->sample_rate);
+}
+
+}  // namespace tonemap

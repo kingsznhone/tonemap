@@ -16,6 +16,18 @@ inline constexpr float kDbRange = kDbMax - kDbMin;
 inline constexpr uint32_t kDefaultTileWidth = 512;
 inline constexpr std::array<char, 4> kTileMagic = {'T', 'M', 'T', '1'};
 
+enum class TransformMode : uint8_t {
+    Stft = 0,
+    MultiRes = 1,
+    Wavelet = 2,
+    Reassigned = 3,
+};
+
+enum class FreqAxisMapping : uint8_t {
+    Linear = 0,
+    Log = 1,
+};
+
 enum class WindowFunction : uint8_t {
     Hann = 0,
     Hamming = 1,
@@ -37,23 +49,103 @@ struct SpectrogramConfig {
     uint32_t stream_index = 0;
     ChannelMode channel_mode = ChannelMode::MonoMix;
     uint32_t channel_index = 0;
+    TransformMode transform_mode = TransformMode::Stft;
     uint32_t window_size = 2048;
     uint32_t zero_pad_factor = 1;
     WindowFunction window_fn = WindowFunction::Hann;
     float kaiser_beta = 8.6f;
     float overlap_ratio = 0.75f;
+    float wavelet_q = 24.0f;
+    uint32_t wavelet_bins_per_octave = 48;
+
+    [[nodiscard]] uint32_t fft_size() const noexcept {
+        return window_size * zero_pad_factor;
+    }
+
+    [[nodiscard]] uint32_t num_bins() const noexcept {
+        return fft_size() / 2 + 1;
+    }
+};
+
+struct StreamInfo {
+    uint32_t index = 0;
+    std::string codec;
+    uint32_t sample_rate = 0;
+    uint32_t channels = 0;
+    uint32_t bit_depth = 0;
+    uint64_t bitrate = 0;
+    std::string language;
+    std::string title;
+};
+
+struct LodInfo {
+    uint32_t lod = 0;
+    uint32_t tile_width = kDefaultTileWidth;
+    uint32_t tile_height = 0;
+    uint32_t num_tiles = 0;
+    uint64_t total_columns = 0;
+    double step_sec = 0.0;
+    FreqAxisMapping freq_axis = FreqAxisMapping::Linear;
+    double freq_min_hz = 0.0;
+    double freq_max_hz = 0.0;
 };
 
 struct AudioDocumentMeta {
     std::string doc_id;
     std::string file_path;
+    std::string title;
+    std::string artist;
+    std::string album;
     double duration_sec = 0.0;
     uint32_t sample_rate = 0;
     uint32_t channels = 0;
     uint32_t bit_depth = 0;
     uint64_t bitrate = 0;
     std::string codec;
+    std::vector<StreamInfo> streams;
     uint32_t initial_generation_id = 1;
+    std::vector<LodInfo> lod_levels;
+};
+
+enum class AuthenticityVerdict : uint8_t {
+    Inconclusive = 0,
+    VerifiedHiRes = 1,
+    VerifiedLossless = 2,
+    SuspectUpsampled = 3,
+    SuspectTranscode = 4,
+    SuspectPaddedBits = 5,
+    LossyNative = 6,
+};
+
+struct AudioAuthenticity {
+    AuthenticityVerdict verdict = AuthenticityVerdict::Inconclusive;
+    bool is_lossless_codec = false;
+    uint32_t reported_bit_depth = 0;
+    uint32_t effective_bit_depth = 0;
+    uint32_t unused_lsb_bits = 0;
+    double bandwidth_hz = 0.0;
+    double brickwall_cutoff_hz = 0.0;
+    double brickwall_drop_db = 0.0;
+    double ultrasonic_peak_db = -160.0;
+};
+
+struct AudioMetrics {
+    std::string doc_id;
+    double integrated_lufs = -70.0;
+    double true_peak_dbfs = -160.0;
+    double dr_score = 0.0;
+    uint64_t clipped_samples = 0;
+    std::vector<float> peak_spectrum_db;
+    std::vector<float> avg_spectrum_db;
+    AudioAuthenticity authenticity{};
+};
+
+struct PlaybackClockAnchor {
+    std::string doc_id;
+    bool playing = false;
+    double audio_time_sec = 0.0;
+    double host_mono_ms = 0.0;
+    double playback_rate = 1.0;
 };
 
 struct TileHeader {
@@ -71,6 +163,50 @@ struct TileHeader {
 
 [[nodiscard]] inline float decode_db(uint16_t quantized) noexcept {
     return kDbMin + (static_cast<float>(quantized) / 65535.0f) * kDbRange;
+}
+
+[[nodiscard]] inline uint64_t hash_spectrogram_config(const SpectrogramConfig& cfg) noexcept {
+    uint64_t h = 14695981039346656037ULL;
+    auto mix = [&h](uint64_t v) noexcept {
+        h ^= v;
+        h *= 1099511628211ULL;
+    };
+    mix(cfg.stream_index);
+    mix(static_cast<uint64_t>(cfg.channel_mode));
+    mix(cfg.channel_index);
+    mix(static_cast<uint64_t>(cfg.transform_mode));
+    mix(cfg.window_size);
+    mix(cfg.zero_pad_factor);
+    mix(static_cast<uint64_t>(cfg.window_fn));
+    uint32_t beta_bits = 0;
+    std::memcpy(&beta_bits, &cfg.kaiser_beta, sizeof(beta_bits));
+    mix(beta_bits);
+    uint32_t overlap_bits = 0;
+    std::memcpy(&overlap_bits, &cfg.overlap_ratio, sizeof(overlap_bits));
+    mix(overlap_bits);
+    uint32_t q_bits = 0;
+    std::memcpy(&q_bits, &cfg.wavelet_q, sizeof(q_bits));
+    mix(q_bits);
+    mix(cfg.wavelet_bins_per_octave);
+    return h;
+}
+
+[[nodiscard]] inline SpectrogramConfig sanitize_config(SpectrogramConfig cfg) noexcept {
+    // Clamp window_size to power of two in [256, 16384]
+    uint32_t ws = 256;
+    while (ws < cfg.window_size && ws < 16384) {
+        ws <<= 1;
+    }
+    cfg.window_size = std::clamp(ws, 256u, 16384u);
+
+    if (cfg.zero_pad_factor != 1 && cfg.zero_pad_factor != 2 && cfg.zero_pad_factor != 4) {
+        cfg.zero_pad_factor = 1;
+    }
+    cfg.kaiser_beta = std::clamp(cfg.kaiser_beta, 0.5f, 20.0f);
+    cfg.overlap_ratio = std::clamp(cfg.overlap_ratio, 0.5f, 0.9375f);
+    cfg.wavelet_q = std::clamp(cfg.wavelet_q, 4.0f, 48.0f);
+    cfg.wavelet_bins_per_octave = std::clamp(cfg.wavelet_bins_per_octave, 12u, 96u);
+    return cfg;
 }
 
 /// Serializes TileHeader + uint16 row-major payload into explicit little-endian bytes

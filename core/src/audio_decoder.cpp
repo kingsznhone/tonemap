@@ -1,0 +1,758 @@
+#include "tonemap/audio_decoder.hpp"
+
+#ifdef _MSC_VER
+#pragma warning(push, 0)
+#endif
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/channel_layout.h>
+#include <libavutil/dict.h>
+#include <libavutil/error.h>
+#include <libavutil/mathematics.h>
+#include <libavutil/opt.h>
+#include <libswresample/swresample.h>
+}
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <mutex>
+
+namespace tonemap {
+
+namespace {
+
+struct FormatContextDeleter {
+    void operator()(AVFormatContext* ctx) const noexcept {
+        if (ctx != nullptr) {
+            avformat_close_input(&ctx);
+        }
+    }
+};
+
+struct CodecContextDeleter {
+    void operator()(AVCodecContext* ctx) const noexcept {
+        if (ctx != nullptr) {
+            avcodec_free_context(&ctx);
+        }
+    }
+};
+
+struct FrameDeleter {
+    void operator()(AVFrame* frame) const noexcept {
+        if (frame != nullptr) {
+            av_frame_free(&frame);
+        }
+    }
+};
+
+struct PacketDeleter {
+    void operator()(AVPacket* pkt) const noexcept {
+        if (pkt != nullptr) {
+            av_packet_free(&pkt);
+        }
+    }
+};
+
+struct SwrContextDeleter {
+    void operator()(SwrContext* swr) const noexcept {
+        if (swr != nullptr) {
+            swr_free(&swr);
+        }
+    }
+};
+
+using FormatContextPtr = std::unique_ptr<AVFormatContext, FormatContextDeleter>;
+using CodecContextPtr = std::unique_ptr<AVCodecContext, CodecContextDeleter>;
+using FramePtr = std::unique_ptr<AVFrame, FrameDeleter>;
+using PacketPtr = std::unique_ptr<AVPacket, PacketDeleter>;
+using SwrContextPtr = std::unique_ptr<SwrContext, SwrContextDeleter>;
+
+std::string av_err_string(int errnum) {
+    char buf[AV_ERROR_MAX_STRING_SIZE] = {};
+    av_strerror(errnum, buf, sizeof(buf));
+    return std::string(buf);
+}
+
+std::string get_dict_tag(const AVDictionary* dict, const char* key) {
+    if (dict == nullptr) return {};
+    const AVDictionaryEntry* e = av_dict_get(dict, key, nullptr, AV_DICT_IGNORE_SUFFIX);
+    return (e != nullptr && e->value != nullptr) ? std::string(e->value) : std::string{};
+}
+
+uint32_t infer_bit_depth(const AVCodecParameters* par) noexcept {
+    if (par == nullptr) return 0;
+    if (par->bits_per_raw_sample > 0) {
+        return static_cast<uint32_t>(par->bits_per_raw_sample);
+    }
+    if (par->bits_per_coded_sample > 0) {
+        return static_cast<uint32_t>(par->bits_per_coded_sample);
+    }
+    const int bps = av_get_bits_per_sample(par->codec_id);
+    return bps > 0 ? static_cast<uint32_t>(bps) : 0u;
+}
+
+}  // namespace
+
+struct AudioDecoder::Impl {
+    std::string path;
+    FormatContextPtr fmt_ctx;
+    CodecContextPtr codec_ctx;
+    SwrContextPtr swr_ctx;
+    FramePtr frame;
+    PacketPtr packet;
+    int active_stream_index = -1;
+    bool seq_eof = false;
+    int64_t seq_decoded_samples = 0;
+
+    bool init_stream(int stream_idx, uint32_t& out_sr, uint32_t& out_ch, std::string* err) {
+        if (!fmt_ctx || stream_idx < 0 || static_cast<unsigned>(stream_idx) >= fmt_ctx->nb_streams) {
+            if (err) *err = "Invalid audio stream index";
+            return false;
+        }
+
+        AVStream* stream = fmt_ctx->streams[stream_idx];
+        const AVCodec* decoder = avcodec_find_decoder(stream->codecpar->codec_id);
+        if (decoder == nullptr) {
+            if (err) *err = "Unsupported audio codec";
+            return false;
+        }
+
+        CodecContextPtr ctx(avcodec_alloc_context3(decoder));
+        if (!ctx) {
+            if (err) *err = "Failed to allocate AVCodecContext";
+            return false;
+        }
+
+        int rc = avcodec_parameters_to_context(ctx.get(), stream->codecpar);
+        if (rc < 0) {
+            if (err) *err = "avcodec_parameters_to_context failed: " + av_err_string(rc);
+            return false;
+        }
+
+        ctx->thread_count = 0;  // let FFmpeg decide
+        rc = avcodec_open2(ctx.get(), decoder, nullptr);
+        if (rc < 0) {
+            if (err) *err = "avcodec_open2 failed: " + av_err_string(rc);
+            return false;
+        }
+
+        const int nb_ch = ctx->ch_layout.nb_channels > 0 ? ctx->ch_layout.nb_channels : 1;
+        AVChannelLayout in_layout{};
+        if (ctx->ch_layout.nb_channels > 0) {
+            av_channel_layout_copy(&in_layout, &ctx->ch_layout);
+        } else {
+            av_channel_layout_default(&in_layout, nb_ch);
+        }
+
+        AVChannelLayout out_layout{};
+        av_channel_layout_copy(&out_layout, &in_layout);
+
+        SwrContext* raw_swr = nullptr;
+        rc = swr_alloc_set_opts2(
+            &raw_swr,
+            &out_layout,
+            AV_SAMPLE_FMT_FLTP,
+            ctx->sample_rate,
+            &in_layout,
+            ctx->sample_fmt,
+            ctx->sample_rate,
+            0,
+            nullptr);
+        av_channel_layout_uninit(&in_layout);
+        av_channel_layout_uninit(&out_layout);
+
+        if (rc < 0 || raw_swr == nullptr) {
+            if (err) *err = "swr_alloc_set_opts2 failed: " + av_err_string(rc);
+            return false;
+        }
+
+        SwrContextPtr swr(raw_swr);
+        rc = swr_init(swr.get());
+        if (rc < 0) {
+            if (err) *err = "swr_init failed: " + av_err_string(rc);
+            return false;
+        }
+
+        codec_ctx = std::move(ctx);
+        swr_ctx = std::move(swr);
+        frame.reset(av_frame_alloc());
+        packet.reset(av_packet_alloc());
+        active_stream_index = stream_idx;
+        seq_eof = false;
+        seq_decoded_samples = 0;
+        out_sr = static_cast<uint32_t>(codec_ctx->sample_rate);
+        out_ch = static_cast<uint32_t>(nb_ch);
+
+        // Seek back to start for clean sequential decoding
+        av_seek_frame(fmt_ctx.get(), active_stream_index, 0, AVSEEK_FLAG_BACKWARD);
+        avcodec_flush_buffers(codec_ctx.get());
+        return true;
+    }
+
+    /// Converts an AVFrame to planar float32 and appends to `dst_planes`.
+    int convert_frame_append(AVFrame* f, uint32_t nb_ch, std::vector<std::vector<float>>& dst_planes) {
+        const int out_samples = swr_get_out_samples(swr_ctx.get(), f->nb_samples);
+        if (out_samples <= 0) return 0;
+
+        std::vector<std::vector<float>> tmp(nb_ch, std::vector<float>(static_cast<size_t>(out_samples)));
+        std::vector<uint8_t*> out_ptrs(nb_ch);
+        for (uint32_t c = 0; c < nb_ch; ++c) {
+            out_ptrs[c] = reinterpret_cast<uint8_t*>(tmp[c].data());
+        }
+
+        const int converted = swr_convert(
+            swr_ctx.get(),
+            out_ptrs.data(),
+            out_samples,
+            const_cast<const uint8_t**>(f->extended_data),
+            f->nb_samples);
+        if (converted <= 0) return 0;
+
+        for (uint32_t c = 0; c < nb_ch; ++c) {
+            dst_planes[c].insert(dst_planes[c].end(), tmp[c].begin(), tmp[c].begin() + converted);
+        }
+        return converted;
+    }
+};
+
+AudioDecoder::AudioDecoder(size_t max_cache_bytes)
+    : impl_(std::make_unique<Impl>()), max_cache_bytes_(max_cache_bytes) {}
+
+AudioDecoder::~AudioDecoder() = default;
+
+bool AudioDecoder::open(const std::string& utf8_path, std::string* error_out) {
+    static std::once_flag av_log_once;
+    std::call_once(av_log_once, []() { av_log_set_level(AV_LOG_ERROR); });
+
+    std::lock_guard<std::mutex> dlock(decode_mutex_);
+    std::lock_guard<std::mutex> clock(cache_mutex_);
+
+    lru_list_.clear();
+    lru_map_.clear();
+    current_cache_bytes_ = 0;
+    next_seq_chunk_ = 0;
+    seq_residual_.clear();
+    fully_decoded_.store(false, std::memory_order_release);
+
+    AVFormatContext* raw_fmt = nullptr;
+    int rc = avformat_open_input(&raw_fmt, utf8_path.c_str(), nullptr, nullptr);
+    if (rc < 0 || raw_fmt == nullptr) {
+        if (error_out) *error_out = "Failed to open audio file: " + av_err_string(rc);
+        return false;
+    }
+
+    FormatContextPtr fmt(raw_fmt);
+    rc = avformat_find_stream_info(fmt.get(), nullptr);
+    if (rc < 0) {
+        if (error_out) *error_out = "Failed to probe stream info: " + av_err_string(rc);
+        return false;
+    }
+
+    meta_ = AudioDocumentMeta{};
+    meta_.file_path = utf8_path;
+    meta_.title = get_dict_tag(fmt->metadata, "title");
+    meta_.artist = get_dict_tag(fmt->metadata, "artist");
+    meta_.album = get_dict_tag(fmt->metadata, "album");
+
+    int default_stream = av_find_best_stream(fmt.get(), AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+    for (unsigned i = 0; i < fmt->nb_streams; ++i) {
+        AVStream* st = fmt->streams[i];
+        if (st->codecpar->codec_type != AVMEDIA_TYPE_AUDIO) continue;
+        if (default_stream < 0) default_stream = static_cast<int>(i);
+
+        StreamInfo info{};
+        info.index = i;
+        const AVCodecDescriptor* desc = avcodec_descriptor_get(st->codecpar->codec_id);
+        info.codec = (desc != nullptr && desc->name != nullptr) ? desc->name : "unknown";
+        info.sample_rate = static_cast<uint32_t>(std::max(0, st->codecpar->sample_rate));
+        info.channels = static_cast<uint32_t>(std::max(0, st->codecpar->ch_layout.nb_channels));
+        info.bit_depth = infer_bit_depth(st->codecpar);
+        info.bitrate = st->codecpar->bit_rate > 0
+            ? static_cast<uint64_t>(st->codecpar->bit_rate)
+            : (fmt->bit_rate > 0 ? static_cast<uint64_t>(fmt->bit_rate) : 0ULL);
+        info.language = get_dict_tag(st->metadata, "language");
+        info.title = get_dict_tag(st->metadata, "title");
+        meta_.streams.push_back(std::move(info));
+    }
+
+    if (default_stream < 0 || meta_.streams.empty()) {
+        if (error_out) *error_out = "No audio stream found in file";
+        return false;
+    }
+
+    impl_->path = utf8_path;
+    impl_->fmt_ctx = std::move(fmt);
+
+    if (!impl_->init_stream(default_stream, sample_rate_, channels_, error_out)) {
+        return false;
+    }
+
+    AVStream* active = impl_->fmt_ctx->streams[default_stream];
+    double dur = 0.0;
+    if (active->duration != AV_NOPTS_VALUE && active->duration > 0) {
+        dur = static_cast<double>(active->duration) * av_q2d(active->time_base);
+    } else if (impl_->fmt_ctx->duration != AV_NOPTS_VALUE && impl_->fmt_ctx->duration > 0) {
+        dur = static_cast<double>(impl_->fmt_ctx->duration) / static_cast<double>(AV_TIME_BASE);
+    }
+
+    meta_.sample_rate = sample_rate_;
+    meta_.channels = channels_;
+    meta_.duration_sec = dur;
+    const AVCodecDescriptor* desc = avcodec_descriptor_get(active->codecpar->codec_id);
+    meta_.codec = (desc != nullptr && desc->name != nullptr) ? desc->name : "unknown";
+    meta_.bit_depth = infer_bit_depth(active->codecpar);
+    meta_.bitrate = active->codecpar->bit_rate > 0
+        ? static_cast<uint64_t>(active->codecpar->bit_rate)
+        : (impl_->fmt_ctx->bit_rate > 0 ? static_cast<uint64_t>(impl_->fmt_ctx->bit_rate) : 0ULL);
+
+    chunk_samples_ = std::max(1u, sample_rate_ * 10u);  // 10 seconds per chunk
+    const int64_t est_samples = std::max<int64_t>(
+        1, static_cast<int64_t>(std::llround(dur * static_cast<double>(sample_rate_))));
+    total_samples_.store(est_samples, std::memory_order_release);
+
+    seq_residual_.assign(channels_, {});
+    return true;
+}
+
+bool AudioDecoder::select_stream(uint32_t stream_index, std::string* error_out) {
+    std::lock_guard<std::mutex> dlock(decode_mutex_);
+    std::lock_guard<std::mutex> clock(cache_mutex_);
+
+    if (impl_->active_stream_index == static_cast<int>(stream_index)) {
+        return true;
+    }
+
+    lru_list_.clear();
+    lru_map_.clear();
+    current_cache_bytes_ = 0;
+    next_seq_chunk_ = 0;
+    fully_decoded_.store(false, std::memory_order_release);
+
+    if (!impl_->init_stream(static_cast<int>(stream_index), sample_rate_, channels_, error_out)) {
+        return false;
+    }
+
+    chunk_samples_ = std::max(1u, sample_rate_ * 10u);
+    seq_residual_.assign(channels_, {});
+    return true;
+}
+
+void AudioDecoder::insert_chunk_locked(std::shared_ptr<PcmChunk> chunk) {
+    const uint64_t idx = chunk->chunk_index;
+    const size_t bytes = chunk->memory_bytes();
+
+    auto it = lru_map_.find(idx);
+    if (it != lru_map_.end()) {
+        current_cache_bytes_ -= it->second->second->memory_bytes();
+        lru_list_.erase(it->second);
+        lru_map_.erase(it);
+    }
+
+    lru_list_.emplace_front(idx, std::move(chunk));
+    lru_map_[idx] = lru_list_.begin();
+    current_cache_bytes_ += bytes;
+    evict_if_needed_locked();
+}
+
+void AudioDecoder::evict_if_needed_locked() {
+    while (current_cache_bytes_ > max_cache_bytes_ && lru_list_.size() > 2) {
+        auto& back = lru_list_.back();
+        current_cache_bytes_ -= back.second->memory_bytes();
+        lru_map_.erase(back.first);
+        lru_list_.pop_back();
+    }
+}
+
+bool AudioDecoder::decode_sequential_until(uint64_t target_chunk) {
+    // Caller must hold decode_mutex_
+    if (impl_->seq_eof) {
+        return false;
+    }
+
+    while (next_seq_chunk_ <= target_chunk && !impl_->seq_eof) {
+        while (seq_residual_[0].size() < chunk_samples_ && !impl_->seq_eof) {
+            int rc = av_read_frame(impl_->fmt_ctx.get(), impl_->packet.get());
+            if (rc < 0) {
+                // Flush decoder
+                avcodec_send_packet(impl_->codec_ctx.get(), nullptr);
+                while (avcodec_receive_frame(impl_->codec_ctx.get(), impl_->frame.get()) == 0) {
+                    impl_->seq_decoded_samples +=
+                        impl_->convert_frame_append(impl_->frame.get(), channels_, seq_residual_);
+                    av_frame_unref(impl_->frame.get());
+                }
+                impl_->seq_eof = true;
+                total_samples_.store(impl_->seq_decoded_samples, std::memory_order_release);
+                fully_decoded_.store(true, std::memory_order_release);
+                break;
+            }
+
+            if (impl_->packet->stream_index == impl_->active_stream_index) {
+                if (avcodec_send_packet(impl_->codec_ctx.get(), impl_->packet.get()) == 0) {
+                    while (avcodec_receive_frame(impl_->codec_ctx.get(), impl_->frame.get()) == 0) {
+                        impl_->seq_decoded_samples +=
+                            impl_->convert_frame_append(impl_->frame.get(), channels_, seq_residual_);
+                        av_frame_unref(impl_->frame.get());
+                    }
+                }
+            }
+            av_packet_unref(impl_->packet.get());
+        }
+
+        const size_t avail = seq_residual_[0].size();
+        if (avail == 0) {
+            break;
+        }
+
+        const uint32_t take = static_cast<uint32_t>(std::min<size_t>(avail, chunk_samples_));
+        auto chunk = std::make_shared<PcmChunk>();
+        chunk->chunk_index = next_seq_chunk_;
+        chunk->start_sample = static_cast<int64_t>(next_seq_chunk_) * static_cast<int64_t>(chunk_samples_);
+        chunk->sample_count = take;
+        chunk->channels = channels_;
+        chunk->planes.resize(channels_);
+
+        for (uint32_t c = 0; c < channels_; ++c) {
+            chunk->planes[c].assign(seq_residual_[c].begin(), seq_residual_[c].begin() + take);
+            seq_residual_[c].erase(seq_residual_[c].begin(), seq_residual_[c].begin() + take);
+        }
+
+        {
+            std::lock_guard<std::mutex> clock(cache_mutex_);
+            insert_chunk_locked(std::move(chunk));
+        }
+        ++next_seq_chunk_;
+    }
+
+    return true;
+}
+
+std::shared_ptr<const PcmChunk> AudioDecoder::decode_chunk_by_seek(uint64_t chunk_index) {
+    // Caller must hold decode_mutex_
+    // Create a local format+codec context so we don't disturb sequential state if still active,
+    // or seek directly when sequential decode is already done.
+    AVFormatContext* raw_fmt = nullptr;
+    if (avformat_open_input(&raw_fmt, impl_->path.c_str(), nullptr, nullptr) < 0 || raw_fmt == nullptr) {
+        return nullptr;
+    }
+    FormatContextPtr fmt(raw_fmt);
+    if (avformat_find_stream_info(fmt.get(), nullptr) < 0) {
+        return nullptr;
+    }
+
+    AVStream* st = fmt->streams[impl_->active_stream_index];
+    const AVCodec* dec = avcodec_find_decoder(st->codecpar->codec_id);
+    if (!dec) return nullptr;
+
+    CodecContextPtr cctx(avcodec_alloc_context3(dec));
+    if (!cctx || avcodec_parameters_to_context(cctx.get(), st->codecpar) < 0 ||
+        avcodec_open2(cctx.get(), dec, nullptr) < 0) {
+        return nullptr;
+    }
+
+    AVChannelLayout in_layout{};
+    if (cctx->ch_layout.nb_channels > 0) {
+        av_channel_layout_copy(&in_layout, &cctx->ch_layout);
+    } else {
+        av_channel_layout_default(&in_layout, static_cast<int>(channels_));
+    }
+    SwrContext* raw_swr = nullptr;
+    int rc = swr_alloc_set_opts2(
+        &raw_swr,
+        &in_layout, AV_SAMPLE_FMT_FLTP, static_cast<int>(sample_rate_),
+        &in_layout, cctx->sample_fmt, cctx->sample_rate,
+        0, nullptr);
+    av_channel_layout_uninit(&in_layout);
+    if (rc < 0 || !raw_swr) return nullptr;
+    SwrContextPtr swr(raw_swr);
+    if (swr_init(swr.get()) < 0) return nullptr;
+
+    const int64_t target_start = static_cast<int64_t>(chunk_index) * static_cast<int64_t>(chunk_samples_);
+    const double seek_sec = std::max(0.0, static_cast<double>(target_start) / static_cast<double>(sample_rate_) - 0.5);
+    const double tb = av_q2d(st->time_base);
+    if (tb > 0.0) {
+        const int64_t seek_ts = static_cast<int64_t>(seek_sec / tb);
+        av_seek_frame(fmt.get(), impl_->active_stream_index, seek_ts, AVSEEK_FLAG_BACKWARD);
+    }
+    avcodec_flush_buffers(cctx.get());
+
+    FramePtr frame(av_frame_alloc());
+    PacketPtr pkt(av_packet_alloc());
+
+    auto chunk = std::make_shared<PcmChunk>();
+    chunk->chunk_index = chunk_index;
+    chunk->start_sample = target_start;
+    chunk->channels = channels_;
+    chunk->planes.assign(channels_, std::vector<float>(chunk_samples_, 0.0f));
+    uint32_t filled = 0;
+
+    int64_t current_sample = -1;
+    bool done = false;
+    while (!done && av_read_frame(fmt.get(), pkt.get()) >= 0) {
+        if (pkt->stream_index == impl_->active_stream_index) {
+            if (avcodec_send_packet(cctx.get(), pkt.get()) == 0) {
+                while (avcodec_receive_frame(cctx.get(), frame.get()) == 0) {
+                    if (current_sample < 0) {
+                        if (frame->best_effort_timestamp != AV_NOPTS_VALUE) {
+                            const double t = static_cast<double>(frame->best_effort_timestamp) * av_q2d(st->time_base);
+                            current_sample = static_cast<int64_t>(std::llround(t * static_cast<double>(sample_rate_)));
+                        } else {
+                            current_sample = 0;
+                        }
+                    }
+
+                    const int out_s = swr_get_out_samples(swr.get(), frame->nb_samples);
+                    if (out_s > 0) {
+                        std::vector<std::vector<float>> tmp(channels_, std::vector<float>(static_cast<size_t>(out_s)));
+                        std::vector<uint8_t*> ptrs(channels_);
+                        for (uint32_t c = 0; c < channels_; ++c) {
+                            ptrs[c] = reinterpret_cast<uint8_t*>(tmp[c].data());
+                        }
+                        const int conv = swr_convert(
+                            swr.get(), ptrs.data(), out_s,
+                            const_cast<const uint8_t**>(frame->extended_data), frame->nb_samples);
+                        if (conv > 0) {
+                            const int64_t frame_end = current_sample + conv;
+                            const int64_t copy_start = std::max(current_sample, target_start);
+                            const int64_t copy_end = std::min(frame_end, target_start + static_cast<int64_t>(chunk_samples_));
+                            if (copy_end > copy_start) {
+                                const size_t src_off = static_cast<size_t>(copy_start - current_sample);
+                                const size_t dst_off = static_cast<size_t>(copy_start - target_start);
+                                const size_t n = static_cast<size_t>(copy_end - copy_start);
+                                for (uint32_t c = 0; c < channels_; ++c) {
+                                    std::memcpy(chunk->planes[c].data() + dst_off, tmp[c].data() + src_off, n * sizeof(float));
+                                }
+                                filled = std::max(filled, static_cast<uint32_t>(dst_off + n));
+                            }
+                            current_sample = frame_end;
+                            if (current_sample >= target_start + static_cast<int64_t>(chunk_samples_)) {
+                                done = true;
+                            }
+                        }
+                    }
+                    av_frame_unref(frame.get());
+                }
+            }
+        }
+        av_packet_unref(pkt.get());
+    }
+
+    chunk->sample_count = filled;
+    for (uint32_t c = 0; c < channels_; ++c) {
+        chunk->planes[c].resize(filled);
+    }
+
+    {
+        std::lock_guard<std::mutex> clock(cache_mutex_);
+        insert_chunk_locked(chunk);
+    }
+    return chunk;
+}
+
+std::shared_ptr<const PcmChunk> AudioDecoder::get_or_decode_chunk(uint64_t chunk_index) {
+    {
+        std::lock_guard<std::mutex> clock(cache_mutex_);
+        auto it = lru_map_.find(chunk_index);
+        if (it != lru_map_.end()) {
+            lru_list_.splice(lru_list_.begin(), lru_list_, it->second);
+            return it->second->second;
+        }
+    }
+
+    std::lock_guard<std::mutex> dlock(decode_mutex_);
+    // Re-check cache after acquiring decode lock
+    {
+        std::lock_guard<std::mutex> clock(cache_mutex_);
+        auto it = lru_map_.find(chunk_index);
+        if (it != lru_map_.end()) {
+            lru_list_.splice(lru_list_.begin(), lru_list_, it->second);
+            return it->second->second;
+        }
+    }
+
+    if (chunk_index >= next_seq_chunk_ && !impl_->seq_eof) {
+        decode_sequential_until(chunk_index);
+        std::lock_guard<std::mutex> clock(cache_mutex_);
+        auto it = lru_map_.find(chunk_index);
+        if (it != lru_map_.end()) {
+            return it->second->second;
+        }
+        return nullptr;
+    }
+
+    // Previously evicted chunk (only happens on huge files > 512 MB PCM)
+    if (chunk_index < next_seq_chunk_) {
+        return decode_chunk_by_seek(chunk_index);
+    }
+
+    return nullptr;
+}
+
+void AudioDecoder::read_mono(
+    int64_t start_sample,
+    size_t count,
+    ChannelMode mode,
+    uint32_t channel_index,
+    std::vector<float>& out) {
+    out.assign(count, 0.0f);
+    if (count == 0 || chunk_samples_ == 0 || channels_ == 0) return;
+
+    const int64_t req_end = start_sample + static_cast<int64_t>(count);
+    if (req_end <= 0) return;
+
+    const int64_t clamped_start = std::max<int64_t>(0, start_sample);
+    const uint64_t first_chunk = static_cast<uint64_t>(clamped_start / static_cast<int64_t>(chunk_samples_));
+    const uint64_t last_chunk = static_cast<uint64_t>((req_end - 1) / static_cast<int64_t>(chunk_samples_));
+
+    constexpr float kInvSqrt2 = 0.7071067811865475244f;
+
+    for (uint64_t ci = first_chunk; ci <= last_chunk; ++ci) {
+        auto chunk = get_or_decode_chunk(ci);
+        if (!chunk || chunk->sample_count == 0) break;
+
+        const int64_t chunk_start = chunk->start_sample;
+        const int64_t chunk_end = chunk_start + static_cast<int64_t>(chunk->sample_count);
+
+        const int64_t overlap_start = std::max(start_sample, chunk_start);
+        const int64_t overlap_end = std::min(req_end, chunk_end);
+        if (overlap_end <= overlap_start) continue;
+
+        const size_t src_off = static_cast<size_t>(overlap_start - chunk_start);
+        const size_t dst_off = static_cast<size_t>(overlap_start - start_sample);
+        const size_t n = static_cast<size_t>(overlap_end - overlap_start);
+
+        if (channels_ == 1) {
+            const float* p0 = chunk->planes[0].data() + src_off;
+            if (mode == ChannelMode::Side) {
+                // Mono has zero side component
+                continue;
+            }
+            std::memcpy(out.data() + dst_off, p0, n * sizeof(float));
+        } else {
+            switch (mode) {
+                case ChannelMode::Left: {
+                    std::memcpy(out.data() + dst_off, chunk->planes[0].data() + src_off, n * sizeof(float));
+                    break;
+                }
+                case ChannelMode::Right: {
+                    const uint32_t rc = std::min(1u, channels_ - 1u);
+                    std::memcpy(out.data() + dst_off, chunk->planes[rc].data() + src_off, n * sizeof(float));
+                    break;
+                }
+                case ChannelMode::Mid: {
+                    const float* l = chunk->planes[0].data() + src_off;
+                    const float* r = chunk->planes[1].data() + src_off;
+                    float* dst = out.data() + dst_off;
+                    for (size_t i = 0; i < n; ++i) {
+                        dst[i] = (l[i] + r[i]) * kInvSqrt2;
+                    }
+                    break;
+                }
+                case ChannelMode::Side: {
+                    const float* l = chunk->planes[0].data() + src_off;
+                    const float* r = chunk->planes[1].data() + src_off;
+                    float* dst = out.data() + dst_off;
+                    for (size_t i = 0; i < n; ++i) {
+                        dst[i] = (l[i] - r[i]) * kInvSqrt2;
+                    }
+                    break;
+                }
+                case ChannelMode::ChannelIndex: {
+                    const uint32_t c = std::min(channel_index, channels_ - 1u);
+                    std::memcpy(out.data() + dst_off, chunk->planes[c].data() + src_off, n * sizeof(float));
+                    break;
+                }
+                case ChannelMode::MonoMix:
+                default: {
+                    const float scale = 1.0f / static_cast<float>(channels_);
+                    float* dst = out.data() + dst_off;
+                    for (size_t i = 0; i < n; ++i) {
+                        float sum = 0.0f;
+                        for (uint32_t c = 0; c < channels_; ++c) {
+                            sum += chunk->planes[c][src_off + i];
+                        }
+                        dst[i] = sum * scale;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+}
+
+size_t AudioDecoder::read_stereo_interleaved(int64_t start_sample, size_t count, float* out_interleaved) {
+    if (count == 0 || chunk_samples_ == 0 || channels_ == 0 || out_interleaved == nullptr) {
+        return 0;
+    }
+    std::memset(out_interleaved, 0, count * 2 * sizeof(float));
+
+    const int64_t req_end = start_sample + static_cast<int64_t>(count);
+    if (req_end <= 0) return 0;
+
+    const int64_t clamped_start = std::max<int64_t>(0, start_sample);
+    const uint64_t first_chunk = static_cast<uint64_t>(clamped_start / static_cast<int64_t>(chunk_samples_));
+    const uint64_t last_chunk = static_cast<uint64_t>((req_end - 1) / static_cast<int64_t>(chunk_samples_));
+
+    size_t max_written = 0;
+    for (uint64_t ci = first_chunk; ci <= last_chunk; ++ci) {
+        auto chunk = get_or_decode_chunk(ci);
+        if (!chunk || chunk->sample_count == 0) break;
+
+        const int64_t chunk_start = chunk->start_sample;
+        const int64_t chunk_end = chunk_start + static_cast<int64_t>(chunk->sample_count);
+
+        const int64_t overlap_start = std::max(start_sample, chunk_start);
+        const int64_t overlap_end = std::min(req_end, chunk_end);
+        if (overlap_end <= overlap_start) continue;
+
+        const size_t src_off = static_cast<size_t>(overlap_start - chunk_start);
+        const size_t dst_off = static_cast<size_t>(overlap_start - start_sample);
+        const size_t n = static_cast<size_t>(overlap_end - overlap_start);
+
+        const float* l = chunk->planes[0].data() + src_off;
+        const float* r = (channels_ > 1 ? chunk->planes[1].data() : chunk->planes[0].data()) + src_off;
+
+        for (size_t i = 0; i < n; ++i) {
+            out_interleaved[(dst_off + i) * 2 + 0] = l[i];
+            out_interleaved[(dst_off + i) * 2 + 1] = r[i];
+        }
+        max_written = std::max(max_written, dst_off + n);
+    }
+    return max_written;
+}
+
+bool AudioDecoder::visit_all_chunks(
+    const std::function<bool(const std::vector<std::vector<float>>& planes, uint32_t count)>& visitor,
+    const std::function<void(double decoded_ratio)>& progress_cb) {
+    if (chunk_samples_ == 0 || channels_ == 0) return false;
+
+    const int64_t est_total = std::max<int64_t>(1, total_samples());
+    uint64_t ci = 0;
+    int64_t processed = 0;
+    while (true) {
+        auto chunk = get_or_decode_chunk(ci);
+        if (!chunk || chunk->sample_count == 0) break;
+
+        if (!visitor(chunk->planes, chunk->sample_count)) {
+            return false;  // cancelled
+        }
+        processed += chunk->sample_count;
+        if (progress_cb) {
+            const double ratio = std::clamp(
+                static_cast<double>(processed) / static_cast<double>(std::max<int64_t>(est_total, processed)),
+                0.0, 1.0);
+            progress_cb(ratio);
+        }
+        ++ci;
+    }
+    if (progress_cb) {
+        progress_cb(1.0);
+    }
+    return true;
+}
+
+}  // namespace tonemap

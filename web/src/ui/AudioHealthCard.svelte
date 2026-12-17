@@ -1,0 +1,150 @@
+<script lang="ts">
+  import type { AudioMetrics, AuthenticityVerdict } from "../bridge/protocol";
+  import { i18n } from "../i18n/i18n.svelte";
+
+  interface Props {
+    hasDoc: boolean;
+    metrics: AudioMetrics | null;
+    decodeProgress: number | null;
+  }
+
+  let { hasDoc, metrics, decodeProgress }: Props = $props();
+
+  const statusBadge = $derived(
+    !hasDoc ? i18n.t("metrics.idle") : metrics ? i18n.t("metrics.ready") : i18n.t("metrics.scanning"),
+  );
+
+  const auth = $derived(metrics?.authenticity ?? null);
+
+  function verdictTone(v: AuthenticityVerdict): string {
+    switch (v) {
+      case "verified_hires":
+      case "verified_lossless":
+        return "border-emerald-400/45 bg-emerald-400/12 text-emerald-200";
+      case "suspect_upsampled":
+      case "suspect_transcode":
+      case "suspect_padded_bits":
+        return "border-amber-400/55 bg-amber-500/15 text-amber-200";
+      case "lossy_native":
+        return "border-sky-400/40 bg-sky-400/12 text-sky-200";
+      default:
+        return "border-slate-400/25 bg-elevated text-slate-300";
+    }
+  }
+
+  const verdictLabel = $derived.by(() => {
+    if (!auth) return "";
+    const key = `auth.verdict.${auth.verdict}` as
+      | "auth.verdict.verified_hires"
+      | "auth.verdict.verified_lossless"
+      | "auth.verdict.suspect_upsampled"
+      | "auth.verdict.suspect_transcode"
+      | "auth.verdict.suspect_padded_bits"
+      | "auth.verdict.lossy_native"
+      | "auth.verdict.inconclusive";
+    return i18n.t(key);
+  });
+
+  const bitDepthLabel = $derived.by(() => {
+    if (!auth) return "—";
+    if (!auth.isLosslessCodec) return i18n.t("auth.bitDepthLossy");
+    if (auth.reportedBitDepth >= 24 && auth.effectiveBitDepth > 0 && auth.effectiveBitDepth < auth.reportedBitDepth && auth.unusedLsbBits >= 4) {
+      return i18n.t("auth.bitDepthPadded", {
+        eff: auth.effectiveBitDepth,
+        rep: auth.reportedBitDepth,
+        pad: auth.unusedLsbBits,
+      });
+    }
+    return auth.effectiveBitDepth > 0
+      ? i18n.t("auth.bitDepthExact", { eff: auth.effectiveBitDepth })
+      : "—";
+  });
+
+  const cutoffLabel = $derived.by(() => {
+    if (!auth) return "—";
+    if (auth.brickwallCutoffHz > 0) {
+      return i18n.t("auth.cutoffVal", {
+        khz: (auth.brickwallCutoffHz / 1000).toFixed(1),
+        drop: Math.round(auth.brickwallDropDb),
+      });
+    }
+    return i18n.t("auth.cutoffNone");
+  });
+</script>
+
+<section class="pb-3.5 mb-3.5 border-b border-slate-400/15">
+  <div class="flex items-center justify-between mb-2.5">
+    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400 m-0">{i18n.t("sec.health")}</h2>
+    <span class="text-[11px] font-semibold px-2 py-0.5 rounded border border-slate-400/20 bg-elevated text-slate-400">
+      {statusBadge}
+    </span>
+  </div>
+
+  {#if decodeProgress !== null && decodeProgress < 1}
+    <progress class="w-full h-1.5 mb-2.5" max="100" value={Math.round(decodeProgress * 100)}></progress>
+  {/if}
+
+  <dl class="grid grid-cols-2 gap-2 m-0">
+    <div class="px-2.5 py-2 rounded-md bg-elevated border border-slate-400/15">
+      <dt class="text-[11.5px] text-slate-400 mb-0.5">{i18n.t("metrics.lufs")}</dt>
+      <dd class="m-0 text-[13.5px] font-semibold font-mono">{metrics ? `${metrics.integratedLufs.toFixed(1)} LUFS` : "— LUFS"}</dd>
+    </div>
+    <div class="px-2.5 py-2 rounded-md bg-elevated border border-slate-400/15">
+      <dt class="text-[11.5px] text-slate-400 mb-0.5">{i18n.t("metrics.peak")}</dt>
+      <dd class={`m-0 text-[13.5px] font-semibold font-mono ${metrics ? (metrics.truePeakDbfs > -0.1 ? "text-rose-400" : "text-emerald-400") : ""}`}>
+        {metrics ? `${metrics.truePeakDbfs.toFixed(2)} dBTP` : "— dBTP"}
+      </dd>
+    </div>
+    <div class="px-2.5 py-2 rounded-md bg-elevated border border-slate-400/15">
+      <dt class="text-[11.5px] text-slate-400 mb-0.5">{i18n.t("metrics.dr")}</dt>
+      <dd class="m-0 text-[13.5px] font-semibold font-mono">{metrics ? `DR ${metrics.drScore.toFixed(1)}` : "DR —"}</dd>
+    </div>
+    <div class="px-2.5 py-2 rounded-md bg-elevated border border-slate-400/15">
+      <dt class="text-[11.5px] text-slate-400 mb-0.5">{i18n.t("metrics.clipped")}</dt>
+      <dd class={`m-0 text-[13.5px] font-semibold font-mono ${metrics ? (metrics.clippedSamples > 0 ? "text-rose-400" : "text-emerald-400") : ""}`}>
+        {metrics ? metrics.clippedSamples.toLocaleString() : "—"}
+      </dd>
+    </div>
+  </dl>
+
+  {#if auth}
+    <div class="mt-2.5 p-2.5 rounded-md bg-[#0d111a] border border-slate-400/15">
+      <div class="flex items-center justify-between gap-2 mb-2">
+        <span class="text-[11px] font-semibold text-slate-400">{i18n.t("auth.title")}</span>
+      </div>
+
+      <div class={`px-2.5 py-1.5 rounded-md border text-[12.5px] font-semibold mb-2 ${verdictTone(auth.verdict)}`}>
+        {verdictLabel}
+      </div>
+
+      <dl class="m-0 grid gap-1.5 text-[12px]">
+        <div class="flex justify-between items-baseline gap-2">
+          <dt class="text-slate-400 shrink-0">{i18n.t("auth.bitDepth")}</dt>
+          <dd class={`m-0 font-mono text-right ${auth.reportedBitDepth >= 24 && auth.effectiveBitDepth > 0 && auth.effectiveBitDepth <= 16 ? "text-amber-300 font-semibold" : "text-slate-200"}`}>
+            {bitDepthLabel}
+          </dd>
+        </div>
+        <div class="flex justify-between items-baseline gap-2">
+          <dt class="text-slate-400 shrink-0">{i18n.t("auth.bandwidth")}</dt>
+          <dd class="m-0 font-mono text-slate-200">{(auth.bandwidthHz / 1000).toFixed(1)} kHz</dd>
+        </div>
+        <div class="flex justify-between items-baseline gap-2">
+          <dt class="text-slate-400 shrink-0">{i18n.t("auth.cutoff")}</dt>
+          <dd class={`m-0 font-mono text-right ${auth.brickwallCutoffHz > 0 ? "text-amber-300 font-semibold" : "text-slate-300"}`}>
+            {cutoffLabel}
+          </dd>
+        </div>
+        {#if auth.ultrasonicPeakDb > -159.5}
+          <div class="flex justify-between items-baseline gap-2">
+            <dt class="text-slate-400 shrink-0">{i18n.t("auth.ultrasonic")}</dt>
+            <dd class={`m-0 font-mono ${auth.ultrasonicPeakDb < -104 ? "text-amber-300" : "text-emerald-300"}`}>
+              {auth.ultrasonicPeakDb.toFixed(1)} dBFS
+            </dd>
+          </div>
+        {/if}
+      </dl>
+
+      <p class="mt-2 mb-0 text-[11px] leading-snug text-slate-500">{i18n.t("auth.note")}</p>
+    </div>
+  {/if}
+</section>

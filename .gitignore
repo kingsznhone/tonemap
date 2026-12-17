@@ -1,7 +1,11 @@
+/materials/
+
 # Build outputs
 /build/
+/dist/
 /out/
 /cmake-build-*/
+*.msix
 *.o
 *.obj
 *.a
@@ -16,6 +20,7 @@
 
 # vcpkg
 /vcpkg_installed/
+/vcpkg_installed_static/
 
 # Node / Web frontend
 /web/node_modules/

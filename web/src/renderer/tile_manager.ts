@@ -1,0 +1,531 @@
+import {
+  type LodInfo,
+  type ParsedTile,
+  type TileFreqAxis,
+  decodeQuantizedDb,
+} from "../bridge/protocol";
+
+export interface TileAxisMeta {
+  freqAxis: TileFreqAxis;
+  freqMinHz: number;
+  freqMaxHz: number;
+}
+
+export interface GpuTile {
+  key: string;
+  docId: string;
+  generationId: number;
+  lod: number;
+  tileX: number;
+  width: number;
+  /** Full CPU frequency bin count (for quantizedDb lookup). */
+  height: number;
+  /** Uploaded GPU texture height (clamped to GL_MAX_TEXTURE_SIZE). */
+  texHeight: number;
+  startSec: number;
+  stepSec: number;
+  endSec: number;
+  freqAxis: TileFreqAxis;
+  freqMinHz: number;
+  freqMaxHz: number;
+  texture: WebGLTexture;
+  quantizedDb: Uint16Array;
+  byteSize: number;
+  lastUsedFrame: number;
+}
+
+export type TileFetcher = (
+  docId: string,
+  generationId: number,
+  lod: number,
+  tileX: number,
+  signal: AbortSignal,
+) => Promise<ParsedTile | null>;
+
+const MAX_GPU_CACHE_BYTES = 256 * 1024 * 1024; // 256 MB GPU LRU cache
+
+export class TileManager {
+  private readonly gl: WebGL2RenderingContext;
+  private readonly maxTextureSize: number;
+  private readonly fetcher: TileFetcher;
+  private readonly onTileReady: (lod: number) => void;
+
+  private readonly cache = new Map<string, GpuTile>();
+  private readonly inflight = new Map<string, AbortController>();
+  private readonly playheadKeys = new Set<string>();
+  private readonly visibleKeys = new Set<string>();
+  private cacheBytes = 0;
+  private frameCounter = 0;
+
+  private docId = "";
+  private generationId = 0;
+  private lodLevels: LodInfo[] = [];
+  private activeLod = -1;
+
+  constructor(gl: WebGL2RenderingContext, fetcher: TileFetcher, onTileReady: (lod: number) => void) {
+    this.gl = gl;
+    this.maxTextureSize = Math.max(2048, Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 8192);
+    this.fetcher = fetcher;
+    this.onTileReady = onTileReady;
+  }
+
+  setDocument(docId: string, generationId: number, lodLevels: LodInfo[]): void {
+    if (this.docId !== docId || this.generationId !== generationId) {
+      this.clearAll();
+    }
+    this.docId = docId;
+    this.generationId = generationId;
+    this.lodLevels = lodLevels;
+  }
+
+  clearAll(): void {
+    this.abortAllInflight();
+    this.playheadKeys.clear();
+    this.visibleKeys.clear();
+    this.activeLod = -1;
+    for (const tile of this.cache.values()) {
+      this.gl.deleteTexture(tile.texture);
+    }
+    this.cache.clear();
+    this.cacheBytes = 0;
+  }
+
+  get stats(): { cachedTiles: number; vramMb: number; inflightCount: number } {
+    return {
+      cachedTiles: this.cache.size,
+      vramMb: this.cacheBytes / (1024 * 1024),
+      inflightCount: this.inflight.size,
+    };
+  }
+
+  getLodLevels(): readonly LodInfo[] {
+    return this.lodLevels;
+  }
+
+  /**
+   * Selects the target LOD with a 37% Schmitt-trigger hysteresis band so panning,
+   * resizing, or zooming near an LOD boundary never oscillates between adjacent levels.
+   */
+  chooseLod(tStart: number, tEnd: number, viewportWidthPx: number): number {
+    const count = this.lodLevels.length;
+    if (count === 0) return 0;
+    const span = Math.max(1e-6, tEnd - tStart);
+    const secPerPx = span / Math.max(1, viewportWidthPx);
+
+    if (this.activeLod < 0 || this.activeLod >= count) {
+      let init = count - 1;
+      for (let i = 0; i < count; i++) {
+        if (this.lodLevels[i]!.stepSec <= secPerPx * 1.15) {
+          init = i;
+          break;
+        }
+      }
+      this.activeLod = init;
+      return init;
+    }
+
+    // Upgrade to finer LOD only when current LOD stretches > 1.30 px per column
+    while (this.activeLod < count - 1 && this.lodLevels[this.activeLod]!.stepSec > secPerPx * 1.3) {
+      this.activeLod++;
+    }
+    // Downgrade to coarser LOD only when coarser LOD already has <= 0.95 px per column
+    while (this.activeLod > 0 && this.lodLevels[this.activeLod - 1]!.stepSec <= secPerPx * 0.95) {
+      this.activeLod--;
+    }
+
+    return this.activeLod;
+  }
+
+  /**
+   * Plan A: Prefetches the finest-LOD (LOD_max) tile under the active playhead (+ 1 lookahead tile
+   * when approaching the end of the current tile) so the 2D RTA slice runs at native 86-187 Hz STFT
+   * resolution even when zoomed out to LOD 0 overview.
+   */
+  prefetchPlayheadTile(timeSec: number): void {
+    if (!this.docId || this.lodLevels.length <= 1) return;
+    const maxLod = this.lodLevels.length - 1;
+    const info = this.lodLevels[maxLod]!;
+    const tileDur = info.tileWidth * info.stepSec;
+    if (tileDur <= 0) return;
+
+    const tx = Math.min(info.numTiles - 1, Math.max(0, Math.floor(timeSec / tileDur)));
+    const fracInTile = (timeSec - tx * tileDur) / tileDur;
+
+    this.playheadKeys.clear();
+    const curKey = this.makeKey(maxLod, tx);
+    this.playheadKeys.add(curKey);
+    const curTile = this.cache.get(curKey);
+    if (curTile) {
+      curTile.lastUsedFrame = this.frameCounter;
+    } else {
+      this.enqueueFetch(maxLod, tx, curKey);
+    }
+
+    // Look ahead to the next tile once > 65% through the current tile for zero-gap transitions
+    if (fracInTile > 0.65 && tx + 1 < info.numTiles) {
+      const nextKey = this.makeKey(maxLod, tx + 1);
+      this.playheadKeys.add(nextKey);
+      const nextTile = this.cache.get(nextKey);
+      if (nextTile) {
+        nextTile.lastUsedFrame = this.frameCounter;
+      } else {
+        this.enqueueFetch(maxLod, tx + 1, nextKey);
+      }
+    }
+  }
+
+  clearPlayheadPrefetch(): void {
+    this.playheadKeys.clear();
+  }
+
+  /**
+   * Ensures overview (LOD 0) and target LOD tiles covering [tStart, tEnd] are queued.
+   * Aborts stale in-flight requests outside the viewport + 1-tile prefetch margin.
+   */
+  requestVisibleTiles(tStart: number, tEnd: number, viewportWidthPx: number): {
+    targetLod: number;
+    drawTiles: GpuTile[];
+  } {
+    this.frameCounter++;
+    const drawTiles: GpuTile[] = [];
+    if (!this.docId || this.lodLevels.length === 0) {
+      return { targetLod: 0, drawTiles };
+    }
+
+    const targetLod = this.chooseLod(tStart, tEnd, viewportWidthPx);
+    const wantedKeys = new Set<string>(this.playheadKeys);
+    this.visibleKeys.clear();
+
+    // Always keep LOD 0 requested/cached as instant seamless fallback + minimap source
+    const l0 = this.lodLevels[0]!;
+    for (let tx = 0; tx < l0.numTiles; tx++) {
+      const key = this.makeKey(0, tx);
+      wantedKeys.add(key);
+      const cached = this.cache.get(key);
+      if (cached) {
+        cached.lastUsedFrame = this.frameCounter;
+        if (cached.endSec >= tStart && cached.startSec <= tEnd) {
+          drawTiles.push(cached);
+        }
+      } else {
+        this.enqueueFetch(0, tx, key);
+      }
+    }
+
+    // Request visible range + 1-tile prefetch margin at targetLod
+    if (targetLod > 0) {
+      const info = this.lodLevels[targetLod]!;
+      const tileDur = info.tileWidth * info.stepSec;
+      const minTx = Math.max(0, Math.floor(tStart / tileDur) - 1);
+      const maxTx = Math.min(info.numTiles - 1, Math.floor(tEnd / tileDur) + 1);
+
+      // Draw any cached intermediate coarse tiles first, then targetLod on top
+      for (let lod = 1; lod < targetLod; lod++) {
+        const lInfo = this.lodLevels[lod]!;
+        const lDur = lInfo.tileWidth * lInfo.stepSec;
+        const a = Math.max(0, Math.floor(tStart / lDur));
+        const b = Math.min(lInfo.numTiles - 1, Math.floor(tEnd / lDur));
+        for (let tx = a; tx <= b; tx++) {
+          const cached = this.cache.get(this.makeKey(lod, tx));
+          if (cached) {
+            cached.lastUsedFrame = this.frameCounter;
+            drawTiles.push(cached);
+          }
+        }
+      }
+
+      for (let tx = minTx; tx <= maxTx; tx++) {
+        const key = this.makeKey(targetLod, tx);
+        wantedKeys.add(key);
+        this.visibleKeys.add(key);
+        const cached = this.cache.get(key);
+        if (cached) {
+          cached.lastUsedFrame = this.frameCounter;
+          if (cached.endSec >= tStart && cached.startSec <= tEnd) {
+            drawTiles.push(cached);
+          }
+        } else {
+          this.enqueueFetch(targetLod, tx, key);
+        }
+      }
+    }
+
+    // Abort in-flight tiles that have scrolled out of viewport + prefetch margin
+    for (const [key, ctrl] of this.inflight.entries()) {
+      if (!wantedKeys.has(key)) {
+        ctrl.abort();
+        this.inflight.delete(key);
+      }
+    }
+
+    return { targetLod, drawTiles };
+  }
+
+  /** Returns all cached LOD 0 tiles for rendering the overview minimap. */
+  getOverviewTiles(): GpuTile[] {
+    const out: GpuTile[] = [];
+    if (this.lodLevels.length === 0) return out;
+    const l0 = this.lodLevels[0]!;
+    for (let tx = 0; tx < l0.numTiles; tx++) {
+      const t = this.cache.get(this.makeKey(0, tx));
+      if (t) out.push(t);
+    }
+    return out;
+  }
+
+  /** Returns the active tile frequency axis mapping (linear for STFT/MultiRes, log for Wavelet). */
+  getTileAxisMeta(nyquist: number): TileAxisMeta {
+    const l0 = this.lodLevels[0];
+    if (l0?.freqAxis === "log" && (l0.freqMaxHz ?? 0) > (l0.freqMinHz ?? 0)) {
+      return {
+        freqAxis: "log",
+        freqMinHz: Math.max(1, l0.freqMinHz ?? 20),
+        freqMaxHz: l0.freqMaxHz ?? nyquist,
+      };
+    }
+    return { freqAxis: "linear", freqMinHz: 0, freqMaxHz: Math.max(1, nyquist) };
+  }
+
+  /** Zero-IPC exact dBFS lookup at (timeSec, hz) from the finest cached tile available. */
+  sampleDbAt(timeSec: number, hz: number, nyquist: number): number | null {
+    if (nyquist <= 0 || this.lodLevels.length === 0) return null;
+
+    for (let lod = this.lodLevels.length - 1; lod >= 0; lod--) {
+      const info = this.lodLevels[lod]!;
+      const tileDur = info.tileWidth * info.stepSec;
+      const tx = Math.floor(timeSec / tileDur);
+      if (tx < 0 || tx >= info.numTiles) continue;
+
+      const tile = this.cache.get(this.makeKey(lod, tx));
+      if (!tile || tile.width === 0 || tile.height === 0) continue;
+
+      let normFreq: number;
+      if (tile.freqAxis === "log" && tile.freqMaxHz > tile.freqMinHz) {
+        if (hz < tile.freqMinHz * 0.98 || hz > tile.freqMaxHz * 1.02) return -160;
+        normFreq = Math.min(
+          1,
+          Math.max(0, Math.log(Math.max(hz, tile.freqMinHz) / tile.freqMinHz) / Math.log(tile.freqMaxHz / tile.freqMinHz)),
+        );
+      } else {
+        normFreq = Math.min(1, Math.max(0, hz / nyquist));
+      }
+
+      const col = Math.min(
+        tile.width - 1,
+        Math.max(0, Math.round((timeSec - tile.startSec) / tile.stepSec)),
+      );
+      const bin = Math.min(tile.height - 1, Math.max(0, Math.round(normFreq * (tile.height - 1))));
+      const q = tile.quantizedDb[bin * tile.width + col];
+      if (q !== undefined) {
+        return decodeQuantizedDb(q);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Fills `outDb` with the sub-column linearly interpolated vertical spectrum slice at `timeSec`
+   * from the finest cached tile available (including playhead-prefetched LOD_max tiles!).
+   */
+  sampleColumnSlice(timeSec: number, outDb: Float32Array): number {
+    if (this.lodLevels.length === 0) return 0;
+    for (let lod = this.lodLevels.length - 1; lod >= 0; lod--) {
+      const info = this.lodLevels[lod]!;
+      const tileDur = info.tileWidth * info.stepSec;
+      const tx = Math.floor(timeSec / tileDur);
+      if (tx < 0 || tx >= info.numTiles) continue;
+
+      const tile = this.cache.get(this.makeKey(lod, tx));
+      if (!tile || tile.width === 0 || tile.height === 0) continue;
+
+      const colF = Math.min(
+        tile.width - 1,
+        Math.max(0, (timeSec - tile.startSec) / tile.stepSec),
+      );
+      const col0 = Math.floor(colF);
+      const col1 = Math.min(tile.width - 1, col0 + 1);
+      const frac = colF - col0;
+      const invFrac = 1.0 - frac;
+
+      const bins = Math.min(tile.height, outDb.length);
+      const w = tile.width;
+      const qArr = tile.quantizedDb;
+      if (col0 === col1 || frac < 1e-4) {
+        for (let y = 0; y < bins; y++) {
+          outDb[y] = decodeQuantizedDb(qArr[y * w + col0] ?? 0);
+        }
+      } else {
+        for (let y = 0; y < bins; y++) {
+          const row = y * w;
+          const d0 = decodeQuantizedDb(qArr[row + col0] ?? 0);
+          const d1 = decodeQuantizedDb(qArr[row + col1] ?? 0);
+          outDb[y] = d0 * invFrac + d1 * frac;
+        }
+      }
+      return bins;
+    }
+    return 0;
+  }
+
+  private makeKey(lod: number, tileX: number): string {
+    return `${this.docId}:${this.generationId}:${lod}:${tileX}`;
+  }
+
+  private abortAllInflight(): void {
+    for (const ctrl of this.inflight.values()) {
+      ctrl.abort();
+    }
+    this.inflight.clear();
+  }
+
+  private enqueueFetch(lod: number, tileX: number, key: string): void {
+    if (this.inflight.has(key)) return;
+
+    const docId = this.docId;
+    const gen = this.generationId;
+    const ctrl = new AbortController();
+    this.inflight.set(key, ctrl);
+
+    this.fetcher(docId, gen, lod, tileX, ctrl.signal)
+      .then((parsed) => {
+        this.inflight.delete(key);
+        if (!parsed || this.docId !== docId || this.generationId !== gen) {
+          return;
+        }
+        if (parsed.generationId !== gen || parsed.width === 0 || parsed.height === 0) {
+          return;
+        }
+        this.uploadTile(key, docId, gen, lod, tileX, parsed);
+        this.onTileReady(lod);
+      })
+      .catch((err: unknown) => {
+        this.inflight.delete(key);
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+      });
+  }
+
+  private uploadTile(
+    key: string,
+    docId: string,
+    generationId: number,
+    lod: number,
+    tileX: number,
+    parsed: ParsedTile,
+  ): void {
+    const gl = this.gl;
+    const tex = gl.createTexture();
+    if (!tex) return;
+
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    // CRITICAL per docs/protocol.md §2.3: RG8 split-byte texture MUST use GL_NEAREST
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    let uploadHeight = parsed.height;
+    let uploadBytes: Uint8Array = parsed.rg8Bytes;
+
+    // Guard against GPU GL_MAX_TEXTURE_SIZE (typically 16384 on D3D11/ANGLE;
+    // e.g. 16384×2x or 8192×4x produces 16385 bins = 1 pixel over 16384!)
+    if (parsed.height === this.maxTextureSize + 1) {
+      // Exact Nyquist +1 overflow: drop the single top Nyquist bin (zero-copy, full native resolution)
+      uploadHeight = this.maxTextureSize;
+      uploadBytes = parsed.rg8Bytes.subarray(0, parsed.width * uploadHeight * 2);
+    } else if (parsed.height > this.maxTextureSize) {
+      // Peak-preserving vertical max-pooling downsample so GPU texture always fits within hardware limits
+      uploadHeight = this.maxTextureSize;
+      const w = parsed.width;
+      const srcH = parsed.height;
+      const qSrc = parsed.quantizedDb;
+      const downQ = new Uint16Array(w * uploadHeight);
+      for (let dstY = 0; dstY < uploadHeight; dstY++) {
+        const y0 = Math.floor((dstY * srcH) / uploadHeight);
+        const y1 = Math.max(y0 + 1, Math.floor(((dstY + 1) * srcH) / uploadHeight));
+        const dstRow = dstY * w;
+        for (let x = 0; x < w; x++) {
+          let maxQ = 0;
+          for (let y = y0; y < y1; y++) {
+            const v = qSrc[y * w + x] ?? 0;
+            if (v > maxQ) maxQ = v;
+          }
+          downQ[dstRow + x] = maxQ;
+        }
+      }
+      uploadBytes = new Uint8Array(downQ.buffer);
+    }
+
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RG8,
+      parsed.width,
+      uploadHeight,
+      0,
+      gl.RG,
+      gl.UNSIGNED_BYTE,
+      uploadBytes,
+    );
+    gl.bindTexture(gl.TEXTURE_2D, null);
+
+    const lodInfo = this.lodLevels[lod];
+    const freqAxis: TileFreqAxis = lodInfo?.freqAxis === "log" ? "log" : "linear";
+    const freqMinHz = lodInfo?.freqMinHz ?? 0;
+    const freqMaxHz = lodInfo?.freqMaxHz ?? 0;
+
+    const byteSize = parsed.width * uploadHeight * 2;
+    const gpuTile: GpuTile = {
+      key,
+      docId,
+      generationId,
+      lod,
+      tileX,
+      width: parsed.width,
+      height: parsed.height,
+      texHeight: uploadHeight,
+      startSec: parsed.startSec,
+      stepSec: parsed.stepSec,
+      endSec: parsed.startSec + parsed.width * parsed.stepSec,
+      freqAxis,
+      freqMinHz,
+      freqMaxHz,
+      texture: tex,
+      quantizedDb: parsed.quantizedDb,
+      byteSize,
+      lastUsedFrame: this.frameCounter,
+    };
+
+    const existing = this.cache.get(key);
+    if (existing) {
+      gl.deleteTexture(existing.texture);
+      this.cacheBytes -= existing.byteSize;
+    }
+
+    this.cache.set(key, gpuTile);
+    this.cacheBytes += byteSize;
+    this.evictLruIfNeeded();
+  }
+
+  private evictLruIfNeeded(): void {
+    while (this.cacheBytes > MAX_GPU_CACHE_BYTES && this.cache.size > 4) {
+      let oldestKey: string | null = null;
+      let oldestFrame = Infinity;
+      for (const [k, tile] of this.cache.entries()) {
+        if (tile.lod === 0 || this.playheadKeys.has(k) || this.visibleKeys.has(k)) continue;
+        if (tile.lastUsedFrame < oldestFrame) {
+          oldestFrame = tile.lastUsedFrame;
+          oldestKey = k;
+        }
+      }
+      if (!oldestKey) break;
+      const victim = this.cache.get(oldestKey);
+      if (!victim) break;
+      this.gl.deleteTexture(victim.texture);
+      this.cacheBytes -= victim.byteSize;
+      this.cache.delete(oldestKey);
+    }
+  }
+}

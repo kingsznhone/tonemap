@@ -1,0 +1,120 @@
+<script lang="ts">
+  import {
+    type AudioMetrics,
+    type ColormapId,
+    type SpectrogramConfig,
+    formatFreqHz,
+    formatTimeSec,
+  } from "../bridge/protocol";
+  import { i18n } from "../i18n/i18n.svelte";
+  import type { SelectionBox } from "../renderer/spectrogram_renderer";
+  import AudioHealthCard from "./AudioHealthCard.svelte";
+  import StftConfigCard from "./StftConfigCard.svelte";
+  import ToneMappingCard from "./ToneMappingCard.svelte";
+
+  interface Props {
+    hasDoc: boolean;
+    colormap: ColormapId;
+    floorDb: number;
+    ceilingDb: number;
+    gamma: number;
+    stft: SpectrogramConfig;
+    metrics: AudioMetrics | null;
+    decodeProgress: number | null;
+    volumePct: number;
+    soloBox: SelectionBox | null;
+    onToneChange: (patch: Partial<{ colormap: ColormapId; floorDb: number; ceilingDb: number; gamma: number }>) => void;
+    onResetTone: () => void;
+    onStftChange: (patch: Partial<SpectrogramConfig>) => void;
+    onVolumeChange: (pct: number) => void;
+    onExitSolo: () => void;
+  }
+
+  let {
+    hasDoc,
+    colormap,
+    floorDb,
+    ceilingDb,
+    gamma,
+    stft,
+    metrics,
+    decodeProgress,
+    volumePct,
+    soloBox,
+    onToneChange,
+    onResetTone,
+    onStftChange,
+    onVolumeChange,
+    onExitSolo,
+  }: Props = $props();
+
+  const soloLabel = $derived(
+    soloBox
+      ? i18n.t("status.bandpassActive", {
+          f0: formatFreqHz(soloBox.f0),
+          f1: formatFreqHz(soloBox.f1),
+          t0: formatTimeSec(soloBox.t0, true),
+          t1: formatTimeSec(soloBox.t1, true),
+        })
+      : i18n.t("bandpass.hint"),
+  );
+
+  const kbdCls =
+    "px-1.5 py-0.5 rounded border border-slate-400/30 bg-elevated text-slate-100 font-mono text-[11.5px]";
+</script>
+
+<aside class="w-74 shrink-0 overflow-y-auto bg-surface border-l border-slate-400/15 px-3.5 py-3 pb-6 scroller" aria-label="Analysis settings">
+  <ToneMappingCard {colormap} {floorDb} {ceilingDb} {gamma} onChange={onToneChange} onReset={onResetTone} />
+  <StftConfigCard {stft} onChange={onStftChange} />
+  <AudioHealthCard {hasDoc} {metrics} {decodeProgress} />
+
+  <!-- Playback & Solo -->
+  <section class="pb-3.5 mb-3.5 border-b border-slate-400/15">
+    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400 m-0 mb-2.5">{i18n.t("sec.playback")}</h2>
+    <div class="mb-2.5">
+      <div class="flex justify-between items-baseline mb-1">
+        <label class="text-[13px] text-slate-300" for="rng-vol">{i18n.t("lbl.volume")}</label>
+        <output class="text-[12.5px] font-mono text-slate-100" for="rng-vol">{volumePct}%</output>
+      </div>
+      <input
+        type="range"
+        id="rng-vol"
+        class="w-full cursor-pointer"
+        min="0"
+        max="150"
+        step="1"
+        value={volumePct}
+        oninput={(e) => onVolumeChange(Number((e.currentTarget as HTMLInputElement).value))}
+      />
+    </div>
+    <div class={`text-xs px-2.5 py-2 rounded-md border leading-relaxed ${soloBox ? "text-sky-300 border-sky-400/45 bg-sky-400/10" : "text-slate-400 border-slate-400/15 bg-elevated"}`}>
+      {soloLabel}
+    </div>
+    {#if soloBox}
+      <button
+        type="button"
+        class="w-full mt-2 py-2 px-3 rounded-md border border-sky-400/50 bg-sky-400/15 text-sky-200 text-[13px] font-medium cursor-pointer hover:bg-sky-400/25 hover:text-white"
+        onclick={onExitSolo}
+      >
+        {i18n.t("bandpass.exit")}
+      </button>
+    {/if}
+  </section>
+
+  <!-- Shortcuts -->
+  <section>
+    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400 m-0 mb-2.5">{i18n.t("sec.controls")}</h2>
+    <ul class="list-none m-0 p-0 grid gap-2 text-[12.5px] text-slate-400">
+      <li class="flex justify-between items-center"><kbd class={kbdCls}>1 / 2 / 3</kbd><span>{i18n.t("sc.scale")}</span></li>
+      <li class="flex justify-between items-center"><kbd class={kbdCls}>Ctrl+1..4</kbd><span>{i18n.t("sc.transform")}</span></li>
+      <li class="flex justify-between items-center"><kbd class={kbdCls}>Esc</kbd><span>{i18n.t("sc.esc")}</span></li>
+      <li class="flex justify-between items-center"><kbd class={kbdCls}>Wheel</kbd><span>{i18n.t("sc.wheel")}</span></li>
+      <li class="flex justify-between items-center"><kbd class={kbdCls}>Ctrl+Wheel / ↑↓</kbd><span>{i18n.t("sc.ctrlWheel")}</span></li>
+      <li class="flex justify-between items-center"><kbd class={kbdCls}>Drag</kbd><span>{i18n.t("sc.drag")}</span></li>
+      <li class="flex justify-between items-center"><kbd class={kbdCls}>Shift+Drag</kbd><span>{i18n.t("sc.shiftDrag")}</span></li>
+      <li class="flex justify-between items-center"><kbd class={kbdCls}>Alt+Drag</kbd><span>{i18n.t("sc.altDrag")}</span></li>
+      <li class="flex justify-between items-center"><kbd class={kbdCls}>Click</kbd><span>{i18n.t("sc.click")}</span></li>
+      <li class="flex justify-between items-center"><kbd class={kbdCls}>Dbl-Click</kbd><span>{i18n.t("sc.dblClick")}</span></li>
+    </ul>
+  </section>
+</aside>

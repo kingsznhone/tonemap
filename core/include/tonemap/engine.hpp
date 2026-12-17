@@ -2,38 +2,102 @@
 
 #include "tonemap/types.hpp"
 
+#include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tonemap {
 
+struct ConfigureResult {
+    uint32_t generation_id = 0;
+    std::vector<LodInfo> lod_levels;
+};
+
+enum class TileStatus : uint8_t {
+    Ok = 0,
+    StaleGeneration = 1,
+    NotFound = 2,
+    Cancelled = 3,
+};
+
+struct TileResult {
+    TileStatus status = TileStatus::NotFound;
+    std::vector<uint8_t> payload;
+};
+
+struct EngineCallbacks {
+    std::function<void(const std::string& doc_id, double decoded_ratio)> on_progress;
+    std::function<void(const AudioMetrics& metrics)> on_metrics;
+    std::function<void(const PlaybackClockAnchor& anchor)> on_playback_sync;
+};
+
 class Engine {
 public:
-    Engine() = default;
-    ~Engine() = default;
+    explicit Engine(
+        size_t pcm_cache_bytes = 512ULL * 1024 * 1024,
+        size_t tile_cache_bytes = 128ULL * 1024 * 1024);
+    ~Engine();
 
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;
 
-    /// Opens an audio file via FFmpeg and initializes metadata + LOD pyramid plan.
-    [[nodiscard]] std::optional<AudioDocumentMeta> open_document(const std::string& utf8_path);
+    void set_callbacks(EngineCallbacks callbacks);
+
+    /// Opens an audio file via FFmpeg, initializes metadata + default LOD pyramid,
+    /// and starts background AudioMetrics analysis.
+    [[nodiscard]] std::optional<AudioDocumentMeta> open_document(
+        const std::string& utf8_path,
+        std::string* error_out = nullptr,
+        bool compute_metrics_bg = true);
 
     /// Updates FFT parameters, increments generation_id, and cancels obsolete tile jobs.
-    [[nodiscard]] uint32_t configure(const std::string& doc_id, const SpectrogramConfig& config);
+    [[nodiscard]] std::optional<ConfigureResult> configure(
+        const std::string& doc_id,
+        const SpectrogramConfig& config,
+        std::string* error_out = nullptr);
 
-    /// Computes or fetches a serialized TMT1 binary tile for the given coordinates.
-    [[nodiscard]] std::optional<std::vector<uint8_t>> render_tile(
+    /// Cancels in-flight tile computations older than `before_generation_id`.
+    [[nodiscard]] uint32_t cancel_before(const std::string& doc_id, uint32_t before_generation_id);
+
+    /// Synchronously computes or fetches a cached serialized TMT1 binary tile.
+    [[nodiscard]] TileResult render_tile(
         const std::string& doc_id,
         uint32_t generation_id,
         uint32_t lod,
         uint32_t tile_x);
 
-    void close_document(const std::string& doc_id);
+    /// Asynchronously computes/fetches a serialized TMT1 tile on the internal worker pool.
+    void render_tile_async(
+        const std::string& doc_id,
+        uint32_t generation_id,
+        uint32_t lod,
+        uint32_t tile_x,
+        std::function<void(TileResult)> on_complete);
+
+    /// Closes a document, stops playback if active, cancels metrics, and evicts caches.
+    bool close_document(const std::string& doc_id);
+
+    /// Computes audio metrics synchronously (useful for CLI and tests).
+    [[nodiscard]] std::optional<AudioMetrics> compute_metrics_sync(const std::string& doc_id);
+
+    // Playback control (delegated to miniaudio PlaybackEngine)
+    [[nodiscard]] PlaybackClockAnchor playback_play(
+        const std::string& doc_id,
+        std::optional<double> start_sec = std::nullopt,
+        std::optional<std::pair<double, double>> loop_range = std::nullopt);
+    [[nodiscard]] PlaybackClockAnchor playback_pause(const std::string& doc_id);
+    [[nodiscard]] PlaybackClockAnchor playback_seek(const std::string& doc_id, double time_sec);
+    bool playback_set_bandpass(const std::string& doc_id, bool enabled, double low_hz, double high_hz);
+    void playback_set_volume(float gain);
 
 private:
-    uint32_t next_generation_id_ = 1;
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };
 
 }  // namespace tonemap

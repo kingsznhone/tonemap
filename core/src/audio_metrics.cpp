@@ -1,0 +1,530 @@
+#include "tonemap/audio_metrics.hpp"
+#include "tonemap/dsp.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <numeric>
+#include <string>
+#include <vector>
+
+namespace tonemap {
+
+namespace {
+
+constexpr double kPi = 3.141592653589793238462643383279502884;
+
+struct Biquad {
+    double b0 = 1.0, b1 = 0.0, b2 = 0.0;
+    double a1 = 0.0, a2 = 0.0;
+    double z1 = 0.0, z2 = 0.0;
+
+    inline double process(double x) noexcept {
+        const double y = b0 * x + z1;
+        z1 = b1 * x - a1 * y + z2;
+        z2 = b2 * x - a2 * y;
+        return y;
+    }
+};
+
+/// ITU-R BS.1770-4 Stage 1 (pre-filter high shelf: +4dB above ~1681.97 Hz)
+/// generalized for arbitrary sample rate via bilinear transform.
+Biquad make_k_weight_shelf(double fs) noexcept {
+    const double f0 = 1681.974450955533;
+    const double g = 3.999843853973347;
+    const double q = 0.7071752369554196;
+
+    const double k = std::tan(kPi * f0 / fs);
+    const double vh = std::pow(10.0, g / 20.0);
+    const double vb = std::pow(vh, 0.4996667741545416);
+
+    const double a0 = 1.0 + k / q + k * k;
+    Biquad bq{};
+    bq.b0 = (vh + vb * k / q + k * k) / a0;
+    bq.b1 = 2.0 * (k * k - vh) / a0;
+    bq.b2 = (vh - vb * k / q + k * k) / a0;
+    bq.a1 = 2.0 * (k * k - 1.0) / a0;
+    bq.a2 = (1.0 - k / q + k * k) / a0;
+    return bq;
+}
+
+/// ITU-R BS.1770-4 Stage 2 (RLB high-pass filter at ~38.135 Hz).
+Biquad make_k_weight_highpass(double fs) noexcept {
+    const double f0 = 38.13547087602444;
+    const double q = 0.5003270373238773;
+    const double k = std::tan(kPi * f0 / fs);
+    const double a0 = 1.0 + k / q + k * k;
+
+    Biquad bq{};
+    bq.b0 = 1.0 / a0;
+    bq.b1 = -2.0 / a0;
+    bq.b2 = 1.0 / a0;
+    bq.a1 = 2.0 * (k * k - 1.0) / a0;
+    bq.a2 = (1.0 - k / q + k * k) / a0;
+    return bq;
+}
+
+/// 4x polyphase windowed-sinc FIR interpolator (3 fractional phases: 0.25, 0.50, 0.75)
+/// for accurate ITU-R BS.1770 True Peak detection.
+struct TruePeakDetector {
+    static constexpr int kTaps = 12;
+    std::array<std::array<float, kTaps>, 3> phases{};
+    std::vector<std::array<float, kTaps>> history;
+    float max_peak = 0.0f;
+
+    explicit TruePeakDetector(uint32_t channels) : history(channels) {
+        for (auto& h : history) h.fill(0.0f);
+        const double offsets[3] = {0.25, 0.50, 0.75};
+        for (int p = 0; p < 3; ++p) {
+            double sum = 0.0;
+            for (int i = 0; i < kTaps; ++i) {
+                const double x = static_cast<double>(i - (kTaps / 2 - 1)) - offsets[p];
+                const double sinc = (std::abs(x) < 1e-9) ? 1.0 : std::sin(kPi * x) / (kPi * x);
+                // Hann window across taps
+                const double w = 0.5 * (1.0 - std::cos(2.0 * kPi * (static_cast<double>(i) + 0.5) / static_cast<double>(kTaps)));
+                const double coeff = sinc * w;
+                phases[p][i] = static_cast<float>(coeff);
+                sum += coeff;
+            }
+            for (int i = 0; i < kTaps; ++i) {
+                phases[p][i] = static_cast<float>(phases[p][i] / sum);
+            }
+        }
+    }
+
+    inline void push(uint32_t ch, float sample) noexcept {
+        auto& h = history[ch];
+        for (int i = 0; i < kTaps - 1; ++i) {
+            h[i] = h[i + 1];
+        }
+        h[kTaps - 1] = sample;
+
+        const float abs_s = std::abs(sample);
+        if (abs_s > max_peak) max_peak = abs_s;
+
+        for (int p = 0; p < 3; ++p) {
+            float acc = 0.0f;
+            for (int i = 0; i < kTaps; ++i) {
+                acc += h[i] * phases[p][i];
+            }
+            const float a = std::abs(acc);
+            if (a > max_peak) max_peak = a;
+        }
+    }
+};
+
+bool is_lossless_codec_name(std::string codec) {
+    std::transform(codec.begin(), codec.end(), codec.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    if (codec.rfind("pcm_", 0) == 0) return true;
+    if (codec.rfind("dsd_", 0) == 0) return true;
+    return codec == "flac" || codec == "alac" || codec == "wavpack" ||
+           codec == "ape" || codec == "tak" || codec == "tta" ||
+           codec == "mlp" || codec == "truehd" || codec == "shorten";
+}
+
+double percentile_of_range(const std::vector<float>& vals, size_t lo, size_t hi, double p) {
+    if (vals.empty() || lo > hi || lo >= vals.size()) return -160.0;
+    hi = std::min(hi, vals.size() - 1);
+    std::vector<float> slice(vals.begin() + static_cast<ptrdiff_t>(lo), vals.begin() + static_cast<ptrdiff_t>(hi) + 1);
+    if (slice.empty()) return -160.0;
+    const size_t idx = std::min(slice.size() - 1, static_cast<size_t>(std::floor(p * static_cast<double>(slice.size() - 1))));
+    std::nth_element(slice.begin(), slice.begin() + static_cast<ptrdiff_t>(idx), slice.end());
+    return static_cast<double>(slice[idx]);
+}
+
+AudioAuthenticity analyze_authenticity(
+    const AudioDocumentMeta& meta,
+    uint32_t sr,
+    const std::vector<float>& peak_spec,
+    const std::array<uint64_t, 24>& bit_counts,
+    uint64_t nonzero_samples,
+    uint64_t sub24_float_samples) {
+    AudioAuthenticity auth{};
+    auth.is_lossless_codec = is_lossless_codec_name(meta.codec);
+    auth.reported_bit_depth = meta.bit_depth;
+
+    // 1. Effective bit depth via 24-bit integer grid LSB activity (immune to stray clicks)
+    if (auth.is_lossless_codec && nonzero_samples >= 256) {
+        const double sub24_ratio = static_cast<double>(sub24_float_samples) / static_cast<double>(nonzero_samples);
+        if (meta.bit_depth >= 32 && sub24_ratio > 0.01) {
+            auth.effective_bit_depth = 32;
+            auth.unused_lsb_bits = 0;
+        } else {
+            uint32_t unused_lsbs = 0;
+            const uint64_t min_active = std::max<uint64_t>(8, nonzero_samples / 1000);  // 0.1% threshold
+            while (unused_lsbs < 16u && bit_counts[unused_lsbs] < min_active) {
+                ++unused_lsbs;
+            }
+            auth.unused_lsb_bits = unused_lsbs;
+            const uint32_t eff = 24u - unused_lsbs;
+            auth.effective_bit_depth = (meta.bit_depth > 0 && meta.bit_depth < 24)
+                ? std::min(meta.bit_depth, eff)
+                : eff;
+        }
+    }
+
+    // 2. Spectral bandwidth & brickwall cutoff analysis
+    const size_t bins = peak_spec.size();
+    const double nyq = static_cast<double>(sr) * 0.5;
+    if (bins < 32 || nyq < 4000.0) {
+        auth.verdict = auth.is_lossless_codec ? AuthenticityVerdict::Inconclusive : AuthenticityVerdict::LossyNative;
+        return auth;
+    }
+
+    const double hz_per_bin = nyq / static_cast<double>(bins - 1);
+    auto hz_to_bin = [hz_per_bin, bins](double hz) -> size_t {
+        const double b = std::clamp(hz / hz_per_bin, 0.0, static_cast<double>(bins - 1));
+        return static_cast<size_t>(std::llround(b));
+    };
+
+    // Light +/- 250 Hz moving-average smoothing to suppress single-bin notches while keeping cliffs sharp
+    const int half_rad = std::max(1, static_cast<int>(std::lround(250.0 / hz_per_bin)));
+    std::vector<float> smooth_peak(bins, kDbMin);
+    for (size_t k = 0; k < bins; ++k) {
+        const size_t lo = (k > static_cast<size_t>(half_rad)) ? (k - static_cast<size_t>(half_rad)) : 0;
+        const size_t hi = std::min(bins - 1, k + static_cast<size_t>(half_rad));
+        double sum = 0.0;
+        for (size_t j = lo; j <= hi; ++j) sum += peak_spec[j];
+        smooth_peak[k] = static_cast<float>(sum / static_cast<double>(hi - lo + 1));
+    }
+
+    // Reference mid-band energy (1 kHz .. 8 kHz) to verify track actually has audio content
+    const double mid_peak_db = percentile_of_range(smooth_peak, hz_to_bin(1000.0), hz_to_bin(std::min(8000.0, nyq * 0.8)), 0.75);
+    const double high_mid_db = percentile_of_range(smooth_peak, hz_to_bin(8000.0), hz_to_bin(std::min(14000.0, nyq * 0.85)), 0.75);
+
+    // Effective bandwidth: highest frequency where smoothed peak stays above real signal floor
+    const double bw_thresh = std::max(-94.0, mid_peak_db - 62.0);
+    const size_t max_scan_bin = hz_to_bin(nyq * 0.985);
+    size_t bw_bin = 0;
+    for (size_t k = max_scan_bin; k > 0; --k) {
+        if (smooth_peak[k] > bw_thresh) {
+            bw_bin = k;
+            break;
+        }
+    }
+    auth.bandwidth_hz = static_cast<double>(bw_bin) * hz_per_bin;
+
+    // Ultrasonic peak (24 kHz .. 42 kHz) for Hi-Res sample rates (> 48 kHz)
+    if (sr > 48000u && nyq > 25000.0) {
+        auth.ultrasonic_peak_db = percentile_of_range(
+            smooth_peak,
+            hz_to_bin(24000.0),
+            hz_to_bin(std::min(42000.0, nyq * 0.94)),
+            0.90);
+    }
+
+    // Scan for steep brickwall low-pass shelf between 10 kHz and min(Nyquist - 1.2 kHz, 32 kHz)
+    const double scan_hi_hz = std::min(nyq - 1200.0, 32000.0);
+    double best_score = 0.0;
+    double best_cutoff_hz = 0.0;
+    double best_drop_db = 0.0;
+
+    if (scan_hi_hz > 10500.0) {
+        const size_t nyq_guard_bin = hz_to_bin(nyq * 0.96);
+        for (double f = 10000.0; f <= scan_hi_hz; f += 200.0) {
+            const size_t b_lo0 = hz_to_bin(f - 1800.0);
+            const size_t b_lo1 = hz_to_bin(f - 400.0);
+            const size_t b_hi0 = hz_to_bin(f + 700.0);
+            const size_t b_hi1 = hz_to_bin(std::min(nyq * 0.96, f + 5500.0));
+            if (b_lo1 <= b_lo0 || b_hi1 <= b_hi0 || b_hi0 >= nyq_guard_bin) continue;
+
+            const double before_db = percentile_of_range(smooth_peak, b_lo0, b_lo1, 0.60);
+            const double after_db = percentile_of_range(smooth_peak, b_hi0, b_hi1, 0.85);
+            const double rest_db = percentile_of_range(smooth_peak, hz_to_bin(f + 1100.0), nyq_guard_bin, 0.95);
+            const double drop_db = before_db - after_db;
+
+            // Brickwall signature: strong signal right below f, steep >= 22 dB cliff, dead all the way to Nyquist
+            if (before_db > -78.0 && drop_db >= 22.0 && after_db < -86.0 && rest_db < -82.0) {
+                const double score = drop_db + std::max(0.0, before_db + 78.0) * 0.25;
+                if (score > best_score) {
+                    best_score = score;
+                    best_drop_db = drop_db;
+                    // Refine cutoff to exact -10 dB drop shoulder below before_db
+                    const double target_db = before_db - 10.0;
+                    const size_t r0 = hz_to_bin(f - 1200.0);
+                    const size_t r1 = hz_to_bin(f + 1000.0);
+                    size_t cross = hz_to_bin(f);
+                    for (size_t k = r0; k <= r1 && k < bins; ++k) {
+                        if (smooth_peak[k] <= target_db) {
+                            cross = k;
+                            break;
+                        }
+                    }
+                    best_cutoff_hz = static_cast<double>(cross) * hz_per_bin;
+                }
+            }
+        }
+    }
+
+    auth.brickwall_cutoff_hz = best_cutoff_hz;
+    auth.brickwall_drop_db = best_drop_db;
+
+    // 3. Synthesize advisory verdict (honest, evidence-driven)
+    if (!auth.is_lossless_codec) {
+        auth.verdict = AuthenticityVerdict::LossyNative;
+        return auth;
+    }
+
+    if (mid_peak_db < -75.0 || high_mid_db < -92.0) {
+        auth.verdict = AuthenticityVerdict::Inconclusive;
+        return auth;
+    }
+
+    const bool has_brickwall = auth.brickwall_cutoff_hz > 0.0;
+    const bool sub_cd_cutoff = has_brickwall && auth.brickwall_cutoff_hz < 20800.0;
+    const bool cd_upsample_cutoff =
+        sr > 48000u && has_brickwall && auth.brickwall_cutoff_hz >= 20800.0 && auth.brickwall_cutoff_hz <= 26500.0;
+    const bool dead_ultrasonic =
+        sr > 48000u && auth.ultrasonic_peak_db < -104.0 && high_mid_db > -55.0 && auth.bandwidth_hz < 26500.0;
+    const bool padded_24bit =
+        auth.reported_bit_depth >= 24u && auth.effective_bit_depth > 0u && auth.effective_bit_depth <= 16u;
+
+    if (sub_cd_cutoff) {
+        auth.verdict = AuthenticityVerdict::SuspectTranscode;
+    } else if (cd_upsample_cutoff || dead_ultrasonic) {
+        auth.verdict = AuthenticityVerdict::SuspectUpsampled;
+    } else if (padded_24bit) {
+        auth.verdict = AuthenticityVerdict::SuspectPaddedBits;
+    } else if (sr > 48000u) {
+        auth.verdict = AuthenticityVerdict::VerifiedHiRes;
+    } else {
+        auth.verdict = AuthenticityVerdict::VerifiedLossless;
+    }
+
+    return auth;
+}
+
+}  // namespace
+
+std::optional<AudioMetrics> compute_audio_metrics(
+    AudioDecoder& decoder,
+    const std::string& doc_id,
+    const std::atomic<bool>& cancel_flag,
+    const std::function<void(double decoded_ratio)>& progress_cb) {
+    const uint32_t sr = decoder.sample_rate();
+    const uint32_t ch = decoder.channels();
+    if (sr == 0 || ch == 0) {
+        return std::nullopt;
+    }
+
+    // ITU-R BS.1770 K-weighting filters per channel
+    std::vector<Biquad> shelf(ch, make_k_weight_shelf(static_cast<double>(sr)));
+    std::vector<Biquad> hp(ch, make_k_weight_highpass(static_cast<double>(sr)));
+
+    // 100 ms step blocks (400 ms window = sum of 4 consecutive 100 ms sub-blocks)
+    const uint32_t sub_block_len = std::max(1u, sr / 10u);
+    std::vector<double> sub_energy(ch, 0.0);
+    uint32_t sub_count = 0;
+    std::vector<double> sub_block_mean_sq;
+
+    // TT-DR 3-second blocks per channel
+    const uint32_t dr_block_len = std::max(1u, sr * 3u);
+    std::vector<double> dr_sq_acc(ch, 0.0);
+    std::vector<double> dr_peak_acc(ch, 0.0);
+    uint32_t dr_count = 0;
+    std::vector<std::vector<double>> dr_rms_blocks(ch);
+    std::vector<std::vector<double>> dr_peak_blocks(ch);
+
+    // True peak + clipping + effective bit-depth quantization probe
+    TruePeakDetector tp(ch);
+    uint64_t clipped_samples = 0;
+    std::array<uint64_t, 24> bit_counts{};
+    uint64_t nonzero_samples = 0;
+    uint64_t sub24_float_samples = 0;
+
+    // Spectrum envelope (2048-pt FFT -> 1025 bins for crisp brickwall cutoff detection, sampled every ~150 ms)
+    SpectrogramConfig env_cfg{};
+    env_cfg.window_size = 2048;
+    env_cfg.zero_pad_factor = 1;
+    env_cfg.window_fn = WindowFunction::Hann;
+    const uint32_t env_bins = env_cfg.num_bins();
+    const uint32_t env_hop = std::max(2048u, sr / 7u);
+    std::vector<float> peak_spec(env_bins, kDbMin);
+    std::vector<double> avg_spec_acc(env_bins, 0.0);
+    uint64_t avg_spec_frames = 0;
+    std::vector<float> env_buf;
+    env_buf.reserve(env_cfg.window_size);
+    uint64_t env_skip_counter = 0;
+
+    auto visitor = [&](const std::vector<std::vector<float>>& planes, uint32_t count) -> bool {
+        if (cancel_flag.load(std::memory_order_acquire)) {
+            return false;
+        }
+
+        const float inv_ch = 1.0f / static_cast<float>(ch);
+        for (uint32_t i = 0; i < count; ++i) {
+            float mono = 0.0f;
+            for (uint32_t c = 0; c < ch; ++c) {
+                const float s = planes[c][i];
+                mono += s * inv_ch;
+
+                // Clipping check
+                if (std::abs(s) >= 0.9999f) {
+                    ++clipped_samples;
+                }
+
+                // Effective bit depth quantization probe (subsample every 4th sample for zero overhead)
+                if ((i & 3u) == 0u && s != 0.0f && std::abs(s) < 0.99999f) {
+                    const double scaled = static_cast<double>(s) * 8388608.0;
+                    const double rounded = std::round(scaled);
+                    ++nonzero_samples;
+                    if (std::abs(scaled - rounded) > 1e-3) {
+                        ++sub24_float_samples;
+                    } else {
+                        uint32_t q = static_cast<uint32_t>(std::llabs(static_cast<int64_t>(rounded)));
+                        // Only inspect lowest 16 bits (enough to distinguish 8/12/16/20/24-bit padding)
+                        for (uint32_t b = 0; b < 16u; ++b) {
+                            if ((q & (1u << b)) != 0u) ++bit_counts[b];
+                        }
+                    }
+                }
+
+                // 4x True Peak
+                tp.push(c, s);
+
+                // K-weighted energy (skip LFE channel 3 in 5.1 if > 3 channels)
+                const double kw = hp[c].process(shelf[c].process(static_cast<double>(s)));
+                sub_energy[c] += kw * kw;
+
+                // DR stats
+                const double ds = static_cast<double>(s);
+                dr_sq_acc[c] += ds * ds;
+                const double ads = std::abs(ds);
+                if (ads > dr_peak_acc[c]) dr_peak_acc[c] = ads;
+            }
+
+            ++sub_count;
+            if (sub_count >= sub_block_len) {
+                double weighted_sum = 0.0;
+                for (uint32_t c = 0; c < ch; ++c) {
+                    if (ch >= 6 && c == 3) continue;  // skip LFE per BS.1770
+                    const double g = (ch >= 5 && (c == 4 || c == 5)) ? 1.41 : 1.0;
+                    weighted_sum += g * (sub_energy[c] / static_cast<double>(sub_count));
+                    sub_energy[c] = 0.0;
+                }
+                sub_block_mean_sq.push_back(weighted_sum);
+                sub_count = 0;
+            }
+
+            ++dr_count;
+            if (dr_count >= dr_block_len) {
+                for (uint32_t c = 0; c < ch; ++c) {
+                    // TT-DR uses sqrt(2 * mean_sq) so a full-scale sine has RMS = 1.0 (0 dB)
+                    const double rms = std::sqrt(2.0 * dr_sq_acc[c] / static_cast<double>(dr_count));
+                    dr_rms_blocks[c].push_back(rms);
+                    dr_peak_blocks[c].push_back(dr_peak_acc[c]);
+                    dr_sq_acc[c] = 0.0;
+                    dr_peak_acc[c] = 0.0;
+                }
+                dr_count = 0;
+            }
+
+            // Envelope spectrum sampling
+            if (env_skip_counter == 0) {
+                env_buf.push_back(mono);
+                if (env_buf.size() >= env_cfg.window_size) {
+                    auto spec = dsp::compute_spectrum_db(env_buf.data(), env_buf.size(), env_cfg);
+                    for (uint32_t k = 0; k < env_bins; ++k) {
+                        if (spec[k] > peak_spec[k]) peak_spec[k] = spec[k];
+                        avg_spec_acc[k] += static_cast<double>(spec[k]);
+                    }
+                    ++avg_spec_frames;
+                    env_buf.clear();
+                    env_skip_counter = env_hop > env_cfg.window_size ? (env_hop - env_cfg.window_size) : 0;
+                }
+            } else {
+                --env_skip_counter;
+            }
+        }
+        return !cancel_flag.load(std::memory_order_acquire);
+    };
+
+    if (!decoder.visit_all_chunks(visitor, progress_cb)) {
+        return std::nullopt;
+    }
+
+    AudioMetrics m{};
+    m.doc_id = doc_id;
+    m.clipped_samples = clipped_samples;
+    m.true_peak_dbfs = 20.0 * std::log10(std::max<double>(tp.max_peak, 1e-8));
+
+    // Integrated LUFS (400 ms overlapping blocks = 4 x 100 ms sub-blocks)
+    if (sub_block_mean_sq.size() >= 4) {
+        std::vector<double> block_z;
+        block_z.reserve(sub_block_mean_sq.size() - 3);
+        for (size_t i = 0; i + 3 < sub_block_mean_sq.size(); ++i) {
+            const double z = 0.25 * (
+                sub_block_mean_sq[i] +
+                sub_block_mean_sq[i + 1] +
+                sub_block_mean_sq[i + 2] +
+                sub_block_mean_sq[i + 3]);
+            const double lufs = -0.691 + 10.0 * std::log10(std::max(z, 1e-12));
+            if (lufs > -70.0) {
+                block_z.push_back(z);
+            }
+        }
+
+        if (!block_z.empty()) {
+            const double mean_z1 = std::accumulate(block_z.begin(), block_z.end(), 0.0) / static_cast<double>(block_z.size());
+            const double rel_thresh = -0.691 + 10.0 * std::log10(std::max(mean_z1, 1e-12)) - 10.0;
+
+            double sum_z2 = 0.0;
+            size_t count_z2 = 0;
+            for (double z : block_z) {
+                const double lufs = -0.691 + 10.0 * std::log10(std::max(z, 1e-12));
+                if (lufs > rel_thresh) {
+                    sum_z2 += z;
+                    ++count_z2;
+                }
+            }
+            if (count_z2 > 0) {
+                m.integrated_lufs = -0.691 + 10.0 * std::log10(std::max(sum_z2 / static_cast<double>(count_z2), 1e-12));
+            }
+        }
+    }
+
+    // Dynamic Range (DR score averaged across channels)
+    double dr_sum = 0.0;
+    uint32_t dr_valid_ch = 0;
+    for (uint32_t c = 0; c < ch; ++c) {
+        auto& rms_v = dr_rms_blocks[c];
+        auto& pk_v = dr_peak_blocks[c];
+        if (rms_v.empty()) continue;
+
+        std::sort(rms_v.begin(), rms_v.end(), std::greater<double>());
+        std::sort(pk_v.begin(), pk_v.end(), std::greater<double>());
+
+        const size_t top_n = std::max<size_t>(1, rms_v.size() / 5);  // top 20%
+        double sum_sq = 0.0;
+        for (size_t i = 0; i < top_n; ++i) {
+            sum_sq += rms_v[i] * rms_v[i];
+        }
+        const double top_rms = std::sqrt(sum_sq / static_cast<double>(top_n));
+        // Second highest peak (standard TT-DR avoids single stray peak)
+        const double ref_peak = pk_v.size() >= 2 ? pk_v[1] : pk_v[0];
+        if (top_rms > 1e-7 && ref_peak > 1e-7) {
+            dr_sum += 20.0 * std::log10(ref_peak / top_rms);
+            ++dr_valid_ch;
+        }
+    }
+    m.dr_score = dr_valid_ch > 0 ? std::max(0.0, dr_sum / static_cast<double>(dr_valid_ch)) : 0.0;
+
+    m.authenticity = analyze_authenticity(
+        decoder.meta(), sr, peak_spec, bit_counts, nonzero_samples, sub24_float_samples);
+
+    m.peak_spectrum_db = std::move(peak_spec);
+    m.avg_spectrum_db.resize(env_bins, kDbMin);
+    if (avg_spec_frames > 0) {
+        const double inv = 1.0 / static_cast<double>(avg_spec_frames);
+        for (uint32_t k = 0; k < env_bins; ++k) {
+            m.avg_spectrum_db[k] = static_cast<float>(avg_spec_acc[k] * inv);
+        }
+    }
+
+    return m;
+}
+
+}  // namespace tonemap

@@ -1,0 +1,166 @@
+<script lang="ts">
+  import { formatFreqHz, formatTimeSec } from "../bridge/protocol";
+  import { i18n } from "../i18n/i18n.svelte";
+  import type { CrosshairReadout } from "../renderer/spectrogram_renderer";
+
+  interface Props {
+    hasSolo: boolean;
+    onPlayFrom: (timeSec: number) => void;
+    onCopyReadout: (readout: CrosshairReadout) => void;
+    onExitSolo: () => void;
+    onExportPng: () => void;
+    onCopyImage: () => void;
+    onFitView: () => void;
+  }
+
+  let {
+    hasSolo,
+    onPlayFrom,
+    onCopyReadout,
+    onExitSolo,
+    onExportPng,
+    onCopyImage,
+    onFitView,
+  }: Props = $props();
+
+  let anchorEl: HTMLSpanElement | undefined;
+  let menuEl: HTMLDivElement | undefined;
+  let readout = $state<CrosshairReadout | null>(null);
+
+  export function openAt(clientX: number, clientY: number, snap: CrosshairReadout | null): void {
+    if (!menuEl || !anchorEl) return;
+    readout = snap;
+
+    if (CSS.supports("anchor-name: --a")) {
+      anchorEl.style.left = `${clientX}px`;
+      anchorEl.style.top = `${clientY}px`;
+      menuEl.style.removeProperty("left");
+      menuEl.style.removeProperty("top");
+    } else {
+      menuEl.style.left = `${Math.min(clientX, window.innerWidth - 240)}px`;
+      menuEl.style.top = `${Math.min(clientY, window.innerHeight - 210)}px`;
+    }
+
+    try {
+      (menuEl as HTMLElement & { showPopover(opts?: { source?: Element }): void }).showPopover({
+        source: anchorEl,
+      });
+    } catch {
+      menuEl.showPopover();
+    }
+  }
+
+  function close(): void {
+    try {
+      menuEl?.hidePopover();
+    } catch {
+      // ignore if already closed
+    }
+  }
+
+  function onToggle(ev: Event): void {
+    const tev = ev as ToggleEvent;
+    if (tev.newState === "open") {
+      menuEl?.querySelector<HTMLButtonElement>('[role="menuitem"]:not([hidden])')?.focus();
+    }
+  }
+
+  function onKeyDown(ev: KeyboardEvent): void {
+    if ("focusGroup" in HTMLElement.prototype || !menuEl) return;
+    const items = Array.from(menuEl.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([hidden])'));
+    if (items.length === 0) return;
+    const cur = document.activeElement as HTMLButtonElement | null;
+    const idx = cur ? items.indexOf(cur) : -1;
+    let next = -1;
+    if (ev.key === "ArrowDown") next = (idx + 1) % items.length;
+    else if (ev.key === "ArrowUp") next = (idx - 1 + items.length) % items.length;
+    else if (ev.key === "Home") next = 0;
+    else if (ev.key === "End") next = items.length - 1;
+    if (next !== -1) {
+      ev.preventDefault();
+      items[next]?.focus();
+    }
+  }
+
+  const itemCls =
+    "flex items-center justify-between w-full min-h-8.5 px-3 py-1.5 border-0 rounded-md bg-transparent text-slate-100 text-[13px] text-left cursor-pointer whitespace-nowrap hover:bg-hover focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:-outline-offset-2 focus-visible:bg-hover";
+</script>
+
+<span bind:this={anchorEl} class="fixed w-0 h-0 pointer-events-none" aria-hidden="true"></span>
+
+<div
+  bind:this={menuEl}
+  popover="auto"
+  id="spectrogram-context-menu"
+  class="ctx-menu p-1.5 min-w-60 rounded-lg border border-slate-400/35 bg-surface/96 text-slate-100 shadow-2xl"
+  ontoggle={onToggle}
+>
+  <div
+    {...({ focusgroup: "menu nomemory" } as Record<string, string>)}
+    role="menu"
+    tabindex="-1"
+    aria-label={i18n.t("ctx.ariaLabel")}
+    onkeydown={onKeyDown}
+  >
+    {#if readout}
+      <button
+        type="button"
+        role="menuitem"
+        class={itemCls}
+        onclick={() => {
+          const r = readout;
+          close();
+          if (r) onPlayFrom(r.timeSec);
+        }}
+      >
+        {i18n.t("ctx.playHere", { time: formatTimeSec(readout.timeSec, true) })}
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        class={itemCls}
+        onclick={() => {
+          const r = readout;
+          close();
+          if (r) onCopyReadout(r);
+        }}
+      >
+        {i18n.t("ctx.copyReadout", {
+          freq: formatFreqHz(readout.freqHz),
+          db: readout.db !== null ? `${readout.db.toFixed(1)} dBFS` : "— dBFS",
+        })}
+      </button>
+    {/if}
+
+    {#if hasSolo}
+      <button
+        type="button"
+        role="menuitem"
+        class={`${itemCls} !text-sky-300`}
+        onclick={() => {
+          close();
+          onExitSolo();
+        }}
+      >
+        {i18n.t("ctx.exitSolo")}
+      </button>
+    {/if}
+
+    {#if readout || hasSolo}
+      <div role="separator" class="my-1 mx-1.5 border-t border-slate-400/15"></div>
+    {/if}
+
+    <button type="button" role="menuitem" class={itemCls} onclick={() => { close(); onExportPng(); }}>
+      {i18n.t("ctx.exportPng")}
+    </button>
+    <button type="button" role="menuitem" class={itemCls} onclick={() => { close(); onCopyImage(); }}>
+      {i18n.t("ctx.copyImage")}
+    </button>
+
+    <div role="separator" class="my-1 mx-1.5 border-t border-slate-400/15"></div>
+
+    <button type="button" role="menuitem" class={itemCls} onclick={() => { close(); onFitView(); }}>
+      {i18n.t("ctx.fitView")}
+    </button>
+  </div>
+</div>

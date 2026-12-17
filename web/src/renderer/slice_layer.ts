@@ -1,0 +1,262 @@
+import type { AudioMetrics } from "../bridge/protocol";
+import type { PlotRect } from "./axis_drawing";
+import type { TileAxisMeta, TileManager } from "./tile_manager";
+import type { Viewport } from "./viewport";
+
+/**
+ * Renders the live 2D vertical spectrum cross-section pane with:
+ * - Offscreen static backdrop cache (dB gridlines + full-song Peak/Avg envelopes + dB labels)
+ * - Frame-rate-independent RTA ballistic smoothing (14ms attack / 85ms release) during playback
+ * - Zero-GC pre-allocated Float32Array working buffers
+ */
+export class SliceLayer {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly ctx: CanvasRenderingContext2D;
+  private readonly bgCanvas: HTMLCanvasElement;
+  private readonly bgCtx: CanvasRenderingContext2D;
+
+  private readonly rawBuf = new Float32Array(65536);
+  private readonly smoothBuf = new Float32Array(65536);
+  private smoothBins = 0;
+  private bgDirty = true;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("2D slice canvas unavailable");
+    this.ctx = ctx;
+
+    this.bgCanvas = document.createElement("canvas");
+    const bctx = this.bgCanvas.getContext("2d");
+    if (!bctx) throw new Error("2D slice offscreen cache unavailable");
+    this.bgCtx = bctx;
+  }
+
+  resize(pw: number, ph: number): void {
+    if (this.canvas.width !== pw || this.canvas.height !== ph) {
+      this.canvas.width = pw;
+      this.canvas.height = ph;
+      this.bgCanvas.width = pw;
+      this.bgCanvas.height = ph;
+      this.bgDirty = true;
+    }
+  }
+
+  invalidateBg(): void {
+    this.bgDirty = true;
+  }
+
+  resetSmoothing(): void {
+    this.smoothBins = 0;
+  }
+
+  render(
+    plot: PlotRect,
+    dpr: number,
+    viewport: Viewport,
+    tileManager: TileManager,
+    metrics: AudioMetrics | null,
+    floorDb: number,
+    ceilingDb: number,
+    showEnvelope: boolean,
+    hasDoc: boolean,
+    isPlaying: boolean,
+    hovering: boolean,
+    sampleTimeSec: number,
+    pointerPlotY: number,
+    dtSec: number,
+  ): void {
+    if (this.bgDirty) {
+      this.bgDirty = false;
+      this.rebuildBg(plot, dpr, viewport, metrics, floorDb, ceilingDb, showEnvelope, hasDoc);
+    }
+
+    const ctx = this.ctx;
+    const cw = this.canvas.width / dpr;
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.bgCanvas, 0, 0);
+
+    if (!hasDoc) {
+      ctx.restore();
+      return;
+    }
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const padX = 8;
+    const innerW = Math.max(10, cw - padX * 2);
+    const spanDb = Math.max(1, ceilingDb - floorDb);
+    const dbToX = (db: number): number => padX + Math.min(1, Math.max(0, (db - floorDb) / spanDb)) * innerW;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(padX, plot.y, innerW, plot.h);
+    ctx.clip();
+
+    const bins = tileManager.sampleColumnSlice(sampleTimeSec, this.rawBuf);
+    if (bins > 1) {
+      let curveData = this.rawBuf;
+      if (isPlaying && !hovering) {
+        const alphaAttack = 1.0 - Math.exp(-dtSec / 0.014);
+        const alphaRelease = 1.0 - Math.exp(-dtSec / 0.085);
+        if (this.smoothBins !== bins) {
+          this.smoothBuf.set(this.rawBuf.subarray(0, bins));
+          this.smoothBins = bins;
+        } else {
+          for (let i = 0; i < bins; i++) {
+            const target = this.rawBuf[i]!;
+            const prev = this.smoothBuf[i]!;
+            const alpha = target >= prev ? alphaAttack : alphaRelease;
+            this.smoothBuf[i] = prev + (target - prev) * alpha;
+          }
+        }
+        curveData = this.smoothBuf;
+      } else {
+        this.smoothBins = 0;
+      }
+
+      const axisMeta = tileManager.getTileAxisMeta(viewport.nyquistHz);
+      this.traceCurve(ctx, curveData, viewport, plot, floorDb, dbToX, "#f8fafc", 1.4, true, bins, axisMeta);
+    }
+
+    if (hovering) {
+      const cy = plot.y + pointerPlotY;
+      ctx.strokeStyle = "rgba(251, 191, 36, 0.6)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padX, cy);
+      ctx.lineTo(padX + innerW, cy);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+    ctx.restore();
+  }
+
+  private rebuildBg(
+    plot: PlotRect,
+    dpr: number,
+    viewport: Viewport,
+    metrics: AudioMetrics | null,
+    floorDb: number,
+    ceilingDb: number,
+    showEnvelope: boolean,
+    hasDoc: boolean,
+  ): void {
+    const ctx = this.bgCtx;
+    const cw = this.canvas.width / dpr;
+    const ch = this.canvas.height / dpr;
+
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = "#0b0e15";
+    ctx.fillRect(0, 0, cw, ch);
+
+    if (!hasDoc) {
+      ctx.restore();
+      return;
+    }
+
+    const padX = 8;
+    const innerW = Math.max(10, cw - padX * 2);
+    const spanDb = Math.max(1, ceilingDb - floorDb);
+    const dbToX = (db: number): number => padX + Math.min(1, Math.max(0, (db - floorDb) / spanDb)) * innerW;
+
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) {
+      const x = padX + (i / 4) * innerW;
+      ctx.beginPath();
+      ctx.moveTo(x, plot.y);
+      ctx.lineTo(x, plot.y + plot.h);
+      ctx.stroke();
+    }
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(padX, plot.y, innerW, plot.h);
+    ctx.clip();
+
+    if (showEnvelope && metrics?.peakSpectrumDb && metrics.peakSpectrumDb.length > 1) {
+      this.traceCurve(ctx, metrics.peakSpectrumDb, viewport, plot, floorDb, dbToX, "rgba(245, 158, 11, 0.5)", 1.1, false);
+    }
+    if (showEnvelope && metrics?.avgSpectrumDb && metrics.avgSpectrumDb.length > 1) {
+      this.traceCurve(ctx, metrics.avgSpectrumDb, viewport, plot, floorDb, dbToX, "rgba(56, 189, 248, 0.45)", 1.0, false);
+    }
+    ctx.restore();
+
+    ctx.font = "500 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.fillStyle = "#94a3b8";
+    ctx.textBaseline = "top";
+    ctx.textAlign = "left";
+    ctx.fillText(`${Math.round(floorDb)} dB`, padX, plot.y + plot.h + 8);
+    ctx.textAlign = "right";
+    ctx.fillText(`${Math.round(ceilingDb)} dB`, padX + innerW, plot.y + plot.h + 8);
+
+    ctx.restore();
+  }
+
+  private traceCurve(
+    ctx: CanvasRenderingContext2D,
+    data: ArrayLike<number>,
+    viewport: Viewport,
+    plot: PlotRect,
+    floorDb: number,
+    dbToX: (db: number) => number,
+    strokeColor: string,
+    lineWidth: number,
+    fillUnder: boolean,
+    explicitLen?: number,
+    axisMeta?: TileAxisMeta,
+  ): void {
+    const len = explicitLen ?? data.length;
+    if (len < 2) return;
+
+    const samples = Math.min(Math.round(plot.h), 260);
+    const nyq = Math.max(1, viewport.nyquistHz);
+    const isLogTile = axisMeta?.freqAxis === "log" && axisMeta.freqMaxHz > axisMeta.freqMinHz;
+    const tLo = isLogTile ? Math.max(1, axisMeta.freqMinHz) : 0;
+    const tHi = isLogTile ? axisMeta.freqMaxHz : nyq;
+    const logSpan = isLogTile ? Math.log(tHi / tLo) : 1;
+
+    ctx.beginPath();
+    for (let i = 0; i <= samples; i++) {
+      const py = (i / samples) * plot.h;
+      const hz = viewport.screenYToFreq(py, plot.h);
+      let db = -160;
+      if (isLogTile) {
+        if (hz >= tLo * 0.98 && hz <= tHi * 1.02) {
+          const norm = Math.min(1, Math.max(0, Math.log(Math.max(hz, tLo) / tLo) / logSpan));
+          const binF = norm * (len - 1);
+          const b0 = Math.floor(binF);
+          const b1 = Math.min(len - 1, b0 + 1);
+          const frac = binF - b0;
+          db = (data[b0] ?? -160) * (1 - frac) + (data[b1] ?? -160) * frac;
+        }
+      } else {
+        const binF = Math.min(len - 1, Math.max(0, (hz / nyq) * (len - 1)));
+        const b0 = Math.floor(binF);
+        const b1 = Math.min(len - 1, b0 + 1);
+        const frac = binF - b0;
+        db = (data[b0] ?? -160) * (1 - frac) + (data[b1] ?? -160) * frac;
+      }
+      const x = dbToX(db);
+      const y = plot.y + py;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = lineWidth;
+    ctx.stroke();
+
+    if (fillUnder) {
+      ctx.lineTo(dbToX(floorDb), plot.y + plot.h);
+      ctx.lineTo(dbToX(floorDb), plot.y);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(248, 250, 252, 0.08)";
+      ctx.fill();
+    }
+  }
+}

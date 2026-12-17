@@ -1,0 +1,216 @@
+import {
+  type AudioDocumentMeta,
+  type AudioMetrics,
+  type LodInfo,
+  type ParsedTile,
+  type PlaybackClockAnchor,
+  type SpectrogramConfig,
+  parseTileBuffer,
+} from "./protocol";
+
+interface RpcResponse<T = unknown> {
+  id: number;
+  ok: boolean;
+  result?: T;
+  error?: { code: string; message: string };
+}
+
+interface HostEvent<T = unknown> {
+  event: string;
+  payload: T;
+}
+
+interface WebView2Bridge {
+  postMessage(message: unknown): void;
+  postMessageWithAdditionalObjects?(message: unknown, additionalObjects: unknown[]): void;
+  addEventListener(type: "message", listener: (ev: { data: unknown }) => void): void;
+  removeEventListener(type: "message", listener: (ev: { data: unknown }) => void): void;
+}
+
+declare global {
+  interface Window {
+    chrome?: {
+      webview?: WebView2Bridge;
+    };
+  }
+}
+
+type EventHandler<T> = (payload: T) => void;
+
+export interface ConfigureResponse {
+  generationId: number;
+  lodLevels: LodInfo[];
+}
+
+export class TonemapClient {
+  private nextId = 1;
+  private readonly pending = new Map<
+    number,
+    { resolve: (v: unknown) => void; reject: (e: Error) => void }
+  >();
+  private readonly listeners = new Map<string, Set<EventHandler<unknown>>>();
+  private readonly webview: WebView2Bridge | null;
+
+  constructor() {
+    this.webview = window.chrome?.webview ?? null;
+    if (this.webview) {
+      this.webview.addEventListener("message", this.handleHostMessage);
+    }
+  }
+
+  get isNativeHost(): boolean {
+    return this.webview !== null;
+  }
+
+  on<T>(event: "file.dropped", handler: EventHandler<{ paths: string[] }>): () => void;
+  on<T>(event: "document.progress", handler: EventHandler<{ docId: string; decodedRatio: number }>): () => void;
+  on<T>(event: "document.metrics", handler: EventHandler<AudioMetrics>): () => void;
+  on<T>(event: "playback.sync", handler: EventHandler<PlaybackClockAnchor>): () => void;
+  on<T>(event: string, handler: EventHandler<T>): () => void {
+    let set = this.listeners.get(event);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(event, set);
+    }
+    set.add(handler as EventHandler<unknown>);
+    return () => {
+      set?.delete(handler as EventHandler<unknown>);
+    };
+  }
+
+  private readonly handleHostMessage = (ev: { data: unknown }): void => {
+    let msg: unknown = ev.data;
+    if (typeof msg === "string") {
+      try {
+        msg = JSON.parse(msg);
+      } catch {
+        return;
+      }
+    }
+    if (!msg || typeof msg !== "object") return;
+
+    const record = msg as Record<string, unknown>;
+    if (typeof record["event"] === "string") {
+      const he = record as unknown as HostEvent;
+      const set = this.listeners.get(he.event);
+      if (set) {
+        for (const fn of set) {
+          fn(he.payload);
+        }
+      }
+      return;
+    }
+
+    if (typeof record["id"] === "number") {
+      const resp = record as unknown as RpcResponse;
+      const entry = this.pending.get(resp.id);
+      if (!entry) return;
+      this.pending.delete(resp.id);
+      if (resp.ok) {
+        entry.resolve(resp.result);
+      } else {
+        entry.reject(new Error(resp.error?.message ?? resp.error?.code ?? "RPC Error"));
+      }
+    }
+  };
+
+  private call<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+    if (!this.webview) {
+      return Promise.reject(new Error(`Native host unavailable for RPC "${method}"`));
+    }
+    const id = this.nextId++;
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(id, {
+        resolve: resolve as (v: unknown) => void,
+        reject,
+      });
+      this.webview!.postMessage({ id, method, params });
+    });
+  }
+
+  /** Forward dropped File objects to WebView2 host to resolve real OS absolute paths. */
+  forwardDroppedFiles(files: FileList | File[]): boolean {
+    if (!this.webview?.postMessageWithAdditionalObjects) {
+      return false;
+    }
+    const list = Array.from(files);
+    if (list.length === 0) return false;
+    this.webview.postMessageWithAdditionalObjects({ type: "files.drop" }, list);
+    return true;
+  }
+
+  openAudioDialog(multiple = false): Promise<{ paths: string[] }> {
+    return this.call("dialog.openAudio", { multiple });
+  }
+
+  openDocument(path: string): Promise<AudioDocumentMeta> {
+    return this.call("document.open", { path });
+  }
+
+  closeDocument(docId: string): Promise<{ closed: boolean }> {
+    return this.call("document.close", { docId });
+  }
+
+  configureSpectrogram(docId: string, config: SpectrogramConfig): Promise<ConfigureResponse> {
+    return this.call("spectrogram.configure", { docId, config });
+  }
+
+  cancelBefore(docId: string, beforeGenerationId: number): Promise<{ cancelledJobs: number }> {
+    return this.call("spectrogram.cancel", { docId, beforeGenerationId });
+  }
+
+  play(
+    docId: string,
+    startSec?: number,
+    loopRange?: [number, number] | null,
+  ): Promise<PlaybackClockAnchor> {
+    const params: Record<string, unknown> = { docId };
+    if (startSec !== undefined) params["startSec"] = startSec;
+    if (loopRange !== undefined) params["loopRange"] = loopRange;
+    return this.call("playback.play", params);
+  }
+
+  pause(docId: string): Promise<PlaybackClockAnchor> {
+    return this.call("playback.pause", { docId });
+  }
+
+  seek(docId: string, timeSec: number): Promise<PlaybackClockAnchor> {
+    return this.call("playback.seek", { docId, timeSec });
+  }
+
+  setBandpass(
+    docId: string,
+    enabled: boolean,
+    lowHz: number,
+    highHz: number,
+  ): Promise<{ ok: boolean }> {
+    return this.call("playback.setBandpass", { docId, enabled, lowHz, highHz });
+  }
+
+  setVolume(gain: number): Promise<{ ok: boolean }> {
+    return this.call("playback.setVolume", { gain });
+  }
+
+  exportPng(defaultName: string, dataUrl: string): Promise<{ savedPath: string }> {
+    return this.call("export.png", { defaultName, base64OrBlobPath: dataUrl });
+  }
+
+  async fetchTile(
+    docId: string,
+    generationId: number,
+    lod: number,
+    tileX: number,
+    signal: AbortSignal,
+  ): Promise<ParsedTile | null> {
+    const url = `tonemap://tile/${encodeURIComponent(docId)}/${generationId}/${lod}/${tileX}`;
+    const resp = await fetch(url, { signal });
+    if (resp.status === 410 || resp.status === 404) {
+      return null;
+    }
+    if (!resp.ok) {
+      throw new Error(`Tile fetch failed: HTTP ${resp.status}`);
+    }
+    const buf = await resp.arrayBuffer();
+    return parseTileBuffer(buf);
+  }
+}

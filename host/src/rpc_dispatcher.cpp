@@ -1,0 +1,381 @@
+#include "rpc_dispatcher.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+namespace tonemap::host {
+
+namespace {
+
+using json = nlohmann::json;
+
+TransformMode parse_transform_mode(const std::string& s) {
+    if (s == "multires") return TransformMode::MultiRes;
+    if (s == "wavelet") return TransformMode::Wavelet;
+    if (s == "reassigned") return TransformMode::Reassigned;
+    return TransformMode::Stft;
+}
+
+WindowFunction parse_window_fn(const std::string& s) {
+    if (s == "hamming") return WindowFunction::Hamming;
+    if (s == "blackman_harris") return WindowFunction::BlackmanHarris;
+    if (s == "kaiser") return WindowFunction::Kaiser;
+    if (s == "flat_top") return WindowFunction::FlatTop;
+    return WindowFunction::Hann;
+}
+
+ChannelMode parse_channel_mode(const std::string& s) {
+    if (s == "left") return ChannelMode::Left;
+    if (s == "right") return ChannelMode::Right;
+    if (s == "mid") return ChannelMode::Mid;
+    if (s == "side") return ChannelMode::Side;
+    if (s == "channel_index") return ChannelMode::ChannelIndex;
+    return ChannelMode::MonoMix;
+}
+
+json serialize_lods(const std::vector<LodInfo>& lods) {
+    json arr = json::array();
+    for (const auto& l : lods) {
+        arr.push_back({
+            {"lod", l.lod},
+            {"tileWidth", l.tile_width},
+            {"tileHeight", l.tile_height},
+            {"numTiles", l.num_tiles},
+            {"totalColumns", l.total_columns},
+            {"stepSec", l.step_sec},
+            {"freqAxis", l.freq_axis == FreqAxisMapping::Log ? "log" : "linear"},
+            {"freqMinHz", l.freq_min_hz},
+            {"freqMaxHz", l.freq_max_hz},
+        });
+    }
+    return arr;
+}
+
+json serialize_meta(const AudioDocumentMeta& m) {
+    json streams = json::array();
+    for (const auto& st : m.streams) {
+        streams.push_back({
+            {"index", st.index},
+            {"codec", st.codec},
+            {"sampleRate", st.sample_rate},
+            {"channels", st.channels},
+            {"bitDepth", st.bit_depth},
+            {"bitrate", st.bitrate},
+            {"language", st.language},
+            {"title", st.title},
+        });
+    }
+
+    return {
+        {"docId", m.doc_id},
+        {"filePath", m.file_path},
+        {"title", m.title},
+        {"artist", m.artist},
+        {"album", m.album},
+        {"durationSec", m.duration_sec},
+        {"sampleRate", m.sample_rate},
+        {"channels", m.channels},
+        {"bitDepth", m.bit_depth},
+        {"bitrate", m.bitrate},
+        {"codec", m.codec},
+        {"streams", std::move(streams)},
+        {"initialGenerationId", m.initial_generation_id},
+        {"lodLevels", serialize_lods(m.lod_levels)},
+    };
+}
+
+json serialize_anchor(const PlaybackClockAnchor& a) {
+    return {
+        {"docId", a.doc_id},
+        {"playing", a.playing},
+        {"audioTimeSec", a.audio_time_sec},
+        {"hostMonoMs", a.host_mono_ms},
+        {"playbackRate", a.playback_rate},
+    };
+}
+
+json make_ok(const json& id, json result) {
+    return {
+        {"id", id},
+        {"ok", true},
+        {"result", std::move(result)},
+    };
+}
+
+json make_err(const json& id, const std::string& code, const std::string& message) {
+    return {
+        {"id", id},
+        {"ok", false},
+        {"error", {{"code", code}, {"message", message}}},
+    };
+}
+
+std::vector<uint8_t> decode_base64(const std::string& input) {
+    // Strip data URL prefix if present (e.g. "data:image/png;base64,...")
+    size_t pos = input.find("base64,");
+    const size_t start = (pos != std::string::npos) ? (pos + 7) : 0;
+
+    static constexpr int8_t kTable[256] = {
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,
+        52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-1,-1,-1,
+        -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,
+        15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
+        -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,
+        41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+    };
+
+    std::vector<uint8_t> out;
+    out.reserve((input.size() - start) * 3 / 4);
+    uint32_t val = 0;
+    int valb = -8;
+    for (size_t i = start; i < input.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(input[i]);
+        const int8_t d = kTable[c];
+        if (d == -1) {
+            if (c == '=') break;
+            continue;
+        }
+        val = (val << 6) + static_cast<uint32_t>(d);
+        valb += 6;
+        if (valb >= 0) {
+            out.push_back(static_cast<uint8_t>((val >> valb) & 0xFFu));
+            valb -= 8;
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+RpcDispatcher::RpcDispatcher(Engine& engine, PlatformDialogs dialogs)
+    : engine_(engine), dialogs_(std::move(dialogs)) {}
+
+std::optional<std::string> RpcDispatcher::handle_message(const std::string& json_str) {
+    json req;
+    try {
+        req = json::parse(json_str);
+    } catch (const std::exception& e) {
+        return make_err(0, "PARSE_ERROR", e.what()).dump();
+    }
+
+    if (!req.is_object() || !req.contains("method") || !req.contains("id")) {
+        return std::nullopt;
+    }
+
+    const json id = req["id"];
+    const std::string method = req.value("method", "");
+    const json params = req.contains("params") && req["params"].is_object() ? req["params"] : json::object();
+
+    try {
+        if (method == "dialog.openAudio") {
+            const bool multiple = params.value("multiple", false);
+            std::vector<std::string> paths;
+            if (dialogs_.open_audio_dialog) {
+                paths = dialogs_.open_audio_dialog(multiple);
+            }
+            return make_ok(id, {{"paths", std::move(paths)}}).dump();
+        }
+
+        if (method == "document.open") {
+            const std::string path = params.value("path", "");
+            std::string err;
+            auto meta = engine_.open_document(path, &err, true);
+            if (!meta.has_value()) {
+                return make_err(id, "DECODE_FAILED", err.empty() ? "Failed to open document" : err).dump();
+            }
+            return make_ok(id, serialize_meta(*meta)).dump();
+        }
+
+        if (method == "document.close") {
+            const std::string doc_id = params.value("docId", "");
+            const bool closed = engine_.close_document(doc_id);
+            return make_ok(id, {{"closed", closed}}).dump();
+        }
+
+        if (method == "spectrogram.configure") {
+            const std::string doc_id = params.value("docId", "");
+            const json cfg_json = params.value("config", json::object());
+            SpectrogramConfig cfg{};
+            cfg.stream_index = cfg_json.value("streamIndex", 0u);
+            cfg.channel_mode = parse_channel_mode(cfg_json.value("channelMode", "mono_mix"));
+            cfg.channel_index = cfg_json.value("channelIndex", 0u);
+            cfg.transform_mode = parse_transform_mode(cfg_json.value("transformMode", "stft"));
+            cfg.window_size = cfg_json.value("windowSize", 2048u);
+            cfg.zero_pad_factor = cfg_json.value("zeroPadFactor", 1u);
+            cfg.window_fn = parse_window_fn(cfg_json.value("windowFn", "hann"));
+            cfg.kaiser_beta = cfg_json.value("kaiserBeta", 8.6f);
+            cfg.overlap_ratio = cfg_json.value("overlapRatio", 0.75f);
+            cfg.wavelet_q = cfg_json.value("waveletQ", 24.0f);
+            cfg.wavelet_bins_per_octave = cfg_json.value("waveletBinsPerOctave", 48u);
+
+            std::string err;
+            auto res = engine_.configure(doc_id, cfg, &err);
+            if (!res.has_value()) {
+                return make_err(id, "CONFIGURE_FAILED", err.empty() ? "Configure failed" : err).dump();
+            }
+            return make_ok(id, {
+                {"generationId", res->generation_id},
+                {"lodLevels", serialize_lods(res->lod_levels)},
+            }).dump();
+        }
+
+        if (method == "spectrogram.cancel") {
+            const std::string doc_id = params.value("docId", "");
+            const uint32_t before_gen = params.value("beforeGenerationId", 0u);
+            const uint32_t cancelled = engine_.cancel_before(doc_id, before_gen);
+            return make_ok(id, {{"cancelledJobs", cancelled}}).dump();
+        }
+
+        if (method == "playback.play") {
+            const std::string doc_id = params.value("docId", "");
+            std::optional<double> start_sec;
+            if (params.contains("startSec") && params["startSec"].is_number()) {
+                start_sec = params["startSec"].get<double>();
+            }
+            std::optional<std::pair<double, double>> loop_range;
+            if (params.contains("loopRange")) {
+                if (params["loopRange"].is_array() && params["loopRange"].size() == 2) {
+                    loop_range = std::make_pair(
+                        params["loopRange"][0].get<double>(),
+                        params["loopRange"][1].get<double>());
+                } else if (params["loopRange"].is_null()) {
+                    loop_range = std::make_pair(0.0, 0.0);  // explicitly clear loop
+                }
+            }
+            auto anchor = engine_.playback_play(doc_id, start_sec, loop_range);
+            return make_ok(id, serialize_anchor(anchor)).dump();
+        }
+
+        if (method == "playback.pause") {
+            const std::string doc_id = params.value("docId", "");
+            auto anchor = engine_.playback_pause(doc_id);
+            return make_ok(id, serialize_anchor(anchor)).dump();
+        }
+
+        if (method == "playback.seek") {
+            const std::string doc_id = params.value("docId", "");
+            const double time_sec = params.value("timeSec", 0.0);
+            auto anchor = engine_.playback_seek(doc_id, time_sec);
+            return make_ok(id, serialize_anchor(anchor)).dump();
+        }
+
+        if (method == "playback.setBandpass") {
+            const std::string doc_id = params.value("docId", "");
+            const bool enabled = params.value("enabled", false);
+            const double low_hz = params.value("lowHz", 20.0);
+            const double high_hz = params.value("highHz", 20000.0);
+            const bool ok = engine_.playback_set_bandpass(doc_id, enabled, low_hz, high_hz);
+            return make_ok(id, {{"ok", ok}}).dump();
+        }
+
+        if (method == "playback.setVolume") {
+            const float gain = params.value("gain", 1.0f);
+            engine_.playback_set_volume(gain);
+            return make_ok(id, {{"ok", true}}).dump();
+        }
+
+        if (method == "export.png") {
+            const std::string default_name = params.value("defaultName", "tonemap-spectrogram.png");
+            const std::string base64_data = params.value("base64OrBlobPath", "");
+            if (!dialogs_.save_png_dialog) {
+                return make_err(id, "UNSUPPORTED", "Save dialog not available").dump();
+            }
+            auto target = dialogs_.save_png_dialog(default_name);
+            if (!target.has_value() || target->empty()) {
+                return make_ok(id, {{"savedPath", ""}}).dump();
+            }
+            const auto bytes = decode_base64(base64_data);
+            std::ofstream ofs(
+                std::filesystem::path(
+                    reinterpret_cast<const char8_t*>(target->data()),
+                    reinterpret_cast<const char8_t*>(target->data() + target->size())),
+                std::ios::binary);
+            if (!ofs) {
+                return make_err(id, "IO_ERROR", "Failed to open target file for writing").dump();
+            }
+            ofs.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            return make_ok(id, {{"savedPath", *target}}).dump();
+        }
+
+        return make_err(id, "METHOD_NOT_FOUND", "Unknown method: " + method).dump();
+    } catch (const std::exception& e) {
+        return make_err(id, "INTERNAL_ERROR", e.what()).dump();
+    }
+}
+
+std::string RpcDispatcher::make_file_dropped_event(const std::vector<std::string>& paths) {
+    return json{
+        {"event", "file.dropped"},
+        {"payload", {{"paths", paths}}},
+    }.dump();
+}
+
+std::string RpcDispatcher::make_progress_event(const std::string& doc_id, double decoded_ratio) {
+    return json{
+        {"event", "document.progress"},
+        {"payload", {{"docId", doc_id}, {"decodedRatio", decoded_ratio}}},
+    }.dump();
+}
+
+std::string RpcDispatcher::make_metrics_event(const AudioMetrics& m) {
+    const auto& a = m.authenticity;
+    const char* verdict = "inconclusive";
+    switch (a.verdict) {
+        case AuthenticityVerdict::VerifiedHiRes: verdict = "verified_hires"; break;
+        case AuthenticityVerdict::VerifiedLossless: verdict = "verified_lossless"; break;
+        case AuthenticityVerdict::SuspectUpsampled: verdict = "suspect_upsampled"; break;
+        case AuthenticityVerdict::SuspectTranscode: verdict = "suspect_transcode"; break;
+        case AuthenticityVerdict::SuspectPaddedBits: verdict = "suspect_padded_bits"; break;
+        case AuthenticityVerdict::LossyNative: verdict = "lossy_native"; break;
+        case AuthenticityVerdict::Inconclusive: default: break;
+    }
+
+    return json{
+        {"event", "document.metrics"},
+        {"payload", {
+            {"docId", m.doc_id},
+            {"integratedLufs", m.integrated_lufs},
+            {"truePeakDbfs", m.true_peak_dbfs},
+            {"drScore", m.dr_score},
+            {"clippedSamples", m.clipped_samples},
+            {"peakSpectrumDb", m.peak_spectrum_db},
+            {"avgSpectrumDb", m.avg_spectrum_db},
+            {"authenticity", {
+                {"verdict", verdict},
+                {"isLosslessCodec", a.is_lossless_codec},
+                {"reportedBitDepth", a.reported_bit_depth},
+                {"effectiveBitDepth", a.effective_bit_depth},
+                {"unusedLsbBits", a.unused_lsb_bits},
+                {"bandwidthHz", a.bandwidth_hz},
+                {"brickwallCutoffHz", a.brickwall_cutoff_hz},
+                {"brickwallDropDb", a.brickwall_drop_db},
+                {"ultrasonicPeakDb", a.ultrasonic_peak_db},
+            }},
+        }},
+    }.dump();
+}
+
+std::string RpcDispatcher::make_playback_sync_event(const PlaybackClockAnchor& a) {
+    return json{
+        {"event", "playback.sync"},
+        {"payload", serialize_anchor(a)},
+    }.dump();
+}
+
+}  // namespace tonemap::host

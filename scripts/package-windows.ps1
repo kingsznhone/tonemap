@@ -1,0 +1,131 @@
+<#
+.SYNOPSIS
+    Builds and packages Tonemap for Windows release:
+      1) dist/Tonemap-<Version>-win64-portable.exe (standalone single-file executable)
+      2) dist/Tonemap-<Version>-win64.msix         (Microsoft Store / MSIX single-EXE package)
+
+.EXAMPLE
+    .\scripts\package-windows.ps1
+.EXAMPLE
+    .\scripts\package-windows.ps1 -Version 0.1.0 -IdentityName "12345Publisher.Tonemap" -Publisher "CN=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX" -PublisherDisplayName "Your Name"
+#>
+[CmdletBinding()]
+param(
+    [string]$Version = "0.1.0",
+    [string]$IdentityName = "Tonemap.AudioSpectrogram",
+    [string]$Publisher = "CN=TonemapDev",
+    [string]$PublisherDisplayName = "Tonemap",
+    [string]$VcpkgRoot = "C:\Users\kings\Documents\GitHub\vcpkg",
+    [switch]$SkipWebBuild,
+    [switch]$SkipCppBuild
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$DistDir = Join-Path $RepoRoot "dist"
+$StaticExe = Join-Path $RepoRoot "build\release-static\host\tonemap.exe"
+$MsixVersion = if ($Version -match '^\d+\.\d+\.\d+\.\d+$') { $Version } else { "$Version.0" }
+
+function Find-SdkTool([string]$ToolName) {
+    $kitsBin = "C:\Program Files (x86)\Windows Kits\10\bin"
+    $found = Get-ChildItem $kitsBin -Recurse -Filter $ToolName -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -like "*\x64\*" } |
+        Sort-Object FullName -Descending |
+        Select-Object -First 1
+    if (-not $found) {
+        throw "Could not find $ToolName in $kitsBin. Install Windows 10/11 SDK."
+    }
+    return $found.FullName
+}
+
+function Find-VcVars64 {
+    $candidates = @(
+        "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat",
+        "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat",
+        "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat",
+        "C:\Program Files\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+    )
+    foreach ($c in $candidates) {
+        if (Test-Path $c) { return $c }
+    }
+    throw "Could not locate vcvars64.bat."
+}
+
+# 1. Build frontend bundle (web/dist)
+if (-not $SkipWebBuild) {
+    Write-Host "==> [1/4] Building web frontend..." -ForegroundColor Cyan
+    Push-Location (Join-Path $RepoRoot "web")
+    try {
+        npm run build
+        if ($LASTEXITCODE -ne 0) { throw "npm run build failed." }
+    } finally {
+        Pop-Location
+    }
+}
+
+# 2. Configure & build static single-EXE binary
+if (-not $SkipCppBuild) {
+    Write-Host "==> [2/4] Building static single-EXE tonemap.exe (x64-windows-static)..." -ForegroundColor Cyan
+    $vcvars = Find-VcVars64
+    $toolchain = (Join-Path $VcpkgRoot "scripts\buildsystems\vcpkg.cmake") -replace '\\', '/'
+    $installedDir = (Join-Path $RepoRoot "vcpkg_installed_static") -replace '\\', '/'
+    $cmd = "call `"$vcvars`" >nul && cmake --preset release-static `"-DCMAKE_TOOLCHAIN_FILE=$toolchain`" `"-DVCPKG_INSTALLED_DIR=$installedDir`" && cmake --build --preset release-static"
+    cmd.exe /c $cmd
+    if ($LASTEXITCODE -ne 0) { throw "CMake release-static build failed." }
+}
+
+if (-not (Test-Path $StaticExe)) {
+    throw "Static executable not found at $StaticExe"
+}
+
+# 3. Stage portable single-EXE
+Write-Host "==> [3/4] Writing standalone portable executable..." -ForegroundColor Cyan
+New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
+$PortableOut = Join-Path $DistDir "Tonemap-$Version-win64-portable.exe"
+Copy-Item -Force $StaticExe $PortableOut
+
+# 4. Stage & pack MSIX (contains ONLY tonemap.exe + AppxManifest.xml + Assets/ + resources.pri)
+Write-Host "==> [4/4] Packaging MSIX..." -ForegroundColor Cyan
+$AssetsDir = Join-Path $RepoRoot "packaging\msix\Assets"
+if (-not (Test-Path (Join-Path $AssetsDir "StoreLogo.png"))) {
+    python (Join-Path $RepoRoot "packaging\msix\generate_assets.py")
+    if ($LASTEXITCODE -ne 0) { throw "generate_assets.py failed." }
+}
+
+$StageDir = Join-Path $RepoRoot "build\msix-stage"
+if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
+New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
+
+Copy-Item -Force $StaticExe (Join-Path $StageDir "tonemap.exe")
+Copy-Item -Recurse -Force $AssetsDir (Join-Path $StageDir "Assets")
+
+$ManifestTemplate = Get-Content -Raw -Encoding UTF8 (Join-Path $RepoRoot "packaging\msix\AppxManifest.xml.in")
+$ManifestXml = $ManifestTemplate `
+    -replace '@MSIX_IDENTITY_NAME@', $IdentityName `
+    -replace '@MSIX_PUBLISHER@', $Publisher `
+    -replace '@MSIX_PUBLISHER_DISPLAY_NAME@', $PublisherDisplayName `
+    -replace '@MSIX_VERSION@', $MsixVersion
+[System.IO.File]::WriteAllText((Join-Path $StageDir "AppxManifest.xml"), $ManifestXml, (New-Object System.Text.UTF8Encoding($false)))
+
+$MakePri = Find-SdkTool "makepri.exe"
+$MakeAppx = Find-SdkTool "makeappx.exe"
+$PriConfig = Join-Path $RepoRoot "build\priconfig.xml"
+
+& $MakePri createconfig /cf $PriConfig /dq en-US /o | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "makepri createconfig failed." }
+# Keep a single unified resources.pri for standalone .msix (avoid split .scale-200.pri meant for .msixbundle)
+$priXml = Get-Content -Raw -Encoding UTF8 $PriConfig
+$priXml = [regex]::Replace($priXml, '(?s)<packaging>.*?</packaging>', '')
+[System.IO.File]::WriteAllText($PriConfig, $priXml, (New-Object System.Text.UTF8Encoding($false)))
+& $MakePri new /pr $StageDir /cf $PriConfig /mn (Join-Path $StageDir "AppxManifest.xml") /of (Join-Path $StageDir "resources.pri") /o | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "makepri new failed." }
+
+$MsixOut = Join-Path $DistDir "Tonemap-$Version-win64.msix"
+& $MakeAppx pack /d $StageDir /p $MsixOut /o
+if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed." }
+
+Write-Host ""
+Write-Host "Release artifacts ready:" -ForegroundColor Green
+Get-Item $PortableOut, $MsixOut | Select-Object Name, @{Name="SizeMB";Expression={[math]::Round($_.Length / 1MB, 2)}}, FullName | Format-Table -AutoSize

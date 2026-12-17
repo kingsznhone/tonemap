@@ -1,0 +1,359 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include "tonemap/dsp.hpp"
+#include "tonemap/engine.hpp"
+#include "tonemap/types.hpp"
+
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <future>
+#include <vector>
+
+namespace {
+
+constexpr double kTwoPi = 6.283185307179586476925286766559;
+
+std::vector<float> make_sine(uint32_t sample_rate, double freq_hz, double amp_linear, size_t n) {
+    std::vector<float> s(n);
+    for (size_t i = 0; i < n; ++i) {
+        s[i] = static_cast<float>(amp_linear * std::sin(kTwoPi * freq_hz * static_cast<double>(i) / static_cast<double>(sample_rate)));
+    }
+    return s;
+}
+
+}  // namespace
+
+TEST_CASE("Quantization encode_db / decode_db roundtrip accuracy", "[types]") {
+    double max_err = 0.0;
+    for (int step = 0; step <= 18000; ++step) {
+        const float db = -160.0f + static_cast<float>(step) * 0.01f;
+        const uint16_t q = tonemap::encode_db(db);
+        const float decoded = tonemap::decode_db(q);
+        const double err = std::abs(static_cast<double>(decoded) - static_cast<double>(db));
+        if (err > max_err) max_err = err;
+    }
+    REQUIRE(max_err < 0.003);
+
+    REQUIRE(tonemap::encode_db(-200.0f) == 0u);
+    REQUIRE(tonemap::encode_db(50.0f) == 65535u);
+}
+
+TEST_CASE("Tile serialization matches TMT1 little-endian spec", "[types]") {
+    tonemap::TileHeader hdr{};
+    hdr.generation_id = 42;
+    hdr.width = 2;
+    hdr.height = 3;
+    hdr.start_sec = 1.25;
+    hdr.step_sec = 0.005;
+
+    std::vector<uint16_t> payload = {0x0102, 0x0304, 0x0506, 0x0708, 0x090A, 0x0B0C};
+    const auto bytes = tonemap::serialize_tile(hdr, payload);
+
+    REQUIRE(bytes.size() == 32 + payload.size() * 2);
+    REQUIRE(bytes[0] == 'T');
+    REQUIRE(bytes[1] == 'M');
+    REQUIRE(bytes[2] == 'T');
+    REQUIRE(bytes[3] == '1');
+    REQUIRE(bytes[4] == 42u);
+    REQUIRE(bytes[8] == 2u);
+    REQUIRE(bytes[12] == 3u);
+
+    double start_out = 0.0;
+    std::memcpy(&start_out, bytes.data() + 16, sizeof(double));
+    REQUIRE(start_out == Catch::Approx(1.25));
+
+    // Verify little-endian payload packing: 0x0102 -> lo=0x02, hi=0x01
+    REQUIRE(bytes[32] == 0x02u);
+    REQUIRE(bytes[33] == 0x01u);
+}
+
+TEST_CASE("STFT sine wave calibration across window functions", "[dsp]") {
+    constexpr uint32_t kSampleRate = 48000;
+    constexpr uint32_t kWindowSize = 4096;
+    // Choose an exact bin-centered frequency near 1000 Hz so all windows peak cleanly at bin k
+    const uint32_t target_bin = static_cast<uint32_t>(std::lround(1000.0 * kWindowSize / kSampleRate));
+    const double exact_freq = static_cast<double>(target_bin) * static_cast<double>(kSampleRate) / static_cast<double>(kWindowSize);
+
+    const auto sine_0db = make_sine(kSampleRate, exact_freq, 1.0, kWindowSize);
+    const auto sine_m60db = make_sine(kSampleRate, exact_freq, 0.001, kWindowSize);
+
+    const std::vector<tonemap::WindowFunction> windows = {
+        tonemap::WindowFunction::Hann,
+        tonemap::WindowFunction::Hamming,
+        tonemap::WindowFunction::BlackmanHarris,
+        tonemap::WindowFunction::Kaiser,
+        tonemap::WindowFunction::FlatTop,
+    };
+
+    for (auto wf : windows) {
+        tonemap::SpectrogramConfig cfg{};
+        cfg.window_size = kWindowSize;
+        cfg.zero_pad_factor = 1;
+        cfg.window_fn = wf;
+        cfg.kaiser_beta = 8.6f;
+
+        const auto spec0 = tonemap::dsp::compute_spectrum_db(sine_0db.data(), sine_0db.size(), cfg);
+        REQUIRE(spec0.size() == kWindowSize / 2 + 1);
+
+        auto max_it0 = std::max_element(spec0.begin(), spec0.end());
+        const uint32_t peak_bin0 = static_cast<uint32_t>(std::distance(spec0.begin(), max_it0));
+        REQUIRE(std::abs(static_cast<int>(peak_bin0) - static_cast<int>(target_bin)) < 1);
+        REQUIRE(*max_it0 == Catch::Approx(0.0f).margin(0.1f));
+
+        const auto spec60 = tonemap::dsp::compute_spectrum_db(sine_m60db.data(), sine_m60db.size(), cfg);
+        auto max_it60 = std::max_element(spec60.begin(), spec60.end());
+        const uint32_t peak_bin60 = static_cast<uint32_t>(std::distance(spec60.begin(), max_it60));
+        REQUIRE(std::abs(static_cast<int>(peak_bin60) - static_cast<int>(target_bin)) < 1);
+        REQUIRE(*max_it60 == Catch::Approx(-60.0f).margin(0.1f));
+    }
+}
+
+TEST_CASE("LOD pyramid scales cleanly from overview to finest hop", "[dsp]") {
+    tonemap::SpectrogramConfig cfg{};
+    cfg.window_size = 2048;
+    cfg.overlap_ratio = 0.9375f;  // hop_min = 128
+
+    // 4 minutes at 96 kHz = 23,040,000 samples
+    const auto lods = tonemap::dsp::build_lod_pyramid(23040000, 96000, cfg);
+    REQUIRE(lods.size() >= 4);
+    REQUIRE(lods.front().num_tiles <= 4);
+    REQUIRE(lods.front().tile_height == 1025);
+    for (size_t i = 1; i < lods.size(); ++i) {
+        REQUIRE(lods[i].step_sec == Catch::Approx(lods[i - 1].step_sec * 0.5).margin(1e-9));
+    }
+}
+
+namespace {
+
+void write_test_wav_16bit(const std::filesystem::path& path, uint32_t sample_rate, double seconds, double freq_hz) {
+    const uint32_t num_samples = static_cast<uint32_t>(sample_rate * seconds);
+    const uint16_t channels = 2;
+    const uint16_t bits_per_sample = 16;
+    const uint32_t data_bytes = num_samples * channels * (bits_per_sample / 8);
+    const uint32_t riff_size = 36 + data_bytes;
+
+    std::ofstream ofs(path, std::ios::binary);
+    auto write_u16 = [&ofs](uint16_t v) { ofs.write(reinterpret_cast<const char*>(&v), 2); };
+    auto write_u32 = [&ofs](uint32_t v) { ofs.write(reinterpret_cast<const char*>(&v), 4); };
+
+    ofs.write("RIFF", 4);
+    write_u32(riff_size);
+    ofs.write("WAVEfmt ", 8);
+    write_u32(16);
+    write_u16(1);  // PCM
+    write_u16(channels);
+    write_u32(sample_rate);
+    write_u32(sample_rate * channels * (bits_per_sample / 8));
+    write_u16(channels * (bits_per_sample / 8));
+    write_u16(bits_per_sample);
+    ofs.write("data", 4);
+    write_u32(data_bytes);
+
+    for (uint32_t i = 0; i < num_samples; ++i) {
+        const double val = 0.5 * std::sin(kTwoPi * freq_hz * static_cast<double>(i) / static_cast<double>(sample_rate));
+        const int16_t s = static_cast<int16_t>(std::lround(val * 32767.0));
+        ofs.write(reinterpret_cast<const char*>(&s), 2);
+        ofs.write(reinterpret_cast<const char*>(&s), 2);
+    }
+}
+
+}  // namespace
+
+TEST_CASE("Engine concurrent async tiles, generation cancellation, and metrics", "[engine]") {
+    const auto tmp = std::filesystem::temp_directory_path() / "tonemap_test_sine_1khz.wav";
+    write_test_wav_16bit(tmp, 48000, 4.0, 1000.0);
+
+    const auto u8 = tmp.u8string();
+    const std::string path_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+
+    tonemap::Engine engine;
+    std::string err;
+    auto meta = engine.open_document(path_utf8, &err, false);
+    REQUIRE(meta.has_value());
+    REQUIRE(meta->sample_rate == 48000);
+    REQUIRE(meta->channels == 2);
+    REQUIRE(meta->duration_sec == Catch::Approx(4.0).margin(0.05));
+
+    // Request async tiles concurrently
+    std::vector<std::future<tonemap::TileResult>> futs;
+    const uint32_t init_gen = meta->initial_generation_id;
+    for (uint32_t tx = 0; tx < meta->lod_levels[0].num_tiles; ++tx) {
+        auto prom = std::make_shared<std::promise<tonemap::TileResult>>();
+        futs.push_back(prom->get_future());
+        engine.render_tile_async(meta->doc_id, init_gen, 0, tx, [prom](tonemap::TileResult r) {
+            prom->set_value(std::move(r));
+        });
+    }
+    for (auto& f : futs) {
+        auto r = f.get();
+        REQUIRE(r.status == tonemap::TileStatus::Ok);
+        REQUIRE(r.payload.size() > 32);
+    }
+
+    // Reconfigure increments generation_id and rejects stale requests cleanly
+    tonemap::SpectrogramConfig cfg{};
+    cfg.window_size = 4096;
+    cfg.window_fn = tonemap::WindowFunction::BlackmanHarris;
+    auto conf = engine.configure(meta->doc_id, cfg);
+    REQUIRE(conf.has_value());
+    REQUIRE(conf->generation_id > init_gen);
+
+    auto stale = engine.render_tile(meta->doc_id, init_gen, 0, 0);
+    REQUIRE(stale.status == tonemap::TileStatus::StaleGeneration);
+
+    auto fresh = engine.render_tile(meta->doc_id, conf->generation_id, 0, 0);
+    REQUIRE(fresh.status == tonemap::TileStatus::Ok);
+
+    // Metrics sanity check on 0.5 amplitude (-6.02 dBFS) sine
+    auto metrics = engine.compute_metrics_sync(meta->doc_id);
+    REQUIRE(metrics.has_value());
+    REQUIRE(metrics->true_peak_dbfs == Catch::Approx(-6.02).margin(0.3));
+    REQUIRE(metrics->clipped_samples == 0);
+
+    // Multi-Resolution STFT calibration check on 1 kHz (-6.02 dBFS) sine
+    {
+        tonemap::SpectrogramConfig mr_cfg{};
+        mr_cfg.transform_mode = tonemap::TransformMode::MultiRes;
+        auto mr_conf = engine.configure(meta->doc_id, mr_cfg);
+        REQUIRE(mr_conf.has_value());
+        REQUIRE(!mr_conf->lod_levels.empty());
+        REQUIRE(mr_conf->lod_levels[0].freq_axis == tonemap::FreqAxisMapping::Linear);
+
+        auto mr_tile = engine.render_tile(meta->doc_id, mr_conf->generation_id, 0, 0);
+        REQUIRE(mr_tile.status == tonemap::TileStatus::Ok);
+        uint32_t w = 0, h = 0;
+        std::memcpy(&w, mr_tile.payload.data() + 8, 4);
+        std::memcpy(&h, mr_tile.payload.data() + 12, 4);
+        REQUIRE(w > 4);
+        REQUIRE(h == 4097);
+
+        const uint32_t mid_x = w / 2;
+        uint32_t best_y = 0;
+        float best_db = -160.0f;
+        for (uint32_t y = 0; y < h; ++y) {
+            uint16_t q = 0;
+            std::memcpy(&q, mr_tile.payload.data() + 32 + (static_cast<size_t>(y) * w + mid_x) * 2, 2);
+            const float db = tonemap::decode_db(q);
+            if (db > best_db) {
+                best_db = db;
+                best_y = y;
+            }
+        }
+        const double peak_hz = (static_cast<double>(best_y) / static_cast<double>(h - 1)) * 24000.0;
+        REQUIRE(peak_hz == Catch::Approx(1000.0).margin(20.0));
+        REQUIRE(best_db == Catch::Approx(-6.02f).margin(0.8f));
+    }
+
+    // Morlet Wavelet (CWT) calibration & temporal flatness check on 1 kHz (-6.02 dBFS) sine
+    {
+        tonemap::SpectrogramConfig w_cfg{};
+        w_cfg.transform_mode = tonemap::TransformMode::Wavelet;
+        w_cfg.wavelet_q = 24.0f;
+        w_cfg.wavelet_bins_per_octave = 48;
+        auto w_conf = engine.configure(meta->doc_id, w_cfg);
+        REQUIRE(w_conf.has_value());
+        REQUIRE(!w_conf->lod_levels.empty());
+        REQUIRE(w_conf->lod_levels[0].freq_axis == tonemap::FreqAxisMapping::Log);
+        REQUIRE(w_conf->lod_levels[0].freq_min_hz == Catch::Approx(20.0));
+
+        auto w_tile = engine.render_tile(meta->doc_id, w_conf->generation_id, 0, 0);
+        REQUIRE(w_tile.status == tonemap::TileStatus::Ok);
+        uint32_t w = 0, h = 0;
+        std::memcpy(&w, w_tile.payload.data() + 8, 4);
+        std::memcpy(&h, w_tile.payload.data() + 12, 4);
+        REQUIRE(w > 16);
+        REQUIRE(h > 100);
+
+        const uint32_t mid_x = w / 2;
+        uint32_t best_y = 0;
+        float best_db = -160.0f;
+        for (uint32_t y = 0; y < h; ++y) {
+            uint16_t q = 0;
+            std::memcpy(&q, w_tile.payload.data() + 32 + (static_cast<size_t>(y) * w + mid_x) * 2, 2);
+            const float db = tonemap::decode_db(q);
+            if (db > best_db) {
+                best_db = db;
+                best_y = y;
+            }
+        }
+        const double f_min = w_conf->lod_levels[0].freq_min_hz;
+        const double f_max = w_conf->lod_levels[0].freq_max_hz;
+        const double peak_hz = f_min * std::pow(f_max / f_min, static_cast<double>(best_y) / static_cast<double>(h - 1));
+        REQUIRE(peak_hz == Catch::Approx(1000.0).margin(25.0));
+        REQUIRE(best_db == Catch::Approx(-6.02f).margin(0.8f));
+
+        // Verify steady sine forms a smooth horizontal ribbon (no dotted rippling across columns)
+        float min_ribbon = 100.0f;
+        float max_ribbon = -200.0f;
+        for (uint32_t x = mid_x - 8; x <= mid_x + 8; ++x) {
+            uint16_t q = 0;
+            std::memcpy(&q, w_tile.payload.data() + 32 + (static_cast<size_t>(best_y) * w + x) * 2, 2);
+            const float db = tonemap::decode_db(q);
+            min_ribbon = std::min(min_ribbon, db);
+            max_ribbon = std::max(max_ribbon, db);
+        }
+        REQUIRE((max_ribbon - min_ribbon) < 0.3f);
+    }
+
+    // Synchrosqueezed Morlet Wavelet (SSWT) calibration & super-resolution sharpness check
+    {
+        tonemap::SpectrogramConfig r_cfg{};
+        r_cfg.transform_mode = tonemap::TransformMode::Reassigned;
+        r_cfg.wavelet_q = 24.0f;
+        r_cfg.wavelet_bins_per_octave = 48;
+        auto r_conf = engine.configure(meta->doc_id, r_cfg);
+        REQUIRE(r_conf.has_value());
+        REQUIRE(!r_conf->lod_levels.empty());
+        REQUIRE(r_conf->lod_levels[0].freq_axis == tonemap::FreqAxisMapping::Log);
+
+        auto r_tile = engine.render_tile(meta->doc_id, r_conf->generation_id, 0, 0);
+        REQUIRE(r_tile.status == tonemap::TileStatus::Ok);
+        uint32_t w = 0, h = 0;
+        std::memcpy(&w, r_tile.payload.data() + 8, 4);
+        std::memcpy(&h, r_tile.payload.data() + 12, 4);
+        REQUIRE(w > 16);
+        REQUIRE(h > 100);
+
+        const uint32_t mid_x = w / 2;
+        uint32_t best_y = 0;
+        float best_db = -160.0f;
+        for (uint32_t y = 0; y < h; ++y) {
+            uint16_t q = 0;
+            std::memcpy(&q, r_tile.payload.data() + 32 + (static_cast<size_t>(y) * w + mid_x) * 2, 2);
+            const float db = tonemap::decode_db(q);
+            if (db > best_db) {
+                best_db = db;
+                best_y = y;
+            }
+        }
+        const double f_min = r_conf->lod_levels[0].freq_min_hz;
+        const double f_max = r_conf->lod_levels[0].freq_max_hz;
+        const double peak_hz = f_min * std::pow(f_max / f_min, static_cast<double>(best_y) / static_cast<double>(h - 1));
+        REQUIRE(peak_hz == Catch::Approx(1000.0).margin(25.0));
+
+        // Sum linear power across [best_y - 1 .. best_y + 1]
+        double local_power = 0.0;
+        for (int dy = -1; dy <= 1; ++dy) {
+            const uint32_t yy = static_cast<uint32_t>(std::clamp<int>(static_cast<int>(best_y) + dy, 0, static_cast<int>(h - 1)));
+            uint16_t q = 0;
+            std::memcpy(&q, r_tile.payload.data() + 32 + (static_cast<size_t>(yy) * w + mid_x) * 2, 2);
+            local_power += std::pow(10.0, static_cast<double>(tonemap::decode_db(q)) / 10.0);
+        }
+        const double total_db = 10.0 * std::log10(std::max(local_power, 1e-16));
+        REQUIRE(total_db == Catch::Approx(-6.02).margin(1.2));
+
+        // Verify razor-sharp concentration: 3 rows (~0.75 semitone) away must be > 20 dB below peak!
+        uint16_t q_far = 0;
+        std::memcpy(&q_far, r_tile.payload.data() + 32 + (static_cast<size_t>(best_y + 3) * w + mid_x) * 2, 2);
+        REQUIRE((best_db - tonemap::decode_db(q_far)) > 20.0f);
+    }
+
+    REQUIRE(engine.close_document(meta->doc_id));
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}

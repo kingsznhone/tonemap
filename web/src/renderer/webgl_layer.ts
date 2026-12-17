@@ -1,0 +1,191 @@
+import type { ColormapId } from "../bridge/protocol";
+import type { PlotRect } from "./axis_drawing";
+import { COLORMAPS } from "./colormaps";
+import { FRAGMENT_SHADER_SRC, VERTEX_SHADER_SRC } from "./shaders";
+import type { GpuTile } from "./tile_manager";
+import type { Viewport } from "./viewport";
+
+function compileShader(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {
+  const shader = gl.createShader(type);
+  if (!shader) throw new Error("Failed to create WebGL shader");
+  gl.shaderSource(shader, src);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(shader) ?? "Unknown shader compile error";
+    gl.deleteShader(shader);
+    throw new Error(log);
+  }
+  return shader;
+}
+
+function createProgram(gl: WebGL2RenderingContext): WebGLProgram {
+  const vs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SRC);
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SRC);
+  const prog = gl.createProgram();
+  if (!prog) throw new Error("Failed to create WebGL program");
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    const log = gl.getProgramInfoLog(prog) ?? "Unknown link error";
+    gl.deleteProgram(prog);
+    throw new Error(log);
+  }
+  return prog;
+}
+
+/**
+ * Pure WebGL2 spectrogram renderer (RG8 manual bilinear decoding + 1D LUT tone mapping).
+ */
+export class WebGLLayer {
+  readonly gl: WebGL2RenderingContext;
+  private readonly canvas: HTMLCanvasElement;
+  private readonly program: WebGLProgram;
+  private readonly vao: WebGLVertexArrayObject;
+  private readonly lutTex: WebGLTexture;
+
+  private readonly uTileRect: WebGLUniformLocation | null;
+  private readonly uTileTex: WebGLUniformLocation | null;
+  private readonly uColormapLut: WebGLUniformLocation | null;
+  private readonly uTexSize: WebGLUniformLocation | null;
+  private readonly uFloorDb: WebGLUniformLocation | null;
+  private readonly uCeilingDb: WebGLUniformLocation | null;
+  private readonly uGamma: WebGLUniformLocation | null;
+  private readonly uFreqScale: WebGLUniformLocation | null;
+  private readonly uFMin: WebGLUniformLocation | null;
+  private readonly uFMax: WebGLUniformLocation | null;
+  private readonly uNyquist: WebGLUniformLocation | null;
+  private readonly uTileAxisMode: WebGLUniformLocation | null;
+  private readonly uTileFMin: WebGLUniformLocation | null;
+  private readonly uTileFMax: WebGLUniformLocation | null;
+
+  constructor(canvas: HTMLCanvasElement, initialColormap: ColormapId) {
+    this.canvas = canvas;
+    const gl = canvas.getContext("webgl2", {
+      antialias: false,
+      alpha: false,
+      preserveDrawingBuffer: true,
+      powerPreference: "high-performance",
+    });
+    if (!gl) throw new Error("WebGL2 is not available in this WebView.");
+    this.gl = gl;
+
+    this.program = createProgram(gl);
+    const vao = gl.createVertexArray();
+    if (!vao) throw new Error("Failed to create VAO");
+    this.vao = vao;
+
+    this.uTileRect = gl.getUniformLocation(this.program, "u_tileRect");
+    this.uTileTex = gl.getUniformLocation(this.program, "u_tileTex");
+    this.uColormapLut = gl.getUniformLocation(this.program, "u_colormapLut");
+    this.uTexSize = gl.getUniformLocation(this.program, "u_texSize");
+    this.uFloorDb = gl.getUniformLocation(this.program, "u_floorDb");
+    this.uCeilingDb = gl.getUniformLocation(this.program, "u_ceilingDb");
+    this.uGamma = gl.getUniformLocation(this.program, "u_gamma");
+    this.uFreqScale = gl.getUniformLocation(this.program, "u_freqScale");
+    this.uFMin = gl.getUniformLocation(this.program, "u_fMin");
+    this.uFMax = gl.getUniformLocation(this.program, "u_fMax");
+    this.uNyquist = gl.getUniformLocation(this.program, "u_nyquist");
+    this.uTileAxisMode = gl.getUniformLocation(this.program, "u_tileAxisMode");
+    this.uTileFMin = gl.getUniformLocation(this.program, "u_tileFMin");
+    this.uTileFMax = gl.getUniformLocation(this.program, "u_tileFMax");
+
+    const lutTex = gl.createTexture();
+    if (!lutTex) throw new Error("Failed to create LUT texture");
+    this.lutTex = lutTex;
+    this.uploadColormapLut(initialColormap);
+  }
+
+  uploadColormapLut(id: ColormapId): void {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.lutTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, COLORMAPS[id].lut);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
+  render(
+    plot: PlotRect,
+    dpr: number,
+    viewport: Viewport,
+    tiles: readonly GpuTile[],
+    floorDb: number,
+    ceilingDb: number,
+    gamma: number,
+    hasDoc: boolean,
+  ): void {
+    const gl = this.gl;
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(0.043, 0.051, 0.071, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    if (!hasDoc) return;
+
+    const plotPxX = Math.round(plot.x * dpr);
+    const plotPxW = Math.max(1, Math.round(plot.w * dpr));
+    const plotPxH = Math.max(1, Math.round(plot.h * dpr));
+    const plotPxY = Math.max(0, this.canvas.height - Math.round((plot.y + plot.h) * dpr));
+
+    gl.viewport(plotPxX, plotPxY, plotPxW, plotPxH);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(plotPxX, plotPxY, plotPxW, plotPxH);
+    gl.clearColor(0.02, 0.024, 0.036, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    if (tiles.length > 0) {
+      const tSpan = Math.max(1e-9, viewport.tEnd - viewport.tStart);
+      const scaleInt = viewport.freqScale === "log" ? 1 : viewport.freqScale === "mel" ? 2 : 0;
+
+      gl.useProgram(this.program);
+      gl.bindVertexArray(this.vao);
+
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.lutTex);
+      gl.uniform1i(this.uColormapLut, 1);
+
+      gl.uniform1i(this.uTileTex, 0);
+      gl.uniform1f(this.uFloorDb, floorDb);
+      gl.uniform1f(this.uCeilingDb, ceilingDb);
+      gl.uniform1f(this.uGamma, gamma);
+      gl.uniform1i(this.uFreqScale, scaleInt);
+      gl.uniform1f(this.uFMin, viewport.fMin);
+      gl.uniform1f(this.uFMax, viewport.fMax);
+      gl.uniform1f(this.uNyquist, viewport.nyquistHz);
+
+      gl.activeTexture(gl.TEXTURE0);
+      for (let i = 0; i < tiles.length; i++) {
+        const tile = tiles[i]!;
+        const x0 = (tile.startSec - viewport.tStart) / tSpan;
+        const x1 = (tile.endSec - viewport.tStart) / tSpan;
+        if (x1 <= 0 || x0 >= 1) continue;
+
+        gl.bindTexture(gl.TEXTURE_2D, tile.texture);
+        gl.uniform4f(this.uTileRect, x0, 0.0, x1, 1.0);
+        gl.uniform2f(this.uTexSize, tile.width, tile.texHeight);
+        gl.uniform1i(this.uTileAxisMode, tile.freqAxis === "log" ? 1 : 0);
+        gl.uniform1f(this.uTileFMin, tile.freqMinHz);
+        gl.uniform1f(this.uTileFMax, tile.freqMaxHz);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
+      gl.bindVertexArray(null);
+    }
+
+    gl.disable(gl.SCISSOR_TEST);
+  }
+
+  flush(): void {
+    this.gl.flush();
+  }
+
+  destroy(): void {
+    this.gl.deleteTexture(this.lutTex);
+    this.gl.deleteVertexArray(this.vao);
+    this.gl.deleteProgram(this.program);
+  }
+}

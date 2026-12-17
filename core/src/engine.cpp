@@ -1,40 +1,462 @@
 #include "tonemap/engine.hpp"
+#include "tonemap/audio_decoder.hpp"
+#include "tonemap/audio_metrics.hpp"
+#include "tonemap/dsp.hpp"
+#include "tonemap/playback_engine.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <list>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
 
 namespace tonemap {
 
-std::optional<AudioDocumentMeta> Engine::open_document(const std::string& utf8_path) {
-    // TODO(Phase 1): Wire FFmpeg avformat_open_input + AudioDecoder + PCM chunk LRU cache.
+namespace {
+
+struct TileCacheKey {
+    std::string doc_id;
+    uint64_t config_hash = 0;
+    uint32_t lod = 0;
+    uint32_t tile_x = 0;
+
+    bool operator==(const TileCacheKey& other) const noexcept = default;
+};
+
+struct TileCacheKeyHash {
+    size_t operator()(const TileCacheKey& k) const noexcept {
+        size_t h = std::hash<std::string>{}(k.doc_id);
+        h ^= std::hash<uint64_t>{}(k.config_hash) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        h ^= std::hash<uint32_t>{}(k.lod) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        h ^= std::hash<uint32_t>{}(k.tile_x) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        return h;
+    }
+};
+
+struct CachedTilePayload {
+    TileHeader header{};
+    std::vector<uint16_t> quantized_db;
+
+    [[nodiscard]] size_t memory_bytes() const noexcept {
+        return sizeof(TileHeader) + quantized_db.size() * sizeof(uint16_t);
+    }
+};
+
+class TileLruCache {
+public:
+    explicit TileLruCache(size_t max_bytes) : max_bytes_(max_bytes) {}
+
+    std::shared_ptr<const CachedTilePayload> get(const TileCacheKey& key) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = map_.find(key);
+        if (it == map_.end()) return nullptr;
+        list_.splice(list_.begin(), list_, it->second);
+        return it->second->second;
+    }
+
+    void put(const TileCacheKey& key, std::shared_ptr<CachedTilePayload> payload) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const size_t bytes = payload->memory_bytes();
+        auto it = map_.find(key);
+        if (it != map_.end()) {
+            current_bytes_ -= it->second->second->memory_bytes();
+            list_.erase(it->second);
+            map_.erase(it);
+        }
+        list_.emplace_front(key, std::move(payload));
+        map_[key] = list_.begin();
+        current_bytes_ += bytes;
+        while (current_bytes_ > max_bytes_ && list_.size() > 1) {
+            auto& back = list_.back();
+            current_bytes_ -= back.second->memory_bytes();
+            map_.erase(back.first);
+            list_.pop_back();
+        }
+    }
+
+    void evict_document(const std::string& doc_id) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (auto it = list_.begin(); it != list_.end();) {
+            if (it->first.doc_id == doc_id) {
+                current_bytes_ -= it->second->memory_bytes();
+                map_.erase(it->first);
+                it = list_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+private:
+    size_t max_bytes_;
+    size_t current_bytes_ = 0;
+    std::mutex mutex_;
+    using ListType = std::list<std::pair<TileCacheKey, std::shared_ptr<CachedTilePayload>>>;
+    ListType list_;
+    std::unordered_map<TileCacheKey, ListType::iterator, TileCacheKeyHash> map_;
+};
+
+class WorkerPool {
+public:
+    explicit WorkerPool(size_t thread_count) {
+        const size_t n = std::max<size_t>(2, thread_count);
+        workers_.reserve(n);
+        for (size_t i = 0; i < n; ++i) {
+            workers_.emplace_back([this]() { worker_loop(); });
+        }
+    }
+
+    ~WorkerPool() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stopping_ = true;
+        }
+        cv_.notify_all();
+    }
+
+    void enqueue(std::function<void()> task) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (stopping_) return;
+            queue_.push_back(std::move(task));
+        }
+        cv_.notify_one();
+    }
+
+private:
+    void worker_loop() {
+        while (true) {
+            std::function<void()> task;
+            {
+                std::unique_lock<std::mutex> lock(mutex_);
+                cv_.wait(lock, [this]() { return stopping_ || !queue_.empty(); });
+                if (stopping_ && queue_.empty()) return;
+                task = std::move(queue_.front());
+                queue_.pop_front();
+            }
+            if (task) {
+                task();
+            }
+        }
+    }
+
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::deque<std::function<void()>> queue_;
+    bool stopping_ = false;
+    std::vector<std::jthread> workers_;
+};
+
+struct DocumentState {
+    std::string doc_id;
+    std::shared_ptr<AudioDecoder> decoder;
+    std::mutex state_mutex;
+    SpectrogramConfig config{};
+    uint64_t config_hash = 0;
+    std::vector<LodInfo> lod_levels;
+    std::atomic<uint32_t> active_generation{1};
+    std::atomic<uint32_t> min_valid_generation{1};
+    std::atomic<bool> closed{false};
+    std::jthread metrics_thread;
+};
+
+}  // namespace
+
+struct Engine::Impl {
+    size_t pcm_cache_bytes;
+    TileLruCache tile_cache;
+    WorkerPool tile_pool;
+    PlaybackEngine playback;
+
+    std::mutex cb_mutex;
+    EngineCallbacks callbacks;
+
+    std::mutex docs_mutex;
+    std::unordered_map<std::string, std::shared_ptr<DocumentState>> docs;
+    std::atomic<uint64_t> next_doc_num{1};
+    std::atomic<uint32_t> next_generation{1};
+
+    Impl(size_t pcm_bytes, size_t tile_bytes)
+        : pcm_cache_bytes(pcm_bytes),
+          tile_cache(tile_bytes),
+          tile_pool(std::max<size_t>(2, std::thread::hardware_concurrency() > 1 ? std::thread::hardware_concurrency() - 1 : 2)) {}
+
+    ~Impl() {
+        playback.stop();
+        std::vector<std::shared_ptr<DocumentState>> to_close;
+        {
+            std::lock_guard<std::mutex> lock(docs_mutex);
+            for (auto& [_, doc] : docs) {
+                doc->closed.store(true, std::memory_order_release);
+                to_close.push_back(doc);
+            }
+            docs.clear();
+        }
+        for (auto& doc : to_close) {
+            if (doc->metrics_thread.joinable()) {
+                doc->metrics_thread.join();
+            }
+        }
+    }
+
+    std::shared_ptr<DocumentState> find_doc(const std::string& doc_id) {
+        std::lock_guard<std::mutex> lock(docs_mutex);
+        auto it = docs.find(doc_id);
+        return it != docs.end() ? it->second : nullptr;
+    }
+};
+
+Engine::Engine(size_t pcm_cache_bytes, size_t tile_cache_bytes)
+    : impl_(std::make_unique<Impl>(pcm_cache_bytes, tile_cache_bytes)) {}
+
+Engine::~Engine() = default;
+
+void Engine::set_callbacks(EngineCallbacks callbacks) {
+    {
+        std::lock_guard<std::mutex> lock(impl_->cb_mutex);
+        impl_->callbacks = std::move(callbacks);
+    }
+    impl_->playback.set_sync_callback([this](const PlaybackClockAnchor& anchor) {
+        std::function<void(const PlaybackClockAnchor&)> cb;
+        {
+            std::lock_guard<std::mutex> lock(impl_->cb_mutex);
+            cb = impl_->callbacks.on_playback_sync;
+        }
+        if (cb) cb(anchor);
+    });
+}
+
+std::optional<AudioDocumentMeta> Engine::open_document(
+    const std::string& utf8_path,
+    std::string* error_out,
+    bool compute_metrics_bg) {
     if (utf8_path.empty()) {
+        if (error_out) *error_out = "Empty file path";
         return std::nullopt;
     }
 
-    AudioDocumentMeta meta{};
-    meta.doc_id = "doc-1";
-    meta.file_path = utf8_path;
-    meta.initial_generation_id = next_generation_id_;
+    auto decoder = std::make_shared<AudioDecoder>(impl_->pcm_cache_bytes);
+    if (!decoder->open(utf8_path, error_out)) {
+        return std::nullopt;
+    }
+
+    auto doc = std::make_shared<DocumentState>();
+    doc->doc_id = "doc-" + std::to_string(impl_->next_doc_num.fetch_add(1, std::memory_order_relaxed));
+    doc->decoder = decoder;
+
+    SpectrogramConfig default_cfg{};
+    if (!decoder->meta().streams.empty()) {
+        default_cfg.stream_index = decoder->meta().streams[0].index;
+    }
+    doc->config = sanitize_config(default_cfg);
+    doc->config_hash = hash_spectrogram_config(doc->config);
+    doc->lod_levels = dsp::build_lod_pyramid(decoder->total_samples(), decoder->sample_rate(), doc->config);
+
+    const uint32_t init_gen = impl_->next_generation.fetch_add(1, std::memory_order_relaxed);
+    doc->active_generation.store(init_gen, std::memory_order_release);
+    doc->min_valid_generation.store(init_gen, std::memory_order_release);
+
+    AudioDocumentMeta meta = decoder->meta();
+    meta.doc_id = doc->doc_id;
+    meta.initial_generation_id = init_gen;
+    meta.lod_levels = doc->lod_levels;
+
+    {
+        std::lock_guard<std::mutex> lock(impl_->docs_mutex);
+        impl_->docs[doc->doc_id] = doc;
+    }
+
+    if (compute_metrics_bg) {
+        doc->metrics_thread = std::jthread([this, doc]() {
+            auto progress_fn = [this, id = doc->doc_id](double ratio) {
+                std::function<void(const std::string&, double)> cb;
+                {
+                    std::lock_guard<std::mutex> lock(impl_->cb_mutex);
+                    cb = impl_->callbacks.on_progress;
+                }
+                if (cb) cb(id, ratio);
+            };
+
+            auto metrics = compute_audio_metrics(*doc->decoder, doc->doc_id, doc->closed, progress_fn);
+            if (metrics.has_value() && !doc->closed.load(std::memory_order_acquire)) {
+                std::function<void(const AudioMetrics&)> cb;
+                {
+                    std::lock_guard<std::mutex> lock(impl_->cb_mutex);
+                    cb = impl_->callbacks.on_metrics;
+                }
+                if (cb) cb(*metrics);
+            }
+        });
+    }
+
     return meta;
 }
 
-uint32_t Engine::configure(const std::string& /*doc_id*/, const SpectrogramConfig& /*config*/) {
-    // TODO(Phase 1): Cancel previous generation token and rebuild LOD schedule.
-    return ++next_generation_id_;
+std::optional<ConfigureResult> Engine::configure(
+    const std::string& doc_id,
+    const SpectrogramConfig& raw_config,
+    std::string* error_out) {
+    auto doc = impl_->find_doc(doc_id);
+    if (!doc || doc->closed.load(std::memory_order_acquire)) {
+        if (error_out) *error_out = "Document not found";
+        return std::nullopt;
+    }
+
+    const SpectrogramConfig cfg = sanitize_config(raw_config);
+
+    std::lock_guard<std::mutex> lock(doc->state_mutex);
+    if (cfg.stream_index != doc->config.stream_index) {
+        if (!doc->decoder->select_stream(cfg.stream_index, error_out)) {
+            return std::nullopt;
+        }
+    }
+
+    const uint32_t new_gen = impl_->next_generation.fetch_add(1, std::memory_order_relaxed);
+    doc->config = cfg;
+    doc->config_hash = hash_spectrogram_config(cfg);
+    doc->lod_levels = dsp::build_lod_pyramid(doc->decoder->total_samples(), doc->decoder->sample_rate(), cfg);
+    doc->active_generation.store(new_gen, std::memory_order_release);
+    doc->min_valid_generation.store(new_gen, std::memory_order_release);
+
+    ConfigureResult res{};
+    res.generation_id = new_gen;
+    res.lod_levels = doc->lod_levels;
+    return res;
 }
 
-std::optional<std::vector<uint8_t>> Engine::render_tile(
-    const std::string& /*doc_id*/,
+uint32_t Engine::cancel_before(const std::string& doc_id, uint32_t before_generation_id) {
+    auto doc = impl_->find_doc(doc_id);
+    if (!doc) return 0;
+
+    uint32_t prev = doc->min_valid_generation.load(std::memory_order_acquire);
+    while (prev < before_generation_id &&
+           !doc->min_valid_generation.compare_exchange_weak(prev, before_generation_id, std::memory_order_acq_rel)) {
+    }
+    return before_generation_id > prev ? (before_generation_id - prev) : 0u;
+}
+
+TileResult Engine::render_tile(
+    const std::string& doc_id,
     uint32_t generation_id,
-    uint32_t /*lod*/,
-    uint32_t /*tile_x*/) {
-    // TODO(Phase 1): Compute STFT columns via FFTW3/PocketFFT and serialize TMT1 tile.
-    TileHeader header{};
-    header.generation_id = generation_id;
-    header.width = 0;
-    header.height = 0;
-    return serialize_tile(header, {});
+    uint32_t lod,
+    uint32_t tile_x) {
+    auto doc = impl_->find_doc(doc_id);
+    if (!doc || doc->closed.load(std::memory_order_acquire)) {
+        return {TileStatus::NotFound, {}};
+    }
+
+    if (generation_id < doc->min_valid_generation.load(std::memory_order_acquire) ||
+        generation_id != doc->active_generation.load(std::memory_order_acquire)) {
+        return {TileStatus::StaleGeneration, {}};
+    }
+
+    SpectrogramConfig cfg{};
+    uint64_t cfg_hash = 0;
+    std::vector<LodInfo> lods;
+    {
+        std::lock_guard<std::mutex> lock(doc->state_mutex);
+        if (generation_id != doc->active_generation.load(std::memory_order_acquire)) {
+            return {TileStatus::StaleGeneration, {}};
+        }
+        cfg = doc->config;
+        cfg_hash = doc->config_hash;
+        lods = doc->lod_levels;
+    }
+
+    const TileCacheKey key{doc_id, cfg_hash, lod, tile_x};
+    if (auto cached = impl_->tile_cache.get(key)) {
+        TileHeader hdr = cached->header;
+        hdr.generation_id = generation_id;
+        return {TileStatus::Ok, serialize_tile(hdr, cached->quantized_db)};
+    }
+
+    auto is_cancelled = [&doc, generation_id]() noexcept -> bool {
+        return doc->closed.load(std::memory_order_acquire) ||
+               generation_id != doc->active_generation.load(std::memory_order_acquire) ||
+               generation_id < doc->min_valid_generation.load(std::memory_order_acquire);
+    };
+
+    auto rendered = dsp::compute_tile(*doc->decoder, cfg, lods, generation_id, lod, tile_x, is_cancelled);
+    if (!rendered.has_value()) {
+        return {is_cancelled() ? TileStatus::Cancelled : TileStatus::NotFound, {}};
+    }
+
+    auto payload = std::make_shared<CachedTilePayload>();
+    payload->header = rendered->header;
+    payload->quantized_db = std::move(rendered->quantized_db);
+
+    auto serialized = serialize_tile(payload->header, payload->quantized_db);
+    impl_->tile_cache.put(key, std::move(payload));
+    return {TileStatus::Ok, std::move(serialized)};
 }
 
-void Engine::close_document(const std::string& /*doc_id*/) {
-    // TODO(Phase 1): Release decoder handle and evict associated LRU cache entries.
+void Engine::render_tile_async(
+    const std::string& doc_id,
+    uint32_t generation_id,
+    uint32_t lod,
+    uint32_t tile_x,
+    std::function<void(TileResult)> on_complete) {
+    impl_->tile_pool.enqueue([this, doc_id, generation_id, lod, tile_x, cb = std::move(on_complete)]() mutable {
+        TileResult res = render_tile(doc_id, generation_id, lod, tile_x);
+        if (cb) {
+            cb(std::move(res));
+        }
+    });
+}
+
+bool Engine::close_document(const std::string& doc_id) {
+    impl_->playback.stop_if_document(doc_id);
+
+    std::shared_ptr<DocumentState> doc;
+    {
+        std::lock_guard<std::mutex> lock(impl_->docs_mutex);
+        auto it = impl_->docs.find(doc_id);
+        if (it == impl_->docs.end()) return false;
+        doc = std::move(it->second);
+        impl_->docs.erase(it);
+    }
+
+    doc->closed.store(true, std::memory_order_release);
+    if (doc->metrics_thread.joinable()) {
+        doc->metrics_thread.join();
+    }
+    impl_->tile_cache.evict_document(doc_id);
+    return true;
+}
+
+std::optional<AudioMetrics> Engine::compute_metrics_sync(const std::string& doc_id) {
+    auto doc = impl_->find_doc(doc_id);
+    if (!doc) return std::nullopt;
+    std::atomic<bool> never_cancel{false};
+    return compute_audio_metrics(*doc->decoder, doc_id, never_cancel);
+}
+
+PlaybackClockAnchor Engine::playback_play(
+    const std::string& doc_id,
+    std::optional<double> start_sec,
+    std::optional<std::pair<double, double>> loop_range) {
+    auto doc = impl_->find_doc(doc_id);
+    if (!doc) return PlaybackClockAnchor{};
+    return impl_->playback.play(doc_id, doc->decoder, start_sec, loop_range);
+}
+
+PlaybackClockAnchor Engine::playback_pause(const std::string& doc_id) {
+    return impl_->playback.pause(doc_id);
+}
+
+PlaybackClockAnchor Engine::playback_seek(const std::string& doc_id, double time_sec) {
+    return impl_->playback.seek(doc_id, time_sec);
+}
+
+bool Engine::playback_set_bandpass(const std::string& doc_id, bool enabled, double low_hz, double high_hz) {
+    return impl_->playback.set_bandpass(doc_id, enabled, low_hz, high_hz);
+}
+
+void Engine::playback_set_volume(float gain) {
+    impl_->playback.set_volume(gain);
 }
 
 }  // namespace tonemap

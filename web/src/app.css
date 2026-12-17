@@ -1,0 +1,127 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: #0b0d12;
+  --color-surface: #11151e;
+  --color-elevated: #171c28;
+  --color-hover: #212838;
+  --color-accent: #f59e0b;
+  --font-mono: "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* Modern Web Guidance: dark color-scheme + high-contrast accent-color on :root */
+:root {
+  color-scheme: dark;
+  accent-color: var(--color-accent);
+  --scrollbar-thumb: #64748b;
+  --scrollbar-track: #11151e;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--color-canvas);
+  color: #e6eaf2;
+  font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 14px;
+  user-select: none;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* Modern Web Guidance: standard scrollbar-color + legacy WebKit fallback */
+.scroller {
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: thin;
+}
+
+@supports not (scrollbar-color: auto) {
+  .scroller {
+    scrollbar-width: auto;
+  }
+  .scroller::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .scroller::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 4px;
+  }
+  .scroller::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+/* Modern Web Guidance: range fallback when accent-color is unsupported */
+@supports not (accent-color: auto) {
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+  }
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 3px;
+    background: #2b3446;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--color-accent);
+    margin-top: -4px;
+  }
+}
+
+/* Modern Web Guidance: Popover & CSS Anchor Positioning for context menu & hint tooltips */
+@supports not selector(:popover-open) {
+  [popover]:not(.\:popover-open) {
+    display: none;
+  }
+}
+
+.ctx-menu {
+  margin: 0;
+  inset: auto;
+  position-area: block-end span-inline-end;
+  position-try-fallbacks: flip-inline, flip-block;
+}
+
+.ctx-menu:is(:popover-open, .\:popover-open) {
+  display: block;
+}
+
+[interestfor] {
+  interest-delay: 0.25s 0.1s;
+}
+
+[popover="hint"] {
+  inset: auto;
+  position-area: block-end;
+  position-try-fallbacks: flip-block;
+  margin-block-start: 6px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: #0b0d12;
+  color: #e6eaf2;
+  font-size: 11.5px;
+  pointer-events: none;
+}
+
+@media (forced-colors: active) {
+  [role="toolbar"] button[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+  }
+  [role="separator"] {
+    border-inline-start-color: ButtonText;
+  }
+}

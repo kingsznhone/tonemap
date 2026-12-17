@@ -7,6 +7,16 @@
   "dependencies": [
     "nlohmann-json",
     "fftw3",
+    "miniaudio",
+    "catch2",
+    {
+      "name": "webview2-sdk",
+      "platform": "windows"
+    },
+    {
+      "name": "wil",
+      "platform": "windows"
+    },
     {
       "name": "ffmpeg",
       "default-features": false,
