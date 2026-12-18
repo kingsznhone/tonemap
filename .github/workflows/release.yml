@@ -1,4 +1,4 @@
-name: Release Package (3-Platform Matrix)
+name: Release Package (Windows + Linux)
 
 on:
   workflow_dispatch:
@@ -106,9 +106,6 @@ jobs:
           - os: windows-latest
             platform: windows-x64
             triplet: x64-windows-static
-          - os: macos-15
-            platform: macos-arm64
-            triplet: arm64-osx
           - os: ubuntu-24.04
             platform: linux-x64
             triplet: x64-linux
@@ -159,13 +156,7 @@ jobs:
             ninja-build nasm yasm pkg-config autoconf automake libtool \
             curl zip unzip tar
 
-      - name: Install build prerequisites (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          brew install ninja nasm yasm pkg-config autoconf automake libtool
-
-      - name: Locate or bootstrap vcpkg (Unix)
+      - name: Locate or bootstrap vcpkg (Linux)
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -206,7 +197,7 @@ jobs:
             --x-install-root=vcpkg_installed
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Install vcpkg dependencies (Release-only, macOS / Linux)
+      - name: Install vcpkg dependencies (Release-only, Linux)
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -239,8 +230,8 @@ jobs:
           Copy-Item -Force "dist/Tonemap-$ver-win64-portable.exe" "artifacts/public/windows-x64/"
           Copy-Item -Force "dist/tonemap-$ver-win64-cli.exe" "artifacts/public/windows-x64/"
 
-      # ---------------- macOS & Linux: Core CLI + web_dist Tarball ----------------
-      - name: Build & package archive (macOS / Linux)
+      # ---------------- Linux: Core CLI Tarball ----------------
+      - name: Build & package archive (Linux)
         if: runner.os != 'Windows'
         shell: bash
         run: |

@@ -1,95 +1,96 @@
-# Tonemap CLI 使用指南
+# Tonemap CLI Guide
 
-`tonemap` 是 Tonemap 的原生命令行工具（C++20 + FFmpeg + FFTW3 + libpng），与桌面端 `tonemap-gui` 共享同一套 DSP 与母带分析内核，专为**批处理脚本、CI 质检、无头频谱出图以及 AI Agent 自动化音频分析**设计。
+**English** &nbsp;|&nbsp; [简体中文](./cli.zh-CN.md)
+
+`tonemap` is Tonemap's native command-line acoustic engine (C++20 + FFmpeg + FFTW3 + libpng), sharing the exact same DSP and mastering core as the desktop application. It is designed for **batch scripts, CI audio quality checks, headless spectrogram rendering, and AI Agent automation**.
 
 ---
 
-## 1. 安装与调用方式
+## 1. Installation & Setup
 
-| 分发渠道 | CLI 可执行文件 | 桌面 GUI 可执行文件 | PATH 注册 |
-| :--- | :--- | :--- | :--- |
-| **Microsoft Store（MSIX）** | `tonemap`（`tonemap.exe`） | `tonemap-gui`（`tonemap-gui.exe`） | 安装后自动注册到用户 PATH，无需手动配置 |
-| **本地开发版 MSIX** | `tonemap`（`tonemap.exe`） | `tonemap-gui`（`tonemap-gui.exe`） | 开启 Windows 开发人员模式后运行 `.\scripts\install-dev-msix.ps1` 覆盖注册 |
-| **Windows 绿色单文件版** | `tonemap-<ver>-win64-cli.exe` | `Tonemap-<ver>-win64-portable.exe` | 零 DLL 依赖；可重命名为 `tonemap.exe` 并加入 PATH |
-| **macOS / Linux Tarball** | `tonemap` | —（规划中） | 解压后将目录加入 `PATH` 或软链至 `/usr/local/bin/tonemap` |
+| Distribution | CLI Binary | PATH Setup |
+| :--- | :--- | :--- |
+| **Microsoft Store** | `tonemap` | Automatically registered in user `PATH` upon installation |
+| **Windows Portable (GitHub Releases)** | `tonemap-<ver>-win64-cli.exe` | Zero external DLLs; rename to `tonemap.exe` and add to `PATH` |
+| **Linux x64 Tarball (GitHub Releases)** | `tonemap` | Extract and add to `PATH` or symlink to `/usr/local/bin/tonemap` |
 
-验证安装：
+Verify installation:
 
 ```bash
 tonemap version
-# 输出示例：Tonemap 1.0.0
+# Example output: Tonemap 1.0.0
 ```
 
 ---
 
-## 2. 命令总览与约定
+## 2. Commands & Conventions
 
-`tonemap` 采用**严格子命令**模式（不接受省略子命令的裸文件路径），基本语法为：
+`tonemap` enforces **strict subcommands** (bare file paths without a subcommand exit with code `2`):
 
 ```text
 tonemap <command> [options] <arguments>
 ```
 
-| 子命令 | 用途 | 典型耗时 |
+| Subcommand | Purpose | Typical Runtime |
 | :--- | :--- | :--- |
-| `analyze` | 全曲母带体检：响度、真峰值、动态范围、削波定位、真假 Hi-Res/无损鉴定、8 频段谱均值/峰值、低频 Mid/Side 平衡 | ~50–500 ms / 曲 |
-| `info` | 极速容器与音轨元数据探测（仅解析文件头，不解码音频） | `< 5 ms` / 曲 |
-| `render` | 无头渲染高精度频谱图 PNG（`libpng` 压缩，支持 4 引擎 / 3 纵轴 / 6 色板 / 6 声道模式 / 局部时空裁剪） | ~0.3–1.5 s / 图 |
-| `open` | 从终端拉起桌面端 `tonemap-gui`（可附带音频文件路径） | 即时 |
-| `skill` | 打印或导出内嵌的官方 Agent Skill（`SKILL.md`） | `< 1 ms` |
-| `version` | 输出版本号（别名 `--version` / `-V`） | `< 1 ms` |
-| `help` | 打印完整帮助信息（别名 `--help` / `-h`） | `< 1 ms` |
+| `analyze` | Full mastering audit: loudness (LUFS), true peak, DR, clipping timestamps, Hi-Res/lossless check, 8-band spectral stats, low-end Mid/Side balance | ~50–500 ms / track |
+| `info` | Fast header-only container and stream metadata probe (no PCM decode) | `< 5 ms` / track |
+| `render` | Headless spectrogram PNG renderer (`libpng`, 4 engines / 3 scales / 6 palettes / 6 channel modes / time & frequency crops) | ~0.3–1.5 s / image |
+| `open` | Launch the desktop GUI (`tonemap-gui`) from the terminal on Windows | Instant |
+| `skill` | Print or export the bundled official Agent Skill (`SKILL.md`) offline | `< 1 ms` |
+| `version` | Print version string (aliases: `--version` / `-V`) | `< 1 ms` |
+| `help` | Show full usage help (aliases: `--help` / `-h`) | `< 1 ms` |
 
-### 退出码规范
+### Exit Codes
 
-| 退出码 | 含义 |
-| :--- | :--- |
-| `0` | 全部任务执行成功（或无参运行 `tonemap` 打印帮助 / `version` / `help`） |
-| `1` | 运行时失败（文件无法打开/解码、目录无音频文件、写出文件失败、批处理中存在失败项等） |
-| `2` | 命令行参数错误（未知子命令、未知参数、缺少必填选项或参数值） |
+| Code | Meaning |
+| :---: | :--- |
+| `0` | All operations succeeded (including `help` / `version` / bare `tonemap`) |
+| `1` | Runtime error (file unreadable/undecodable, empty directory, output write error, or partial batch failure) |
+| `2` | Invalid command-line arguments (unknown command/flag, missing required option or value) |
 
-错误项 JSON 约定：
-- `info` / `analyze` 批处理中某个文件失败时，`results[]` 对应元素返回 `{ "ok": false, "path": "...", "error": "..." }` 且整批退出码为 `1`；
-- `render --json` 失败时输出 `{ "ok": false, "error": "..." }` 且退出码为 `1`。
+Error payload conventions:
+- In `info` / `analyze` batch runs, failed files appear in `results[]` as `{ "ok": false, "path": "...", "error": "..." }` and the process exits with code `1`.
+- On failure, `render --json` emits `{ "ok": false, "error": "..." }` and exits with code `1`.
 
-### 目录扫描支持的音频扩展名
+### Supported Directory Scan Extensions
 
-当向 `info` 或 `analyze` 传入目录时，CLI 自动匹配以下 16 种音频格式（大小写不敏感）：
+When given a directory, `info` and `analyze` automatically match these 16 audio extensions (case-insensitive):
 
 `.flac` `.wav` `.mp3` `.m4a` `.aac` `.opus` `.ogg` `.wv` `.ape` `.tak` `.dsf` `.dff` `.aiff` `.aif` `.wma` `.mka`
 
 ---
 
-## 3. 子命令详解
+## 3. Subcommand Reference
 
-### 3.1 `tonemap info` — 极速元数据探测
+### 3.1 `tonemap info` — Fast Metadata Probe
 
-仅打开容器与流头信息，不进行 PCM 全曲解码，适合快速清点大批量音频库。
+Inspects container and stream headers without decoding PCM samples, ideal for indexing large libraries.
 
 ```text
 tonemap info <file|dir> [...] [options]
 ```
 
-**选项：**
+**Options:**
 
-| 选项 | 说明 |
+| Option | Description |
 | :--- | :--- |
-| `--json` | 输出紧凑单行 JSON |
-| `--pretty` | 输出 2 空格缩进的格式化 JSON（隐含 `--json`） |
-| `-o, --output <path>` | 将输出直接写入 UTF-8 文件（自动创建父目录，防止 stdout 截断） |
-| `-r, --recursive` | 传入目录时递归扫描所有子目录 |
+| `--json` | Emit compact single-line JSON |
+| `--pretty` | Emit 2-space indented JSON (implies `--json`) |
+| `-o, --output <path>` | Write output directly to a UTF-8 file (auto-creates parent dirs; prevents stdout truncation) |
+| `-r, --recursive` | Recursively scan subdirectories |
 
-**示例：**
+**Examples:**
 
 ```bash
-# 单文件人类可读输出
+# Human-readable probe
 tonemap info track.flac
 
-# 递归扫描整张专辑并导出 JSON 清单
+# Recursive album inventory to JSON file
 tonemap info ./album -r --pretty -o inventory.json
 ```
 
-**JSON 输出结构：**
+**JSON Output Schema:**
 
 ```json
 {
@@ -101,16 +102,16 @@ tonemap info ./album -r --pretty -o inventory.json
       "ok": true,
       "elapsedMs": 2.49,
       "meta": {
-        "path": "D:\\music\\track.flac",
-        "title": "光芒",
-        "artist": "ASCA",
-        "album": "RUST / 雲雀 / 光芒",
+        "path": "D:\\audio\\Studio_Master_96kHz.flac",
+        "title": "Studio Master 96kHz",
+        "artist": "Tonemap Audio Lab",
+        "album": "Reference Suite",
         "codec": "flac",
         "sampleRate": 96000,
         "channels": 2,
         "bitDepth": 24,
-        "bitrate": 3290349,
-        "durationSec": 20.0,
+        "bitrate": 3149000,
+        "durationSec": 254.52,
         "streams": [
           {
             "index": 0,
@@ -118,7 +119,7 @@ tonemap info ./album -r --pretty -o inventory.json
             "sampleRate": 96000,
             "channels": 2,
             "bitDepth": 24,
-            "bitrate": 3290349,
+            "bitrate": 3149000,
             "language": "",
             "title": ""
           }
@@ -131,41 +132,41 @@ tonemap info ./album -r --pretty -o inventory.json
 
 ---
 
-### 3.2 `tonemap analyze` — 母带体检与无损鉴定
+### 3.2 `tonemap analyze` — Mastering Audit & Lossless Authenticity
 
-对每个文件执行单趟全曲解码与分析，输出响度、真实峰值、动态范围、削波事件时间戳、真假 Hi-Res/无损提示性结论、8 频段频谱统计及 `<120 Hz` 立体声低频 M/S 平衡。
+Performs a single-pass full-track decode and acoustic audit, reporting EBU R128 loudness, true peak, dynamic range, clipping timestamps, advisory Hi-Res/lossless authenticity, 8-band spectral statistics, and `< 120 Hz` stereo Mid/Side balance.
 
 ```text
 tonemap analyze <file|dir> [...] [options]
 ```
 
-**选项：** 同 `info`（`--json`、`--pretty`、`-o/--output <path>`、`-r/--recursive`）。
+**Options:** Same as `info` (`--json`, `--pretty`, `-o/--output <path>`, `-r/--recursive`).
 
-**示例：**
+**Examples:**
 
 ```bash
-# 单曲终端摘要
+# Human-readable summary for one track
 tonemap analyze master.wav
 
-# 批量体检整个目录并写出结构化报告文件（推荐给脚本和 AI Agent）
+# Batch audit an entire folder to a structured JSON report (recommended for scripts & AI Agents)
 tonemap analyze ./masters -r --pretty -o report.json
 ```
 
-**JSON 输出结构（单条 `results[i]`）：**
+**JSON Output Schema (`results[i]`):**
 
 ```json
 {
   "ok": true,
   "elapsedMs": 142.35,
-  "meta": { "...": "与 info 相同" },
+  "meta": { "...": "same as info" },
   "loudness": {
-    "integratedLufs": -9.3,
-    "maxShortTermLufs": -7.82,
-    "truePeakDbtp": 0.42,
-    "drScore": 6.1,
-    "clippedSamples": 17,
-    "clippedEvents": 8,
-    "clippedTimesSec": [12.345, 18.902]
+    "integratedLufs": -9.92,
+    "maxShortTermLufs": -7.8,
+    "truePeakDbtp": 0.05,
+    "drScore": 8.33,
+    "clippedSamples": 19,
+    "clippedEvents": 17,
+    "clippedTimesSec": [48.125, 62.41]
   },
   "authenticity": {
     "verdict": "verified_hires",
@@ -173,10 +174,10 @@ tonemap analyze ./masters -r --pretty -o report.json
     "reportedBitDepth": 24,
     "effectiveBitDepth": 24,
     "unusedLsbBits": 0,
-    "bandwidthHz": 42150.0,
+    "bandwidthHz": 47300.0,
     "brickwallCutoffHz": 0.0,
     "brickwallDropDb": 0.0,
-    "ultrasonicPeakDb": -54.2
+    "ultrasonicPeakDb": -61.73
   },
   "spectralBands": {
     "sub_20_60":           { "avgDb": -28.4, "peakDb": -11.2, "sideAvgDb": -44.1 },
@@ -186,7 +187,7 @@ tonemap analyze ./masters -r --pretty -o report.json
     "upper_mid_2k_4k":     { "avgDb": -29.3, "peakDb": -12.1, "sideAvgDb": -33.4 },
     "presence_4k_6k":      { "avgDb": -31.8, "peakDb": -14.0, "sideAvgDb": -35.8 },
     "brilliance_6k_20k":   { "avgDb": -38.5, "peakDb": -17.3, "sideAvgDb": -41.2 },
-    "ultrasonic_20k_plus": { "avgDb": -68.9, "peakDb": -54.2, "sideAvgDb": -71.5 }
+    "ultrasonic_20k_plus": { "avgDb": -68.9, "peakDb": -61.7, "sideAvgDb": -71.5 }
   },
   "stereo": {
     "lowEndAvgDb": -26.2,
@@ -196,82 +197,82 @@ tonemap analyze ./masters -r --pretty -o report.json
 }
 ```
 
-> **说明：**
-> - `loudness.clippedTimesSec` 为 100 ms 聚并后的削波事件时刻（秒），单文件 JSON 中最多输出前 `32` 个时间点以防输出膨胀，总事件数见 `clippedEvents`。
-> - `spectralBands` 会自动跳过高于奈奎斯特频率的频段（例如 44.1 kHz 音频不会出现 `ultrasonic_20k_plus`）；单声道音频不含 `sideAvgDb` 与 `stereo` 字段。
+> **Notes:**
+> - `loudness.clippedTimesSec` lists 100 ms coalesced clipping event timestamps (in seconds), capped at the first `32` events per file to keep payloads compact; the total count is in `clippedEvents`.
+> - `spectralBands` automatically omits bands above the Nyquist frequency (e.g., 44.1 kHz tracks omit `ultrasonic_20k_plus`). Mono tracks omit `sideAvgDb` and `stereo`.
 
-**`authenticity.verdict` 枚举含义：**
+**`authenticity.verdict` Values:**
 
-| 枚举值 | 含义 |
+| Verdict | Advisory Meaning |
 | :--- | :--- |
-| `verified_hires` | 可能是真 Hi-Res（无损封装、高采样率且 20 kHz 以上存在有效高频内容） |
-| `verified_lossless` | 可能是真 CD 无损（`≥ 44.1 kHz` 无损封装、全带宽无明显有损砖墙截断） |
-| `suspect_upsampled` | 疑似假 Hi-Res / 升频（高采样率封装，但高频在 CD/低频段处断崖截断） |
-| `suspect_transcode` | 疑似有损转无损（FLAC/WAV 等无损容器，但检测到典型 MP3/AAC 砖墙切频） |
-| `suspect_padded_bits` | 疑似伪 24-bit（声明 24-bit，但低位量化网格全零填充，有效位深实为 16-bit） |
-| `lossy_native` | 原生有损格式（MP3 / AAC / Opus / Ogg 等） |
-| `low_sample_rate` | 低采样率窄带音源（`< 44.1 kHz`，不适用无损鉴定） |
-| `inconclusive` | 静音或信号过短，无法做出有效判定 |
+| `verified_hires` | Likely true Hi-Res (lossless codec, high sample rate, valid content above 20 kHz) |
+| `verified_lossless` | Likely true CD lossless (`≥ 44.1 kHz` lossless codec, full bandwidth without lossy brickwall cutoff) |
+| `suspect_upsampled` | Suspect upsampled Hi-Res (high sample rate container with sharp cutoff near CD/lower bands) |
+| `suspect_transcode` | Suspect lossy-to-lossless transcode (lossless container exhibiting MP3/AAC-like brickwall shelf) |
+| `suspect_padded_bits` | Suspect padded 24-bit (declared 24-bit with zero-filled LSB quantization grid, effective 16-bit) |
+| `lossy_native` | Native lossy codec (MP3 / AAC / Opus / Ogg, etc.) |
+| `low_sample_rate` | Narrowband low sample rate (`< 44.1 kHz`, lossless authenticity check not applicable) |
+| `inconclusive` | Silent or too short to classify reliably |
 
 ---
 
-### 3.3 `tonemap render` — 无头频谱图 PNG 渲染
+### 3.3 `tonemap render` — Headless Spectrogram PNG Renderer
 
-调用核心多级 LOD 瓦片引擎直接生成 `libpng` 压缩的 RGB24 频谱图，无需启动窗口或 GPU 上下文。
+Renders `libpng`-compressed RGB24 spectrogram images directly from the multi-LOD tile engine with no GUI window or GPU context required.
 
 ```text
 tonemap render <file> -o <out.png> [options]
 ```
 
-**选项：**
+**Options:**
 
-| 选项 | 可选值 / 范围 | 默认值 | 说明 |
+| Option | Values / Range | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `-o, --output <png>` | 文件路径 | **必填** | 输出 PNG 路径（自动创建父目录） |
-| `--mode <name>` | `reassigned` (`sswt`) \| `wavelet` \| `multires` \| `stft` | `reassigned` | 时频变换引擎 |
-| `--scale <name>` | `mel` \| `linear` (`lin`) \| `log` | `mel` | 纵轴频率刻度 |
-| `--palette <name>` | `inferno` \| `magma` \| `rx_classic` (`rx`) \| `viridis` \| `sox` \| `grayscale` (`gray`) | `inferno` | 色调映射色板 |
-| `--channel <name>` | `mono` (`mono_mix`) \| `stereo_pan` (`pan`) \| `mid` \| `side` \| `left` (`l`) \| `right` (`r`) | `mono` | 声道/声像渲染模式（`stereo_pan` 采用左青/中金/右品红着色） |
-| `--width <px>` | `128` – `4096` | `1280` | 输出图像宽度（像素） |
-| `--height <px>` | `64` – `2160` | `600` | 输出图像高度（像素） |
-| `--floor <dB>` | 数值（dBFS） | `-110` | 动态范围下限 |
-| `--ceiling <dB>` | 数值（dBFS） | `0` | 动态范围上限 |
-| `--gamma <val>` | 正数 | `1.0` | 对比度 Gamma |
-| `--start <sec>` | `≥ 0` | `0` | 渲染起始时间（秒） |
-| `--end <sec>` | `> start` | 全曲结尾 | 渲染结束时间（秒） |
-| `--fmin <Hz>` | `≥ 0`（`log` 模式下 `≥ 20`） | `0`（`log` 为 `20`） | 纵轴最低频率（Hz） |
-| `--fmax <Hz>` | `> fmin` | 奈奎斯特频率 | 纵轴最高频率（Hz） |
-| `--json` | 开关 | 关 | 在 stdout 输出本次渲染的 JSON 元信息回执 |
-| `--pretty` | 开关 | 关 | 格式化 JSON 回执（隐含 `--json`） |
+| `-o, --output <png>` | File path | **Required** | Output PNG path (auto-creates parent dirs) |
+| `--mode <name>` | `reassigned` (`sswt`) \| `wavelet` \| `multires` \| `stft` | `reassigned` | Time-frequency transform engine |
+| `--scale <name>` | `mel` \| `linear` (`lin`) \| `log` | `mel` | Vertical frequency scale |
+| `--palette <name>` | `inferno` \| `magma` \| `rx_classic` (`rx`) \| `viridis` \| `sox` \| `grayscale` (`gray`) | `inferno` | Color palette |
+| `--channel <name>` | `mono` (`mono_mix`) \| `stereo_pan` (`pan`) \| `mid` \| `side` \| `left` (`l`) \| `right` (`r`) | `mono` | Channel / soundstage rendering mode (`stereo_pan` maps L/C/R to cyan/gold/magenta) |
+| `--width <px>` | `128` – `4096` | `1280` | Image width in pixels |
+| `--height <px>` | `64` – `2160` | `600` | Image height in pixels |
+| `--floor <dB>` | Number (dBFS) | `-110` | Dynamic range floor |
+| `--ceiling <dB>` | Number (dBFS) | `0` | Dynamic range ceiling |
+| `--gamma <val>` | Positive number | `1.0` | Contrast gamma |
+| `--start <sec>` | `≥ 0` | `0` | Start time in seconds |
+| `--end <sec>` | `> start` | Full duration | End time in seconds |
+| `--fmin <Hz>` | `≥ 0` (`≥ 20` for `log`) | `0` (`20` for `log`) | Minimum frequency (Hz) |
+| `--fmax <Hz>` | `> fmin` | Nyquist | Maximum frequency (Hz) |
+| `--json` | Flag | Off | Emit JSON render receipt to stdout |
+| `--pretty` | Flag | Off | Pretty-print JSON receipt (implies `--json`) |
 
-**常用示例：**
+**Examples:**
 
 ```bash
-# 1. 默认高清出图（SSWT 重分配 + Mel 刻度 + Inferno 色板 + 1280x600）
+# 1. Default HD spectrogram (SSWT + Mel + Inferno + 1280x600)
 tonemap render song.flac -o spec.png
 
-# 2. 排查假 Hi-Res 砖墙切频（线性纵轴 + 聚焦 14kHz~48kHz）
+# 2. Inspect suspect Hi-Res brickwall cutoff (Linear scale, 14–48 kHz crop)
 tonemap render suspect.flac -o hf_check.png --mode stft --scale linear --fmin 14000 --fmax 48000
 
-# 3. 声场定位审查（立体声声像着色 + 局部 30s~60s 副歌片段）
+# 3. Stereo Pan soundstage crop (30s–60s chorus) with JSON receipt
 tonemap render mix.wav -o chorus_pan.png --channel stereo_pan --start 30 --end 60 --width 1920 --height 800 --json
 ```
 
-**`--json` 回执示例：**
+**`--json` Receipt Example:**
 
 ```json
 {
   "ok": true,
   "version": "1.0.0",
   "command": "render",
-  "input": "D:\\music\\song.flac",
+  "input": "D:\\audio\\Studio_Master_96kHz.flac",
   "output": "spec.png",
   "width": 1280,
   "height": 600,
   "lod": 0,
   "tilesRendered": 3,
   "startSec": 0.0,
-  "endSec": 20.0,
+  "endSec": 254.52,
   "fminHz": 0.0,
   "fmaxHz": 48000.0,
   "bytes": 1111246,
@@ -281,68 +282,70 @@ tonemap render mix.wav -o chorus_pan.png --channel stereo_pan --start 30 --end 6
 
 ---
 
-### 3.4 `tonemap open` — 拉起桌面 GUI
+### 3.4 `tonemap open` — Launch Desktop GUI
 
-**仅支持 Windows**（在 macOS / Linux 上调用会提示桌面宿主尚未就绪并返回退出码 `1`）。在 Windows 上优先启动同目录下的 `tonemap-gui.exe`，找不到时回退到系统 PATH（如 MSIX 注册的 `tonemap-gui.exe` 别名）；传入文件参数时当前 GUI 将自动打开首个音频文件：
+**Windows only** (on Linux/macOS, prints a message and exits with code `1`). Launches `tonemap-gui.exe` from the same directory or `PATH`, optionally opening a target audio file:
 
 ```powershell
-# 打开空窗口
+# Open empty window
 tonemap open
 
-# 打开并直接加载指定音频文件
+# Open and load a track directly
 tonemap open .\master.flac
 ```
 
 ---
 
-### 3.5 `tonemap skill` — 打印或导出内置 Agent Skill
+### 3.5 `tonemap skill` — Print or Export Official Agent Skill
 
-直接输出二进制内嵌的官方 [`SKILL.md`](../skills/tonemap/SKILL.md) 文本（不依赖外部目录、跨平台离线可用），方便任意 AI Agent 即时读取或导出到各自环境的 Skills 目录：
+Outputs the bundled [`SKILL.md`](../skills/tonemap/SKILL.md) embedded directly inside the `tonemap` binary (100% offline, cross-platform), ready for any AI Agent to read on demand or export to its own skills directory:
 
 ```bash
-# 直接打印到 stdout（AI Agent 可直接读取）
+# Print to stdout (AI Agents can read directly)
 tonemap skill
 
-# 导出到指定 Agent 的 Skills 目录（自动创建父目录）
+# Export to your Agent's skills directory (auto-creates parent directories)
 tonemap skill -o ~/.agents/skills/tonemap/SKILL.md
 ```
 
 ---
 
-## 4. 批处理与 AI Agent 集成建议
+## 4. Batch Processing & AI Agent Integration
 
-### 获取官方 Agent Skill（可选）
+### Installing the Official Agent Skill (Optional)
 
-官方提供符合开放 Agent Skills 规范的 [`skills/tonemap/SKILL.md`](../skills/tonemap/SKILL.md)（同时已直接内嵌在 `tonemap` CLI 中），可供主流 AI 编程助手（Antigravity、Claude Code、Codex、Cursor、Gemini CLI 等）按需获取：
+Tonemap ships an open Agent Skills specification file ([`skills/tonemap/SKILL.md`](../skills/tonemap/SKILL.md)) compatible with Antigravity, Claude Code, Codex, Cursor, Gemini CLI, and more:
 
 ```bash
-# 方式 1：直接通过已安装的 CLI 打印或导出到你所用 Agent 的 Skills 目录（离线可用）
+# Option 1: Print or export offline directly from the installed CLI
 tonemap skill
 tonemap skill -o ~/.agents/skills/tonemap/SKILL.md
 
-# 方式 2：通过 Open Agent Skills CLI 从仓库安装
+# Option 2: Install from GitHub via the Open Agent Skills CLI
 npx skills add kingsznhone/tonemap
 ```
 
-### 避免大批量 stdout 截断
-批量分析数十/上百首曲目时，命令行管道或 Agent 工具对 stdout 往往有字符上限。**强烈建议始终加 `-o <file.json>`** 将完整结果直接落盘为 UTF-8 文件，再由脚本或 Agent 读取解析：
+### Avoiding Stdout Truncation on Large Batches
 
-```powershell
-tonemap analyze "D:\AudioLibrary" -r --json -o ".\audit.json"
-```
-
-### AI Agent“数值 + 视觉”双模态审计范例
-让多模态 AI Agent 像专业母带工程师一样审曲，只需两步：
-
-1. **量化体检**：调用 `tonemap analyze <file> --pretty -o analysis.json`，读取 LUFS、True Peak、削波时间戳、无损鉴定结论及 8 频段能量分布；
-2. **视觉复核**：若发现可疑切频（如 `suspect_transcode` / `suspect_upsampled`）或削波点（`clippedTimesSec[0]`），针对性调用 `tonemap render` 导出局部高分辨率 PNG，交给多模态模型看图确认：
+When auditing dozens or hundreds of files, shell pipes and Agent tool buffers may truncate long stdout streams. **Always pass `-o <file.json>`** to write the complete UTF-8 report directly to disk:
 
 ```bash
-# 例：放大首个削波点附近 ±2 秒的线性高频图
+tonemap analyze "./AudioLibrary" -r --json -o "./audit.json"
+```
+
+### Multimodal AI "Metrics + Vision" Audit Pattern
+
+Give any multimodal AI Agent mastering-engineer-level awareness in two steps:
+
+1. **Quantitative Audit**: Run `tonemap analyze <file> --pretty -o analysis.json` to inspect LUFS, True Peak, clipping timestamps, Hi-Res verdict, and 8-band spectral balance.
+2. **Visual Verification**: When anomalies appear (e.g., `suspect_transcode` / `suspect_upsampled` or `clippedTimesSec[0]`), render a targeted crop with `tonemap render` and inspect the PNG directly:
+
+```bash
+# Example: zoom ±2 s around the first clipping event on a linear spectrogram
 tonemap render mix.wav -o clip_inspect.png --mode reassigned --scale linear --start 10.3 --end 14.3 --width 1280 --height 600 --json
 ```
 
-### Python 快速筛选示例
+### Python Batch Screening Example
 
 ```python
 import json, subprocess

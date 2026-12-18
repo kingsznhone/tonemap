@@ -67,12 +67,12 @@
 - 仓库根目录 [`VERSION`](../VERSION) 保存基准 SemVer（当前 `1.0.0`），构建时可通过环境变量 `TONEMAP_VERSION` 覆盖（自动剥离可选前导 `v`）。
 - **C++ 侧**（`CMakeLists.txt` → `TONEMAP_VERSION_STRING` + `host/resources/tonemap.rc.in`）：同时注入 `tonemap version` 与 Windows `tonemap-gui.exe` `VS_VERSION_INFO`。
 - **Node / Vite 侧**（`web/vite.config.ts` → `__APP_VERSION__`）：自动注入前端 `AboutDialog.svelte`。
-- **打包脚本与 CI**（`scripts/package-windows.ps1`、`scripts/install-dev-msix.ps1`、`cmake/ci-triplets/`、`test.yml` & `release.yml`）：测试与多平台打包拆分且共享 vcpkg Release-only 二进制缓存，全平台统一 `1` 天 Artifact 保留；发布 GitHub Release 时自动提取 Tag SemVer 注入全链路，`release.yml` 在 Windows 上通过 `-SkipMsix` 仅产出并挂载公开便携版 EXE 与 macOS/Linux 压缩包；微软商店 `.msix` 仅在本地通过 `scripts/package-windows.ps1`（自动读取 git 忽略的 `packaging/msix/msstore.local.json`）打包；外部 Agent 可选安装 [`skills/tonemap/SKILL.md`](../skills/tonemap/SKILL.md)。
+- **打包脚本与 CI**（`scripts/package-windows.ps1`、`scripts/install-dev-msix.ps1`、`cmake/ci-triplets/`、`test.yml` & `release.yml`）：测试（三平台）与打包（Windows + Linux）拆分且共享 vcpkg Release-only 二进制缓存，全平台统一 `1` 天 Artifact 保留；发布 GitHub Release 时自动提取 Tag SemVer 注入全链路，`release.yml` 在 Windows 上通过 `-SkipMsix` 产出便携双 EXE，并同步产出 Linux CLI 压缩包自动挂载至 Release；微软商店 `.msix` 仅在本地通过 `scripts/package-windows.ps1`（自动读取 git 忽略的 `packaging/msix/msstore.local.json`）打包；外部 Agent 可通过 `tonemap skill` 或 [`skills/tonemap/SKILL.md`](../skills/tonemap/SKILL.md) 获取官方 Skill。
 
 ### 5.2 目标平台与产物
 
 | 平台 | 当前实现状态 | 产物形态 |
 | :--- | :--- | :--- |
 | Windows 10/11 (x64) | 完整桌面端 + CLI（WebView2 + 静态链接 `/MT` + 内嵌前端） | `Tonemap-<ver>-win64-portable.exe`（单文件 ~20 MB）、`tonemap-<ver>-win64-cli.exe`（~20 MB）、`Tonemap-<ver>-win64.msix`（含 GUI + CLI，~18 MB） |
-| macOS (arm64) | Core + CLI + Catch2 单元测试（WKWebView 桌面壳待补齐） | `Tonemap-<ver>-macos-arm64.tar.gz` |
+| macOS (arm64) | Core + CLI + Catch2 单元测试（保留于 `test.yml`；未签名二进制暂不随 Release 预编译分发） | 源码自行构建 |
 | Ubuntu / Linux (x64) | Core + CLI + Catch2 单元测试（WebKitGTK 桌面壳待补齐） | `Tonemap-<ver>-linux-x64.tar.gz` |
