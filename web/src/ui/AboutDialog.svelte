@@ -7,6 +7,7 @@
 
   const APP_VERSION = __APP_VERSION__;
   const GITHUB_URL = "https://github.com/kingsznhone/tonemap";
+  const MS_STORE_URL = "https://apps.microsoft.com/detail/9NBNGCPGL5B7";
   const CREDITS = [
     { name: "FFmpeg", detail: "LGPL / GPL — Audio & container decoding" },
     { name: "FFTW3", detail: "GPL-2.0+ — High-speed FFT engine" },
@@ -137,22 +138,40 @@
       </ul>
     </div>
 
-    <!-- Footer: GitHub repository link + Close Form -->
-    <div class="flex items-center justify-between gap-3">
-      <a
-        href={GITHUB_URL}
-        target="_blank"
-        rel="noopener noreferrer"
-        class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-400/20 bg-elevated text-slate-300 text-[12px] font-mono no-underline hover:bg-hover hover:text-white hover:border-slate-400/40 focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-1 transition-colors"
-      >
-        <svg viewBox="0 0 16 16" class="w-3.5 h-3.5 fill-current shrink-0" aria-hidden="true">
-          <path d="M8 0C3.58 0 0 3.58 0 8a8 8 0 0 0 5.47 7.59c.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
-        </svg>
-        <span>kingsznhone/tonemap</span>
-        <ExternalLink size={12} class="opacity-70 shrink-0" aria-hidden="true" />
-      </a>
+    <!-- Footer: GitHub + Microsoft Store links + Close Form -->
+    <div class="flex items-center justify-between gap-2.5">
+      <div class="flex items-center gap-2 min-w-0">
+        <a
+          href={GITHUB_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          title="github.com/kingsznhone/tonemap"
+          class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-400/20 bg-elevated text-slate-300 text-[12px] font-medium no-underline hover:bg-hover hover:text-white hover:border-slate-400/40 focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-1 transition-colors"
+        >
+          <svg viewBox="0 0 16 16" class="w-3.5 h-3.5 fill-current shrink-0" aria-hidden="true">
+            <path d="M8 0C3.58 0 0 3.58 0 8a8 8 0 0 0 5.47 7.59c.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+          </svg>
+          <span>GitHub</span>
+          <ExternalLink size={11} class="opacity-65 shrink-0" aria-hidden="true" />
+        </a>
 
-      <form method="dialog" class="m-0">
+        <a
+          href={MS_STORE_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={i18n.t("about.storeTip")}
+          aria-label={i18n.t("about.storeTip")}
+          class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-sky-400/25 bg-sky-500/10 text-sky-200 text-[12px] font-medium no-underline hover:bg-sky-500/20 hover:text-white hover:border-sky-400/45 focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-1 transition-colors"
+        >
+          <svg viewBox="0 0 16 16" class="w-3.5 h-3.5 fill-current shrink-0" aria-hidden="true">
+            <path d="M1 1h6.3v6.3H1V1zm7.7 0H15v6.3H8.7V1zM1 8.7h6.3V15H1V8.7zm7.7 0H15V15H8.7V8.7z" />
+          </svg>
+          <span>Microsoft Store</span>
+          <ExternalLink size={11} class="opacity-70 shrink-0" aria-hidden="true" />
+        </a>
+      </div>
+
+      <form method="dialog" class="m-0 shrink-0">
         <!-- svelte-ignore a11y_autofocus -->
         <button
           type="submit"

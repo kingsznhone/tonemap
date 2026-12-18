@@ -53,6 +53,7 @@ export const EN_DICT = {
   "about.license": "License",
   "about.licenseDesc": "Free & open-source software under GNU GPLv3.",
   "about.credits": "Open-Source Components",
+  "about.storeTip": "Support development or leave a review on Microsoft Store",
   "about.close": "Close",
 
   "file.none": "No file loaded",

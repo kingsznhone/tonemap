@@ -55,6 +55,7 @@ export const ZH_TW_DICT: Record<TranslationKey, string> = {
   "about.license": "開源授權",
   "about.licenseDesc": "採用 GNU GPLv3 授權條款開源釋出。",
   "about.credits": "核心開源元件致謝",
+  "about.storeTip": "在 Microsoft Store 支持開發或留下評價",
   "about.close": "關閉",
 
   "file.none": "未載入音訊檔案",

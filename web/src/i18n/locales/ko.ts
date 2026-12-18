@@ -55,6 +55,7 @@ export const KO_DICT: Record<TranslationKey, string> = {
   "about.license": "라이선스",
   "about.licenseDesc": "GNU GPLv3 라이선스로 배포되는 자유 오픈소스 소프트웨어입니다.",
   "about.credits": "주요 오픈소스 구성 요소",
+  "about.storeTip": "Microsoft Store에서 개발 후원 또는 리뷰 남기기",
   "about.close": "닫기",
 
   "file.none": "불러온 파일 없음",

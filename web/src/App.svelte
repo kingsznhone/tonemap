@@ -37,7 +37,7 @@
   let sliceCanvas = $state<HTMLCanvasElement | undefined>(undefined);
   let overviewCanvas = $state<HTMLCanvasElement | undefined>(undefined);
   let contextMenu: ContextMenu;
-  let renderer: SpectrogramRenderer | null = null;
+  let renderer = $state.raw<SpectrogramRenderer | null>(null);
   let resizeObserver = $state<ResizeObserver | null>(null);
 
   let activeDoc = $state<AudioDocumentMeta | null>(null);
@@ -446,6 +446,7 @@
         onContextMenu: (cx, cy, snap) => contextMenu.openAt(cx, cy, snap),
       },
     );
+    renderer.setOverviewCanvas(showOverview ? (overviewCanvas ?? null) : null);
 
       const unsubs = [
       client.on("file.dropped", ({ paths }) => {

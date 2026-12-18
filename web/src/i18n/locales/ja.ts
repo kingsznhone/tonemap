@@ -55,6 +55,7 @@ export const JA_DICT: Record<TranslationKey, string> = {
   "about.license": "ライセンス",
   "about.licenseDesc": "GNU GPLv3 に基づくフリー＆オープンソースソフトウェアです。",
   "about.credits": "主なオープンソースコンポーネント",
+  "about.storeTip": "Microsoft Store で開発を支援またはレビューを投稿",
   "about.close": "閉じる",
 
   "file.none": "ファイル未読み込み",

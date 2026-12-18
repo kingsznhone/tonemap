@@ -55,6 +55,7 @@ export const ES_DICT: Record<TranslationKey, string> = {
   "about.license": "Licencia",
   "about.licenseDesc": "Software libre y de código abierto bajo GNU GPLv3.",
   "about.credits": "Componentes de código abierto",
+  "about.storeTip": "Apoya el desarrollo o deja una reseña en Microsoft Store",
   "about.close": "Cerrar",
 
   "file.none": "Ningún archivo cargado",
