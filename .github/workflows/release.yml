@@ -292,4 +292,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -lh release-assets
-          gh release upload "${{ github.event.release.tag_name }}" release-assets/* --clobber
+          gh release upload "${{ github.event.release.tag_name }}" release-assets/* \
+            --repo "${{ github.repository }}" \
+            --clobber
