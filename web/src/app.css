@@ -184,6 +184,18 @@ body,
   pointer-events: none;
 }
 
+/* Modern Web Guidance: Native modal <dialog> scroll containment & backdrop */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgba(5, 7, 12, 0.72);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
 @media (forced-colors: active) {
   [role="toolbar"] button[aria-pressed="true"] {
     outline: 2px solid Highlight;

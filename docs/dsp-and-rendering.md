@@ -1,111 +1,48 @@
-# DSP 频谱算法与 WebGL2 渲染规范
+# DSP 频谱算法、WebGL2 渲染与无损鉴定规范
 
-本文档规定 Tonemap 的 STFT / 多级瓦片金字塔数学细节、频率坐标映射与 GPU 色调映射（Tone Mapping）渲染管线。
-
----
-
-## 1. STFT 与幅值标定（Calibration）
-
-为了确保不同窗函数与不同窗长下的 `dBFS` 读数具有严格物理一致性（例如 `0 dBFS` 满幅正弦波在频谱峰值上精确读作 `0.0 dBFS`）：
-
-1. **窗函数归一化（Coherent Gain Compensation）**：
-   设物理窗长为 $N_w$，窗序列为 $w[n]$（$n = 0, \dots, N_w - 1$），定义相干增益：
-   $$G_c = \sum_{n=0}^{N_w - 1} w[n]$$
-2. **零填充（Zero-Padding）**：
-   FFT 点数 $N_{\text{fft}} = N_w \cdot Z$（$Z \in \{1, 2, 4\}$）。实数输入 $x[n] \cdot w[n]$ 末尾补零至 $N_{\text{fft}}$，送入 `R2C`（Real-to-Complex）FFT，仅计算前 $K = N_{\text{fft}}/2 + 1$ 个非负频率 Bin。
-3. **单边谱 dBFS 转换**：
-   - 对于中间频点 $k \in [1, K - 2]$（单边谱能量加倍）：
-     $$A[k] = \frac{2 \cdot |X[k]|}{G_c}$$
-   - 对于 DC ($k = 0$) 与 Nyquist ($k = K - 1$)：
-     $$A[k] = \frac{|X[k]|}{G_c}$$
-   - 转换为对数分贝：
-     $$L_{\text{dB}}[k] = 20 \log_{10}\!\left(\max(A[k], 10^{-8})\right)$$
-     下限钳位在 `-160.0 dBFS`，避免 `log(0)` 产生 `-Inf/NaN`。
-
-### 支持的窗函数
-
-| 标识 | 特点与典型用途 |
-| :--- | :--- |
-| `hann`（默认） | 主瓣宽度与旁瓣衰减均衡（-31.5 dB 旁瓣，快速滚降），通用音乐分析首选 |
-| `blackman_harris` | 4 项 Blackman-Harris，极低旁瓣（-92 dB），排查微弱底噪、高频失真与真假无损切频神器 |
-| `kaiser` | 可调形状参数 $\beta$（默认 `8.6`，约 -60 dB 旁瓣；最高可设 `14.0`），兼顾分辨率与动态范围 |
-| `hamming` | 窄主瓣，传统语音与频谱对比 |
-| `flat_top` | 主瓣平坦，正弦幅值测量误差 `< 0.02 dB`，精密校准专用 |
+本文档记录 Tonemap 当前实现的四大时频变换引擎、LOD 瓦片策略、WebGL2 渲染管线及 Hi-Res/无损提示性鉴定算法。
 
 ---
 
-## 2. 瓦片金字塔（LOD）与自适应高密度重算
+## 1. 四大时频变换引擎（`core/src/dsp.cpp` & `dsp_transforms.cpp`）
 
-### 2.1 金字塔层级定义
+### 1.1 同步压缩 Morlet 小波（`reassigned` / SSWT，默认）
+- 先构建 31 抽头零相位 Blackman-Harris FIR 2× 倍频程降采样金字塔，在 FFT 域执行恒 Q 复 Morlet 滤波器组（FWHM 规范：$\sigma = u / (2.35482 \cdot Q)$，支持 $Q \in \{12, 24, 36\}$、$24 / 48 / 72\text{ bins/oct}$）；
+- 直接利用同一次 FFT 输出的相位导数计算瞬时频率，将能量沿频率轴同步压缩（Daubechies–Lu–Wu SSWT）至 1 像素级细丝，并与 `6%` 原始平滑 Morlet 基底融合——兼顾极高谐波锐度与丝滑背景，无传统 2D 重分配黑洞伪影；
+- 原生输出对数频率轴瓦片（`20 Hz .. 0.49·sr`），WebGL2 Shader 通过 `u_tileAxisMode / u_tileFMin / u_tileFMax` 自由重采样至 Mel / 线性 / 对数坐标。
 
-不同于地图的二维四叉树，频谱瓦片在**频率方向（纵轴）完整保留单次 FFT 的所有 Bin**（因为纵轴像素通常只有 513~2049，一次即可全部涵盖），只在**时间方向（横轴）按 2 倍步进构建一维金字塔**：
+### 1.2 恒 Q 复 Morlet 小波（`wavelet`）
+- 与 SSWT 共用倍频程降采样金字塔与复 Morlet 滤波器组，保留完整时频能量包络，适合观察低频音高与宽带瞬态平衡。
 
-- 设基础帧步长由最精细层（`LOD_max`）决定，例如：
-  $$\text{hop}_{\min} = \max\!\left(16,\ \lfloor N_w \cdot (1 - \text{overlap}_{\max}) \rfloor\right)$$
-  （当 `windowSize = 2048`、`overlap = 93.75%` 时，$\text{hop}_{\min} = 128$ 采样点，在 44.1kHz 下时间步进仅 `2.9 ms`！）
-- 向上每降一级 LOD，单列代表的时间跨度翻倍（`step_sec(lod - 1) = 2 * step_sec(lod)`），直至 `LOD 0` 能用 `2 ~ 4` 张 `512` 宽瓦片完整覆盖整首音频。
+### 1.3 自适应 4 频段多分辨率 STFT（`multires`）
+- 按 4 个频段自适应切换窗长（48 kHz 下为 `8192 / 4096 / 1024 / 512`，$\ge 80\text{ kHz}$ 时翻倍），频段交界采用对数频率余弦平滑过渡。
 
-### 2.2 粗层级（概览层）的防漏峰聚合（Max-Pooling）
-
-在概览层级（当每列时间跨度远大于单个窗长时）：
-- **禁止**只按稀疏间隔跳采单帧 STFT——那样容易漏掉极短的瞬态鼓点、爆音（Click）或削波脉冲。
-- **策略**：在 `LOD 0` / 中低层级，若每像素时间跨度 $> 2 \times \text{hop}$，采用**微步长子采样取最大值（Peak Max-Pooling）**或由相邻高一层级向下归约取 `max(left, right)`，确保即使缩到全曲总览，任何瞬态尖峰依然清晰可见。
-
-### 2.3 渲染侧无缝替换策略
-
-1. 打开文件后，前端优先请求 `LOD 0`（通常仅 2~4 张瓦片，总计 `< 2 MB`，约 50~150 ms 内全曲出图）。
-2. 当用户放大局部视口时：
-   - 计算当前屏幕 1 物理像素对应的秒数 `secPerPx`，选定满足 `step_sec <= secPerPx` 的最合适 `targetLod`。
-   - 渲染器立刻用已缓存的较粗层瓦片拉伸渲染当前帧（保证 120fps 跟手零卡顿），同时异步并发拉取 `targetLod` 的可见瓦片，就绪后无缝覆盖。
+### 1.4 经典固定窗 STFT（`stft`）
+- R2C FFTW3 实现，相干增益 $G_c = \sum w[n]$ 严格幅值标定（`0 dBFS` 正弦波精确读作 `0.0 dBFS`）；支持 `512–16384` 窗长、`1×/2×/4×` 零填充及 `Hann / Blackman-Harris / Kaiser / Hamming / Flat-Top` 窗函数。
 
 ---
 
-## 3. 频率轴映射（WebGL2 Shader 实时重采样）
+## 2. LOD 瓦片金字塔与迟滞抗抖动
 
-瓦片在显存中始终按**线性频率 Bin**存储。Shader 根据用户选择的坐标模式，将屏幕纵轴归一化坐标 $v \in [0, 1]$ 反向映射到物理频率 $f \in [f_{\min}, f_{\max}]$，再换算为纹理纵坐标 $u_y = f / f_{\text{Nyquist}}$：
-
-1. **线性刻度（Linear）**：
-   $$f(v) = f_{\min} + v \cdot (f_{\max} - f_{\min})$$
-   适合检查 16 kHz / 20 kHz 无损砖墙截止线。
-2. **对数刻度（Log / Octave，默认下限 20 Hz）**：
-   $$f(v) = f_{\min} \cdot \left(\frac{f_{\max}}{f_{\min}}\right)^v$$
-   让每个八度（Octave）占据完全相同的像素高度，可叠加钢琴琴键标尺与音名网格（C1–C8）。
-3. **Mel 听觉刻度**：
-   $$m(f) = 2595 \log_{10}\!\left(1 + \frac{f}{700}\right)$$
-   按 $m$ 线性插值后再反解 $f(m)$，贴合人耳对中低频与高频的综合感知权重。
-
-> **进阶规划（v0.3+）**：在低频对数视图中提供 **多分辨率 STFT（Multi-Resolution）** 与 **CQT（恒 Q 变换）** 可选模式，在低频段（< 1 kHz）自动使用更长窗（如 8192/16384 点）并与高频短窗结果平滑融合，打破固定窗长的时频测不准妥协。
+- 时间轴按 2× 步进构建金字塔，`LOD 0` 覆盖全曲概览，`LOD_max` 支持最高 `93.75%` Overlap；
+- **施密特触发迟滞（`TileManager`）**：升级至更细 LOD 要求每列像素宽度 `> 1.30 px`，降级要求 `<= 0.95 px`（约 37% 死区），彻底杜绝临界缩放比例下在相邻 LOD 间来回跳变与重复计算。
 
 ---
 
-## 4. GPU Tone Mapping 与色板系统
+## 3. WebGL2 Tone Mapping 与声像着色
 
-Tonemap 的命名核心即来源于此管线——在 Fragment Shader 中完成：
+- **标准模式（`TMT1`）**：双线性解码 16-bit dBFS 后做 `[floorDb, ceilingDb]` 归一化与 `pow(t, gamma)`，查 256×1 1D LUT 色板（默认 `inferno`，`floorDb = -110`，`ceilingDb = 0`，`gamma = 1.0`）。
+- **立体声声像模式（`TMT2`）**：由 `B` 通道声像值实时插值 **左青蓝 (`#22d3ee`) ↔ 中金黄 (`#fbbf24`) ↔ 右品红 (`#ec4899`)**，按映射后的响度调制明度。
+- **2D 断面图（`SliceLayer`）**：支持 `0 / +3 / +4.5 dB/oct @ 1 kHz` Tilt 倾斜校准、实时 RTA 弹道平滑（14 ms Attack / 85 ms Release）、Peak / Avg / Side 曲线与跨曲绝对频率冻结快照（Freeze）。
 
-```glsl
-// 1. 采样并解码 16-bit 原始 dB 值（附带手动双线性插值消除锯齿）
-float db = sampleTileDbBilinear(u_tileTex, texCoord, u_texSize);
+---
 
-// 2. Tone Mapping：动态范围裁剪 + Gamma 对比度曲线
-float t = clamp((db - u_floorDb) / max(u_ceilingDb - u_floorDb, 1.0), 0.0, 1.0);
-t = pow(t, u_gamma);
+## 4. 音频体检与 Hi-Res / 无损提示性鉴定（`core/src/audio_metrics.cpp`）
 
-// 3. 1D LUT 色板查表 (256x1 RGBA8 纹理，支持线性插值)
-vec4 color = texture(u_colormapLut, vec2(t, 0.5));
-```
-
-### 内置色板（1D LUT）
-
-所有色板均作为 256 级高精度控制点预设内置于前端，支持未来用户导入自定义梯度：
-
-1. **`inferno`（默认推荐）**：感知均匀、黑→紫→橙→亮黄，暗部底噪干净、亮部泛音通透。
-2. **`magma`**：偏柔和紫粉到乳白，长时间盯屏不刺眼。
-3. **`rx_classic`**：致敬 iZotope RX 经典配色（深黑蓝→暗紫→炽橙→白金），音频后期用户肌肉记忆最顺手。
-4. **`viridis`**：蓝绿黄，**对红绿色盲极度友好**且感知均匀。
-5. **`sox`**：致敬 SoX / Spek 经典风格，方便老用户对照判断。
-6. **`grayscale`**：纯黑到纯白高对比灰度，适合学术论文截图或黑白打印。
-
-### 默认动态范围参数
-- `floorDb`: `-120.0 dBFS`（可实时拖动范围 `-160.0` ~ `-30.0 dBFS`）
-- `ceilingDb`: `0.0 dBFS`（可实时拖动范围 `-40.0` ~ `+12.0 dBFS`）
-- `gamma`: `1.0`（可实时拖动范围 `0.3` ~ `3.0`）
+后台单趟解码同步完成：
+1. **响度与动态**：ITU-R BS.1770 K 加权积分响度（Integrated LUFS）+ 3 秒滑窗 Short-Term LUFS 曲线、4× 过采样 True Peak、TT-DR 动态范围、100 ms 合并削波瞬态时间戳。
+2. **Hi-Res / 无损提示性鉴定**：
+   - **原生有损编码**：直接标记为 `lossy_native`；
+   - **低采样率窄带（`< 44.1 kHz`）**：物理带宽低于 CD 标准，直接标记为 `low_sample_rate`，不给予无损绿标；
+   - **有效位深探针**：统计 24-bit 量化网格低 16 位活跃度，精准捕获 16-bit 补零伪装 24-bit（`suspect_padded_bits`）；
+   - **砖墙切频与超声检测**：基于 2048 点平滑峰值包络扫描陡峭低通悬崖（含 44.1 kHz 升频 96 kHz 的 `20.8–26.5 kHz` 过渡带）及 `24–42 kHz` 超声能量，给出 `verified_hires` / `verified_lossless` / `suspect_upsampled` / `suspect_transcode` / `inconclusive` 提示性结论。

@@ -1,55 +1,66 @@
 # Tonemap
 
-**Tonemap** 是一款受 [Spek](https://github.com/alexkay/spek) 启发、面向现代桌面平台重写的高性能交互式音频频谱分析仪。
+**Tonemap** 是一款面向现代桌面平台重写的**高性能 GPU 音频频谱与母带分析工具**。
 
-它以 **C++20 + FFmpeg** 作为原生计算与音频引擎，搭配 **系统原生 WebView + WebGL2** 渲染前端，在保持原生应用极速轻量的同时，提供地图级无限缩放、实时 GPU 色调映射（Tone Mapping）、高密度自适应重算与多维音频体检能力。
-
-> 项目当前处于原型架构阶段（MVP Prototype），详细设计与工程规范见 [`docs/`](./docs/)。
+它以 **C++20 + FFmpeg + FFTW3 + miniaudio** 作为原生计算与播放引擎，搭配 **系统原生 WebView + WebGL2 + Svelte 5 + Tailwind CSS v4** 渲染前端，提供地图级无级缩放、0 ms GPU 色调映射、同步压缩小波超分辨、声像着色与相位示波器、真假 Hi-Res/无损提示性鉴定以及 20 MB 单文件绿色便携版。
 
 ---
 
-## 核心特性规划
+## 核心特性
 
-- **丝滑的交互式探索**：二维无级缩放与平移（时间轴 / 频率轴独立控制）、框选放大、缩略图导航条（Minimap）。
-- **GPU 实时色调映射（0 重算延迟）**：后端输出高精度 16-bit 原始 dB 瓦片，前端 WebGL2 着色器实时调节 `Floor / Ceiling / Gamma` 与色板（Inferno / Magma / Viridis / Plasma / iZotope RX / SoX / 色盲友好），120fps 无卡顿。
-- **自适应高密度 FFT 瓦片金字塔（LOD）**：全曲秒开概览；局部放大时自动提高时间重叠率（Overlap 最高至 93.75%）按需重算当前视口，支持多分辨率 STFT、零填充（Zero-Padding）与线性 / 对数 / Mel 频率轴。
-- **全格式覆盖与听觉联动**：基于 FFmpeg 静态/动态嵌入，通吃 FLAC / WAV / MP3 / AAC / Opus / APE / TAK / WavPack / DSD 及常见视频音轨；集成 `miniaudio` 支持点哪播哪、框选 A-B 循环与频段带通独听。
-- **专业分析工具**：实时十字准星（时间 / 频率 / 音高音分 / dBFS）、实时 2D 断面频谱与峰值包络线、Mid-Side / 声道对比、双文件 A/B 差值频谱（Diff Mode）、LUFS / True Peak / DR / 削波检测。
-- **轻量跨平台**：原生支持 **Windows (WebView2)**、**macOS (WKWebView)** 与 **Ubuntu / Linux (WebKitGTK)**，双语言栈（C++20 + TypeScript），零 Electron 体积包袱。
+- **四大时频变换引擎（`Ctrl+1..4`）**：
+  - **同步压缩小波重分配（SSWT，默认）**：基于复 Morlet 小波沿瞬时频率脊线重分配，呈现 1 像素级锐利谐波细丝，彻底消除传统重分配黑斑；
+  - **恒 Q 复 Morlet 小波（Wavelet）**：八度等比对数分辨率，兼顾低频音高与高频瞬态；
+  - **经典 STFT**（512–16384 窗长，1×/2×/4× 零填充，5 种窗函数）与 **自适应 4 频段多分辨率 STFT**。
+- **WebGL2 GPU 实时色调映射（0 重算延迟）**：
+  - 后端输出 16-bit 原始 dBFS 瓦片（`TMT1`）及立体声声像瓦片（`TMT2`），前端 60–240 fps 实时调节 `Floor`（默认 `-110 dBFS`）/`Ceiling`/`Gamma` 与 6 套科学色板，所见即所得导出高清 PNG。
+  - 支持 **Mel（默认）/ 线性 / 对数** 三种频率刻度（`1 / 2 / 3`）、钢琴音高网格与 **谐波泛音游标**（`H` 键显示 `½f, 2f–8f`）。
+- **声场、相位与母带分析**：
+  - **立体声声像着色（Stereo Pan）**：左青蓝 / 中金黄 / 右品红直视立体声场；
+  - **实时李萨如相位示波器（Lissajous Vectorscope）** + 相位相关性计量条（`-1 .. +1`）；
+  - **一键声道矩阵**：`混音 / 声像 / Mid / Side / L / R` 单点切换；
+  - **2D 实时频谱断面图**：含峰值/均值/Side（`L−R`）包络、**Tilt 斜率补偿**（`0 / +3 / +4.5 dB/oct @ 1 kHz`）与 **跨曲冻结对比快照（Freeze）**。
+- **全曲综合导览轨 & 音频体检**：
+  - 48 px 合一导览轨融合 **频谱缩略图 + Peak/RMS 波形 + EBU R128 短期 LUFS（3s 滑窗）+ `-14 LUFS` 参考线 + 削波红钉**，支持滚轮缩放、拖拽视口与点击削波钉一键飞跃放大（`±0.45 s`）；
+  - **后台单趟全曲体检**：积分响度（LUFS）、4× 过采样真实峰值（True Peak）、动态范围（TT-DR）、削波采样定位，以及 **Hi-Res / 无损提示性鉴定**（有效位深量化网格检测、实测带宽、砖墙切频与 24–42 kHz 超声峰值）。
+- **听觉联动 & 精密测量**：
+  - 基于 `miniaudio` 点哪播哪、`Alt+Drag` 框选 A-B 循环与实时双二阶带通独听；
+  - `Shift+Drag` / `Alt+Drag` 框选自动切换为 **测量尺 HUD**（实时换算 `Δt / Hz / BPM` 与 `Δf / 半音 / 八度`）。
+- **8 语种本地化 & 现代分发**：
+  - 内置 **简体中文 / 繁體中文 / English / 日本語 / 한국어 / Deutsch / Français / Español**，启动自动匹配系统语言（不支持时回退英语）；
+  - Windows 提供 **约 20 MB 零外部依赖单文件便携版（Portable EXE）** 与 **Microsoft Store 单 EXE MSIX 安装包**。
 
 ---
 
 ## 架构概览
 
 ```text
-┌────────────────────────────────────────────────────────┐
-│  web/ — UI & WebGL2 渲染层（TypeScript + Vite）         │
-│  无限缩放地图画布 · 1D LUT 色板 · 十字准星 · 断面图      │
-└───────────────────▲───────────────────────┬────────────┘
-  tonemap://tile/*  │ (Uint16/RG8 二进制瓦片) │ RPC (JSON)
-┌───────────────────┴───────────────────────▼────────────┐
-│  host/ — 原生跨平台宿主薄壳（C++20 + 原生 WebView）      │
-│  Win (WebView2) │ macOS (WKWebView) │ Linux (WebKitGTK)│
-└───────────────────▲───────────────────────┬────────────┘
-                    │ C++ 进程内直接调用      │
-┌───────────────────┴───────────────────────▼────────────┐
-│  core/ — 纯标准 C++20 音频与 DSP 引擎（零平台差异）      │
-│  FFmpeg 解码 · FFTW3/PocketFFT 瓦片引擎 · miniaudio 播放 │
-└────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│  web/ — Svelte 5 + Tailwind v4 + 纯 TS WebGL2 渲染内核        │
+│  WebGL2 瓦片着色器 · 导览轨 · 2D 断面 · 相位示波器 · 8 语种   │
+└────────────────────▲───────────────────────┬────────────────┘
+  tonemap://tile/*   │ (TMT1/TMT2/TMS1 二进制)│ JSON-RPC
+┌────────────────────┴───────────────────────▼────────────────┐
+│  host/ — 原生桌面 WebView 宿主薄壳（C++20 + 内嵌前端资源）     │
+│  Windows WebView2（已实现） · macOS / Linux（规划中）         │
+└────────────────────▲───────────────────────┬────────────────┘
+                     │ C++ 进程内直接调用     │
+┌────────────────────┴───────────────────────▼────────────────┐
+│  core/ — 纯标准 C++20 音频与 DSP 静态库（零平台差异）          │
+│  FFmpeg 解码 · FFTW3 四引擎瓦片金字塔 · miniaudio · 音频体检  │
+└─────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
 ## 文档索引
 
-所有架构决策、通信协议、算法参数与编码规范均维护在 `docs/` 目录中：
-
 | 文档 | 内容说明 |
 | :--- | :--- |
-| [docs/architecture.md](./docs/architecture.md) | 整体三层架构、模块边界、线程模型、内存/显存 LRU 生命周期 |
-| [docs/protocol.md](./docs/protocol.md) | 控制面 JSON-RPC 与数据面 `tonemap://` 二进制瓦片协议、取消机制与播放同步 |
-| [docs/dsp-and-rendering.md](./docs/dsp-and-rendering.md) | STFT / LOD 瓦片金字塔算法规范、窗函数与 WebGL2 Tone Mapping 着色器设计 |
-| [docs/coding-standards.md](./docs/coding-standards.md) | C++20 / TypeScript 代码规范、三端跨平台红线与版本路线图（Roadmap） |
+| [docs/architecture.md](./docs/architecture.md) | 三层架构、线程模型、LRU 缓存、统一版本控制与打包分发 |
+| [docs/protocol.md](./docs/protocol.md) | 控制面 JSON-RPC、`tonemap://` 瓦片（`TMT1`/`TMT2`）与示波器（`TMS1`）二进制协议 |
+| [docs/dsp-and-rendering.md](./docs/dsp-and-rendering.md) | 四大时频变换（SSWT / Morlet / Multi-Res / STFT）、LOD 迟滞策略、WebGL2 渲染与无损鉴定算法 |
+| [docs/coding-standards.md](./docs/coding-standards.md) | C++20 / TypeScript 规范、跨平台红线、测试基线与开发路线图 |
 
 ---
 
@@ -57,55 +68,62 @@
 
 ```text
 tonemap/
-├── CMakeLists.txt          # 顶层 CMake 构建入口
-├── vcpkg.json              # C++ 第三方依赖清单（FFmpeg / FFTW3 / nlohmann-json 等）
-├── LICENSE                 # GNU General Public License v3.0
-├── README.md
-├── docs/                   # 架构设计与技术规范文档
-├── core/                   # 纯 C++20 计算核心（解码、FFT 瓦片金字塔、播放、体检）
-│   ├── include/tonemap/    # 公共头文件（稳定接口层）
-│   └── src/                # 实现源码
-├── host/                   # 跨平台原生窗口与 WebView 宿主薄壳
-│   └── src/
-└── web/                    # 前端 UI 与 WebGL2 频谱渲染器（Vite + TypeScript）
-    ├── src/
-    │   ├── renderer/       # WebGL2 着色器、1D LUT 色板、瓦片图集管理
-    │   ├── bridge/         # 与 C++ Host 的 RPC 与二进制瓦片客户端
-    │   └── ui/             # 交互面板、十字准星、坐标轴与主题
-    └── package.json
+├── VERSION                    # 统一版本号唯一事实源（可由环境变量 TONEMAP_VERSION 覆盖）
+├── CMakeLists.txt             # 顶层 CMake 构建入口（解析 VERSION / TONEMAP_VERSION）
+├── CMakePresets.json          # Ninja + vcpkg 构建预设（debug / release / release-static）
+├── vcpkg.json                 # C++ 第三方依赖清单（FFmpeg / FFTW3 / miniaudio / Catch2 等）
+├── LICENSE                    # GNU General Public License v3.0 (GPLv3)
+├── .github/workflows/         # 手动 / Release 触发三平台测试与打包矩阵
+├── core/                      # 纯 C++20 引擎库、tonemap-cli 与 Catch2 单元测试
+├── host/                      # 原生桌面宿主（Win32 WebView2 + 内嵌前端资源 + .rc 版本信息）
+├── packaging/msix/            # MSIX 清单模板与多 DPI 商店资产生成器
+├── scripts/package-windows.ps1# Windows 单文件 Portable EXE + MSIX 一键打包脚本
+├── docs/                      # 架构、协议、DSP 与规范文档
+└── web/                       # Svelte 5 + Tailwind v4 + TypeScript WebGL2 前端
+    └── src/
+        ├── bridge/            # RPC 客户端与二进制协议解析
+        ├── i18n/              # 8 语种模块化字典与系统语言检测
+        ├── renderer/          # 纯 TS WebGL2 / 2D 覆盖层 / 断面 / 导览轨渲染内核
+        └── ui/                # Svelte 5 组件（工具栏、检查器、示波器、关于弹窗等）
 ```
 
 ---
 
-## 快速开始（开发环境）
+## 构建、版本控制与打包
 
-### 前置要求
+### 统一版本号机制
 
-- **C++ 工具链**：支持 C++20 的编译器（Windows MSVC 2022+ / macOS Clang / Ubuntu GCC 11+）、`CMake >= 3.24`、`vcpkg`
-- **前端工具链**：`Node.js >= 20`、`pnpm`
-- **平台 WebView 运行时**：
-  - Windows：Edge WebView2 Runtime（Win10/11 默认预装）
-  - macOS：系统自带 WebKit / WKWebView
-  - Ubuntu：`sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev`
+全仓库（C++ `tonemap-cli` / Windows `.exe` 文件属性 / MSIX 清单 / 前端关于弹窗 / 打包文件名）共用单一版本源，解析优先级如下：
 
-### 构建步骤（原型骨架）
+1. **环境变量 `TONEMAP_VERSION`**（最高优先级，自动去除可选前导 `v`，如 `TONEMAP_VERSION=v0.2.0` → `0.2.0`）；
+2. **仓库根目录 [`VERSION`](./VERSION)** 文件（本地开发默认读取）。
 
-```bash
-# 1. 安装前端依赖并启动热更新开发服务
+在 GitHub Actions 中：
+- **手动发布 GitHub Release** 时自动触发工作流，从 Release Tag（如 `v0.2.0`）提取 SemVer 写入 `TONEMAP_VERSION`，编入三平台二进制并自动上传附件到 Release；
+- 也可在 Actions 页面手动 `workflow_dispatch` 触发（留空 `version` 时优先读取当前提交的精确 Git Tag，否则回退 `VERSION` 文件），所有工作流 Artifact 保留 1 天。
+
+### 本地开发与打包（Windows）
+
+```powershell
+# 1. 构建前端
 cd web
-pnpm install
-pnpm dev
+npm ci
+npm run build
 
-# 2. 配置并构建 C++ 核心与宿主（需设置 VCPKG_ROOT 环境变量）
+# 2. 构建动态发布版并运行 Catch2 单元测试（需先通过 vcpkg 安装 x64-windows）
 cd ..
-cmake -B build -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
-cmake --build build --config Release
+cmake --preset release
+cmake --build --preset release --parallel
+ctest --test-dir build/release --output-on-failure
+
+# 3. 打包单文件便携版 + MSIX（可临时用 $env:TONEMAP_VERSION 覆盖版本号）
+$env:TONEMAP_VERSION = "0.1.0"
+.\scripts\package-windows.ps1
 ```
 
 ---
 
 ## 开源协议
 
-本项目基于 **GNU General Public License v3.0 (GPL-3.0)** 开源，详见 [LICENSE](./LICENSE)。
-
-选用 GPL v3 使本项目能够合法、无障碍地与 **FFmpeg (GPL 构建)** 及 **FFTW3** 等顶级自由开源音频/信号处理库深度集成。
+本项目基于 **GNU General Public License v3.0 (GPLv3)** 开源，详见 [LICENSE](./LICENSE)。
+选用 GPLv3 便于与 **FFmpeg** 及 **FFTW3** 等顶级自由开源音频与信号处理库深度静态集成。

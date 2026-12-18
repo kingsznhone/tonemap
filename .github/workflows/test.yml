@@ -1,0 +1,162 @@
+name: Test (3-Platform Matrix)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: Web Frontend (tsc + Vite)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Typecheck & production build
+        working-directory: web
+        run: npm run build
+
+  core-tests:
+    name: Core Tests (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+            triplet: x64-windows
+          - os: macos-15
+            platform: macos-arm64
+            triplet: arm64-osx
+          - os: ubuntu-24.04
+            platform: linux-x64
+            triplet: x64-linux
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare vcpkg binary cache (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p "${RUNNER_TEMP}/vcpkg-cache"
+          echo "VCPKG_DEFAULT_BINARY_CACHE=${RUNNER_TEMP}/vcpkg-cache" >> "$GITHUB_ENV"
+          echo "VCPKG_DISABLE_METRICS=1" >> "$GITHUB_ENV"
+
+      - name: Prepare vcpkg binary cache (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $cacheDir = Join-Path $env:RUNNER_TEMP "vcpkg-cache"
+          New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+          "VCPKG_DEFAULT_BINARY_CACHE=$cacheDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "VCPKG_DISABLE_METRICS=1" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: vcpkg-test-${{ matrix.platform }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-test-${{ matrix.platform }}-
+
+      - name: Install build prerequisites (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build nasm yasm pkg-config autoconf automake libtool \
+            curl zip unzip tar
+
+      - name: Install build prerequisites (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          brew install ninja nasm yasm pkg-config autoconf automake libtool
+
+      - name: Locate or bootstrap vcpkg (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          if [ -n "${VCPKG_INSTALLATION_ROOT:-}" ] && [ -x "${VCPKG_INSTALLATION_ROOT}/vcpkg" ]; then
+            VCPKG_DIR="${VCPKG_INSTALLATION_ROOT}"
+          else
+            VCPKG_DIR="${RUNNER_TEMP}/vcpkg"
+            if [ ! -x "${VCPKG_DIR}/vcpkg" ]; then
+              git clone --depth 1 https://github.com/microsoft/vcpkg.git "${VCPKG_DIR}"
+              "${VCPKG_DIR}/bootstrap-vcpkg.sh" -disableMetrics
+            fi
+          fi
+          echo "VCPKG_ROOT=${VCPKG_DIR}" >> "$GITHUB_ENV"
+
+      - name: Locate vcpkg (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ($env:VCPKG_INSTALLATION_ROOT -and (Test-Path (Join-Path $env:VCPKG_INSTALLATION_ROOT "vcpkg.exe"))) {
+            $vcpkgDir = $env:VCPKG_INSTALLATION_ROOT
+          } else {
+            $vcpkgDir = Join-Path $env:RUNNER_TEMP "vcpkg"
+            if (-not (Test-Path (Join-Path $vcpkgDir "vcpkg.exe"))) {
+              git clone --depth 1 https://github.com/microsoft/vcpkg.git $vcpkgDir
+              & (Join-Path $vcpkgDir "bootstrap-vcpkg.bat") -disableMetrics
+            }
+          }
+          "VCPKG_ROOT=$vcpkgDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build & run Catch2 unit tests (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vcpkg = Join-Path $env:VCPKG_ROOT "vcpkg.exe"
+          & $vcpkg install --triplet x64-windows --x-install-root=vcpkg_installed
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsInst = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vcvars = Join-Path $vsInst "VC\Auxiliary\Build\vcvars64.bat"
+          $toolchain = (Join-Path $env:VCPKG_ROOT "scripts\buildsystems\vcpkg.cmake") -replace '\\', '/'
+
+          $cmd = "call `"$vcvars`" >nul && cmake --preset release `"-DCMAKE_TOOLCHAIN_FILE=$toolchain`" -DTONEMAP_EMBED_WEB_DIST=OFF && cmake --build --preset release --parallel && ctest --test-dir build/release --output-on-failure"
+          cmd.exe /c $cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\build\release\core\tonemap-cli.exe --version
+
+      - name: Build & run Catch2 unit tests (macOS / Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          "${VCPKG_ROOT}/vcpkg" install \
+            --triplet "${{ matrix.triplet }}" \
+            --x-install-root=vcpkg_installed
+
+          cmake -S . -B build/release -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_MANIFEST_INSTALL=OFF \
+            -DVCPKG_TARGET_TRIPLET="${{ matrix.triplet }}" \
+            -DVCPKG_INSTALLED_DIR="${PWD}/vcpkg_installed" \
+            -DTONEMAP_BUILD_HOST=OFF \
+            -DTONEMAP_BUILD_CLI=ON \
+            -DTONEMAP_BUILD_TESTS=ON
+
+          cmake --build build/release --parallel
+          ./build/release/core/tonemap-cli --version
+          ctest --test-dir build/release --output-on-failure

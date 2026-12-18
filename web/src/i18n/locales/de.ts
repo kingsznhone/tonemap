@@ -50,6 +50,13 @@ export const DE_DICT: Record<TranslationKey, string> = {
   "btn.lang": "DE",
   "btn.lang.tip": "Anzeigesprache wählen",
   "lang.menuLabel": "Anzeigesprache",
+  "btn.about.aria": "Über Tonemap",
+  "btn.about.tip": "Über Tonemap & Open-Source-Lizenzen",
+  "about.subtitle": "Hochleistungs-GPU-Spektrogramm- und Mastering-Analysator",
+  "about.license": "Lizenz",
+  "about.licenseDesc": "Freie Open-Source-Software unter GNU GPLv3.",
+  "about.credits": "Open-Source-Komponenten",
+  "about.close": "Schließen",
 
   "file.none": "Keine Datei geladen",
   "empty.title": "Audiodatei hierher ziehen, um das Spektrum zu analysieren",

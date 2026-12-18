@@ -3,7 +3,7 @@
   "name": "tonemap",
   "version-semver": "0.1.0",
   "description": "High-performance cross-platform interactive audio spectrogram analyzer",
-  "license": "GPL-3.0-or-later",
+  "license": "GPL-3.0-only",
   "dependencies": [
     "nlohmann-json",
     "fftw3",

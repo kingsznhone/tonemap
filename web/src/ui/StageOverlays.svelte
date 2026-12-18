@@ -1,4 +1,5 @@
 <script lang="ts">
+  import tonemapIcon from "../assets/tonemap-icon.png";
   import { formatFreqHz, formatTimeSec } from "../bridge/protocol";
   import { i18n } from "../i18n/i18n.svelte";
   import type { SelectionBox } from "../renderer/spectrogram_renderer";
@@ -38,6 +39,14 @@
 {#if !hasDoc}
   <div class="absolute inset-0 grid place-items-center pointer-events-none">
     <div class="pointer-events-auto text-center max-w-lg px-9 py-8 rounded-xl bg-surface/92 border border-dashed border-slate-400/35">
+      <img
+        src={tonemapIcon}
+        alt=""
+        width="56"
+        height="56"
+        draggable="false"
+        class="w-14 h-14 mx-auto mb-3.5 select-none drop-shadow-[0_4px_16px_rgba(245,158,11,0.3)]"
+      />
       <div class="text-[17px] font-semibold mb-2.5">{i18n.t("empty.title")}</div>
       <p class="m-0 mb-5 text-[13.5px] text-slate-400 leading-relaxed">{i18n.t("empty.sub")}</p>
       <div class="flex justify-center gap-2.5">

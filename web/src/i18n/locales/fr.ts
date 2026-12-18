@@ -50,6 +50,13 @@ export const FR_DICT: Record<TranslationKey, string> = {
   "btn.lang": "FR",
   "btn.lang.tip": "Choisir la langue d'affichage",
   "lang.menuLabel": "Langue d'affichage",
+  "btn.about.aria": "À propos de Tonemap",
+  "btn.about.tip": "À propos de Tonemap et licences open source",
+  "about.subtitle": "Analyseur de spectrogramme audio et mastering accéléré par GPU",
+  "about.license": "Licence",
+  "about.licenseDesc": "Logiciel libre et open source sous licence GNU GPLv3.",
+  "about.credits": "Composants open source",
+  "about.close": "Fermer",
 
   "file.none": "Aucun fichier chargé",
   "empty.title": "Déposez un fichier audio ici pour analyser son spectre",

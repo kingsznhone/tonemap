@@ -48,6 +48,13 @@ export const EN_DICT = {
   "btn.lang": "EN",
   "btn.lang.tip": "Select Display Language",
   "lang.menuLabel": "Display language",
+  "btn.about.aria": "About Tonemap",
+  "btn.about.tip": "About Tonemap & Open-Source Licenses",
+  "about.subtitle": "High-performance GPU audio spectrogram & mastering analyzer",
+  "about.license": "License",
+  "about.licenseDesc": "Free & open-source software under GNU GPLv3.",
+  "about.credits": "Open-Source Components",
+  "about.close": "Close",
 
   "file.none": "No file loaded",
   "empty.title": "Drop an audio file here to inspect its spectrum",

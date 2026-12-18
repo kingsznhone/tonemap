@@ -1,0 +1,301 @@
+name: Release Package (3-Platform Matrix)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional SemVer override (blank = commit SemVer tag -> VERSION file)"
+        required: false
+        default: ""
+        type: string
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  resolve-version:
+    name: Resolve SemVer
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - name: Checkout repository (with tags)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Resolve TONEMAP_VERSION (release tag -> input -> commit SemVer tag -> VERSION file)
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          SEMVER_RE='^v?[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$'
+          RAW=""
+
+          if [ "${{ github.event_name }}" = "release" ]; then
+            RAW="${{ github.event.release.tag_name }}"
+          elif [ -n "${{ inputs.version }}" ]; then
+            RAW="${{ inputs.version }}"
+          else
+            git fetch --tags --force
+            VERSION_TAG=$(git tag --points-at "$GITHUB_SHA" | grep -E "$SEMVER_RE" | sort -V -r | head -n 1 || true)
+            if [ -n "$VERSION_TAG" ]; then
+              RAW="$VERSION_TAG"
+              echo "Found SemVer tag on commit: $VERSION_TAG"
+            elif [ -f VERSION ]; then
+              RAW="$(tr -d '\r\n ' < VERSION)"
+              echo "No SemVer tag on commit; falling back to VERSION file: $RAW"
+            else
+              RAW="0.1.0"
+            fi
+          fi
+
+          if ! [[ "$RAW" =~ $SEMVER_RE ]]; then
+            echo "::error::Invalid SemVer version '${RAW}' (expected pattern: ${SEMVER_RE})"
+            exit 1
+          fi
+
+          VER="${RAW#v}"
+          echo "Resolved Tonemap version: ${VER}"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+  web:
+    name: Web Frontend Bundle
+    needs: resolve-version
+    runs-on: ubuntu-24.04
+    env:
+      TONEMAP_VERSION: ${{ needs.resolve-version.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install & build web/dist (v${{ needs.resolve-version.outputs.version }})
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Upload web/dist bundle (1-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 1
+          if-no-files-found: error
+
+  package:
+    name: Package (${{ matrix.platform }})
+    needs: [resolve-version, web]
+    runs-on: ${{ matrix.os }}
+    env:
+      TONEMAP_VERSION: ${{ needs.resolve-version.outputs.version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+            triplet: x64-windows-static
+          - os: macos-15
+            platform: macos-arm64
+            triplet: arm64-osx
+          - os: ubuntu-24.04
+            platform: linux-x64
+            triplet: x64-linux
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built web/dist bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Prepare vcpkg binary cache (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p "${RUNNER_TEMP}/vcpkg-cache"
+          echo "VCPKG_DEFAULT_BINARY_CACHE=${RUNNER_TEMP}/vcpkg-cache" >> "$GITHUB_ENV"
+          echo "VCPKG_DISABLE_METRICS=1" >> "$GITHUB_ENV"
+
+      - name: Prepare vcpkg binary cache (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $cacheDir = Join-Path $env:RUNNER_TEMP "vcpkg-cache"
+          New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+          "VCPKG_DEFAULT_BINARY_CACHE=$cacheDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "VCPKG_DISABLE_METRICS=1" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: vcpkg-pkg-${{ matrix.platform }}-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-pkg-${{ matrix.platform }}-${{ matrix.triplet }}-
+
+      - name: Install build prerequisites (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build nasm yasm pkg-config autoconf automake libtool \
+            curl zip unzip tar
+
+      - name: Install build prerequisites (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          brew install ninja nasm yasm pkg-config autoconf automake libtool
+
+      - name: Locate or bootstrap vcpkg (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          if [ -n "${VCPKG_INSTALLATION_ROOT:-}" ] && [ -x "${VCPKG_INSTALLATION_ROOT}/vcpkg" ]; then
+            VCPKG_DIR="${VCPKG_INSTALLATION_ROOT}"
+          else
+            VCPKG_DIR="${RUNNER_TEMP}/vcpkg"
+            if [ ! -x "${VCPKG_DIR}/vcpkg" ]; then
+              git clone --depth 1 https://github.com/microsoft/vcpkg.git "${VCPKG_DIR}"
+              "${VCPKG_DIR}/bootstrap-vcpkg.sh" -disableMetrics
+            fi
+          fi
+          echo "VCPKG_ROOT=${VCPKG_DIR}" >> "$GITHUB_ENV"
+
+      - name: Locate vcpkg (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ($env:VCPKG_INSTALLATION_ROOT -and (Test-Path (Join-Path $env:VCPKG_INSTALLATION_ROOT "vcpkg.exe"))) {
+            $vcpkgDir = $env:VCPKG_INSTALLATION_ROOT
+          } else {
+            $vcpkgDir = Join-Path $env:RUNNER_TEMP "vcpkg"
+            if (-not (Test-Path (Join-Path $vcpkgDir "vcpkg.exe"))) {
+              git clone --depth 1 https://github.com/microsoft/vcpkg.git $vcpkgDir
+              & (Join-Path $vcpkgDir "bootstrap-vcpkg.bat") -disableMetrics
+            }
+          }
+          "VCPKG_ROOT=$vcpkgDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      # ---------------- Windows: Single-EXE Portable + Store-ready MSIX (static build only) ----------------
+      - name: Build & package Windows Portable EXE + MSIX
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MSIX_IDENTITY_NAME: ${{ secrets.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ secrets.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ secrets.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $vcpkg = Join-Path $env:VCPKG_ROOT "vcpkg.exe"
+          & $vcpkg install --triplet x64-windows-static --x-install-root=vcpkg_installed_static
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $ver = $env:TONEMAP_VERSION
+          $pkgArgs = @{
+            Version      = $ver
+            SkipWebBuild = $true
+            VcpkgRoot    = $env:VCPKG_ROOT
+          }
+          if ($env:MSIX_IDENTITY_NAME)          { $pkgArgs.IdentityName         = $env:MSIX_IDENTITY_NAME }
+          if ($env:MSIX_PUBLISHER)              { $pkgArgs.Publisher            = $env:MSIX_PUBLISHER }
+          if ($env:MSIX_PUBLISHER_DISPLAY_NAME) { $pkgArgs.PublisherDisplayName = $env:MSIX_PUBLISHER_DISPLAY_NAME }
+
+          .\scripts\package-windows.ps1 @pkgArgs
+
+          # Separate public GitHub Release portable asset vs private Store MSIX artifact
+          New-Item -ItemType Directory -Force -Path "artifacts/public/windows-x64", "artifacts/store-msix" | Out-Null
+          Copy-Item -Force "dist/Tonemap-$ver-win64-portable.exe" "artifacts/public/windows-x64/"
+          Copy-Item -Force "dist/Tonemap-$ver-win64.msix" "artifacts/store-msix/"
+
+      # ---------------- macOS & Linux: Core CLI + web_dist Tarball ----------------
+      - name: Build & package archive (macOS / Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          "${VCPKG_ROOT}/vcpkg" install \
+            --triplet "${{ matrix.triplet }}" \
+            --x-install-root=vcpkg_installed
+
+          cmake -S . -B build/release -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_MANIFEST_INSTALL=OFF \
+            -DVCPKG_TARGET_TRIPLET="${{ matrix.triplet }}" \
+            -DVCPKG_INSTALLED_DIR="${PWD}/vcpkg_installed" \
+            -DTONEMAP_VERSION="${TONEMAP_VERSION}" \
+            -DTONEMAP_BUILD_HOST=OFF \
+            -DTONEMAP_BUILD_CLI=ON \
+            -DTONEMAP_BUILD_TESTS=OFF
+
+          cmake --build build/release --parallel
+          ./build/release/core/tonemap-cli --version
+
+          VER="${TONEMAP_VERSION}"
+          STAGE="build/stage/Tonemap-${VER}-${{ matrix.platform }}"
+          OUT_DIR="artifacts/public/${{ matrix.platform }}"
+          mkdir -p "${STAGE}" "${OUT_DIR}"
+
+          cp build/release/core/tonemap-cli "${STAGE}/"
+          cp -R web/dist "${STAGE}/web_dist"
+          cp LICENSE "${STAGE}/"
+          [ -f README.md ] && cp README.md "${STAGE}/" || true
+
+          tar -czf "${OUT_DIR}/Tonemap-${VER}-${{ matrix.platform }}.tar.gz" \
+            -C build/stage "Tonemap-${VER}-${{ matrix.platform }}"
+          ls -lh "${OUT_DIR}"
+
+      - name: Upload ${{ matrix.platform }} release artifact (1-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tonemap-public-${{ matrix.platform }}
+          path: artifacts/public/${{ matrix.platform }}
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Upload Microsoft Store MSIX artifact (1-day retention)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tonemap-msstore-msix
+          path: artifacts/store-msix
+          retention-days: 1
+          if-no-files-found: error
+
+  attach-release-assets:
+    name: Attach Public Artifacts to GitHub Release
+    if: github.event_name == 'release'
+    needs: [resolve-version, package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download public platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: tonemap-public-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Upload public assets to GitHub Release (excludes unsigned MSIX)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -lh release-assets
+          gh release upload "${{ github.event.release.tag_name }}" release-assets/* --clobber

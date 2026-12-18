@@ -37,9 +37,16 @@ set(HOST_SOURCES
 if(WIN32)
     find_package(unofficial-webview2 CONFIG REQUIRED)
     find_package(wil CONFIG REQUIRED)
+    file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/resources/tonemap.ico" TONEMAP_ICO_PATH)
+    set(GENERATED_RC "${CMAKE_CURRENT_BINARY_DIR}/generated/tonemap.rc")
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/tonemap.rc.in"
+        "${GENERATED_RC}"
+        @ONLY
+    )
     list(APPEND HOST_SOURCES
         src/win32_webview_host.cpp
-        resources/tonemap.rc
+        "${GENERATED_RC}"
     )
 endif()
 
@@ -48,6 +55,7 @@ add_executable(tonemap ${HOST_SOURCES})
 target_include_directories(tonemap
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources"
 )
 
 target_link_libraries(tonemap

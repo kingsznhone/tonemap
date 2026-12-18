@@ -50,6 +50,13 @@ export const KO_DICT: Record<TranslationKey, string> = {
   "btn.lang": "한국어",
   "btn.lang.tip": "표시 언어 선택",
   "lang.menuLabel": "표시 언어",
+  "btn.about.aria": "Tonemap 정보",
+  "btn.about.tip": "Tonemap 정보 및 오픈소스 라이선스",
+  "about.subtitle": "고성능 GPU 오디오 스펙트로그램 및 마스터링 분석기",
+  "about.license": "라이선스",
+  "about.licenseDesc": "GNU GPLv3 라이선스로 배포되는 자유 오픈소스 소프트웨어입니다.",
+  "about.credits": "주요 오픈소스 구성 요소",
+  "about.close": "닫기",
 
   "file.none": "불러온 파일 없음",
   "empty.title": "오디오 파일을 여기에 끌어다 놓으세요",

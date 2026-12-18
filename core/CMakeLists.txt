@@ -11,10 +11,17 @@ add_library(tonemap_core STATIC
     src/playback_engine.cpp
 )
 
+target_compile_definitions(tonemap_core
+    PUBLIC
+        TONEMAP_VERSION_STRING="${TONEMAP_VERSION_FULL}"
+)
+
 target_include_directories(tonemap_core
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    PRIVATE
+)
+target_include_directories(tonemap_core
+    SYSTEM PRIVATE
         ${FFMPEG_INCLUDE_DIRS}
         ${MINIAUDIO_INCLUDE_DIRS}
 )

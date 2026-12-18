@@ -8,6 +8,7 @@
   import ZoomOut from "@lucide/svelte/icons/zoom-out";
   import type { AudioDocumentMeta, FrequencyScale } from "../bridge/protocol";
   import { i18n, type Locale } from "../i18n/i18n.svelte";
+  import AboutDialog from "./AboutDialog.svelte";
   import LanguageMenu from "./LanguageMenu.svelte";
 
   interface Props {
@@ -279,10 +280,11 @@
     </div>
   </div>
 
-  <div class="flex items-center gap-2.5 shrink-0 min-w-0">
-    <div class="text-[12.5px] text-slate-400 max-w-80 truncate" title={doc?.filePath ?? ""}>
+  <div class="flex items-center gap-1.5 shrink-0 min-w-0">
+    <div class="text-[12.5px] text-slate-400 max-w-80 truncate mr-1" title={doc?.filePath ?? ""}>
       {fileBadgeText}
     </div>
     <LanguageMenu onSelect={onSelectLocale} />
+    <AboutDialog />
   </div>
 </header>

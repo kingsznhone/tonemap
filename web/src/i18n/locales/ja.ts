@@ -50,6 +50,13 @@ export const JA_DICT: Record<TranslationKey, string> = {
   "btn.lang": "日本語",
   "btn.lang.tip": "表示言語を選択",
   "lang.menuLabel": "表示言語",
+  "btn.about.aria": "Tonemap について",
+  "btn.about.tip": "Tonemap について・オープンソースライセンス",
+  "about.subtitle": "高性能 GPU オーディオ・スペクトログラム & マスタリング解析ツール",
+  "about.license": "ライセンス",
+  "about.licenseDesc": "GNU GPLv3 に基づくフリー＆オープンソースソフトウェアです。",
+  "about.credits": "主なオープンソースコンポーネント",
+  "about.close": "閉じる",
 
   "file.none": "ファイル未読み込み",
   "empty.title": "ここに音声ファイルをドロップして解析",

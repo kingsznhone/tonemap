@@ -107,7 +107,10 @@ int main(int argc, char** argv) {
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--metrics") {
+        if (arg == "--version" || arg == "-V") {
+            std::cout << "Tonemap " << TONEMAP_VERSION_STRING << "\n";
+            return 0;
+        } else if (arg == "--metrics") {
             run_metrics = true;
         } else {
             targets.push_back(std::move(arg));
@@ -115,7 +118,8 @@ int main(int argc, char** argv) {
     }
 
     if (targets.empty()) {
-        std::cout << "Usage: tonemap-cli [--metrics] <audio-file-or-dir> [...]\n";
+        std::cout << "Tonemap " << TONEMAP_VERSION_STRING << "\n"
+                  << "Usage: tonemap-cli [--version] [--metrics] <audio-file-or-dir> [...]\n";
         return 0;
     }
 

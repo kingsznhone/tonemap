@@ -1,0 +1,33 @@
+#include "resource.h"
+#include <winver.h>
+
+IDI_APP_ICON ICON "@TONEMAP_ICO_PATH@"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION @TONEMAP_VER_MAJOR@,@TONEMAP_VER_MINOR@,@TONEMAP_VER_PATCH@,0
+ PRODUCTVERSION @TONEMAP_VER_MAJOR@,@TONEMAP_VER_MINOR@,@TONEMAP_VER_PATCH@,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "Tonemap\0"
+            VALUE "FileDescription", "Tonemap — Audio Spectrogram Analyzer\0"
+            VALUE "FileVersion", "@TONEMAP_VERSION_FULL@\0"
+            VALUE "InternalName", "tonemap\0"
+            VALUE "LegalCopyright", "GNU GPLv3\0"
+            VALUE "OriginalFilename", "tonemap.exe\0"
+            VALUE "ProductName", "Tonemap\0"
+            VALUE "ProductVersion", "@TONEMAP_VERSION_FULL@\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

@@ -735,6 +735,23 @@ int run_native_host(Engine& engine, const HostOptions& options) {
                                     }).Get(),
                                 &title_token);
 
+                            // Open external https/http links (target="_blank") in the default OS browser
+                            EventRegistrationToken new_win_token{};
+                            raw_state->webview->add_NewWindowRequested(
+                                Callback<ICoreWebView2NewWindowRequestedEventHandler>(
+                                    [raw_state](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
+                                        wil::unique_cotaskmem_string uri;
+                                        if (SUCCEEDED(args->get_Uri(&uri)) && uri) {
+                                            const std::wstring wuri(uri.get());
+                                            if (wuri.rfind(L"https://", 0) == 0 || wuri.rfind(L"http://", 0) == 0) {
+                                                args->put_Handled(TRUE);
+                                                ShellExecuteW(raw_state->hwnd, L"open", wuri.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                                            }
+                                        }
+                                        return S_OK;
+                                    }).Get(),
+                                &new_win_token);
+
                             // Dispatch CLI initial files once WebView finishes initial navigation
                             EventRegistrationToken nav_token{};
                             raw_state->webview->add_NavigationCompleted(

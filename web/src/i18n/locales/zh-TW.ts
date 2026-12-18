@@ -50,6 +50,13 @@ export const ZH_TW_DICT: Record<TranslationKey, string> = {
   "btn.lang": "繁中",
   "btn.lang.tip": "選擇介面語言",
   "lang.menuLabel": "介面語言",
+  "btn.about.aria": "關於 Tonemap",
+  "btn.about.tip": "關於 Tonemap 與開源授權",
+  "about.subtitle": "高效能 GPU 音訊頻譜與母帶分析工具",
+  "about.license": "開源授權",
+  "about.licenseDesc": "採用 GNU GPLv3 授權條款開源釋出。",
+  "about.credits": "核心開源元件致謝",
+  "about.close": "關閉",
 
   "file.none": "未載入音訊檔案",
   "empty.title": "拖放音訊檔案至此以開始頻譜分析",

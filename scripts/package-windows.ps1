@@ -11,11 +11,11 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "0.1.0",
+    [string]$Version = "",
     [string]$IdentityName = "Tonemap.AudioSpectrogram",
     [string]$Publisher = "CN=TonemapDev",
     [string]$PublisherDisplayName = "Tonemap",
-    [string]$VcpkgRoot = "C:\Users\kings\Documents\GitHub\vcpkg",
+    [string]$VcpkgRoot = "",
     [switch]$SkipWebBuild,
     [switch]$SkipCppBuild
 )
@@ -23,10 +23,38 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+if (-not $VcpkgRoot) {
+    if ($env:VCPKG_ROOT -and (Test-Path $env:VCPKG_ROOT)) {
+        $VcpkgRoot = $env:VCPKG_ROOT
+    } elseif ($env:VCPKG_INSTALLATION_ROOT -and (Test-Path $env:VCPKG_INSTALLATION_ROOT)) {
+        $VcpkgRoot = $env:VCPKG_INSTALLATION_ROOT
+    } else {
+        $VcpkgRoot = "C:\Users\kings\Documents\GitHub\vcpkg"
+    }
+}
+
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+if (-not $Version) {
+    if ($env:TONEMAP_VERSION -and $env:TONEMAP_VERSION.Trim()) {
+        $Version = $env:TONEMAP_VERSION.Trim()
+    } elseif (Test-Path (Join-Path $RepoRoot "VERSION")) {
+        $Version = (Get-Content -Raw -Encoding UTF8 (Join-Path $RepoRoot "VERSION")).Trim()
+    } else {
+        $Version = "0.1.0"
+    }
+}
+$Version = $Version -replace '^[vV]', ''
+$env:TONEMAP_VERSION = $Version
+
+if ($Version -match '^(\d+\.\d+\.\d+)') {
+    $MsixVersion = "$($Matches[1]).0"
+} else {
+    throw "Invalid SemVer version '$Version' (expected e.g. 0.1.0 or 1.2.3-rc.1)."
+}
+Write-Host "==> Packaging Tonemap v$Version (MSIX: $MsixVersion)" -ForegroundColor Green
+
 $DistDir = Join-Path $RepoRoot "dist"
 $StaticExe = Join-Path $RepoRoot "build\release-static\host\tonemap.exe"
-$MsixVersion = if ($Version -match '^\d+\.\d+\.\d+\.\d+$') { $Version } else { "$Version.0" }
 
 function Find-SdkTool([string]$ToolName) {
     $kitsBin = "C:\Program Files (x86)\Windows Kits\10\bin"
@@ -41,10 +69,18 @@ function Find-SdkTool([string]$ToolName) {
 }
 
 function Find-VcVars64 {
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+        $inst = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null
+        if ($inst) {
+            $cand = Join-Path $inst "VC\Auxiliary\Build\vcvars64.bat"
+            if (Test-Path $cand) { return $cand }
+        }
+    }
     $candidates = @(
         "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat",
-        "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat",
         "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat",
+        "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat",
         "C:\Program Files\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
     )
     foreach ($c in $candidates) {
@@ -71,7 +107,7 @@ if (-not $SkipCppBuild) {
     $vcvars = Find-VcVars64
     $toolchain = (Join-Path $VcpkgRoot "scripts\buildsystems\vcpkg.cmake") -replace '\\', '/'
     $installedDir = (Join-Path $RepoRoot "vcpkg_installed_static") -replace '\\', '/'
-    $cmd = "call `"$vcvars`" >nul && cmake --preset release-static `"-DCMAKE_TOOLCHAIN_FILE=$toolchain`" `"-DVCPKG_INSTALLED_DIR=$installedDir`" && cmake --build --preset release-static"
+    $cmd = "call `"$vcvars`" >nul && cmake --preset release-static `"-DCMAKE_TOOLCHAIN_FILE=$toolchain`" `"-DVCPKG_INSTALLED_DIR=$installedDir`" `"-DTONEMAP_VERSION=$Version`" && cmake --build --preset release-static"
     cmd.exe /c $cmd
     if ($LASTEXITCODE -ne 0) { throw "CMake release-static build failed." }
 }
