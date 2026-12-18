@@ -34,9 +34,10 @@ if (-not $VcpkgRoot) {
 }
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$PrevEnvVersion = $env:TONEMAP_VERSION
 if (-not $Version) {
-    if ($env:TONEMAP_VERSION -and $env:TONEMAP_VERSION.Trim()) {
-        $Version = $env:TONEMAP_VERSION.Trim()
+    if ($PrevEnvVersion -and $PrevEnvVersion.Trim()) {
+        $Version = $PrevEnvVersion.Trim()
     } elseif (Test-Path (Join-Path $RepoRoot "VERSION")) {
         $Version = (Get-Content -Raw -Encoding UTF8 (Join-Path $RepoRoot "VERSION")).Trim()
     } else {
@@ -44,7 +45,6 @@ if (-not $Version) {
     }
 }
 $Version = $Version -replace '^[vV]', ''
-$env:TONEMAP_VERSION = $Version
 
 if ($Version -match '^(\d+\.\d+\.\d+)') {
     $MsixVersion = "$($Matches[1]).0"
@@ -55,6 +55,9 @@ Write-Host "==> Packaging Tonemap v$Version (MSIX: $MsixVersion)" -ForegroundCol
 
 $DistDir = Join-Path $RepoRoot "dist"
 $StaticExe = Join-Path $RepoRoot "build\release-static\host\tonemap.exe"
+
+try {
+$env:TONEMAP_VERSION = $Version
 
 function Find-SdkTool([string]$ToolName) {
     $kitsBin = "C:\Program Files (x86)\Windows Kits\10\bin"
@@ -107,7 +110,7 @@ if (-not $SkipCppBuild) {
     $vcvars = Find-VcVars64
     $toolchain = (Join-Path $VcpkgRoot "scripts\buildsystems\vcpkg.cmake") -replace '\\', '/'
     $installedDir = (Join-Path $RepoRoot "vcpkg_installed_static") -replace '\\', '/'
-    $cmd = "call `"$vcvars`" >nul && cmake --preset release-static `"-DCMAKE_TOOLCHAIN_FILE=$toolchain`" `"-DVCPKG_INSTALLED_DIR=$installedDir`" `"-DTONEMAP_VERSION=$Version`" && cmake --build --preset release-static"
+    $cmd = "call `"$vcvars`" >nul && cmake --preset release-static `"-DCMAKE_TOOLCHAIN_FILE=$toolchain`" `"-DVCPKG_INSTALLED_DIR=$installedDir`" && cmake --build --preset release-static"
     cmd.exe /c $cmd
     if ($LASTEXITCODE -ne 0) { throw "CMake release-static build failed." }
 }
@@ -116,9 +119,10 @@ if (-not (Test-Path $StaticExe)) {
     throw "Static executable not found at $StaticExe"
 }
 
-# 3. Stage portable single-EXE
+# 3. Stage portable single-EXE (clean stale Tonemap-* release files first to avoid launching old versions)
 Write-Host "==> [3/4] Writing standalone portable executable..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
+Get-ChildItem -Path $DistDir -Filter "Tonemap-*-win64*" -File -ErrorAction SilentlyContinue | Remove-Item -Force
 $PortableOut = Join-Path $DistDir "Tonemap-$Version-win64-portable.exe"
 Copy-Item -Force $StaticExe $PortableOut
 
@@ -165,3 +169,10 @@ if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed." }
 Write-Host ""
 Write-Host "Release artifacts ready:" -ForegroundColor Green
 Get-Item $PortableOut, $MsixOut | Select-Object Name, @{Name="SizeMB";Expression={[math]::Round($_.Length / 1MB, 2)}}, FullName | Format-Table -AutoSize
+} finally {
+    if ($null -eq $PrevEnvVersion) {
+        Remove-Item Env:TONEMAP_VERSION -ErrorAction SilentlyContinue
+    } else {
+        $env:TONEMAP_VERSION = $PrevEnvVersion
+    }
+}
