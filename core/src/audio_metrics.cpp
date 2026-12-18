@@ -139,7 +139,7 @@ AudioAuthenticity analyze_authenticity(
     const AudioDocumentMeta& meta,
     uint32_t sr,
     const std::vector<float>& peak_spec,
-    const std::array<uint64_t, 24>& bit_counts,
+    const std::array<uint64_t, 16>& bit_counts,
     uint64_t nonzero_samples,
     uint64_t sub24_float_samples) {
     AudioAuthenticity auth{};
@@ -344,7 +344,7 @@ std::optional<AudioMetrics> compute_audio_metrics(
     uint64_t total_frames_seen = 0;
     std::vector<double> raw_clip_times;
     double last_clip_sec = -1.0;
-    std::array<uint64_t, 24> bit_counts{};
+    std::array<uint64_t, 16> bit_counts{};
     uint64_t nonzero_samples = 0;
     uint64_t sub24_float_samples = 0;
 

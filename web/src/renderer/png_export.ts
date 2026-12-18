@@ -5,7 +5,7 @@ import type { AudioDocumentMeta } from "../bridge/protocol";
  * right after `IHDR` if not already present, ensuring WYSIWYG color reproduction across
  * Windows HDR/ACM, macOS Display-P3, and all color-managed image viewers.
  */
-export function ensurePngSrgbChunk(pngBytes: Uint8Array): Uint8Array {
+function ensurePngSrgbChunk(pngBytes: Uint8Array): Uint8Array {
   if (pngBytes.length < 33) return pngBytes;
   const scanLimit = Math.min(pngBytes.length - 4, 256);
   for (let i = 33; i < scanLimit; i++) {

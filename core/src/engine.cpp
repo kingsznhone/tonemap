@@ -495,28 +495,16 @@ std::vector<uint8_t> Engine::sample_stereo_scope(
     std::vector<uint8_t> out;
     out.reserve(16 + static_cast<size_t>(out_count) * 8u);
 
-    auto append_u32 = [&out](uint32_t v) {
-        out.push_back(static_cast<uint8_t>(v & 0xFFu));
-        out.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
-        out.push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
-        out.push_back(static_cast<uint8_t>((v >> 24) & 0xFFu));
-    };
-    auto append_f32 = [&out, &append_u32](float v) {
-        uint32_t bits = 0;
-        std::memcpy(&bits, &v, sizeof(bits));
-        append_u32(bits);
-    };
-
     out.insert(out.end(), kScopeMagic.begin(), kScopeMagic.end());
-    append_u32(out_count);
-    append_f32(correlation);
-    append_f32(balance);
+    append_le_u32(out, out_count);
+    append_le_f32(out, correlation);
+    append_le_f32(out, balance);
 
     const double stride = static_cast<double>(read) / static_cast<double>(out_count);
     for (uint32_t i = 0; i < out_count; ++i) {
         const size_t idx = std::min(read - 1, static_cast<size_t>(std::floor(static_cast<double>(i) * stride)));
-        append_f32(interleaved[idx * 2u]);
-        append_f32(interleaved[idx * 2u + 1u]);
+        append_le_f32(out, interleaved[idx * 2u]);
+        append_le_f32(out, interleaved[idx * 2u + 1u]);
     }
     return out;
 }

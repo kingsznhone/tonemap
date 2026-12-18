@@ -50,18 +50,15 @@ if(WIN32)
     )
 endif()
 
-add_executable(tonemap ${HOST_SOURCES})
-set_target_properties(tonemap PROPERTIES
-    OUTPUT_NAME "tonemap-gui"
-)
+add_executable(tonemap-gui ${HOST_SOURCES})
 
-target_include_directories(tonemap
+target_include_directories(tonemap-gui
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
         "${CMAKE_CURRENT_SOURCE_DIR}/resources"
 )
 
-target_link_libraries(tonemap
+target_link_libraries(tonemap-gui
     PRIVATE
         tonemap_core
         tonemap_warnings
@@ -69,8 +66,8 @@ target_link_libraries(tonemap
 )
 
 if(WIN32)
-    target_compile_definitions(tonemap PRIVATE UNICODE _UNICODE)
-    target_link_libraries(tonemap
+    target_compile_definitions(tonemap-gui PRIVATE UNICODE _UNICODE)
+    target_link_libraries(tonemap-gui
         PRIVATE
             unofficial::webview2::webview2
             WIL::WIL
@@ -83,23 +80,20 @@ if(WIN32)
             user32
     )
     # Keep console subsystem in Debug for diagnostics; Windows GUI subsystem in Release
-    set_target_properties(tonemap PROPERTIES
+    set_target_properties(tonemap-gui PROPERTIES
         WIN32_EXECUTABLE $<CONFIG:Release>
     )
     if(MSVC)
-        target_link_options(tonemap PRIVATE $<$<CONFIG:Release>:/ENTRY:mainCRTStartup>)
+        target_link_options(tonemap-gui PRIVATE $<$<CONFIG:Release>:/ENTRY:mainCRTStartup>)
     endif()
 endif()
 
-# In dynamic/dev builds, also copy web/dist beside tonemap.exe for instant frontend hot-reload.
-# In static single-EXE builds, skip external web_dist so the output stays a pure standalone binary.
-if(NOT TONEMAP_STATIC_RUNTIME AND EXISTS "${WEB_DIST_SOURCE_DIR}/index.html")
-    add_custom_command(TARGET tonemap POST_BUILD
+# Copy external web_dist beside tonemap-gui.exe only when web/dist is not embedded.
+if(NOT TONEMAP_EMBED_WEB_DIST AND EXISTS "${WEB_DIST_SOURCE_DIR}/index.html")
+    add_custom_command(TARGET tonemap-gui POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${WEB_DIST_SOURCE_DIR}"
-            "$<TARGET_FILE_DIR:tonemap>/web_dist"
-        COMMENT "Copying web/dist bundle to $<TARGET_FILE_DIR:tonemap>/web_dist"
+            "$<TARGET_FILE_DIR:tonemap-gui>/web_dist"
+        COMMENT "Copying web/dist bundle to $<TARGET_FILE_DIR:tonemap-gui>/web_dist"
     )
 endif()
-
-install(TARGETS tonemap RUNTIME DESTINATION .)

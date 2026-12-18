@@ -22,14 +22,21 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 namespace tonemap {
 
 namespace {
+
+double monotonic_ms() noexcept {
+    using namespace std::chrono;
+    return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
+}
 
 constexpr double kPi = 3.141592653589793238462643383279502884;
 constexpr size_t kRingCapacityFrames = 32768;  // Power of two
@@ -348,7 +355,7 @@ struct PlaybackEngine::Impl {
         a.playing = playing.load(std::memory_order_acquire);
         const int64_t s = played_sample_pos.load(std::memory_order_acquire);
         a.audio_time_sec = sr > 0 ? static_cast<double>(s) / static_cast<double>(sr) : 0.0;
-        a.host_mono_ms = PlaybackEngine::monotonic_ms();
+        a.host_mono_ms = monotonic_ms();
         a.playback_rate = 1.0;
         return a;
     }
@@ -383,11 +390,6 @@ PlaybackEngine::~PlaybackEngine() {
 void PlaybackEngine::set_sync_callback(SyncCallback cb) {
     std::lock_guard<std::mutex> lock(impl_->sync_mutex);
     impl_->sync_cb = std::move(cb);
-}
-
-double PlaybackEngine::monotonic_ms() noexcept {
-    using namespace std::chrono;
-    return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
 }
 
 PlaybackClockAnchor PlaybackEngine::play(
@@ -492,11 +494,6 @@ bool PlaybackEngine::set_bandpass(const std::string& /*doc_id*/, bool enabled, d
 
 void PlaybackEngine::set_volume(float gain) {
     impl_->volume.store(std::clamp(gain, 0.0f, 2.0f), std::memory_order_release);
-}
-
-PlaybackClockAnchor PlaybackEngine::current_anchor() const {
-    std::lock_guard<std::mutex> lock(impl_->ctrl_mutex);
-    return impl_->make_anchor_nolock(impl_->active_doc_id, impl_->sample_rate);
 }
 
 }  // namespace tonemap

@@ -55,8 +55,8 @@ if ($Version -match '^(\d+\.\d+\.\d+)') {
 Write-Host "==> Packaging Tonemap v$Version (MSIX: $MsixVersion)" -ForegroundColor Green
 
 $DistDir = Join-Path $RepoRoot "dist"
-$StaticGuiExe = Join-Path $RepoRoot "build\release-static\host\tonemap-gui.exe"
-$StaticCliExe = Join-Path $RepoRoot "build\release-static\core\tonemap.exe"
+$GuiExe = Join-Path $RepoRoot "build\release\host\tonemap-gui.exe"
+$CliExe = Join-Path $RepoRoot "build\release\core\tonemap.exe"
 
 try {
 $env:TONEMAP_VERSION = $Version
@@ -106,22 +106,21 @@ if (-not $SkipWebBuild) {
     }
 }
 
-# 2. Configure & build static single-EXE binaries (tonemap-gui.exe + tonemap.exe)
+# 2. Configure & build single-EXE binaries (tonemap-gui.exe + tonemap.exe)
 if (-not $SkipCppBuild) {
-    Write-Host "==> [2/4] Building static tonemap-gui.exe + tonemap.exe (x64-windows-static)..." -ForegroundColor Cyan
+    Write-Host "==> [2/4] Building tonemap-gui.exe + tonemap.exe (x64-windows-static)..." -ForegroundColor Cyan
     $vcvars = Find-VcVars64
     $toolchain = (Join-Path $VcpkgRoot "scripts\buildsystems\vcpkg.cmake") -replace '\\', '/'
-    $installedDir = (Join-Path $RepoRoot "vcpkg_installed_static") -replace '\\', '/'
-    $cmd = "call `"$vcvars`" >nul && cmake --preset release-static `"-DCMAKE_TOOLCHAIN_FILE=$toolchain`" `"-DVCPKG_INSTALLED_DIR=$installedDir`" && cmake --build --preset release-static"
+    $cmd = "call `"$vcvars`" >nul && cmake --preset release `"-DCMAKE_TOOLCHAIN_FILE=$toolchain`" -DTONEMAP_EMBED_WEB_DIST=ON && cmake --build --preset release --target tonemap-gui tonemap --parallel"
     cmd.exe /c $cmd
-    if ($LASTEXITCODE -ne 0) { throw "CMake release-static build failed." }
+    if ($LASTEXITCODE -ne 0) { throw "CMake release build failed." }
 }
 
-if (-not (Test-Path $StaticGuiExe)) {
-    throw "Static GUI executable not found at $StaticGuiExe"
+if (-not (Test-Path $GuiExe)) {
+    throw "GUI executable not found at $GuiExe"
 }
-if (-not (Test-Path $StaticCliExe)) {
-    throw "Static CLI executable not found at $StaticCliExe"
+if (-not (Test-Path $CliExe)) {
+    throw "CLI executable not found at $CliExe"
 }
 
 # 3. Stage portable single-EXE binaries (clean stale release files first to avoid launching old versions)
@@ -130,8 +129,8 @@ New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 Get-ChildItem -Path $DistDir -Filter "*tonemap-*-win64*" -File -ErrorAction SilentlyContinue | Remove-Item -Force
 $PortableGuiOut = Join-Path $DistDir "Tonemap-$Version-win64-portable.exe"
 $PortableCliOut = Join-Path $DistDir "tonemap-$Version-win64-cli.exe"
-Copy-Item -Force $StaticGuiExe $PortableGuiOut
-Copy-Item -Force $StaticCliExe $PortableCliOut
+Copy-Item -Force $GuiExe $PortableGuiOut
+Copy-Item -Force $CliExe $PortableCliOut
 
 # 4. Stage & pack MSIX (contains tonemap-gui.exe + tonemap.exe + AppxManifest.xml + Assets/ + resources.pri)
 Write-Host "==> [4/4] Packaging MSIX..." -ForegroundColor Cyan
@@ -145,8 +144,8 @@ $StageDir = Join-Path $RepoRoot "build\msix-stage"
 if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 
-Copy-Item -Force $StaticGuiExe (Join-Path $StageDir "tonemap-gui.exe")
-Copy-Item -Force $StaticCliExe (Join-Path $StageDir "tonemap.exe")
+Copy-Item -Force $GuiExe (Join-Path $StageDir "tonemap-gui.exe")
+Copy-Item -Force $CliExe (Join-Path $StageDir "tonemap.exe")
 Copy-Item -Recurse -Force $AssetsDir (Join-Path $StageDir "Assets")
 
 $ManifestTemplate = Get-Content -Raw -Encoding UTF8 (Join-Path $RepoRoot "packaging\msix\AppxManifest.xml.in")

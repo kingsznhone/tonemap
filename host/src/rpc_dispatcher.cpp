@@ -2,7 +2,6 @@
 
 #include <nlohmann/json.hpp>
 
-#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -236,13 +235,6 @@ std::optional<std::string> RpcDispatcher::handle_message(const std::string& json
             }).dump();
         }
 
-        if (method == "spectrogram.cancel") {
-            const std::string doc_id = params.value("docId", "");
-            const uint32_t before_gen = params.value("beforeGenerationId", 0u);
-            const uint32_t cancelled = engine_.cancel_before(doc_id, before_gen);
-            return make_ok(id, {{"cancelledJobs", cancelled}}).dump();
-        }
-
         if (method == "playback.play") {
             const std::string doc_id = params.value("docId", "");
             std::optional<double> start_sec;
@@ -336,18 +328,6 @@ std::string RpcDispatcher::make_progress_event(const std::string& doc_id, double
 
 std::string RpcDispatcher::make_metrics_event(const AudioMetrics& m) {
     const auto& a = m.authenticity;
-    const char* verdict = "inconclusive";
-    switch (a.verdict) {
-        case AuthenticityVerdict::VerifiedHiRes: verdict = "verified_hires"; break;
-        case AuthenticityVerdict::VerifiedLossless: verdict = "verified_lossless"; break;
-        case AuthenticityVerdict::SuspectUpsampled: verdict = "suspect_upsampled"; break;
-        case AuthenticityVerdict::SuspectTranscode: verdict = "suspect_transcode"; break;
-        case AuthenticityVerdict::SuspectPaddedBits: verdict = "suspect_padded_bits"; break;
-        case AuthenticityVerdict::LossyNative: verdict = "lossy_native"; break;
-        case AuthenticityVerdict::LowSampleRate: verdict = "low_sample_rate"; break;
-        case AuthenticityVerdict::Inconclusive: default: break;
-    }
-
     return json{
         {"event", "document.metrics"},
         {"payload", {
@@ -365,7 +345,7 @@ std::string RpcDispatcher::make_metrics_event(const AudioMetrics& m) {
             {"shortTermStepSec", m.short_term_step_sec},
             {"clippedTimesSec", m.clipped_times_sec},
             {"authenticity", {
-                {"verdict", verdict},
+                {"verdict", to_string(a.verdict)},
                 {"isLosslessCodec", a.is_lossless_codec},
                 {"reportedBitDepth", a.reported_bit_depth},
                 {"effectiveBitDepth", a.effective_bit_depth},

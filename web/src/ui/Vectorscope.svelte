@@ -6,12 +6,11 @@
   interface Props {
     docId: string | null;
     playing: boolean;
-    visible: boolean;
     getSampleTime: () => number;
     fetchScope: (docId: string, timeSec: number, signal?: AbortSignal) => Promise<StereoScopeFrame | null>;
   }
 
-  let { docId, playing, visible, getSampleTime, fetchScope }: Props = $props();
+  let { docId, playing, getSampleTime, fetchScope }: Props = $props();
 
   let canvasEl: HTMLCanvasElement;
   let correlation = $state<number | null>(null);
@@ -158,7 +157,6 @@
 
     const tick = (now: number) => {
       rafId = requestAnimationFrame(tick);
-      if (!visible) return;
 
       if (!docId) {
         if (lastDocId !== null) {

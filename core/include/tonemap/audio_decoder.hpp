@@ -9,7 +9,6 @@
 #include <list>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -49,11 +48,6 @@ public:
     [[nodiscard]] uint32_t sample_rate() const noexcept { return sample_rate_; }
     [[nodiscard]] uint32_t channels() const noexcept { return channels_; }
     [[nodiscard]] int64_t total_samples() const noexcept { return total_samples_.load(std::memory_order_acquire); }
-    [[nodiscard]] double duration_sec() const noexcept {
-        const auto sr = sample_rate_;
-        if (sr == 0) return 0.0;
-        return static_cast<double>(total_samples()) / static_cast<double>(sr);
-    }
 
     /// Reads `count` samples starting at `start_sample` (may be negative or past end;
     /// out-of-range samples are zero-filled), mixed according to `channel_mode`.
@@ -74,8 +68,6 @@ public:
         const std::function<bool(const std::vector<std::vector<float>>& planes, uint32_t count)>& visitor,
         const std::function<void(double decoded_ratio)>& progress_cb = {});
 
-    [[nodiscard]] bool fully_cached() const noexcept { return fully_decoded_.load(std::memory_order_acquire); }
-
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
@@ -91,7 +83,6 @@ private:
     uint32_t channels_ = 0;
     uint32_t chunk_samples_ = 0;
     std::atomic<int64_t> total_samples_{0};
-    std::atomic<bool> fully_decoded_{false};
 
     size_t max_cache_bytes_ = 512ULL * 1024 * 1024;
     size_t current_cache_bytes_ = 0;

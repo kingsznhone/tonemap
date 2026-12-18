@@ -112,7 +112,7 @@
     </div>
   </section>
 
-  <Vectorscope {docId} {playing} visible={true} {getSampleTime} {fetchScope} />
+  <Vectorscope {docId} {playing} {getSampleTime} {fetchScope} />
   <AudioHealthCard {hasDoc} {metrics} {decodeProgress} {clipIdx} {onJumpClip} />
 
   <!-- Playback & Solo -->

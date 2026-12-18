@@ -64,7 +64,7 @@ export class OverlayLayer {
     this.staticDirty = true;
   }
 
-  rebuildStatic(
+  private rebuildStatic(
     plot: PlotRect,
     cssWidth: number,
     cssHeight: number,

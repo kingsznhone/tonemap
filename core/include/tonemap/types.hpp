@@ -121,6 +121,21 @@ enum class AuthenticityVerdict : uint8_t {
     LowSampleRate = 7,
 };
 
+[[nodiscard]] inline const char* to_string(AuthenticityVerdict v) noexcept {
+    switch (v) {
+        case AuthenticityVerdict::VerifiedHiRes: return "verified_hires";
+        case AuthenticityVerdict::VerifiedLossless: return "verified_lossless";
+        case AuthenticityVerdict::SuspectUpsampled: return "suspect_upsampled";
+        case AuthenticityVerdict::SuspectTranscode: return "suspect_transcode";
+        case AuthenticityVerdict::SuspectPaddedBits: return "suspect_padded_bits";
+        case AuthenticityVerdict::LossyNative: return "lossy_native";
+        case AuthenticityVerdict::LowSampleRate: return "low_sample_rate";
+        case AuthenticityVerdict::Inconclusive:
+        default:
+            return "inconclusive";
+    }
+}
+
 struct AudioAuthenticity {
     AuthenticityVerdict verdict = AuthenticityVerdict::Inconclusive;
     bool is_lossless_codec = false;
@@ -219,42 +234,53 @@ struct TileHeader {
     return cfg;
 }
 
+inline void append_le_u32(std::vector<uint8_t>& out, uint32_t v) {
+    out.push_back(static_cast<uint8_t>(v & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 24) & 0xFFu));
+}
+
+inline void append_le_f32(std::vector<uint8_t>& out, float v) {
+    uint32_t bits = 0;
+    static_assert(sizeof(float) == sizeof(uint32_t));
+    std::memcpy(&bits, &v, sizeof(bits));
+    append_le_u32(out, bits);
+}
+
+inline void append_le_f64(std::vector<uint8_t>& out, double v) {
+    uint64_t bits = 0;
+    static_assert(sizeof(double) == sizeof(uint64_t));
+    std::memcpy(&bits, &v, sizeof(bits));
+    for (int i = 0; i < 8; ++i) {
+        out.push_back(static_cast<uint8_t>((bits >> (i * 8)) & 0xFFu));
+    }
+}
+
+inline void append_tile_header(
+    std::vector<uint8_t>& out,
+    const std::array<char, 4>& magic,
+    const TileHeader& header) {
+    out.insert(out.end(), magic.begin(), magic.end());
+    append_le_u32(out, header.generation_id);
+    append_le_u32(out, header.width);
+    append_le_u32(out, header.height);
+    append_le_f64(out, header.start_sec);
+    append_le_f64(out, header.step_sec);
+}
+
 /// Serializes TileHeader + uint16 row-major payload into explicit little-endian bytes
-/// conforming to docs/protocol.md section 2.2.
+/// conforming to docs/protocol.md.
 [[nodiscard]] inline std::vector<uint8_t> serialize_tile(
     const TileHeader& header,
     const std::vector<uint16_t>& quantized_db) {
     std::vector<uint8_t> out;
     out.reserve(32 + quantized_db.size() * sizeof(uint16_t));
-
-    auto append_u32 = [&out](uint32_t v) {
-        out.push_back(static_cast<uint8_t>(v & 0xFFu));
-        out.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
-        out.push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
-        out.push_back(static_cast<uint8_t>((v >> 24) & 0xFFu));
-    };
-
-    auto append_f64 = [&out](double v) {
-        uint64_t bits = 0;
-        static_assert(sizeof(double) == sizeof(uint64_t));
-        std::memcpy(&bits, &v, sizeof(bits));
-        for (int i = 0; i < 8; ++i) {
-            out.push_back(static_cast<uint8_t>((bits >> (i * 8)) & 0xFFu));
-        }
-    };
-
-    out.insert(out.end(), kTileMagic.begin(), kTileMagic.end());
-    append_u32(header.generation_id);
-    append_u32(header.width);
-    append_u32(header.height);
-    append_f64(header.start_sec);
-    append_f64(header.step_sec);
-
+    append_tile_header(out, kTileMagic, header);
     for (uint16_t q : quantized_db) {
         out.push_back(static_cast<uint8_t>(q & 0xFFu));
         out.push_back(static_cast<uint8_t>((q >> 8) & 0xFFu));
     }
-
     return out;
 }
 
@@ -266,30 +292,7 @@ struct TileHeader {
     const std::vector<uint8_t>& stereo_pan) {
     std::vector<uint8_t> out;
     out.reserve(32 + quantized_db.size() * 4);
-
-    auto append_u32 = [&out](uint32_t v) {
-        out.push_back(static_cast<uint8_t>(v & 0xFFu));
-        out.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
-        out.push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
-        out.push_back(static_cast<uint8_t>((v >> 24) & 0xFFu));
-    };
-
-    auto append_f64 = [&out](double v) {
-        uint64_t bits = 0;
-        static_assert(sizeof(double) == sizeof(uint64_t));
-        std::memcpy(&bits, &v, sizeof(bits));
-        for (int i = 0; i < 8; ++i) {
-            out.push_back(static_cast<uint8_t>((bits >> (i * 8)) & 0xFFu));
-        }
-    };
-
-    out.insert(out.end(), kTileMagicStereo.begin(), kTileMagicStereo.end());
-    append_u32(header.generation_id);
-    append_u32(header.width);
-    append_u32(header.height);
-    append_f64(header.start_sec);
-    append_f64(header.step_sec);
-
+    append_tile_header(out, kTileMagicStereo, header);
     const size_t n = quantized_db.size();
     for (size_t i = 0; i < n; ++i) {
         const uint16_t q = quantized_db[i];
@@ -299,7 +302,6 @@ struct TileHeader {
         out.push_back(pan);
         out.push_back(255u);
     }
-
     return out;
 }
 

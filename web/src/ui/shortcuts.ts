@@ -1,6 +1,6 @@
 import type { FrequencyScale, TransformMode } from "../bridge/protocol";
 
-export interface ShortcutHandlers {
+interface ShortcutHandlers {
   onEscape: () => boolean;
   onTogglePlay: () => void;
   onOpen: () => void;

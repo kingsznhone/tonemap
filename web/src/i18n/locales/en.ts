@@ -45,7 +45,6 @@ export const EN_DICT = {
   "btn.wave.tip": "Toggle Unified Full-Song Overview Strip (Spectrum / Waveform / Short-Term LUFS / Clips)",
   "btn.panel": "Panel",
   "btn.panel.tip": "Toggle Inspector Panel",
-  "btn.lang": "EN",
   "btn.lang.tip": "Select Display Language",
   "lang.menuLabel": "Display language",
   "btn.about.aria": "About Tonemap",

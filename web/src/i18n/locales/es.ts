@@ -47,7 +47,6 @@ export const ES_DICT: Record<TranslationKey, string> = {
   "btn.wave.tip": "Mostrar / ocultar barra general (Espectro / Onda / LUFS / Recortes)",
   "btn.panel": "Panel",
   "btn.panel.tip": "Mostrar / ocultar panel lateral",
-  "btn.lang": "ES",
   "btn.lang.tip": "Seleccionar idioma",
   "lang.menuLabel": "Idioma de la interfaz",
   "btn.about.aria": "Acerca de Tonemap",

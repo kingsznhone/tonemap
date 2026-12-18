@@ -5,7 +5,6 @@
 #include "tonemap/engine.hpp"
 #include "tonemap/types.hpp"
 
-#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>

@@ -100,15 +100,11 @@ export class TileManager {
     };
   }
 
-  getLodLevels(): readonly LodInfo[] {
-    return this.lodLevels;
-  }
-
   /**
    * Selects the target LOD with a 37% Schmitt-trigger hysteresis band so panning,
    * resizing, or zooming near an LOD boundary never oscillates between adjacent levels.
    */
-  chooseLod(tStart: number, tEnd: number, viewportWidthPx: number): number {
+  private chooseLod(tStart: number, tEnd: number, viewportWidthPx: number): number {
     const count = this.lodLevels.length;
     if (count === 0) return 0;
     const span = Math.max(1e-6, tEnd - tStart);
@@ -288,78 +284,66 @@ export class TileManager {
     return { freqAxis: "linear", freqMinHz: 0, freqMaxHz: Math.max(1, nyquist) };
   }
 
-  /** Zero-IPC exact L/R pan lookup in [-1, +1] (-1=Left, 0=Center, +1=Right) when in Stereo Pan mode. */
-  samplePanAt(timeSec: number, hz: number, nyquist: number): number | null {
-    if (nyquist <= 0 || this.lodLevels.length === 0) return null;
-
+  private findFinestCachedTile(timeSec: number, requireStereo = false): GpuTile | null {
+    if (this.lodLevels.length === 0) return null;
     for (let lod = this.lodLevels.length - 1; lod >= 0; lod--) {
       const info = this.lodLevels[lod]!;
       const tileDur = info.tileWidth * info.stepSec;
       const tx = Math.floor(timeSec / tileDur);
       if (tx < 0 || tx >= info.numTiles) continue;
-
       const tile = this.cache.get(this.makeKey(lod, tx));
-      if (!tile || !tile.isStereo || !tile.stereoPan || tile.width === 0 || tile.height === 0) continue;
-
-      let normFreq: number;
-      if (tile.freqAxis === "log" && tile.freqMaxHz > tile.freqMinHz) {
-        if (hz < tile.freqMinHz * 0.98 || hz > tile.freqMaxHz * 1.02) return null;
-        normFreq = Math.min(
-          1,
-          Math.max(0, Math.log(Math.max(hz, tile.freqMinHz) / tile.freqMinHz) / Math.log(tile.freqMaxHz / tile.freqMinHz)),
-        );
-      } else {
-        normFreq = Math.min(1, Math.max(0, hz / nyquist));
-      }
-
-      const col = Math.min(
-        tile.width - 1,
-        Math.max(0, Math.round((timeSec - tile.startSec) / tile.stepSec)),
-      );
-      const bin = Math.min(tile.height - 1, Math.max(0, Math.round(normFreq * (tile.height - 1))));
-      const raw = tile.stereoPan[bin * tile.width + col];
-      if (raw !== undefined) {
-        return (raw / 255.0) * 2.0 - 1.0;
-      }
+      if (!tile || tile.width === 0 || tile.height === 0) continue;
+      if (requireStereo && (!tile.isStereo || !tile.stereoPan)) continue;
+      return tile;
     }
     return null;
   }
 
+  private computeSampleBin(tile: GpuTile, hz: number, nyquist: number): number | null {
+    let normFreq: number;
+    if (tile.freqAxis === "log" && tile.freqMaxHz > tile.freqMinHz) {
+      if (hz < tile.freqMinHz * 0.98 || hz > tile.freqMaxHz * 1.02) return null;
+      normFreq = Math.min(
+        1,
+        Math.max(
+          0,
+          Math.log(Math.max(hz, tile.freqMinHz) / tile.freqMinHz) / Math.log(tile.freqMaxHz / tile.freqMinHz),
+        ),
+      );
+    } else {
+      normFreq = Math.min(1, Math.max(0, hz / nyquist));
+    }
+    return Math.min(tile.height - 1, Math.max(0, Math.round(normFreq * (tile.height - 1))));
+  }
+
+  /** Zero-IPC exact L/R pan lookup in [-1, +1] (-1=Left, 0=Center, +1=Right) when in Stereo Pan mode. */
+  samplePanAt(timeSec: number, hz: number, nyquist: number): number | null {
+    if (nyquist <= 0) return null;
+    const tile = this.findFinestCachedTile(timeSec, true);
+    if (!tile || !tile.stereoPan) return null;
+    const bin = this.computeSampleBin(tile, hz, nyquist);
+    if (bin === null) return null;
+    const col = Math.min(
+      tile.width - 1,
+      Math.max(0, Math.round((timeSec - tile.startSec) / tile.stepSec)),
+    );
+    const raw = tile.stereoPan[bin * tile.width + col];
+    return raw !== undefined ? (raw / 255.0) * 2.0 - 1.0 : null;
+  }
+
   /** Zero-IPC exact dBFS lookup at (timeSec, hz) from the finest cached tile available. */
   sampleDbAt(timeSec: number, hz: number, nyquist: number): number | null {
-    if (nyquist <= 0 || this.lodLevels.length === 0) return null;
-
-    for (let lod = this.lodLevels.length - 1; lod >= 0; lod--) {
-      const info = this.lodLevels[lod]!;
-      const tileDur = info.tileWidth * info.stepSec;
-      const tx = Math.floor(timeSec / tileDur);
-      if (tx < 0 || tx >= info.numTiles) continue;
-
-      const tile = this.cache.get(this.makeKey(lod, tx));
-      if (!tile || tile.width === 0 || tile.height === 0) continue;
-
-      let normFreq: number;
-      if (tile.freqAxis === "log" && tile.freqMaxHz > tile.freqMinHz) {
-        if (hz < tile.freqMinHz * 0.98 || hz > tile.freqMaxHz * 1.02) return -160;
-        normFreq = Math.min(
-          1,
-          Math.max(0, Math.log(Math.max(hz, tile.freqMinHz) / tile.freqMinHz) / Math.log(tile.freqMaxHz / tile.freqMinHz)),
-        );
-      } else {
-        normFreq = Math.min(1, Math.max(0, hz / nyquist));
-      }
-
-      const col = Math.min(
-        tile.width - 1,
-        Math.max(0, Math.round((timeSec - tile.startSec) / tile.stepSec)),
-      );
-      const bin = Math.min(tile.height - 1, Math.max(0, Math.round(normFreq * (tile.height - 1))));
-      const q = tile.quantizedDb[bin * tile.width + col];
-      if (q !== undefined) {
-        return decodeQuantizedDb(q);
-      }
-    }
-    return null;
+    if (nyquist <= 0) return null;
+    const tile = this.findFinestCachedTile(timeSec);
+    if (!tile) return null;
+    const bin = this.computeSampleBin(tile, hz, nyquist);
+    if (bin === null) return -160;
+    const col = Math.min(
+      tile.width - 1,
+      Math.max(0, Math.round((timeSec - tile.startSec) / tile.stepSec)),
+    );
+    const q = tile.quantizedDb[bin * tile.width + col];
+    return q !== undefined ? decodeQuantizedDb(q) : null;
   }
 
   /**
@@ -367,43 +351,34 @@ export class TileManager {
    * from the finest cached tile available (including playhead-prefetched LOD_max tiles!).
    */
   sampleColumnSlice(timeSec: number, outDb: Float32Array): number {
-    if (this.lodLevels.length === 0) return 0;
-    for (let lod = this.lodLevels.length - 1; lod >= 0; lod--) {
-      const info = this.lodLevels[lod]!;
-      const tileDur = info.tileWidth * info.stepSec;
-      const tx = Math.floor(timeSec / tileDur);
-      if (tx < 0 || tx >= info.numTiles) continue;
+    const tile = this.findFinestCachedTile(timeSec);
+    if (!tile) return 0;
 
-      const tile = this.cache.get(this.makeKey(lod, tx));
-      if (!tile || tile.width === 0 || tile.height === 0) continue;
+    const colF = Math.min(
+      tile.width - 1,
+      Math.max(0, (timeSec - tile.startSec) / tile.stepSec),
+    );
+    const col0 = Math.floor(colF);
+    const col1 = Math.min(tile.width - 1, col0 + 1);
+    const frac = colF - col0;
+    const invFrac = 1.0 - frac;
 
-      const colF = Math.min(
-        tile.width - 1,
-        Math.max(0, (timeSec - tile.startSec) / tile.stepSec),
-      );
-      const col0 = Math.floor(colF);
-      const col1 = Math.min(tile.width - 1, col0 + 1);
-      const frac = colF - col0;
-      const invFrac = 1.0 - frac;
-
-      const bins = Math.min(tile.height, outDb.length);
-      const w = tile.width;
-      const qArr = tile.quantizedDb;
-      if (col0 === col1 || frac < 1e-4) {
-        for (let y = 0; y < bins; y++) {
-          outDb[y] = decodeQuantizedDb(qArr[y * w + col0] ?? 0);
-        }
-      } else {
-        for (let y = 0; y < bins; y++) {
-          const row = y * w;
-          const d0 = decodeQuantizedDb(qArr[row + col0] ?? 0);
-          const d1 = decodeQuantizedDb(qArr[row + col1] ?? 0);
-          outDb[y] = d0 * invFrac + d1 * frac;
-        }
+    const bins = Math.min(tile.height, outDb.length);
+    const w = tile.width;
+    const qArr = tile.quantizedDb;
+    if (col0 === col1 || frac < 1e-4) {
+      for (let y = 0; y < bins; y++) {
+        outDb[y] = decodeQuantizedDb(qArr[y * w + col0] ?? 0);
       }
-      return bins;
+    } else {
+      for (let y = 0; y < bins; y++) {
+        const row = y * w;
+        const d0 = decodeQuantizedDb(qArr[row + col0] ?? 0);
+        const d1 = decodeQuantizedDb(qArr[row + col1] ?? 0);
+        outDb[y] = d0 * invFrac + d1 * frac;
+      }
     }
-    return 0;
+    return bins;
   }
 
   private makeKey(lod: number, tileX: number): string {

@@ -37,7 +37,7 @@ export class OverviewStripLayer {
     }
   }
 
-  sampleShortTermLufsAt(metrics: AudioMetrics | null, timeSec: number): number | null {
+  private sampleShortTermLufsAt(metrics: AudioMetrics | null, timeSec: number): number | null {
     const arr = metrics?.shortTermLufs;
     if (!arr || arr.length === 0) return null;
     const step = metrics?.shortTermStepSec ?? 0.5;
@@ -121,46 +121,31 @@ export class OverviewStripLayer {
       const cols = Math.min(Math.round(plot.w), 900);
       const alphaScale = mode === "all" ? 0.72 : 1.0;
 
-      ctx.beginPath();
-      for (let c = 0; c <= cols; c++) {
-        const frac = c / cols;
-        const bin = Math.min(n - 1, Math.floor(frac * n));
-        const pk = wavePeak[bin] ?? 0;
-        const x = plot.x + frac * plot.w;
-        const y = midY - pk * halfH;
-        if (c === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      for (let c = cols; c >= 0; c--) {
-        const frac = c / cols;
-        const bin = Math.min(n - 1, Math.floor(frac * n));
-        const pk = wavePeak[bin] ?? 0;
-        ctx.lineTo(plot.x + frac * plot.w, midY + pk * halfH);
-      }
-      ctx.closePath();
-      ctx.fillStyle = `rgba(56, 189, 248, ${(0.28 * alphaScale).toFixed(2)})`;
-      ctx.fill();
-
-      if (waveRms && waveRms.length === n) {
+      const fillEnvelopePolygon = (samples: number[], fillStyle: string): void => {
         ctx.beginPath();
         for (let c = 0; c <= cols; c++) {
           const frac = c / cols;
           const bin = Math.min(n - 1, Math.floor(frac * n));
-          const rms = waveRms[bin] ?? 0;
+          const v = samples[bin] ?? 0;
           const x = plot.x + frac * plot.w;
-          const y = midY - rms * halfH;
+          const y = midY - v * halfH;
           if (c === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
         }
         for (let c = cols; c >= 0; c--) {
           const frac = c / cols;
           const bin = Math.min(n - 1, Math.floor(frac * n));
-          const rms = waveRms[bin] ?? 0;
-          ctx.lineTo(plot.x + frac * plot.w, midY + rms * halfH);
+          const v = samples[bin] ?? 0;
+          ctx.lineTo(plot.x + frac * plot.w, midY + v * halfH);
         }
         ctx.closePath();
-        ctx.fillStyle = `rgba(125, 211, 252, ${(0.45 * alphaScale).toFixed(2)})`;
+        ctx.fillStyle = fillStyle;
         ctx.fill();
+      };
+
+      fillEnvelopePolygon(wavePeak, `rgba(56, 189, 248, ${(0.28 * alphaScale).toFixed(2)})`);
+      if (waveRms && waveRms.length === n) {
+        fillEnvelopePolygon(waveRms, `rgba(125, 211, 252, ${(0.45 * alphaScale).toFixed(2)})`);
       }
     }
 

@@ -47,7 +47,6 @@ export const JA_DICT: Record<TranslationKey, string> = {
   "btn.wave.tip": "統合オーバービュー帯を表示 / 非表示（スペクトル / 波形 / 短期LUFS / クリップ）",
   "btn.panel": "パネル",
   "btn.panel.tip": "詳細設定パネルを開閉",
-  "btn.lang": "日本語",
   "btn.lang.tip": "表示言語を選択",
   "lang.menuLabel": "表示言語",
   "btn.about.aria": "Tonemap について",

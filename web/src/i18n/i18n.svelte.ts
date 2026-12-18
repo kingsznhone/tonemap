@@ -88,4 +88,4 @@ class I18nStore {
 }
 
 export const i18n = new I18nStore();
-export type { Locale, LocaleOption, TranslationKey };
+export type { Locale, TranslationKey };

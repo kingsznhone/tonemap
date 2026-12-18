@@ -2,9 +2,9 @@ import type { FrequencyScale } from "../bridge/protocol";
 import type { PlotRect } from "./axis_drawing";
 
 export const MARGIN_LEFT = 64;
-export const MARGIN_RIGHT = 54;
+const MARGIN_RIGHT = 54;
 export const MARGIN_TOP = 16;
-export const MARGIN_BOTTOM = 30;
+const MARGIN_BOTTOM = 30;
 
 export function hzToMel(hz: number): number {
   return 2595.0 * Math.log10(1.0 + hz / 700.0);

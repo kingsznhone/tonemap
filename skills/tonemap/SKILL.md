@@ -1,0 +1,75 @@
+---
+name: tonemap
+description: >-
+  Analyze audio files and render headless spectrograms using the `tonemap` CLI.
+  Use when inspecting audio metadata, loudness (LUFS, true peak, DR, clipping),
+  Hi-Res/lossless authenticity metrics, spectral band balance, stereo low-end
+  M/S balance, or generating spectrogram PNGs for visual inspection.
+---
+
+# Tonemap CLI Skill
+
+Use the `tonemap` CLI to extract structured audio metrics and render spectrogram images. Interpret all metrics and rendered visuals using your own judgment.
+
+## 1. Check Availability
+
+```bash
+tonemap version
+```
+
+If `tonemap` is not found in `PATH`, tell the user to install Tonemap (Microsoft Store MSIX auto-registers `tonemap`, or download the standalone CLI from GitHub Releases).
+
+## 2. Commands
+
+Subcommands are required (bare file paths exit with code `2`).
+
+### Fast Metadata Probe (`< 5 ms`, header-only)
+
+```bash
+tonemap info <file|dir> [...] [--json|--pretty] [-o <out.json>] [-r]
+```
+
+### Full Audio & Mastering Analysis
+
+```bash
+tonemap analyze <file|dir> [...] [--json|--pretty] [-o <out.json>] [-r]
+```
+
+Returns per-file JSON with:
+- `meta`: path, title, artist, album, codec, sampleRate, channels, bitDepth, bitrate, durationSec, streams
+- `loudness`: integratedLufs, maxShortTermLufs, truePeakDbtp, drScore, clippedSamples, clippedEvents, clippedTimesSec (up to 32 coalesced timestamps)
+- `authenticity`: advisory `verdict` (`verified_hires` | `verified_lossless` | `suspect_upsampled` | `suspect_transcode` | `suspect_padded_bits` | `lossy_native` | `low_sample_rate` | `inconclusive`), `isLosslessCodec`, `effectiveBitDepth` / `reportedBitDepth`, `unusedLsbBits`, `bandwidthHz`, `brickwallCutoffHz`, `brickwallDropDb`, `ultrasonicPeakDb`
+- `spectralBands`: up to 8 bands (`sub_20_60` through `ultrasonic_20k_plus`, omitting bands above Nyquist) with `avgDb`, `peakDb`, and `sideAvgDb` (omitted on mono tracks)
+- `stereo` (stereo tracks): `lowEndAvgDb`, `lowEndSideAvgDb`, `lowEndSideMinusMidDb` (`20–120 Hz`)
+
+### Headless Spectrogram PNG Render
+
+```bash
+tonemap render <file> -o <out.png> [options]
+```
+
+Key options (all optional except `-o`):
+- `--mode`: `reassigned` (default) | `wavelet` | `multires` | `stft`
+- `--scale`: `mel` (default) | `linear` | `log`
+- `--palette`: `inferno` (default) | `magma` | `rx_classic` | `viridis` | `sox` | `grayscale`
+- `--channel`: `mono` (default) | `stereo_pan` | `mid` | `side` | `left` | `right`
+- `--width <px>` / `--height <px>`: default `1280` × `600` (range `128–4096` × `64–2160`)
+- `--floor <dB>` / `--ceiling <dB>` / `--gamma <val>`: default `-110` / `0` / `1.0`
+- `--start <sec>` / `--end <sec>`: time slice (default: full duration)
+- `--fmin <Hz>` / `--fmax <Hz>`: frequency slice (default: `0` or `20` for `log`, up to Nyquist)
+- `--json` / `--pretty`: emit render metadata JSON to stdout
+
+### Launch Desktop GUI (Windows)
+
+```bash
+tonemap open [file ...]
+```
+
+## 3. Execution Guidelines
+
+- Prefer `--json` (or `--pretty`) for reliable parsing.
+- For directories or multi-file batches, write directly to a file with `-o <report.json>` and read that file to avoid stdout truncation.
+- Directory scans match 16 audio extensions (`.flac .wav .mp3 .m4a .aac .opus .ogg .wv .ape .tak .dsf .dff .aiff .aif .wma .mka`); add `-r` for subdirectories.
+- When visual evidence helps, render a focused PNG crop (time/frequency/mode/channel) with `tonemap render` and inspect the image directly.
+- Treat `authenticity.verdict` as advisory alongside raw numbers and spectrogram visuals.
+- Exit codes: `0` = ok, `1` = runtime/file error, `2` = invalid arguments.

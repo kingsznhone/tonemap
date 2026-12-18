@@ -1,20 +1,16 @@
 #include "tonemap/dsp.hpp"
-
-#include <fftw3.h>
+#include "dsp_internal.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <mutex>
-#include <unordered_map>
 
 namespace tonemap::dsp {
 
 namespace {
 
-constexpr double kPi = 3.141592653589793238462643383279502884;
-constexpr double kTwoPi = 2.0 * kPi;
-constexpr float kMinLinearAmp = 1e-8f;  // -160 dBFS
+using detail::kPi;
+using detail::kTwoPi;
 
 double bessel_i0(double x) noexcept {
     // Series expansion for modified Bessel function I0(x), accurate to < 1e-15 for x <= 25
@@ -30,129 +26,6 @@ double bessel_i0(double x) noexcept {
         }
     }
     return sum;
-}
-
-/// Thread-safe cache of FFTW3 single-precision R2C plans keyed by fft_size.
-/// fftwf_plan_* must be serialized; fftwf_execute_dft_r2c with new-array buffers is thread-safe.
-class FftPlanCache {
-public:
-    static FftPlanCache& instance() {
-        static FftPlanCache cache;
-        return cache;
-    }
-
-    fftwf_plan get_plan(uint32_t fft_size) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto it = plans_.find(fft_size);
-        if (it != plans_.end()) {
-            return it->second;
-        }
-        float* tmp_in = fftwf_alloc_real(fft_size);
-        fftwf_complex* tmp_out = fftwf_alloc_complex(fft_size / 2 + 1);
-        fftwf_plan plan = fftwf_plan_dft_r2c_1d(
-            static_cast<int>(fft_size), tmp_in, tmp_out, FFTW_ESTIMATE);
-        fftwf_free(tmp_in);
-        fftwf_free(tmp_out);
-        plans_[fft_size] = plan;
-        return plan;
-    }
-
-    ~FftPlanCache() {
-        std::lock_guard<std::mutex> lock(mutex_);
-        for (auto& [_, plan] : plans_) {
-            if (plan != nullptr) {
-                fftwf_destroy_plan(plan);
-            }
-        }
-    }
-
-private:
-    std::mutex mutex_;
-    std::unordered_map<uint32_t, fftwf_plan> plans_;
-};
-
-/// Thread-local FFTW working buffers to avoid repeated allocations across columns.
-struct ThreadFftBuffers {
-    uint32_t fft_size = 0;
-    float* in = nullptr;
-    fftwf_complex* out = nullptr;
-
-    ~ThreadFftBuffers() { release(); }
-
-    void ensure(uint32_t n) {
-        if (fft_size == n && in != nullptr && out != nullptr) return;
-        release();
-        fft_size = n;
-        in = fftwf_alloc_real(n);
-        out = fftwf_alloc_complex(n / 2 + 1);
-    }
-
-    void release() {
-        if (in != nullptr) {
-            fftwf_free(in);
-            in = nullptr;
-        }
-        if (out != nullptr) {
-            fftwf_free(out);
-            out = nullptr;
-        }
-        fft_size = 0;
-    }
-};
-
-ThreadFftBuffers& thread_buffers() {
-    thread_local ThreadFftBuffers bufs;
-    return bufs;
-}
-
-void execute_frame_db(
-    const float* frame_samples,
-    size_t available_samples,
-    const WindowData& win,
-    uint32_t fft_size,
-    fftwf_plan plan,
-    ThreadFftBuffers& bufs,
-    float* out_db) {
-    const uint32_t win_len = static_cast<uint32_t>(win.weights.size());
-    const uint32_t bins = fft_size / 2 + 1;
-    const size_t copy_len = std::min<size_t>(available_samples, win_len);
-
-    for (size_t i = 0; i < copy_len; ++i) {
-        bufs.in[i] = frame_samples[i] * win.weights[i];
-    }
-    if (copy_len < fft_size) {
-        std::memset(bufs.in + copy_len, 0, (fft_size - copy_len) * sizeof(float));
-    }
-
-    fftwf_execute_dft_r2c(plan, bufs.in, bufs.out);
-
-    const float inv_gc = static_cast<float>(1.0 / std::max(win.coherent_gain, 1e-12));
-    const float inv_gc_two = 2.0f * inv_gc;
-
-    // DC (k = 0)
-    {
-        const float re = bufs.out[0][0];
-        const float im = bufs.out[0][1];
-        const float amp = std::sqrt(re * re + im * im) * inv_gc;
-        out_db[0] = 20.0f * std::log10(std::max(amp, kMinLinearAmp));
-    }
-
-    // Interior bins k in [1, bins - 2]
-    for (uint32_t k = 1; k + 1 < bins; ++k) {
-        const float re = bufs.out[k][0];
-        const float im = bufs.out[k][1];
-        const float amp = std::sqrt(re * re + im * im) * inv_gc_two;
-        out_db[k] = 20.0f * std::log10(std::max(amp, kMinLinearAmp));
-    }
-
-    // Nyquist (k = bins - 1)
-    if (bins > 1) {
-        const uint32_t last = bins - 1;
-        const float re = bufs.out[last][0];
-        const float im = bufs.out[last][1];
-        const float amp = std::sqrt(re * re + im * im) * inv_gc;
-        out_db[last] = 20.0f * std::log10(std::max(amp, kMinLinearAmp));
-    }
 }
 
 }  // namespace
@@ -224,12 +97,12 @@ std::vector<float> compute_spectrum_db(
     const uint32_t bins = cfg.num_bins();
 
     const WindowData win = make_window(cfg.window_fn, cfg.window_size, cfg.kaiser_beta);
-    fftwf_plan plan = FftPlanCache::instance().get_plan(fft_size);
-    auto& bufs = thread_buffers();
+    fftwf_plan plan = detail::FftPlanCache::instance().get_r2c(fft_size);
+    auto& bufs = detail::thread_fft_buffers();
     bufs.ensure(fft_size);
 
     std::vector<float> db(bins, kDbMin);
-    execute_frame_db(samples, sample_count, win, fft_size, plan, bufs, db.data());
+    detail::execute_frame_db(samples, sample_count, win, fft_size, plan, bufs, db.data());
     return db;
 }
 
@@ -375,10 +248,10 @@ std::optional<RenderedTile> compute_tile(
         return detail::compute_tile_multires(decoder, cfg, info, generation_id, tile_x, is_cancelled);
     }
     if (cfg.transform_mode == TransformMode::Wavelet) {
-        return detail::compute_tile_wavelet(decoder, cfg, info, generation_id, tile_x, is_cancelled);
+        return detail::compute_tile_morlet(decoder, cfg, info, generation_id, tile_x, false, is_cancelled);
     }
     if (cfg.transform_mode == TransformMode::Reassigned) {
-        return detail::compute_tile_reassigned(decoder, cfg, info, generation_id, tile_x, is_cancelled);
+        return detail::compute_tile_morlet(decoder, cfg, info, generation_id, tile_x, true, is_cancelled);
     }
 
     const uint32_t sr = std::max(1u, decoder.sample_rate());
@@ -397,8 +270,8 @@ std::optional<RenderedTile> compute_tile(
     const int64_t step_samples = std::max<int64_t>(
         1, static_cast<int64_t>(std::llround(info.step_sec * static_cast<double>(sr))));
 
-    // Peak max-pooling sub-frames for coarse LODs (docs/dsp-and-rendering.md §2.2)
-    // When step_samples > window_size/2, sample up to kMaxSubFrames sub-positions per column
+    // Peak max-pooling sub-frames for coarse LODs (docs/dsp-and-rendering.md):
+    // When step_samples > window_size/2, sample up to 6 sub-positions per column
     // and take bin-wise max so transients/clicks are preserved even at LOD 0 overview.
     const double hop_min_d = std::floor(static_cast<double>(win_len) * (1.0 - static_cast<double>(cfg.overlap_ratio)));
     const int64_t hop_min = std::max<int64_t>(16, static_cast<int64_t>(hop_min_d));
@@ -425,8 +298,8 @@ std::optional<RenderedTile> compute_tile(
     decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, pcm);
 
     const WindowData win = make_window(cfg.window_fn, win_len, cfg.kaiser_beta);
-    fftwf_plan plan = FftPlanCache::instance().get_plan(fft_size);
-    auto& bufs = thread_buffers();
+    fftwf_plan plan = detail::FftPlanCache::instance().get_r2c(fft_size);
+    auto& bufs = detail::thread_fft_buffers();
     bufs.ensure(fft_size);
 
     RenderedTile tile;
@@ -441,7 +314,7 @@ std::optional<RenderedTile> compute_tile(
     std::vector<float> sub_db(bins, kDbMin);
 
     for (uint32_t x = 0; x < width; ++x) {
-        // Poll cancellation every 16 columns per docs/protocol.md §3
+        // Poll cancellation every 16 columns
         if ((x & 15u) == 0u && is_cancelled && is_cancelled()) {
             return std::nullopt;
         }
@@ -451,7 +324,7 @@ std::optional<RenderedTile> compute_tile(
             const int64_t sample_pos = col_center - half_win;
             const size_t offset = static_cast<size_t>(std::max<int64_t>(0, sample_pos - read_start));
             const size_t avail = offset < pcm.size() ? (pcm.size() - offset) : 0;
-            execute_frame_db(pcm.data() + offset, avail, win, fft_size, plan, bufs, col_db.data());
+            detail::execute_frame_db(pcm.data() + offset, avail, win, fft_size, plan, bufs, col_db.data());
         } else {
             std::fill(col_db.begin(), col_db.end(), kDbMin);
             for (uint32_t s = 0; s < sub_frames; ++s) {
@@ -460,7 +333,7 @@ std::optional<RenderedTile> compute_tile(
                 const int64_t sample_pos = sub_center - half_win;
                 const size_t offset = static_cast<size_t>(std::max<int64_t>(0, sample_pos - read_start));
                 const size_t avail = offset < pcm.size() ? (pcm.size() - offset) : 0;
-                execute_frame_db(pcm.data() + offset, avail, win, fft_size, plan, bufs, sub_db.data());
+                detail::execute_frame_db(pcm.data() + offset, avail, win, fft_size, plan, bufs, sub_db.data());
                 for (uint32_t k = 0; k < bins; ++k) {
                     if (sub_db[k] > col_db[k]) {
                         col_db[k] = sub_db[k];

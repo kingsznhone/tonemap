@@ -47,7 +47,6 @@ export const FR_DICT: Record<TranslationKey, string> = {
   "btn.wave.tip": "Afficher / masquer la barre d'aperçu (Spectre / Onde / LUFS / Écrêtage)",
   "btn.panel": "Panneau",
   "btn.panel.tip": "Afficher / masquer l'inspecteur",
-  "btn.lang": "FR",
   "btn.lang.tip": "Choisir la langue d'affichage",
   "lang.menuLabel": "Langue d'affichage",
   "btn.about.aria": "À propos de Tonemap",

@@ -129,7 +129,7 @@ jobs:
           & $vcpkg install `
             --triplet ${{ matrix.triplet }} `
             --overlay-triplets=cmake/ci-triplets `
-            --x-install-root=vcpkg_installed_static
+            --x-install-root=vcpkg_installed
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install vcpkg dependencies (Release-only, macOS / Linux)
@@ -158,10 +158,10 @@ jobs:
           $vcvars = Join-Path $vsInst "VC\Auxiliary\Build\vcvars64.bat"
           $toolchain = (Join-Path $env:VCPKG_ROOT "scripts\buildsystems\vcpkg.cmake") -replace '\\', '/'
 
-          $cmd = "call `"$vcvars`" >nul && cmake --preset release-static `"-DCMAKE_TOOLCHAIN_FILE=$toolchain`" -DTONEMAP_EMBED_WEB_DIST=OFF -DTONEMAP_BUILD_TESTS=ON && cmake --build --preset release-static --parallel && ctest --test-dir build/release-static --output-on-failure"
+          $cmd = "call `"$vcvars`" >nul && cmake --preset release `"-DCMAKE_TOOLCHAIN_FILE=$toolchain`" -DTONEMAP_EMBED_WEB_DIST=OFF && cmake --build --preset release --parallel && ctest --test-dir build/release --output-on-failure"
           cmd.exe /c $cmd
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\build\release-static\core\tonemap.exe version
+          .\build\release\core\tonemap.exe version
 
       - name: Build & run Catch2 unit tests (macOS / Linux)
         if: runner.os != 'Windows'

@@ -9,8 +9,6 @@ extern "C" {
 #include <libavutil/channel_layout.h>
 #include <libavutil/dict.h>
 #include <libavutil/error.h>
-#include <libavutil/mathematics.h>
-#include <libavutil/opt.h>
 #include <libswresample/swresample.h>
 }
 #ifdef _MSC_VER
@@ -237,7 +235,6 @@ bool AudioDecoder::open(const std::string& utf8_path, std::string* error_out) {
     current_cache_bytes_ = 0;
     next_seq_chunk_ = 0;
     seq_residual_.clear();
-    fully_decoded_.store(false, std::memory_order_release);
 
     AVFormatContext* raw_fmt = nullptr;
     int rc = avformat_open_input(&raw_fmt, utf8_path.c_str(), nullptr, nullptr);
@@ -331,7 +328,6 @@ bool AudioDecoder::select_stream(uint32_t stream_index, std::string* error_out) 
     lru_map_.clear();
     current_cache_bytes_ = 0;
     next_seq_chunk_ = 0;
-    fully_decoded_.store(false, std::memory_order_release);
 
     if (!impl_->init_stream(static_cast<int>(stream_index), sample_rate_, channels_, error_out)) {
         return false;
@@ -387,7 +383,6 @@ bool AudioDecoder::decode_sequential_until(uint64_t target_chunk) {
                 }
                 impl_->seq_eof = true;
                 total_samples_.store(impl_->seq_decoded_samples, std::memory_order_release);
-                fully_decoded_.store(true, std::memory_order_release);
                 break;
             }
 

@@ -18,7 +18,7 @@
 - 按 4 个频段自适应切换窗长（48 kHz 下为 `8192 / 4096 / 1024 / 512`，$\ge 80\text{ kHz}$ 时翻倍），频段交界采用对数频率余弦平滑过渡。
 
 ### 1.4 经典固定窗 STFT（`stft`）
-- R2C FFTW3 实现，相干增益 $G_c = \sum w[n]$ 严格幅值标定（`0 dBFS` 正弦波精确读作 `0.0 dBFS`）；支持 `512–16384` 窗长、`1×/2×/4×` 零填充及 `Hann / Blackman-Harris / Kaiser / Hamming / Flat-Top` 窗函数。
+- R2C FFTW3 实现，相干增益 $G_c = \sum w[n]$ 严格幅值标定（`0 dBFS` 正弦波精确读作 `0.0 dBFS`）；核心层支持 `256–16384`（UI 暴露 `512–16384`）窗长、`1×/2×/4×` 零填充及 `Hann / Blackman-Harris / Kaiser / Hamming / Flat-Top` 窗函数。
 
 ---
 
@@ -29,11 +29,13 @@
 
 ---
 
-## 3. WebGL2 Tone Mapping 与声像着色
+## 3. WebGL2 Tone Mapping、声像着色与辅助视图
 
 - **标准模式（`TMT1`）**：双线性解码 16-bit dBFS 后做 `[floorDb, ceilingDb]` 归一化与 `pow(t, gamma)`，查 256×1 1D LUT 色板（默认 `inferno`，`floorDb = -110`，`ceilingDb = 0`，`gamma = 1.0`）。
-- **立体声声像模式（`TMT2`）**：由 `B` 通道声像值实时插值 **左青蓝 (`#22d3ee`) ↔ 中金黄 (`#fbbf24`) ↔ 右品红 (`#ec4899`)**，按映射后的响度调制明度。
+- **立体声声像模式（`TMT2`）**：由 `B` 通道声像值实时插值（WebGL2 着色器与图例使用感知加权曲线 $\lvert\text{pan}\rvert^{0.72}$ 插值 **左青蓝 `#1accfa` ↔ 中金黄 `#fab829` ↔ 右品红 `#fa478f`** 与高光白炽；CLI 无头渲染 `cli_png_render.cpp` 对齐 Tailwind 色标 `#22d3ee / #fbbf24 / #ec4899`）。
 - **2D 断面图（`SliceLayer`）**：支持 `0 / +3 / +4.5 dB/oct @ 1 kHz` Tilt 倾斜校准、实时 RTA 弹道平滑（14 ms Attack / 85 ms Release）、Peak / Avg / Side 曲线与跨曲绝对频率冻结快照（Freeze）。
+- **48 px 合一导览轨（`OverviewStripLayer`）**：在 `all / wave / lufs / spec` 四种模式下融合频谱缩略图、Peak/RMS 波形、EBU R128 短期 LUFS 曲线（含 `-14 LUFS` 基准线）与可点击飞跃的削波红钉。
+- **实时示波器、覆盖层与色彩一致性导出**：`Vectorscope` 消费 `TMS1` 绘制 60 fps 李萨如声场与相关性计量；`OverlayLayer` 提供钢琴音高网格、泛音游标（`½f, 2f–8f`）与 `Shift/Alt+Drag` 测量尺 HUD（`Δt / Hz / BPM`、`Δf / st / oct`）；Host 启动强制 `--force-color-profile=srgb`，前端导出 PNG 自动注入 13 字节 `sRGB` Chunk 保证色彩所见即所得。
 
 ---
 

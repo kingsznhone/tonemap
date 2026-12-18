@@ -47,7 +47,6 @@ export const ZH_TW_DICT: Record<TranslationKey, string> = {
   "btn.wave.tip": "顯示 / 隱藏頂部全曲綜合導覽軌（頻譜 / 波形 / 短期 LUFS / 截波定位）",
   "btn.panel": "面板",
   "btn.panel.tip": "展開 / 收合參數側邊欄",
-  "btn.lang": "繁中",
   "btn.lang.tip": "選擇介面語言",
   "lang.menuLabel": "介面語言",
   "btn.about.aria": "關於 Tonemap",

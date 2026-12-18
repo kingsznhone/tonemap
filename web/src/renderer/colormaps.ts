@@ -1,9 +1,8 @@
 import type { ColormapId } from "../bridge/protocol";
 
-export interface ColormapPreset {
+interface ColormapPreset {
   id: ColormapId;
   label: string;
-  description: string;
   lut: Uint8Array; // 256 * 4 RGBA8
   cssGradient: string;
 }
@@ -103,42 +102,36 @@ export const COLORMAPS: Record<ColormapId, ColormapPreset> = {
   inferno: {
     id: "inferno",
     label: "Inferno",
-    description: "Perceptually uniform black → violet → orange → yellow",
     lut: buildLut(STOPS.inferno),
     cssGradient: buildCssGradient(STOPS.inferno),
   },
   magma: {
     id: "magma",
     label: "Magma",
-    description: "Warm violet to soft cream for long sessions",
     lut: buildLut(STOPS.magma),
     cssGradient: buildCssGradient(STOPS.magma),
   },
   rx_classic: {
     id: "rx_classic",
     label: "RX Classic",
-    description: "Deep navy → purple → incandescent orange → white gold",
     lut: buildLut(STOPS.rx_classic),
     cssGradient: buildCssGradient(STOPS.rx_classic),
   },
   viridis: {
     id: "viridis",
     label: "Viridis",
-    description: "Colorblind-safe blue → teal → green → yellow",
     lut: buildLut(STOPS.viridis),
     cssGradient: buildCssGradient(STOPS.viridis),
   },
   sox: {
     id: "sox",
     label: "SoX / Spek",
-    description: "Classic SoX & Spek spectrogram palette",
     lut: buildLut(STOPS.sox),
     cssGradient: buildCssGradient(STOPS.sox),
   },
   grayscale: {
     id: "grayscale",
     label: "Grayscale",
-    description: "High-contrast monochrome for print & analysis",
     lut: buildLut(STOPS.grayscale),
     cssGradient: buildCssGradient(STOPS.grayscale),
   },

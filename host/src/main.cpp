@@ -2,7 +2,7 @@
 #include "platform_host.hpp"
 #include "tonemap/engine.hpp"
 
-#include <cstdlib>
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <string>

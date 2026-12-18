@@ -20,7 +20,6 @@
 
 # vcpkg
 /vcpkg_installed/
-/vcpkg_installed_static/
 
 # Node / Web frontend
 /web/node_modules/

@@ -47,7 +47,6 @@ export const DE_DICT: Record<TranslationKey, string> = {
   "btn.wave.tip": "Übersichtsleiste umschalten (Spektrum / Wellenform / Short-Term LUFS / Clips)",
   "btn.panel": "Panel",
   "btn.panel.tip": "Inspektor-Panel umschalten",
-  "btn.lang": "DE",
   "btn.lang.tip": "Anzeigesprache wählen",
   "lang.menuLabel": "Anzeigesprache",
   "btn.about.aria": "Über Tonemap",

@@ -7,7 +7,7 @@
   import ZoomIn from "@lucide/svelte/icons/zoom-in";
   import ZoomOut from "@lucide/svelte/icons/zoom-out";
   import type { AudioDocumentMeta, FrequencyScale } from "../bridge/protocol";
-  import { i18n, type Locale } from "../i18n/i18n.svelte";
+  import { i18n } from "../i18n/i18n.svelte";
   import AboutDialog from "./AboutDialog.svelte";
   import LanguageMenu from "./LanguageMenu.svelte";
 
@@ -38,7 +38,7 @@
     onToggleWaveStrip: () => void;
     onToggleSlice: () => void;
     onToggleInspector: () => void;
-    onSelectLocale: (locale: Locale) => void;
+    onSelectLocale: () => void;
   }
 
   let {

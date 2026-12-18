@@ -118,6 +118,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Download built web/dist bundle
+        if: runner.os == 'Windows'
         uses: actions/download-artifact@v7
         with:
           name: web-dist
@@ -202,7 +203,7 @@ jobs:
           & $vcpkg install `
             --triplet ${{ matrix.triplet }} `
             --overlay-triplets=cmake/ci-triplets `
-            --x-install-root=vcpkg_installed_static
+            --x-install-root=vcpkg_installed
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install vcpkg dependencies (Release-only, macOS / Linux)
@@ -217,7 +218,7 @@ jobs:
 
       - name: Save vcpkg binary cache immediately
         if: steps.vcpkg-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/vcpkg-cache
           key: vcpkg-rel-${{ matrix.platform }}-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'cmake/ci-triplets/*.cmake') }}
@@ -275,7 +276,6 @@ jobs:
           mkdir -p "${STAGE}" "${OUT_DIR}"
 
           cp build/release/core/tonemap "${STAGE}/"
-          cp -R web/dist "${STAGE}/web_dist"
           cp LICENSE "${STAGE}/"
           [ -f README.md ] && cp README.md "${STAGE}/" || true
 

@@ -39,7 +39,7 @@ declare global {
 
 type EventHandler<T> = (payload: T) => void;
 
-export interface ConfigureResponse {
+interface ConfigureResponse {
   generationId: number;
   lodLevels: LodInfo[];
 }
@@ -155,10 +155,6 @@ export class TonemapClient {
 
   configureSpectrogram(docId: string, config: SpectrogramConfig): Promise<ConfigureResponse> {
     return this.call("spectrogram.configure", { docId, config });
-  }
-
-  cancelBefore(docId: string, beforeGenerationId: number): Promise<{ cancelledJobs: number }> {
-    return this.call("spectrogram.cancel", { docId, beforeGenerationId });
   }
 
   play(

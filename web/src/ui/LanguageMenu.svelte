@@ -5,7 +5,7 @@
   import { i18n, type Locale } from "../i18n/i18n.svelte";
 
   interface Props {
-    onSelect: (locale: Locale) => void;
+    onSelect: () => void;
   }
 
   let { onSelect }: Props = $props();
@@ -41,7 +41,7 @@
   function selectLocale(locale: Locale): void {
     window.clearTimeout(closeTimer);
     i18n.setLocale(locale);
-    onSelect(locale);
+    onSelect();
     closeTimer = window.setTimeout(() => {
       if (popoverEl.matches(":popover-open")) {
         popoverEl.hidePopover();

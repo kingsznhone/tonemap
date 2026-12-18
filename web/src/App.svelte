@@ -38,6 +38,7 @@
   let overviewCanvas = $state<HTMLCanvasElement | undefined>(undefined);
   let contextMenu: ContextMenu;
   let renderer: SpectrogramRenderer | null = null;
+  let resizeObserver = $state<ResizeObserver | null>(null);
 
   let activeDoc = $state<AudioDocumentMeta | null>(null);
   let metrics = $state<AudioMetrics | null>(null);
@@ -112,6 +113,17 @@
       const name = activeDoc.filePath.split(/[\\/]/).pop() ?? activeDoc.filePath;
       document.title = `${name} — Tonemap`;
     }
+  });
+
+  // Re-observe overview canvas whenever it mounts/remounts via showOverview toggle
+  $effect(() => {
+    const el = overviewCanvas;
+    const ro = resizeObserver;
+    if (!el || !ro) return;
+    ro.observe(el);
+    return () => {
+      ro.unobserve(el);
+    };
   });
 
   // Resize canvases cleanly when toggling side panes / overview strip
@@ -435,8 +447,6 @@
       },
     );
 
-      renderer?.setOverviewCanvas(showOverview ? (overviewCanvas ?? null) : null);
-
       const unsubs = [
       client.on("file.dropped", ({ paths }) => {
         if (paths[0]) void openPath(paths[0]);
@@ -512,9 +522,10 @@
     const ro = new ResizeObserver(() => renderer?.resize());
     ro.observe(dropZoneEl);
     if (slicePaneEl) ro.observe(slicePaneEl);
-    if (overviewCanvas) ro.observe(overviewCanvas);
+    resizeObserver = ro;
 
     return () => {
+      resizeObserver = null;
       for (const off of unsubs) off();
       window.removeEventListener("contextmenu", onContextMenu);
       window.removeEventListener("dragenter", onDragEnter);

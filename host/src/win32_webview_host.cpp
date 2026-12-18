@@ -36,7 +36,6 @@
 #include <queue>
 #include <sstream>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace tonemap::host {

@@ -125,7 +125,6 @@ body,
   --menu-icon-size: 1rem;
 }
 
-.lang-popover [focusgroup~="menu"] > button,
 .lang-popover [focusgroup~="menu"] > [role="group"] > button {
   display: flex;
   align-items: center;
@@ -164,24 +163,6 @@ body,
       translate: 0 -0.25rem;
     }
   }
-}
-
-[interestfor] {
-  interest-delay: 0.25s 0.1s;
-}
-
-[popover="hint"] {
-  inset: auto;
-  position-area: block-end;
-  position-try-fallbacks: flip-block;
-  margin-block-start: 6px;
-  padding: 4px 8px;
-  border-radius: 5px;
-  border: 1px solid rgba(148, 163, 184, 0.32);
-  background: #0b0d12;
-  color: #e6eaf2;
-  font-size: 11.5px;
-  pointer-events: none;
 }
 
 /* Modern Web Guidance: Native modal <dialog> scroll containment & backdrop */

@@ -1,4 +1,4 @@
-import { type ColormapId, type FrequencyScale, formatTimeSec } from "../bridge/protocol";
+import { type ColormapId, type FrequencyScale, decodeQuantizedDb, formatTimeSec } from "../bridge/protocol";
 import { COLORMAPS } from "./colormaps";
 import type { GpuTile } from "./tile_manager";
 
@@ -277,7 +277,7 @@ export function renderMinimapBitmap(
       for (let y = 0; y < h; y++) {
         const bin = Math.min(th - 1, Math.floor(((h - 1 - y + 0.5) / h) * th));
         const q = qArr[bin * tw + col] ?? 0;
-        const db = -160.0 + (q / 65535.0) * 180.0;
+        const db = decodeQuantizedDb(q);
         const norm = Math.min(1, Math.max(0, (db - floorDb) * invSpan));
         const mapped = gamma === 1.0 ? norm : Math.pow(norm, gamma);
         const li = Math.min(255, Math.max(0, Math.round(mapped * 255))) * 4;

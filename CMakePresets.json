@@ -9,7 +9,10 @@
       "cacheVariables": {
         "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
         "VCPKG_MANIFEST_INSTALL": "OFF",
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static",
         "VCPKG_INSTALLED_DIR": "${sourceDir}/vcpkg_installed",
+        "TONEMAP_STATIC_RUNTIME": "ON",
+        "TONEMAP_EMBED_WEB_DIST": "ON",
         "TONEMAP_BUILD_HOST": "ON",
         "TONEMAP_BUILD_CLI": "ON",
         "TONEMAP_BUILD_TESTS": "ON"
@@ -17,29 +20,15 @@
     },
     {
       "name": "release",
-      "displayName": "Release (Ninja + vcpkg)",
+      "displayName": "Release (Ninja + vcpkg x64-windows-static)",
       "inherits": "vcpkg-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
       }
     },
     {
-      "name": "release-static",
-      "displayName": "Release Single-EXE Static (Ninja + vcpkg x64-windows-static)",
-      "inherits": "vcpkg-base",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "VCPKG_TARGET_TRIPLET": "x64-windows-static",
-        "VCPKG_INSTALLED_DIR": "${sourceDir}/vcpkg_installed_static",
-        "TONEMAP_STATIC_RUNTIME": "ON",
-        "TONEMAP_EMBED_WEB_DIST": "ON",
-        "TONEMAP_BUILD_CLI": "ON",
-        "TONEMAP_BUILD_TESTS": "OFF"
-      }
-    },
-    {
       "name": "debug",
-      "displayName": "Debug (Ninja + vcpkg)",
+      "displayName": "Debug (Ninja + vcpkg x64-windows-static)",
       "inherits": "vcpkg-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
@@ -50,10 +39,6 @@
     {
       "name": "release",
       "configurePreset": "release"
-    },
-    {
-      "name": "release-static",
-      "configurePreset": "release-static"
     },
     {
       "name": "debug",

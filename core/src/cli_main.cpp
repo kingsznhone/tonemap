@@ -82,21 +82,6 @@ double round3(double v) noexcept {
     return std::round(v * 1000.0) / 1000.0;
 }
 
-const char* verdict_to_string(tonemap::AuthenticityVerdict v) noexcept {
-    switch (v) {
-        case tonemap::AuthenticityVerdict::VerifiedHiRes: return "verified_hires";
-        case tonemap::AuthenticityVerdict::VerifiedLossless: return "verified_lossless";
-        case tonemap::AuthenticityVerdict::SuspectUpsampled: return "suspect_upsampled";
-        case tonemap::AuthenticityVerdict::SuspectTranscode: return "suspect_transcode";
-        case tonemap::AuthenticityVerdict::SuspectPaddedBits: return "suspect_padded_bits";
-        case tonemap::AuthenticityVerdict::LossyNative: return "lossy_native";
-        case tonemap::AuthenticityVerdict::LowSampleRate: return "low_sample_rate";
-        case tonemap::AuthenticityVerdict::Inconclusive:
-        default:
-            return "inconclusive";
-    }
-}
-
 void print_usage() {
     std::cout
         << "Tonemap " << TONEMAP_VERSION_STRING << " — Audio Spectrogram & Mastering CLI\n\n"
@@ -398,7 +383,7 @@ int cmd_info_or_analyze(
                 {"clippedTimesSec", clip_times},
             };
             entry["authenticity"] = {
-                {"verdict", verdict_to_string(a.verdict)},
+                {"verdict", tonemap::to_string(a.verdict)},
                 {"isLosslessCodec", a.is_lossless_codec},
                 {"reportedBitDepth", a.reported_bit_depth},
                 {"effectiveBitDepth", a.effective_bit_depth},
@@ -426,7 +411,7 @@ int cmd_info_or_analyze(
                          << " | DR=" << m->dr_score
                          << " | Clipped=" << m->clipped_samples
                          << " (" << m->clipped_times_sec.size() << " events)\n"
-                         << "     Auth: verdict=" << verdict_to_string(a.verdict)
+                         << "     Auth: verdict=" << tonemap::to_string(a.verdict)
                          << " | effBit=" << a.effective_bit_depth << "/" << a.reported_bit_depth
                          << " | bw=" << (a.bandwidth_hz / 1000.0) << " kHz"
                          << " | cutoff=" << (a.brickwall_cutoff_hz / 1000.0) << " kHz (drop=" << a.brickwall_drop_db << " dB)"

@@ -47,7 +47,6 @@ export const KO_DICT: Record<TranslationKey, string> = {
   "btn.wave.tip": "통합 오버뷰 바 표시/숨기기 (스펙트럼 / 파형 / 단기 LUFS / 클립)",
   "btn.panel": "패널",
   "btn.panel.tip": "분석 설정 패널 열기/닫기",
-  "btn.lang": "한국어",
   "btn.lang.tip": "표시 언어 선택",
   "lang.menuLabel": "표시 언어",
   "btn.about.aria": "Tonemap 정보",

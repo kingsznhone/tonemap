@@ -3,7 +3,7 @@ import type { DragVisualState } from "./overlay_layer";
 import type { SelectionBox } from "./spectrogram_renderer";
 import type { Viewport } from "./viewport";
 
-export interface InputHost {
+interface InputHost {
   hasDocument(): boolean;
   getPlotRect(): PlotRect;
   getViewport(): Viewport;

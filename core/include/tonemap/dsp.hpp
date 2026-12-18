@@ -3,7 +3,6 @@
 #include "tonemap/audio_decoder.hpp"
 #include "tonemap/types.hpp"
 
-#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -50,34 +49,5 @@ struct RenderedTile {
     uint32_t lod,
     uint32_t tile_x,
     const std::function<bool()>& is_cancelled = {});
-
-/// Internal helpers for specialized transform modes (shared with dsp.cpp).
-namespace detail {
-
-[[nodiscard]] std::optional<RenderedTile> compute_tile_multires(
-    AudioDecoder& decoder,
-    const SpectrogramConfig& cfg,
-    const LodInfo& info,
-    uint32_t generation_id,
-    uint32_t tile_x,
-    const std::function<bool()>& is_cancelled);
-
-[[nodiscard]] std::optional<RenderedTile> compute_tile_wavelet(
-    AudioDecoder& decoder,
-    const SpectrogramConfig& cfg,
-    const LodInfo& info,
-    uint32_t generation_id,
-    uint32_t tile_x,
-    const std::function<bool()>& is_cancelled);
-
-[[nodiscard]] std::optional<RenderedTile> compute_tile_reassigned(
-    AudioDecoder& decoder,
-    const SpectrogramConfig& cfg,
-    const LodInfo& info,
-    uint32_t generation_id,
-    uint32_t tile_x,
-    const std::function<bool()>& is_cancelled);
-
-}  // namespace detail
 
 }  // namespace tonemap::dsp

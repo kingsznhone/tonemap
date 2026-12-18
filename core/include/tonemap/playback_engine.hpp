@@ -3,14 +3,10 @@
 #include "tonemap/audio_decoder.hpp"
 #include "tonemap/types.hpp"
 
-#include <atomic>
-#include <cstdint>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
-#include <thread>
 #include <utility>
 
 namespace tonemap {
@@ -43,9 +39,6 @@ public:
 
     bool set_bandpass(const std::string& doc_id, bool enabled, double low_hz, double high_hz);
     void set_volume(float gain);
-
-    [[nodiscard]] PlaybackClockAnchor current_anchor() const;
-    [[nodiscard]] static double monotonic_ms() noexcept;
 
 private:
     struct Impl;

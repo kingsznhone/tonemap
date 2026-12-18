@@ -24,27 +24,27 @@
 ## 3. 测试与验收基线
 
 - **Catch2 单元测试（`ctest --test-dir build/release`）**：
-  1. Engine 并发异步瓦片、`generation_id` 取消与全曲体检；
+  1. Engine 并发异步瓦片、`generation_id` 取消、`TMS1` 示波器采样与全曲体检；
   2. LOD 金字塔全览至最精细层缩放一致性；
   3. 16-bit dBFS 量化编码/解码回环精度（误差 `< 0.003 dB`）；
-  4. STFT 正弦波跨窗函数幅值与频率标定；
-  5. `TMT1` 小端序二进制瓦片序列化校验。
+  4. STFT / Multi-Res / Morlet Wavelet / SSWT 正弦波幅值与频率标定；
+  5. `TMT1` 与 `TMT2` 小端序二进制瓦片序列化校验。
 - **前端检查**：`cd web && npm run build` 执行 `tsc --noEmit && vite build` 零错误。
 
 ---
 
 ## 4. 版本路线图（Roadmap）
 
-### Phase 1 — v0.1（已完成）
-- [x] `core`: FFmpeg 解码、FFTW3 四引擎瓦片金字塔（SSWT / Morlet Wavelet / Multi-Res / STFT）、`tonemap-cli` 与 Catch2 单元测试
-- [x] `core`: `miniaudio` 低延迟播放、A-B 循环、实时双二阶带通独听与音量控制
+### Phase 1 — v1.0-rc（已完成，当前基准 `VERSION = 1.0.0-rc.1`）
+- [x] `core`: FFmpeg 解码、FFTW3 四引擎瓦片金字塔（SSWT / Morlet Wavelet / Multi-Res / STFT）、`tonemap` CLI（`libpng` 无头 PNG 渲染 + JSON 体检）与 Catch2 单元测试
+- [x] `core`: `miniaudio` 低延迟播放、A-B 循环、四阶巴特沃斯带通独听与音量控制
 - [x] `core`: 单趟全曲体检（LUFS / Short-Term LUFS / True Peak / TT-DR / 波形 / Side 频谱 / 削波定位 / Hi-Res 无损鉴定）
-- [x] `host`: Windows 原生 WebView2 宿主、内嵌前端资源、自定义协议（`TMT1` / `TMT2` / `TMS1`）、原生拖放与外部浏览器链接处理
-- [x] `web`: Svelte 5 + Tailwind v4 + WebGL2 渲染器（6 套色板、Mel/线性/对数刻度、立体声声像着色、实时相位示波器、2D 断面 Tilt+冻结、全曲综合导览轨、谐波游标、框选测量尺 HUD、所见即所得 PNG 导出）
+- [x] `host`: Windows 原生 WebView2 宿主（`tonemap-gui`）、内嵌前端资源、自定义协议（`tonemap://app|tile|scope/*`）、原生拖放与外部浏览器链接处理
+- [x] `web`: Svelte 5 + Tailwind v4 + WebGL2 渲染器（6 套色板、Mel/线性/对数刻度、立体声声像着色、实时相位示波器、2D 断面 Tilt+冻结、48 px 合一导览轨、谐波游标、框选测量尺 HUD、sRGB 所见即所得 PNG 导出）
 - [x] 8 语种国际化（自动感知系统语言，默认回退英语）与「关于 Tonemap」弹窗
-- [x] 统一版本控制（`VERSION` + `TONEMAP_VERSION`）、Windows 单文件便携版 + MSIX 打包脚本与三平台手动/Release GitHub Actions CI
+- [x] 统一版本控制（`VERSION` + `TONEMAP_VERSION`）、全静态单 EXE（GUI + CLI）、MSIX 双执行别名 + `install-dev-msix.ps1`、标准 Agent Skill（`skills/tonemap/SKILL.md`）与拆分式三平台 GitHub Actions CI
 
-### Phase 2 — v0.2+（后续规划）
+### Phase 2 — v1.1+（后续规划）
 - [ ] macOS 原生 `WKWebView` 宿主与 `.app` / `.dmg` 打包
 - [ ] Linux 原生 `WebKitGTK` 宿主与 `AppImage` / `.deb` 打包
 - [ ] 按需零常驻 A/B 帘幕 / 差分频谱与残差独听（`A − B`）

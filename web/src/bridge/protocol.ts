@@ -5,7 +5,7 @@
 export const DB_MIN = -160.0;
 export const DB_MAX = 20.0;
 export const DB_RANGE = DB_MAX - DB_MIN;
-export const TILE_HEADER_BYTES = 32;
+const TILE_HEADER_BYTES = 32;
 
 export type TransformMode = "stft" | "multires" | "wavelet" | "reassigned";
 export type TileFreqAxis = "linear" | "log";
@@ -282,7 +282,7 @@ export function formatTimeSec(sec: number, showMillis = false): string {
 
 export function formatFreqHz(hz: number): string {
   if (hz >= 1000) {
-    return hz >= 10000 ? `${(hz / 1000).toFixed(2)} kHz` : `${(hz / 1000).toFixed(2)} kHz`;
+    return `${(hz / 1000).toFixed(2)} kHz`;
   }
   return `${hz.toFixed(1)} Hz`;
 }
