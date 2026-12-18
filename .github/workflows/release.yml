@@ -256,6 +256,7 @@ jobs:
           mkdir -p "${STAGE}" "${OUT_DIR}"
 
           cp build/release/core/tonemap "${STAGE}/"
+          strip --strip-all "${STAGE}/tonemap"
           cp LICENSE "${STAGE}/"
           [ -f README.md ] && cp README.md "${STAGE}/" || true
 
