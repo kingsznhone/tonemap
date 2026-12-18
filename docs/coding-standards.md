@@ -35,7 +35,7 @@
 
 ## 4. 版本路线图（Roadmap）
 
-### Phase 1 — v1.0-rc（已完成，当前基准 `VERSION = 1.0.0-rc.1`）
+### Phase 1 — v1.0.0（已完成，当前基准 `VERSION = 1.0.0`）
 - [x] `core`: FFmpeg 解码、FFTW3 四引擎瓦片金字塔（SSWT / Morlet Wavelet / Multi-Res / STFT）、`tonemap` CLI（`libpng` 无头 PNG 渲染 + JSON 体检）与 Catch2 单元测试
 - [x] `core`: `miniaudio` 低延迟播放、A-B 循环、四阶巴特沃斯带通独听与音量控制
 - [x] `core`: 单趟全曲体检（LUFS / Short-Term LUFS / True Peak / TT-DR / 波形 / Side 频谱 / 削波定位 / Hi-Res 无损鉴定）

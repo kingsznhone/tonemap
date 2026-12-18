@@ -223,32 +223,21 @@ jobs:
           path: ${{ runner.temp }}/vcpkg-cache
           key: vcpkg-rel-${{ matrix.platform }}-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'cmake/ci-triplets/*.cmake') }}
 
-      # ---------------- Windows: Single-EXE Portable (GUI + CLI) + Store-ready MSIX ----------------
-      - name: Build & package Windows Portable EXEs + MSIX
+      # ---------------- Windows: Single-EXE Portable (GUI + CLI) ----------------
+      - name: Build & package Windows Portable EXEs
         if: runner.os == 'Windows'
         shell: pwsh
-        env:
-          MSIX_IDENTITY_NAME: ${{ secrets.MSIX_IDENTITY_NAME }}
-          MSIX_PUBLISHER: ${{ secrets.MSIX_PUBLISHER }}
-          MSIX_PUBLISHER_DISPLAY_NAME: ${{ secrets.MSIX_PUBLISHER_DISPLAY_NAME }}
         run: |
           $ver = $env:TONEMAP_VERSION
-          $pkgArgs = @{
-            Version      = $ver
-            SkipWebBuild = $true
-            VcpkgRoot    = $env:VCPKG_ROOT
-          }
-          if ($env:MSIX_IDENTITY_NAME)          { $pkgArgs.IdentityName         = $env:MSIX_IDENTITY_NAME }
-          if ($env:MSIX_PUBLISHER)              { $pkgArgs.Publisher            = $env:MSIX_PUBLISHER }
-          if ($env:MSIX_PUBLISHER_DISPLAY_NAME) { $pkgArgs.PublisherDisplayName = $env:MSIX_PUBLISHER_DISPLAY_NAME }
+          .\scripts\package-windows.ps1 `
+            -Version $ver `
+            -SkipWebBuild `
+            -SkipMsix `
+            -VcpkgRoot $env:VCPKG_ROOT
 
-          .\scripts\package-windows.ps1 @pkgArgs
-
-          # Separate public GitHub Release portable assets vs private Store MSIX artifact
-          New-Item -ItemType Directory -Force -Path "artifacts/public/windows-x64", "artifacts/store-msix" | Out-Null
+          New-Item -ItemType Directory -Force -Path "artifacts/public/windows-x64" | Out-Null
           Copy-Item -Force "dist/Tonemap-$ver-win64-portable.exe" "artifacts/public/windows-x64/"
           Copy-Item -Force "dist/tonemap-$ver-win64-cli.exe" "artifacts/public/windows-x64/"
-          Copy-Item -Force "dist/Tonemap-$ver-win64.msix" "artifacts/store-msix/"
 
       # ---------------- macOS & Linux: Core CLI + web_dist Tarball ----------------
       - name: Build & package archive (macOS / Linux)
@@ -291,15 +280,6 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-      - name: Upload Microsoft Store MSIX artifact (1-day retention)
-        if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v7
-        with:
-          name: tonemap-msstore-msix
-          path: artifacts/store-msix
-          retention-days: 1
-          if-no-files-found: error
-
   attach-release-assets:
     name: Attach Public Artifacts to GitHub Release
     if: github.event_name == 'release'
@@ -315,7 +295,7 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Upload public assets to GitHub Release (excludes unsigned MSIX)
+      - name: Upload public assets to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

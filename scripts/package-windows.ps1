@@ -13,12 +13,13 @@
 [CmdletBinding()]
 param(
     [string]$Version = "",
-    [string]$IdentityName = "Tonemap.AudioSpectrogram",
-    [string]$Publisher = "CN=TonemapDev",
-    [string]$PublisherDisplayName = "Tonemap",
+    [string]$IdentityName = "",
+    [string]$Publisher = "",
+    [string]$PublisherDisplayName = "",
     [string]$VcpkgRoot = "",
     [switch]$SkipWebBuild,
-    [switch]$SkipCppBuild
+    [switch]$SkipCppBuild,
+    [switch]$SkipMsix
 )
 
 Set-StrictMode -Version Latest
@@ -35,6 +36,26 @@ if (-not $VcpkgRoot) {
 }
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+
+# Resolve MSIX identity: explicit CLI params -> local git-ignored msstore.local.json -> dev defaults
+$LocalStoreJson = Join-Path $RepoRoot "packaging\msix\msstore.local.json"
+if (-not $SkipMsix -and (Test-Path $LocalStoreJson)) {
+    $storeCfg = Get-Content -Raw -Encoding UTF8 $LocalStoreJson | ConvertFrom-Json
+    if (-not $IdentityName -and $storeCfg.PSObject.Properties["identityName"]) {
+        $IdentityName = [string]$storeCfg.identityName
+    }
+    if (-not $Publisher -and $storeCfg.PSObject.Properties["publisher"]) {
+        $Publisher = [string]$storeCfg.publisher
+    }
+    if (-not $PublisherDisplayName -and $storeCfg.PSObject.Properties["publisherDisplayName"]) {
+        $PublisherDisplayName = [string]$storeCfg.publisherDisplayName
+    }
+    Write-Host "==> Loaded Microsoft Store identity from packaging/msix/msstore.local.json" -ForegroundColor Cyan
+}
+if (-not $IdentityName)         { $IdentityName         = "Tonemap.AudioSpectrogram" }
+if (-not $Publisher)            { $Publisher            = "CN=TonemapDev" }
+if (-not $PublisherDisplayName) { $PublisherDisplayName = "Tonemap" }
+
 $PrevEnvVersion = $env:TONEMAP_VERSION
 if (-not $Version) {
     if ($PrevEnvVersion -and $PrevEnvVersion.Trim()) {
@@ -123,59 +144,82 @@ if (-not (Test-Path $CliExe)) {
     throw "CLI executable not found at $CliExe"
 }
 
-# 3. Stage portable single-EXE binaries (clean stale release files first to avoid launching old versions)
+# 3. Stage portable single-EXE binaries (clean stale versions; tolerate file lock if user has current EXE open)
 Write-Host "==> [3/4] Writing standalone portable executables (GUI + CLI)..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
-Get-ChildItem -Path $DistDir -Filter "*tonemap-*-win64*" -File -ErrorAction SilentlyContinue | Remove-Item -Force
 $PortableGuiOut = Join-Path $DistDir "Tonemap-$Version-win64-portable.exe"
 $PortableCliOut = Join-Path $DistDir "tonemap-$Version-win64-cli.exe"
-Copy-Item -Force $GuiExe $PortableGuiOut
-Copy-Item -Force $CliExe $PortableCliOut
+$MsixOut = Join-Path $DistDir "Tonemap-$Version-win64.msix"
+$KeepNames = @(
+    (Split-Path -Leaf $PortableGuiOut),
+    (Split-Path -Leaf $PortableCliOut),
+    (Split-Path -Leaf $MsixOut)
+)
+Get-ChildItem -Path $DistDir -Filter "*tonemap-*-win64*" -File -ErrorAction SilentlyContinue |
+    Where-Object { $KeepNames -notcontains $_.Name } |
+    Remove-Item -Force -ErrorAction SilentlyContinue
 
-# 4. Stage & pack MSIX (contains tonemap-gui.exe + tonemap.exe + AppxManifest.xml + Assets/ + resources.pri)
-Write-Host "==> [4/4] Packaging MSIX..." -ForegroundColor Cyan
-$AssetsDir = Join-Path $RepoRoot "packaging\msix\Assets"
-if (-not (Test-Path (Join-Path $AssetsDir "StoreLogo.png"))) {
-    python (Join-Path $RepoRoot "packaging\msix\generate_assets.py")
-    if ($LASTEXITCODE -ne 0) { throw "generate_assets.py failed." }
+foreach ($pair in @(@($GuiExe, $PortableGuiOut), @($CliExe, $PortableCliOut))) {
+    try {
+        Copy-Item -Force $pair[0] $pair[1]
+    } catch {
+        Write-Warning "Could not overwrite locked file '$($pair[1])' (close running process to refresh it); continuing MSIX packaging."
+    }
 }
 
-$StageDir = Join-Path $RepoRoot "build\msix-stage"
-if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
-New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
-
-Copy-Item -Force $GuiExe (Join-Path $StageDir "tonemap-gui.exe")
-Copy-Item -Force $CliExe (Join-Path $StageDir "tonemap.exe")
-Copy-Item -Recurse -Force $AssetsDir (Join-Path $StageDir "Assets")
-
-$ManifestTemplate = Get-Content -Raw -Encoding UTF8 (Join-Path $RepoRoot "packaging\msix\AppxManifest.xml.in")
-$ManifestXml = $ManifestTemplate `
-    -replace '@MSIX_IDENTITY_NAME@', $IdentityName `
-    -replace '@MSIX_PUBLISHER@', $Publisher `
-    -replace '@MSIX_PUBLISHER_DISPLAY_NAME@', $PublisherDisplayName `
-    -replace '@MSIX_VERSION@', $MsixVersion
-[System.IO.File]::WriteAllText((Join-Path $StageDir "AppxManifest.xml"), $ManifestXml, (New-Object System.Text.UTF8Encoding($false)))
-
-$MakePri = Find-SdkTool "makepri.exe"
-$MakeAppx = Find-SdkTool "makeappx.exe"
-$PriConfig = Join-Path $RepoRoot "build\priconfig.xml"
-
-& $MakePri createconfig /cf $PriConfig /dq en-US /o | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "makepri createconfig failed." }
-# Keep a single unified resources.pri for standalone .msix (avoid split .scale-200.pri meant for .msixbundle)
-$priXml = Get-Content -Raw -Encoding UTF8 $PriConfig
-$priXml = [regex]::Replace($priXml, '(?s)<packaging>.*?</packaging>', '')
-[System.IO.File]::WriteAllText($PriConfig, $priXml, (New-Object System.Text.UTF8Encoding($false)))
-& $MakePri new /pr $StageDir /cf $PriConfig /mn (Join-Path $StageDir "AppxManifest.xml") /of (Join-Path $StageDir "resources.pri") /o | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "makepri new failed." }
-
+# 4. Stage & pack MSIX (contains tonemap-gui.exe + tonemap.exe + AppxManifest.xml + Assets/ + resources.pri)
 $MsixOut = Join-Path $DistDir "Tonemap-$Version-win64.msix"
-& $MakeAppx pack /d $StageDir /p $MsixOut /o
-if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed." }
+if (-not $SkipMsix) {
+    Write-Host "==> [4/4] Packaging MSIX..." -ForegroundColor Cyan
+    $AssetsDir = Join-Path $RepoRoot "packaging\msix\Assets"
+    if (-not (Test-Path (Join-Path $AssetsDir "StoreLogo.png"))) {
+        python (Join-Path $RepoRoot "packaging\msix\generate_assets.py")
+        if ($LASTEXITCODE -ne 0) { throw "generate_assets.py failed." }
+    }
+
+    $StageDir = Join-Path $RepoRoot "build\msix-stage"
+    if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
+    New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
+
+    Copy-Item -Force $GuiExe (Join-Path $StageDir "tonemap-gui.exe")
+    Copy-Item -Force $CliExe (Join-Path $StageDir "tonemap.exe")
+    Copy-Item -Recurse -Force $AssetsDir (Join-Path $StageDir "Assets")
+
+    $ManifestTemplate = Get-Content -Raw -Encoding UTF8 (Join-Path $RepoRoot "packaging\msix\AppxManifest.xml.in")
+    $ManifestXml = $ManifestTemplate `
+        -replace '@MSIX_IDENTITY_NAME@', $IdentityName `
+        -replace '@MSIX_PUBLISHER@', $Publisher `
+        -replace '@MSIX_PUBLISHER_DISPLAY_NAME@', $PublisherDisplayName `
+        -replace '@MSIX_VERSION@', $MsixVersion
+    [System.IO.File]::WriteAllText((Join-Path $StageDir "AppxManifest.xml"), $ManifestXml, (New-Object System.Text.UTF8Encoding($false)))
+
+    $MakePri = Find-SdkTool "makepri.exe"
+    $MakeAppx = Find-SdkTool "makeappx.exe"
+    $PriConfig = Join-Path $RepoRoot "build\priconfig.xml"
+
+    & $MakePri createconfig /cf $PriConfig /dq en-US /o | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "makepri createconfig failed." }
+    # Keep a single unified resources.pri for standalone .msix (avoid split .scale-200.pri meant for .msixbundle)
+    $priXml = Get-Content -Raw -Encoding UTF8 $PriConfig
+    $priXml = [regex]::Replace($priXml, '(?s)<packaging>.*?</packaging>', '')
+    [System.IO.File]::WriteAllText($PriConfig, $priXml, (New-Object System.Text.UTF8Encoding($false)))
+    & $MakePri new /pr $StageDir /cf $PriConfig /mn (Join-Path $StageDir "AppxManifest.xml") /of (Join-Path $StageDir "resources.pri") /o | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "makepri new failed." }
+
+    & $MakeAppx pack /d $StageDir /p $MsixOut /o
+    if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed." }
+} else {
+    Write-Host "==> [4/4] Skipping MSIX packaging (-SkipMsix)" -ForegroundColor Yellow
+}
+
+$artifacts = @($PortableGuiOut, $PortableCliOut)
+if (-not $SkipMsix) {
+    $artifacts += $MsixOut
+}
 
 Write-Host ""
 Write-Host "Release artifacts ready:" -ForegroundColor Green
-Get-Item $PortableGuiOut, $PortableCliOut, $MsixOut | Select-Object Name, @{Name="SizeMB";Expression={[math]::Round($_.Length / 1MB, 2)}}, FullName | Format-Table -AutoSize
+Get-Item $artifacts | Select-Object Name, @{Name="SizeMB";Expression={[math]::Round($_.Length / 1MB, 2)}}, FullName | Format-Table -AutoSize
 } finally {
     if ($null -eq $PrevEnvVersion) {
         Remove-Item Env:TONEMAP_VERSION -ErrorAction SilentlyContinue

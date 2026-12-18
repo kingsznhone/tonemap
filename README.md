@@ -108,7 +108,7 @@ tonemap/
 
 在 GitHub Actions 中工作流分为两套（共享同一套 Release-only vcpkg 二进制缓存，所有 Artifact 均保留 1 天）：
 - [`test.yml`](./.github/workflows/test.yml)（手动 `workflow_dispatch`）：三平台测试矩阵（`web` 前端类型检查构建 + Windows/macOS/Linux `Catch2` 单元测试与 CLI 冒烟）；
-- [`release.yml`](./.github/workflows/release.yml)（`release: [published]` 或手动 `workflow_dispatch`）：从 Tag/输入/`VERSION` 解析 SemVer，全平台构建打包，仅把免费公开产物（Windows 双便携单文件 EXE + macOS/Linux Tarball）上传至 GitHub Release，微软商店 `.msix` 单独存为 1 天有效期的 `tonemap-msstore-msix` Artifact。
+- [`release.yml`](./.github/workflows/release.yml)（`release: [published]` 或手动 `workflow_dispatch`）：从 Tag/输入/`VERSION` 解析 SemVer，全平台构建并上传公开产物（Windows 传入 `-SkipMsix` 仅打包双便携单文件 EXE + macOS/Linux Tarball）至 GitHub Release；微软商店 `.msix` 仅在本地通过 `scripts/package-windows.ps1`（自动读取未跟踪的 `packaging/msix/msstore.local.json`）生成并直接上传商店。
 
 ### 本地开发与打包（Windows）
 
@@ -126,7 +126,7 @@ cmake --build --preset release --parallel
 ctest --test-dir build/release --output-on-failure
 
 # 3. 打包单文件便携版（GUI + CLI）与 MSIX（可临时用 $env:TONEMAP_VERSION 覆盖版本号）
-$env:TONEMAP_VERSION = "1.0.0-rc.1"
+$env:TONEMAP_VERSION = "1.0.0"
 .\scripts\package-windows.ps1
 
 # 4. 本地开发者模式一键注册/覆盖安装开发版 MSIX（自动注册 tonemap 与 tonemap-gui 到 PATH）

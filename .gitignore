@@ -53,3 +53,6 @@ Thumbs.db
 *.m4a
 *.ogg
 *.opus
+
+# Local private config / Microsoft Store Partner Center identity
+*.local.json

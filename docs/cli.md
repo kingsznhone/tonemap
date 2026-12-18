@@ -17,7 +17,7 @@
 
 ```bash
 tonemap version
-# 输出示例：Tonemap 1.0.0-rc.1
+# 输出示例：Tonemap 1.0.0
 ```
 
 ---
@@ -92,7 +92,7 @@ tonemap info ./album -r --pretty -o inventory.json
 
 ```json
 {
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0",
   "command": "info",
   "count": 1,
   "results": [
@@ -261,7 +261,7 @@ tonemap render mix.wav -o chorus_pan.png --channel stereo_pan --start 30 --end 6
 ```json
 {
   "ok": true,
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0",
   "command": "render",
   "input": "D:\\music\\song.flac",
   "output": "spec.png",

@@ -29,12 +29,18 @@
     <TargetDeviceFamily
       Name="Windows.Desktop"
       MinVersion="10.0.19041.0"
-      MaxVersionTested="10.0.26100.0" />
+      MaxVersionTested="10.0.26300.0" />
   </Dependencies>
 
   <Resources>
     <Resource Language="en-US" />
     <Resource Language="zh-CN" />
+    <Resource Language="zh-TW" />
+    <Resource Language="ja-JP" />
+    <Resource Language="ko-KR" />
+    <Resource Language="de-DE" />
+    <Resource Language="fr-FR" />
+    <Resource Language="es-ES" />
   </Resources>
 
   <Applications>
@@ -104,8 +110,7 @@
         Description="Command-line audio spectrogram, loudness, and Hi-Res analyzer"
         BackgroundColor="#11151E"
         Square150x150Logo="Assets\Square150x150Logo.png"
-        Square44x44Logo="Assets\Square44x44Logo.png"
-        AppListEntry="none" />
+        Square44x44Logo="Assets\Square44x44Logo.png" />
 
       <Extensions>
         <uap5:Extension
