@@ -136,7 +136,7 @@ jobs:
           $cmd = "call `"$vcvars`" >nul && cmake --preset release `"-DCMAKE_TOOLCHAIN_FILE=$toolchain`" -DTONEMAP_EMBED_WEB_DIST=OFF && cmake --build --preset release --parallel && ctest --test-dir build/release --output-on-failure"
           cmd.exe /c $cmd
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\build\release\core\tonemap-cli.exe --version
+          .\build\release\core\tonemap.exe version
 
       - name: Build & run Catch2 unit tests (macOS / Linux)
         if: runner.os != 'Windows'
@@ -158,5 +158,5 @@ jobs:
             -DTONEMAP_BUILD_TESTS=ON
 
           cmake --build build/release --parallel
-          ./build/release/core/tonemap-cli --version
+          ./build/release/core/tonemap version
           ctest --test-dir build/release --output-on-failure

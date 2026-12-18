@@ -45,12 +45,23 @@ elseif(APPLE)
 endif()
 
 if(TONEMAP_BUILD_CLI)
+    find_package(nlohmann_json CONFIG REQUIRED)
+    find_package(PNG REQUIRED)
     add_executable(tonemap-cli
         src/cli_main.cpp
+        src/cli_png_render.cpp
+    )
+    set_target_properties(tonemap-cli PROPERTIES
+        OUTPUT_NAME "tonemap"
     )
     target_link_libraries(tonemap-cli
         PRIVATE
             tonemap_core
             tonemap_warnings
+            nlohmann_json::nlohmann_json
+            PNG::PNG
     )
+    if(WIN32)
+        target_link_libraries(tonemap-cli PRIVATE shell32)
+    endif()
 endif()

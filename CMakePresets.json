@@ -33,7 +33,7 @@
         "VCPKG_INSTALLED_DIR": "${sourceDir}/vcpkg_installed_static",
         "TONEMAP_STATIC_RUNTIME": "ON",
         "TONEMAP_EMBED_WEB_DIST": "ON",
-        "TONEMAP_BUILD_CLI": "OFF",
+        "TONEMAP_BUILD_CLI": "ON",
         "TONEMAP_BUILD_TESTS": "OFF"
       }
     },

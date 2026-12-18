@@ -19,9 +19,9 @@ BEGIN
             VALUE "CompanyName", "Tonemap\0"
             VALUE "FileDescription", "Tonemap — Audio Spectrogram Analyzer\0"
             VALUE "FileVersion", "@TONEMAP_VERSION_FULL@\0"
-            VALUE "InternalName", "tonemap\0"
+            VALUE "InternalName", "tonemap-gui\0"
             VALUE "LegalCopyright", "GNU GPLv3\0"
-            VALUE "OriginalFilename", "tonemap.exe\0"
+            VALUE "OriginalFilename", "tonemap-gui.exe\0"
             VALUE "ProductName", "Tonemap\0"
             VALUE "ProductVersion", "@TONEMAP_VERSION_FULL@\0"
         END

@@ -51,6 +51,9 @@ if(WIN32)
 endif()
 
 add_executable(tonemap ${HOST_SOURCES})
+set_target_properties(tonemap PROPERTIES
+    OUTPUT_NAME "tonemap-gui"
+)
 
 target_include_directories(tonemap
     PRIVATE

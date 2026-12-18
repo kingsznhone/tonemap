@@ -6,6 +6,7 @@
   "license": "GPL-3.0-only",
   "dependencies": [
     "nlohmann-json",
+    "libpng",
     "fftw3",
     "miniaudio",
     "catch2",

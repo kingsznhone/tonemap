@@ -28,7 +28,10 @@
   - `Shift+Drag` / `Alt+Drag` 框选自动切换为 **测量尺 HUD**（实时换算 `Δt / Hz / BPM` 与 `Δf / 半音 / 八度`）。
 - **8 语种本地化 & 现代分发**：
   - 内置 **简体中文 / 繁體中文 / English / 日本語 / 한국어 / Deutsch / Français / Español**，启动自动匹配系统语言（不支持时回退英语）；
-  - Windows 提供 **约 20 MB 零外部依赖单文件便携版（Portable EXE）** 与 **Microsoft Store 单 EXE MSIX 安装包**。
+  - Windows 提供 **约 20 MB 零外部依赖单文件便携版（GUI + CLI）** 与 **Microsoft Store MSIX 安装包**（自动注册 `tonemap` CLI 与 `tonemap-gui` 到用户 PATH）。
+- **命令行工具（`tonemap` CLI，AI Agent 友好）**：
+  - 严格子命令设计：`tonemap analyze`（响度/削波/无损鉴定/8 频段能量/低频 M/S 平衡）、`tonemap info`（< 5 ms 极速元数据探测）、`tonemap render`（基于 `libpng` 无头频谱图 PNG 渲染）、`tonemap open`（拉起 `tonemap-gui`）；
+  - 原生支持 `--json` / `--pretty` 与 `-o/--output <path>` 直写文件，避免管道缓冲区截断。
 
 ---
 
@@ -74,7 +77,7 @@ tonemap/
 ├── vcpkg.json                 # C++ 第三方依赖清单（FFmpeg / FFTW3 / miniaudio / Catch2 等）
 ├── LICENSE                    # GNU General Public License v3.0 (GPLv3)
 ├── .github/workflows/         # 手动 / Release 触发三平台测试与打包矩阵
-├── core/                      # 纯 C++20 引擎库、tonemap-cli 与 Catch2 单元测试
+├── core/                      # 纯 C++20 引擎库、tonemap CLI 与 Catch2 单元测试
 ├── host/                      # 原生桌面宿主（Win32 WebView2 + 内嵌前端资源 + .rc 版本信息）
 ├── packaging/msix/            # MSIX 清单模板与多 DPI 商店资产生成器
 ├── scripts/package-windows.ps1# Windows 单文件 Portable EXE + MSIX 一键打包脚本
@@ -93,7 +96,7 @@ tonemap/
 
 ### 统一版本号机制
 
-全仓库（C++ `tonemap-cli` / Windows `.exe` 文件属性 / MSIX 清单 / 前端关于弹窗 / 打包文件名）共用单一版本源，解析优先级如下：
+全仓库（C++ `tonemap` CLI / Windows `.exe` 文件属性 / MSIX 清单 / 前端关于弹窗 / 打包文件名）共用单一版本源，解析优先级如下：
 
 1. **环境变量 `TONEMAP_VERSION`**（最高优先级，自动去除可选前导 `v`，如 `TONEMAP_VERSION=v0.2.0` → `0.2.0`）；
 2. **仓库根目录 [`VERSION`](./VERSION)** 文件（本地开发默认读取）。
@@ -116,9 +119,29 @@ cmake --preset release
 cmake --build --preset release --parallel
 ctest --test-dir build/release --output-on-failure
 
-# 3. 打包单文件便携版 + MSIX（可临时用 $env:TONEMAP_VERSION 覆盖版本号）
-$env:TONEMAP_VERSION = "0.1.0"
+# 3. 打包单文件便携版（GUI + CLI）与 MSIX（可临时用 $env:TONEMAP_VERSION 覆盖版本号）
+$env:TONEMAP_VERSION = "1.0.0-rc.1"
 .\scripts\package-windows.ps1
+```
+
+### 命令行用法（`tonemap` CLI）
+
+```powershell
+# 查看版本与帮助
+tonemap version
+tonemap help
+
+# 极速元数据探测（< 5 ms）
+tonemap info track.flac --json
+
+# 批量母带体检 + 无损鉴定，直接写出 JSON 文件
+tonemap analyze .\album_dir -r --pretty -o report.json
+
+# 无头渲染高清频谱图 PNG（libpng 压缩）
+tonemap render track.flac -o spec.png --mode reassigned --scale mel --palette inferno --width 1280 --height 600 --json
+
+# 从命令行拉起桌面 GUI（tonemap-gui）
+tonemap open track.flac
 ```
 
 ---

@@ -218,9 +218,10 @@ jobs:
 
           .\scripts\package-windows.ps1 @pkgArgs
 
-          # Separate public GitHub Release portable asset vs private Store MSIX artifact
+          # Separate public GitHub Release portable assets vs private Store MSIX artifact
           New-Item -ItemType Directory -Force -Path "artifacts/public/windows-x64", "artifacts/store-msix" | Out-Null
           Copy-Item -Force "dist/Tonemap-$ver-win64-portable.exe" "artifacts/public/windows-x64/"
+          Copy-Item -Force "dist/tonemap-$ver-win64-cli.exe" "artifacts/public/windows-x64/"
           Copy-Item -Force "dist/Tonemap-$ver-win64.msix" "artifacts/store-msix/"
 
       # ---------------- macOS & Linux: Core CLI + web_dist Tarball ----------------
@@ -245,14 +246,14 @@ jobs:
             -DTONEMAP_BUILD_TESTS=OFF
 
           cmake --build build/release --parallel
-          ./build/release/core/tonemap-cli --version
+          ./build/release/core/tonemap version
 
           VER="${TONEMAP_VERSION}"
           STAGE="build/stage/Tonemap-${VER}-${{ matrix.platform }}"
           OUT_DIR="artifacts/public/${{ matrix.platform }}"
           mkdir -p "${STAGE}" "${OUT_DIR}"
 
-          cp build/release/core/tonemap-cli "${STAGE}/"
+          cp build/release/core/tonemap "${STAGE}/"
           cp -R web/dist "${STAGE}/web_dist"
           cp LICENSE "${STAGE}/"
           [ -f README.md ] && cp README.md "${STAGE}/" || true

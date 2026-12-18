@@ -1,8 +1,9 @@
 <#
 .SYNOPSIS
     Builds and packages Tonemap for Windows release:
-      1) dist/Tonemap-<Version>-win64-portable.exe (standalone single-file executable)
-      2) dist/Tonemap-<Version>-win64.msix         (Microsoft Store / MSIX single-EXE package)
+      1) dist/Tonemap-<Version>-win64-portable.exe (standalone single-file GUI executable)
+      2) dist/tonemap-<Version>-win64-cli.exe      (standalone single-file CLI executable)
+      3) dist/Tonemap-<Version>-win64.msix         (Microsoft Store / MSIX package with GUI + CLI)
 
 .EXAMPLE
     .\scripts\package-windows.ps1
@@ -54,7 +55,8 @@ if ($Version -match '^(\d+\.\d+\.\d+)') {
 Write-Host "==> Packaging Tonemap v$Version (MSIX: $MsixVersion)" -ForegroundColor Green
 
 $DistDir = Join-Path $RepoRoot "dist"
-$StaticExe = Join-Path $RepoRoot "build\release-static\host\tonemap.exe"
+$StaticGuiExe = Join-Path $RepoRoot "build\release-static\host\tonemap-gui.exe"
+$StaticCliExe = Join-Path $RepoRoot "build\release-static\core\tonemap.exe"
 
 try {
 $env:TONEMAP_VERSION = $Version
@@ -104,9 +106,9 @@ if (-not $SkipWebBuild) {
     }
 }
 
-# 2. Configure & build static single-EXE binary
+# 2. Configure & build static single-EXE binaries (tonemap-gui.exe + tonemap.exe)
 if (-not $SkipCppBuild) {
-    Write-Host "==> [2/4] Building static single-EXE tonemap.exe (x64-windows-static)..." -ForegroundColor Cyan
+    Write-Host "==> [2/4] Building static tonemap-gui.exe + tonemap.exe (x64-windows-static)..." -ForegroundColor Cyan
     $vcvars = Find-VcVars64
     $toolchain = (Join-Path $VcpkgRoot "scripts\buildsystems\vcpkg.cmake") -replace '\\', '/'
     $installedDir = (Join-Path $RepoRoot "vcpkg_installed_static") -replace '\\', '/'
@@ -115,18 +117,23 @@ if (-not $SkipCppBuild) {
     if ($LASTEXITCODE -ne 0) { throw "CMake release-static build failed." }
 }
 
-if (-not (Test-Path $StaticExe)) {
-    throw "Static executable not found at $StaticExe"
+if (-not (Test-Path $StaticGuiExe)) {
+    throw "Static GUI executable not found at $StaticGuiExe"
+}
+if (-not (Test-Path $StaticCliExe)) {
+    throw "Static CLI executable not found at $StaticCliExe"
 }
 
-# 3. Stage portable single-EXE (clean stale Tonemap-* release files first to avoid launching old versions)
-Write-Host "==> [3/4] Writing standalone portable executable..." -ForegroundColor Cyan
+# 3. Stage portable single-EXE binaries (clean stale release files first to avoid launching old versions)
+Write-Host "==> [3/4] Writing standalone portable executables (GUI + CLI)..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
-Get-ChildItem -Path $DistDir -Filter "Tonemap-*-win64*" -File -ErrorAction SilentlyContinue | Remove-Item -Force
-$PortableOut = Join-Path $DistDir "Tonemap-$Version-win64-portable.exe"
-Copy-Item -Force $StaticExe $PortableOut
+Get-ChildItem -Path $DistDir -Filter "*tonemap-*-win64*" -File -ErrorAction SilentlyContinue | Remove-Item -Force
+$PortableGuiOut = Join-Path $DistDir "Tonemap-$Version-win64-portable.exe"
+$PortableCliOut = Join-Path $DistDir "tonemap-$Version-win64-cli.exe"
+Copy-Item -Force $StaticGuiExe $PortableGuiOut
+Copy-Item -Force $StaticCliExe $PortableCliOut
 
-# 4. Stage & pack MSIX (contains ONLY tonemap.exe + AppxManifest.xml + Assets/ + resources.pri)
+# 4. Stage & pack MSIX (contains tonemap-gui.exe + tonemap.exe + AppxManifest.xml + Assets/ + resources.pri)
 Write-Host "==> [4/4] Packaging MSIX..." -ForegroundColor Cyan
 $AssetsDir = Join-Path $RepoRoot "packaging\msix\Assets"
 if (-not (Test-Path (Join-Path $AssetsDir "StoreLogo.png"))) {
@@ -138,7 +145,8 @@ $StageDir = Join-Path $RepoRoot "build\msix-stage"
 if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 
-Copy-Item -Force $StaticExe (Join-Path $StageDir "tonemap.exe")
+Copy-Item -Force $StaticGuiExe (Join-Path $StageDir "tonemap-gui.exe")
+Copy-Item -Force $StaticCliExe (Join-Path $StageDir "tonemap.exe")
 Copy-Item -Recurse -Force $AssetsDir (Join-Path $StageDir "Assets")
 
 $ManifestTemplate = Get-Content -Raw -Encoding UTF8 (Join-Path $RepoRoot "packaging\msix\AppxManifest.xml.in")
@@ -168,7 +176,7 @@ if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed." }
 
 Write-Host ""
 Write-Host "Release artifacts ready:" -ForegroundColor Green
-Get-Item $PortableOut, $MsixOut | Select-Object Name, @{Name="SizeMB";Expression={[math]::Round($_.Length / 1MB, 2)}}, FullName | Format-Table -AutoSize
+Get-Item $PortableGuiOut, $PortableCliOut, $MsixOut | Select-Object Name, @{Name="SizeMB";Expression={[math]::Round($_.Length / 1MB, 2)}}, FullName | Format-Table -AutoSize
 } finally {
     if ($null -eq $PrevEnvVersion) {
         Remove-Item Env:TONEMAP_VERSION -ErrorAction SilentlyContinue
