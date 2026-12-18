@@ -1,3 +1,4 @@
+#include "cli_embedded_skill.hpp"
 #include "cli_png_render.hpp"
 #include "tonemap/engine.hpp"
 
@@ -92,6 +93,7 @@ void print_usage() {
         << "  info    <file|dir> [...]   Fast container & stream metadata probe (< 5 ms)\n"
         << "  render  <file> -o <png>    Headless spectrogram PNG renderer (SSWT / Wavelet / Multi-Res / STFT)\n"
         << "  open    [file ...]         Launch the Tonemap desktop GUI (tonemap-gui)\n"
+        << "  skill   [-o <path>]        Print or export the bundled Agent Skill (SKILL.md)\n"
         << "  version                    Print Tonemap version\n"
         << "  help                       Show this help message\n\n"
         << "Common Options (analyze / info):\n"
@@ -641,6 +643,33 @@ int cmd_open_gui(const std::vector<std::string>& args) {
 #endif
 }
 
+int cmd_skill(const std::vector<std::string>& args) {
+    std::string output_path;
+    for (size_t i = 2; i < args.size(); ++i) {
+        const auto& a = args[i];
+        if (a == "-o" || a == "--output") {
+            if (i + 1 >= args.size()) {
+                std::cerr << "Error: option " << a << " requires a value.\n";
+                return 2;
+            }
+            output_path = args[++i];
+        } else if (a == "-h" || a == "--help") {
+            print_usage();
+            return 0;
+        } else {
+            std::cerr << "Error: unexpected argument '" << a << "'.\n"
+                      << "Usage: tonemap skill [-o <path>]\n";
+            return 2;
+        }
+    }
+
+    const std::string content(tonemap::cli::embedded_skill_markdown());
+    if (!emit_text_output(content, output_path)) {
+        return 1;
+    }
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -682,8 +711,11 @@ int main(int argc, char** argv) {
     if (cmd == "open") {
         return cmd_open_gui(args);
     }
+    if (cmd == "skill") {
+        return cmd_skill(args);
+    }
 
     std::cerr << "Error: unknown command '" << cmd << "'.\n"
-              << "Expected one of: analyze, info, render, open, version, help.\n";
+              << "Expected one of: analyze, info, render, open, skill, version, help.\n";
     return 2;
 }

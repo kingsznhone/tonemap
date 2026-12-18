@@ -47,9 +47,29 @@ endif()
 if(TONEMAP_BUILD_CLI)
     find_package(nlohmann_json CONFIG REQUIRED)
     find_package(PNG REQUIRED)
+
+    set(EMBEDDED_SKILL_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/embedded_skill_generated.cpp")
+    set(SKILL_SOURCE_FILE "${CMAKE_SOURCE_DIR}/skills/tonemap/SKILL.md")
+    add_custom_command(
+        OUTPUT "${EMBEDDED_SKILL_CPP}"
+        COMMAND ${CMAKE_COMMAND}
+            "-DSKILL_FILE=${SKILL_SOURCE_FILE}"
+            "-DOUTPUT_CPP=${EMBEDDED_SKILL_CPP}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_skill.cmake"
+        DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_skill.cmake"
+            "${SKILL_SOURCE_FILE}"
+        COMMENT "Embedding skills/tonemap/SKILL.md into tonemap CLI"
+    )
+
     add_executable(tonemap
         src/cli_main.cpp
         src/cli_png_render.cpp
+        "${EMBEDDED_SKILL_CPP}"
+    )
+    target_include_directories(tonemap
+        PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src"
     )
     target_link_libraries(tonemap
         PRIVATE

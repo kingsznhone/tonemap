@@ -30,7 +30,7 @@
   - 内置 **简体中文 / 繁體中文 / English / 日本語 / 한국어 / Deutsch / Français / Español**，启动自动匹配系统语言（不支持时回退英语）；
   - Windows 提供 **约 20 MB 零外部依赖独立便携版（GUI + CLI 各单文件）** 与 **Microsoft Store MSIX 安装包**（自动注册 `tonemap` CLI 与 `tonemap-gui` 到用户 PATH）。
 - **命令行工具（`tonemap` CLI，AI Agent 友好）**：
-  - 严格子命令设计：`tonemap analyze`（响度/削波/无损鉴定/8 频段能量/低频 M/S 平衡）、`tonemap info`（< 5 ms 极速元数据探测）、`tonemap render`（基于 `libpng` 无头频谱图 PNG 渲染）、`tonemap open`（Windows 下拉起 `tonemap-gui`）；
+  - 严格子命令设计：`tonemap analyze`（响度/削波/无损鉴定/8 频段能量/低频 M/S 平衡）、`tonemap info`（< 5 ms 极速元数据探测）、`tonemap render`（基于 `libpng` 无头频谱图 PNG 渲染）、`tonemap open`（Windows 下拉起 `tonemap-gui`）、`tonemap skill`（打印或导出内置官方 Agent `SKILL.md`）；
   - 原生支持 `--json` / `--pretty` 与 `-o/--output <path>` 直写文件，避免管道缓冲区截断。
 
 ---

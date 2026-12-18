@@ -36,6 +36,7 @@ tonemap <command> [options] <arguments>
 | `info` | 极速容器与音轨元数据探测（仅解析文件头，不解码音频） | `< 5 ms` / 曲 |
 | `render` | 无头渲染高精度频谱图 PNG（`libpng` 压缩，支持 4 引擎 / 3 纵轴 / 6 色板 / 6 声道模式 / 局部时空裁剪） | ~0.3–1.5 s / 图 |
 | `open` | 从终端拉起桌面端 `tonemap-gui`（可附带音频文件路径） | 即时 |
+| `skill` | 打印或导出内嵌的官方 Agent Skill（`SKILL.md`） | `< 1 ms` |
 | `version` | 输出版本号（别名 `--version` / `-V`） | `< 1 ms` |
 | `help` | 打印完整帮助信息（别名 `--help` / `-h`） | `< 1 ms` |
 
@@ -294,18 +295,33 @@ tonemap open .\master.flac
 
 ---
 
-## 4. 批处理与 AI Agent 集成建议
+### 3.5 `tonemap skill` — 打印或导出内置 Agent Skill
 
-### 安装官方 Agent Skill（可选）
-
-仓库根目录内置了符合开放 Agent Skills 规范的 [`skills/tonemap/SKILL.md`](../skills/tonemap/SKILL.md)，可供主流 AI 编程助手（Antigravity、Claude Code、Codex、Cursor、Gemini CLI 等）按需安装：
+直接输出二进制内嵌的官方 [`SKILL.md`](../skills/tonemap/SKILL.md) 文本（不依赖外部目录、跨平台离线可用），方便任意 AI Agent 即时读取或导出到各自环境的 Skills 目录：
 
 ```bash
-# 方式 1：通过 Open Agent Skills CLI 一键安装
-npx skills add kingsznhone/tonemap
+# 直接打印到 stdout（AI Agent 可直接读取）
+tonemap skill
 
-# 方式 2：手动将 skills/tonemap/ 复制到你的 Agent 全局 Skills 目录
-# 例如 ~/.agents/skills/tonemap/、~/.claude/skills/tonemap/ 或 ~/.gemini/config/skills/tonemap/
+# 导出到指定 Agent 的 Skills 目录（自动创建父目录）
+tonemap skill -o ~/.agents/skills/tonemap/SKILL.md
+```
+
+---
+
+## 4. 批处理与 AI Agent 集成建议
+
+### 获取官方 Agent Skill（可选）
+
+官方提供符合开放 Agent Skills 规范的 [`skills/tonemap/SKILL.md`](../skills/tonemap/SKILL.md)（同时已直接内嵌在 `tonemap` CLI 中），可供主流 AI 编程助手（Antigravity、Claude Code、Codex、Cursor、Gemini CLI 等）按需获取：
+
+```bash
+# 方式 1：直接通过已安装的 CLI 打印或导出到你所用 Agent 的 Skills 目录（离线可用）
+tonemap skill
+tonemap skill -o ~/.agents/skills/tonemap/SKILL.md
+
+# 方式 2：通过 Open Agent Skills CLI 从仓库安装
+npx skills add kingsznhone/tonemap
 ```
 
 ### 避免大批量 stdout 截断
