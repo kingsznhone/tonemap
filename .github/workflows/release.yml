@@ -22,7 +22,7 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
     steps:
       - name: Checkout repository (with tags)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           fetch-tags: true
@@ -70,12 +70,12 @@ jobs:
       TONEMAP_VERSION: ${{ needs.resolve-version.outputs.version }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "26"
           cache: npm
           cache-dependency-path: web/package-lock.json
 
@@ -86,7 +86,7 @@ jobs:
           npm run build
 
       - name: Upload web/dist bundle (1-day retention)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: web-dist
           path: web/dist
@@ -115,10 +115,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download built web/dist bundle
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: web-dist
           path: web/dist
@@ -140,13 +140,14 @@ jobs:
           "VCPKG_DEFAULT_BINARY_CACHE=$cacheDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "VCPKG_DISABLE_METRICS=1" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Restore vcpkg binary cache
-        uses: actions/cache@v4
+      - name: Restore vcpkg binary cache (shared with Test)
+        id: vcpkg-cache
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/vcpkg-cache
-          key: vcpkg-pkg-${{ matrix.platform }}-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json') }}
+          key: vcpkg-rel-${{ matrix.platform }}-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'cmake/ci-triplets/*.cmake') }}
           restore-keys: |
-            vcpkg-pkg-${{ matrix.platform }}-${{ matrix.triplet }}-
+            vcpkg-rel-${{ matrix.platform }}-${{ matrix.triplet }}-
 
       - name: Install build prerequisites (Linux)
         if: runner.os == 'Linux'
@@ -193,8 +194,36 @@ jobs:
           }
           "VCPKG_ROOT=$vcpkgDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      # ---------------- Windows: Single-EXE Portable + Store-ready MSIX (static build only) ----------------
-      - name: Build & package Windows Portable EXE + MSIX
+      - name: Install vcpkg dependencies (Release-only, Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vcpkg = Join-Path $env:VCPKG_ROOT "vcpkg.exe"
+          & $vcpkg install `
+            --triplet ${{ matrix.triplet }} `
+            --overlay-triplets=cmake/ci-triplets `
+            --x-install-root=vcpkg_installed_static
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install vcpkg dependencies (Release-only, macOS / Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          "${VCPKG_ROOT}/vcpkg" install \
+            --triplet "${{ matrix.triplet }}" \
+            --overlay-triplets=cmake/ci-triplets \
+            --x-install-root=vcpkg_installed
+
+      - name: Save vcpkg binary cache immediately
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: vcpkg-rel-${{ matrix.platform }}-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'cmake/ci-triplets/*.cmake') }}
+
+      # ---------------- Windows: Single-EXE Portable (GUI + CLI) + Store-ready MSIX ----------------
+      - name: Build & package Windows Portable EXEs + MSIX
         if: runner.os == 'Windows'
         shell: pwsh
         env:
@@ -202,10 +231,6 @@ jobs:
           MSIX_PUBLISHER: ${{ secrets.MSIX_PUBLISHER }}
           MSIX_PUBLISHER_DISPLAY_NAME: ${{ secrets.MSIX_PUBLISHER_DISPLAY_NAME }}
         run: |
-          $vcpkg = Join-Path $env:VCPKG_ROOT "vcpkg.exe"
-          & $vcpkg install --triplet x64-windows-static --x-install-root=vcpkg_installed_static
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
           $ver = $env:TONEMAP_VERSION
           $pkgArgs = @{
             Version      = $ver
@@ -230,10 +255,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "${VCPKG_ROOT}/vcpkg" install \
-            --triplet "${{ matrix.triplet }}" \
-            --x-install-root=vcpkg_installed
-
           cmake -S . -B build/release -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE="${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake" \
@@ -263,7 +284,7 @@ jobs:
           ls -lh "${OUT_DIR}"
 
       - name: Upload ${{ matrix.platform }} release artifact (1-day retention)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tonemap-public-${{ matrix.platform }}
           path: artifacts/public/${{ matrix.platform }}
@@ -272,7 +293,7 @@ jobs:
 
       - name: Upload Microsoft Store MSIX artifact (1-day retention)
         if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tonemap-msstore-msix
           path: artifacts/store-msix
@@ -288,7 +309,7 @@ jobs:
       contents: write
     steps:
       - name: Download public platform artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           pattern: tonemap-public-*
           path: release-assets

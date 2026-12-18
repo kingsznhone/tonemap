@@ -12,12 +12,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "26"
           cache: npm
           cache-dependency-path: web/package-lock.json
 
@@ -38,7 +38,7 @@ jobs:
         include:
           - os: windows-latest
             platform: windows-x64
-            triplet: x64-windows
+            triplet: x64-windows-static
           - os: macos-15
             platform: macos-arm64
             triplet: arm64-osx
@@ -48,7 +48,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Prepare vcpkg binary cache (Unix)
         if: runner.os != 'Windows'
@@ -67,13 +67,14 @@ jobs:
           "VCPKG_DEFAULT_BINARY_CACHE=$cacheDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "VCPKG_DISABLE_METRICS=1" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Restore vcpkg binary cache
-        uses: actions/cache@v4
+      - name: Restore vcpkg binary cache (shared with Release)
+        id: vcpkg-cache
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/vcpkg-cache
-          key: vcpkg-test-${{ matrix.platform }}-${{ hashFiles('vcpkg.json') }}
+          key: vcpkg-rel-${{ matrix.platform }}-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'cmake/ci-triplets/*.cmake') }}
           restore-keys: |
-            vcpkg-test-${{ matrix.platform }}-
+            vcpkg-rel-${{ matrix.platform }}-${{ matrix.triplet }}-
 
       - name: Install build prerequisites (Linux)
         if: runner.os == 'Linux'
@@ -120,33 +121,53 @@ jobs:
           }
           "VCPKG_ROOT=$vcpkgDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Build & run Catch2 unit tests (Windows)
+      - name: Install vcpkg dependencies (Release-only, Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $vcpkg = Join-Path $env:VCPKG_ROOT "vcpkg.exe"
-          & $vcpkg install --triplet x64-windows --x-install-root=vcpkg_installed
+          & $vcpkg install `
+            --triplet ${{ matrix.triplet }} `
+            --overlay-triplets=cmake/ci-triplets `
+            --x-install-root=vcpkg_installed_static
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vsInst = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $vcvars = Join-Path $vsInst "VC\Auxiliary\Build\vcvars64.bat"
-          $toolchain = (Join-Path $env:VCPKG_ROOT "scripts\buildsystems\vcpkg.cmake") -replace '\\', '/'
-
-          $cmd = "call `"$vcvars`" >nul && cmake --preset release `"-DCMAKE_TOOLCHAIN_FILE=$toolchain`" -DTONEMAP_EMBED_WEB_DIST=OFF && cmake --build --preset release --parallel && ctest --test-dir build/release --output-on-failure"
-          cmd.exe /c $cmd
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\build\release\core\tonemap.exe version
-
-      - name: Build & run Catch2 unit tests (macOS / Linux)
+      - name: Install vcpkg dependencies (Release-only, macOS / Linux)
         if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
           "${VCPKG_ROOT}/vcpkg" install \
             --triplet "${{ matrix.triplet }}" \
+            --overlay-triplets=cmake/ci-triplets \
             --x-install-root=vcpkg_installed
 
+      - name: Save vcpkg binary cache immediately (preserved even if tests fail)
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: vcpkg-rel-${{ matrix.platform }}-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'cmake/ci-triplets/*.cmake') }}
+
+      - name: Build & run Catch2 unit tests (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsInst = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vcvars = Join-Path $vsInst "VC\Auxiliary\Build\vcvars64.bat"
+          $toolchain = (Join-Path $env:VCPKG_ROOT "scripts\buildsystems\vcpkg.cmake") -replace '\\', '/'
+
+          $cmd = "call `"$vcvars`" >nul && cmake --preset release-static `"-DCMAKE_TOOLCHAIN_FILE=$toolchain`" -DTONEMAP_EMBED_WEB_DIST=OFF -DTONEMAP_BUILD_TESTS=ON && cmake --build --preset release-static --parallel && ctest --test-dir build/release-static --output-on-failure"
+          cmd.exe /c $cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\build\release-static\core\tonemap.exe version
+
+      - name: Build & run Catch2 unit tests (macOS / Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
           cmake -S . -B build/release -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE="${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake" \
