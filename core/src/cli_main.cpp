@@ -23,8 +23,6 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
-#else
-#include <unistd.h>
 #endif
 
 namespace {

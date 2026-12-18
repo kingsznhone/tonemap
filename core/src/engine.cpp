@@ -116,6 +116,11 @@ public:
             stopping_ = true;
         }
         cv_.notify_all();
+        for (auto& worker : workers_) {
+            if (worker.joinable()) {
+                worker.join();
+            }
+        }
     }
 
     void enqueue(std::function<void()> task) {
@@ -148,7 +153,7 @@ private:
     std::condition_variable cv_;
     std::deque<std::function<void()>> queue_;
     bool stopping_ = false;
-    std::vector<std::jthread> workers_;
+    std::vector<std::thread> workers_;
 };
 
 struct DocumentState {
@@ -161,7 +166,14 @@ struct DocumentState {
     std::atomic<uint32_t> active_generation{1};
     std::atomic<uint32_t> min_valid_generation{1};
     std::atomic<bool> closed{false};
-    std::jthread metrics_thread;
+    std::thread metrics_thread;
+
+    ~DocumentState() {
+        closed.store(true, std::memory_order_release);
+        if (metrics_thread.joinable()) {
+            metrics_thread.join();
+        }
+    }
 };
 
 }  // namespace
@@ -271,7 +283,7 @@ std::optional<AudioDocumentMeta> Engine::open_document(
     }
 
     if (compute_metrics_bg) {
-        doc->metrics_thread = std::jthread([this, doc]() {
+        doc->metrics_thread = std::thread([this, doc]() {
             auto progress_fn = [this, id = doc->doc_id](double ratio) {
                 std::function<void(const std::string&, double)> cb;
                 {

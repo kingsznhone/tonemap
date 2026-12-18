@@ -127,7 +127,7 @@ struct PlaybackEngine::Impl {
     std::atomic<bool> loop_enabled{false};
     std::atomic<int64_t> loop_start_sample{0};
     std::atomic<int64_t> loop_end_sample{0};
-    std::jthread feeder_thread;
+    std::thread feeder_thread;
 
     // Sync callback
     mutable std::mutex sync_mutex;
@@ -261,7 +261,7 @@ struct PlaybackEngine::Impl {
         seek_pending.store(false, std::memory_order_release);
         feeder_stop.store(false, std::memory_order_release);
 
-        feeder_thread = std::jthread([this, dec = std::move(dec), pos = initial_pos]() mutable {
+        feeder_thread = std::thread([this, dec = std::move(dec), pos = initial_pos]() mutable {
             constexpr size_t kBlockFrames = 1024;
             std::vector<float> tmp(kBlockFrames * 2, 0.0f);
             auto last_sync = std::chrono::steady_clock::now();
