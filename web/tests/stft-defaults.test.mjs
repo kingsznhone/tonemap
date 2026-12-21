@@ -148,6 +148,7 @@ test("parsePrefsJson validates bounds, preserves stereo_pan, and resets isolated
       gamma: 1.4,
       freqScale: "log",
       sliceTilt: 6,
+      sliceRefSlope: -4.5,
       sliceLiveMode: "lr",
       loopEnabled: true,
       volumePct: 80,
@@ -162,6 +163,7 @@ test("parsePrefsJson validates bounds, preserves stereo_pan, and resets isolated
   assert.equal(restored.floorDb, -95);
   assert.equal(restored.ceilingDb, -5);
   assert.equal(restored.sliceTilt, 6);
+  assert.equal(restored.sliceRefSlope, -4.5);
   assert.equal(restored.sliceLiveMode, "lr");
   assert.equal(restored.loopEnabled, true);
   assert.equal(restored.volumePct, 80);

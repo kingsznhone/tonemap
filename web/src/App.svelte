@@ -29,6 +29,7 @@
     SLICE_TILT_OPTIONS,
     type SelectionBox,
     type SliceLiveMode,
+    type SliceRefSlope,
     type SliceTilt,
     SpectrogramRenderer,
   } from "./renderer/spectrogram_renderer";
@@ -88,6 +89,7 @@
   let overviewMode = $state<OverviewMode>(initialPrefs.overviewMode);
   let showOverviewClips = $state(initialPrefs.showOverviewClips);
   let sliceTilt = $state<SliceTilt>(initialPrefs.sliceTilt);
+  let sliceRefSlope = $state<SliceRefSlope>(initialPrefs.sliceRefSlope);
   let sliceFrozen = $state(false);
   let clipIdx = $state(-1);
   let showSlice = $state(initialPrefs.showSlice);
@@ -251,6 +253,7 @@
       showSliceRight,
       sliceLiveMode,
       sliceTilt,
+      sliceRefSlope,
       volumePct,
       volumeUnit,
       bandpassSlopeDb,
@@ -669,6 +672,11 @@
     renderer?.updateParams({ sliceTilt });
   }
 
+  function setSliceRefSlope(refSlope: SliceRefSlope): void {
+    sliceRefSlope = refSlope;
+    renderer?.updateParams({ sliceRefSlope });
+  }
+
   function cycleSliceTilt(): void {
     const idx = SLICE_TILT_OPTIONS.indexOf(sliceTilt);
     const next = SLICE_TILT_OPTIONS[(idx + 1) % SLICE_TILT_OPTIONS.length] ?? 0;
@@ -909,6 +917,7 @@
       showSliceRight,
       sliceLiveMode,
       sliceTilt,
+      sliceRefSlope,
       overviewMode,
       showOverviewClips,
       channelMode: stft.channelMode,
@@ -1374,6 +1383,7 @@
     showLeft={showSliceLeft}
     showRight={showSliceRight}
     tilt={sliceTilt}
+    refSlope={sliceRefSlope}
     frozen={sliceFrozen}
     onSetLiveMode={setSliceLiveMode}
     onToggleEnvelope={toggleSliceEnvelope}
@@ -1383,6 +1393,7 @@
     onToggleLeft={toggleSliceLeft}
     onToggleRight={toggleSliceRight}
     onSetTilt={setSliceTilt}
+    onSetRefSlope={setSliceRefSlope}
     onToggleFreeze={handleToggleSliceFreeze}
   />
 

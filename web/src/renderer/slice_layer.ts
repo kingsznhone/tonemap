@@ -11,6 +11,8 @@ import type { Viewport } from "./viewport";
 
 export const SLICE_TILT_OPTIONS = [0, 1.5, 3, 4.5, 6, 7.5] as const;
 export type SliceTilt = (typeof SLICE_TILT_OPTIONS)[number];
+export const SLICE_REF_SLOPE_OPTIONS = [0, -3, -4.5, -6] as const;
+export type SliceRefSlope = (typeof SLICE_REF_SLOPE_OPTIONS)[number];
 export type SliceLiveMode = "single" | "lr" | "ms";
 
 export interface SliceCurveVisibility {
@@ -57,6 +59,7 @@ export class SliceLayer {
   private lastNyquistHz = 24000;
   private frozen: FrozenSlice | null = null;
   private tiltDbPerOct: SliceTilt = 0;
+  private refSlopeDbPerOct: SliceRefSlope = 0;
   private bgDirty = true;
   private sliceHover: { x: number; y: number } | null = null;
 
@@ -96,6 +99,13 @@ export class SliceLayer {
   setTilt(tilt: SliceTilt): void {
     if (this.tiltDbPerOct !== tilt) {
       this.tiltDbPerOct = tilt;
+      this.bgDirty = true;
+    }
+  }
+
+  setRefSlope(slope: SliceRefSlope): void {
+    if (this.refSlopeDbPerOct !== slope) {
+      this.refSlopeDbPerOct = slope;
       this.bgDirty = true;
     }
   }
@@ -652,6 +662,99 @@ export class SliceLayer {
     ctx.beginPath();
     ctx.rect(padX, plot.y, innerW, plot.h);
     ctx.clip();
+
+    // Target tonal-balance reference slope curve with +/- 3 dB corridor (anchored to track 500 Hz - 2 kHz avg)
+    if (this.refSlopeDbPerOct < 0) {
+      let anchorDb = -48;
+      const avg = metrics?.avgSpectrumDb;
+      if (avg && avg.length > 8) {
+        const nyq = Math.max(1, viewport.nyquistHz);
+        const bLo = Math.max(1, Math.floor((500 / nyq) * (avg.length - 1)));
+        const bHi = Math.min(avg.length - 1, Math.ceil((2000 / nyq) * (avg.length - 1)));
+        let sum = 0;
+        let cnt = 0;
+        for (let b = bLo; b <= bHi; b++) {
+          const v = avg[b] ?? -160;
+          if (v > -140) {
+            sum += v;
+            cnt++;
+          }
+        }
+        if (cnt > 0) anchorDb = sum / cnt;
+      }
+
+      const effSlope = this.refSlopeDbPerOct + this.tiltDbPerOct;
+      const samples = Math.min(Math.round(plot.h), 180);
+      const ptsY = new Float32Array(samples + 1);
+      const ptsCenter = new Float32Array(samples + 1);
+      const ptsLo = new Float32Array(samples + 1);
+      const ptsHi = new Float32Array(samples + 1);
+      for (let i = 0; i <= samples; i++) {
+        const py = (i / samples) * plot.h;
+        const hz = viewport.screenYToFreq(py, plot.h);
+        const db = anchorDb + effSlope * Math.log2(Math.max(20, hz) / 1000.0);
+        ptsY[i] = plot.y + py;
+        ptsCenter[i] = dbToX(db);
+        ptsLo[i] = dbToX(db - 3.0);
+        ptsHi[i] = dbToX(db + 3.0);
+      }
+
+      // Translucent +/- 3 dB tonal balance corridor
+      ctx.beginPath();
+      for (let i = 0; i <= samples; i++) {
+        if (i === 0) ctx.moveTo(ptsHi[i]!, ptsY[i]!);
+        else ctx.lineTo(ptsHi[i]!, ptsY[i]!);
+      }
+      for (let i = samples; i >= 0; i--) {
+        ctx.lineTo(ptsLo[i]!, ptsY[i]!);
+      }
+      ctx.closePath();
+      ctx.fillStyle = "rgba(167, 139, 250, 0.085)";
+      ctx.fill();
+
+      // Subtle corridor boundaries
+      ctx.strokeStyle = "rgba(167, 139, 250, 0.22)";
+      ctx.lineWidth = 0.75;
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      for (let i = 0; i <= samples; i++) {
+        if (i === 0) ctx.moveTo(ptsHi[i]!, ptsY[i]!);
+        else ctx.lineTo(ptsHi[i]!, ptsY[i]!);
+      }
+      for (let i = 0; i <= samples; i++) {
+        if (i === 0) ctx.moveTo(ptsLo[i]!, ptsY[i]!);
+        else ctx.lineTo(ptsLo[i]!, ptsY[i]!);
+      }
+      ctx.stroke();
+
+      // Dashed target centerline
+      ctx.strokeStyle = "rgba(196, 181, 253, 0.72)";
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      for (let i = 0; i <= samples; i++) {
+        if (i === 0) ctx.moveTo(ptsCenter[i]!, ptsY[i]!);
+        else ctx.lineTo(ptsCenter[i]!, ptsY[i]!);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Subtle top-right reference badge
+      const refTag = `REF ${this.refSlopeDbPerOct}/oct ±3dB`;
+      ctx.font = "600 9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      const tw = ctx.measureText(refTag).width + 8;
+      ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+      ctx.strokeStyle = "rgba(167, 139, 250, 0.45)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(padX + innerW - tw - 2, plot.y + 4, tw, 14, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#ddd6fe";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText(refTag, padX + innerW - 6, plot.y + 11.5);
+    }
 
     if (curves.peak && metrics) {
       let peakData: ArrayLike<number> | null = null;

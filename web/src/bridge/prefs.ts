@@ -9,7 +9,7 @@ import type {
   VolumeUnit,
   WindowFunction,
 } from "./protocol";
-import type { OverviewMode, SliceLiveMode, SliceTilt } from "../renderer/spectrogram_renderer";
+import type { OverviewMode, SliceLiveMode, SliceRefSlope, SliceTilt } from "../renderer/spectrogram_renderer";
 
 const PREFS_KEY = "tonemap.prefs.v1";
 
@@ -52,6 +52,7 @@ export interface PersistedPrefs {
   showSliceRight: boolean;
   sliceLiveMode: SliceLiveMode;
   sliceTilt: SliceTilt;
+  sliceRefSlope: SliceRefSlope;
   volumePct: number;
   volumeUnit: VolumeUnit;
   bandpassSlopeDb: BandpassSlopeDb;
@@ -95,6 +96,7 @@ export const DEFAULT_PREFS: PersistedPrefs = {
   showSliceRight: false,
   sliceLiveMode: "single",
   sliceTilt: 0,
+  sliceRefSlope: 0,
   volumePct: 100,
   volumeUnit: "pct",
   bandpassSlopeDb: 24,
@@ -131,6 +133,7 @@ const VALID_BIAS = new Set<AdaptiveBias>(["balanced", "transient", "frequency"])
 const VALID_WIN_FN = new Set<WindowFunction>(["hann", "hamming", "blackman_harris", "kaiser", "flat_top"]);
 const VALID_ZPAD = new Set<1 | 2 | 4 | 8>([1, 2, 4, 8]);
 const VALID_TILT = new Set<number>([0, 1.5, 3, 4.5, 6, 7.5]);
+const VALID_REF_SLOPE = new Set<SliceRefSlope>([0, -3, -4.5, -6]);
 const VALID_SLOPE = new Set<BandpassSlopeDb>([12, 24, 48]);
 const VALID_METER_RANGE = new Set<MeterRangeDb>([48, 60, 96]);
 const VALID_VOL_UNIT = new Set<VolumeUnit>(["pct", "db"]);
@@ -208,6 +211,9 @@ export function parsePrefsJson(raw: string | null): PersistedPrefs {
       sliceTilt: VALID_TILT.has(p["sliceTilt"] as number)
         ? (p["sliceTilt"] as SliceTilt)
         : DEFAULT_PREFS.sliceTilt,
+      sliceRefSlope: VALID_REF_SLOPE.has(p["sliceRefSlope"] as SliceRefSlope)
+        ? (p["sliceRefSlope"] as SliceRefSlope)
+        : DEFAULT_PREFS.sliceRefSlope,
       volumePct: Math.round(num(p["volumePct"], DEFAULT_PREFS.volumePct, 0, 150)),
       volumeUnit: VALID_VOL_UNIT.has(p["volumeUnit"] as VolumeUnit)
         ? (p["volumeUnit"] as VolumeUnit)
