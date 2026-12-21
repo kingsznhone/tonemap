@@ -394,3 +394,129 @@ TEST_CASE("Engine concurrent async tiles, generation cancellation, and metrics",
     std::error_code ec;
     std::filesystem::remove(tmp, ec);
 }
+
+TEST_CASE("Sample-rate-normalized default STFT window size and config clamping", "[types]") {
+    REQUIRE(tonemap::default_stft_window_size(8000) == 1024u);
+    REQUIRE(tonemap::default_stft_window_size(12000) == 1024u);
+    REQUIRE(tonemap::default_stft_window_size(16000) == 2048u);
+    REQUIRE(tonemap::default_stft_window_size(24000) == 2048u);
+    REQUIRE(tonemap::default_stft_window_size(44100) == 4096u);
+    REQUIRE(tonemap::default_stft_window_size(48000) == 4096u);
+    REQUIRE(tonemap::default_stft_window_size(88200) == 8192u);
+    REQUIRE(tonemap::default_stft_window_size(96000) == 8192u);
+    REQUIRE(tonemap::default_stft_window_size(192000) == 16384u);
+    REQUIRE(tonemap::default_stft_window_size(384000) == 32768u);
+
+    // Lower clamp to 128 and upper clamp to 32768
+    {
+        tonemap::SpectrogramConfig c{};
+        c.window_size = 64;
+        c.zero_pad_factor = 4;
+        const auto s = tonemap::sanitize_config(c);
+        REQUIRE(s.window_size == 128u);
+        REQUIRE(s.zero_pad_factor == 4u);
+        REQUIRE(s.fft_size() == 512u);
+    }
+    {
+        tonemap::SpectrogramConfig c{};
+        c.window_size = 65536;
+        c.zero_pad_factor = 4;
+        const auto s = tonemap::sanitize_config(c);
+        REQUIRE(s.window_size == 32768u);
+        REQUIRE(s.zero_pad_factor == 1u);
+        REQUIRE(s.fft_size() == 32768u);
+    }
+    {
+        tonemap::SpectrogramConfig c{};
+        c.window_size = 16384;
+        c.zero_pad_factor = 4;
+        const auto s = tonemap::sanitize_config(c);
+        REQUIRE(s.window_size == 16384u);
+        REQUIRE(s.zero_pad_factor == 2u);
+        REQUIRE(s.fft_size() == 32768u);
+    }
+}
+
+TEST_CASE("STFT 128/32768 bounds and 3-band Multi-Res with zero-padding", "[dsp]") {
+    // 128-point window with 93.75% overlap -> hop_min = 8 samples
+    {
+        tonemap::SpectrogramConfig cfg{};
+        cfg.transform_mode = tonemap::TransformMode::Stft;
+        cfg.window_size = 128;
+        cfg.overlap_ratio = 0.9375f;
+        const auto lods = tonemap::dsp::build_lod_pyramid(48000, 48000, cfg);
+        REQUIRE(!lods.empty());
+        REQUIRE(lods.back().tile_height == 65u);
+        REQUIRE(lods.back().step_sec == Catch::Approx(8.0 / 48000.0).margin(1e-9));
+    }
+
+    // 32768-point window -> tile_height = 16385 (fits GPU maxTextureSize + 1 fast path)
+    {
+        tonemap::SpectrogramConfig cfg{};
+        cfg.transform_mode = tonemap::TransformMode::Stft;
+        cfg.window_size = 32768;
+        cfg.zero_pad_factor = 4;  // clamped to 1
+        const auto lods = tonemap::dsp::build_lod_pyramid(96000, 96000, cfg);
+        REQUIRE(!lods.empty());
+        REQUIRE(lods.front().tile_height == 16385u);
+    }
+
+    // 3-band Multi-Res calibration across <750 Hz, 750-3 kHz, and >3 kHz + zero-pad support
+    struct BandCase {
+        double freq_hz;
+        const char* tag;
+    };
+    const BandCase cases[] = {
+        {250.0, "low_250hz"},
+        {1500.0, "mid_1500hz"},
+        {6000.0, "high_6000hz"},
+    };
+
+    for (const auto& tc : cases) {
+        const auto tmp = std::filesystem::temp_directory_path() / (std::string("tonemap_mr3_") + tc.tag + ".wav");
+        write_test_wav_16bit(tmp, 48000, 1.5, tc.freq_hz);
+        const auto u8 = tmp.u8string();
+        const std::string path_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+
+        tonemap::Engine engine;
+        auto meta = engine.open_document(path_utf8, nullptr, false);
+        REQUIRE(meta.has_value());
+
+        // Nominal W = 2048 with 2x zero-pad -> low band win=4096, fft=8192 -> height=4097
+        tonemap::SpectrogramConfig cfg{};
+        cfg.transform_mode = tonemap::TransformMode::MultiRes;
+        cfg.window_size = 2048;
+        cfg.zero_pad_factor = 2;
+        auto conf = engine.configure(meta->doc_id, cfg);
+        REQUIRE(conf.has_value());
+        REQUIRE(conf->lod_levels[0].tile_height == 4097u);
+
+        auto tile = engine.render_tile(meta->doc_id, conf->generation_id, 0, 0);
+        REQUIRE(tile.status == tonemap::TileStatus::Ok);
+
+        uint32_t w = 0, h = 0;
+        std::memcpy(&w, tile.payload.data() + 8, 4);
+        std::memcpy(&h, tile.payload.data() + 12, 4);
+        REQUIRE(h == 4097u);
+
+        const uint32_t mid_x = w / 2;
+        uint32_t best_y = 0;
+        float best_db = -160.0f;
+        for (uint32_t y = 0; y < h; ++y) {
+            uint16_t q = 0;
+            std::memcpy(&q, tile.payload.data() + 32 + (static_cast<size_t>(y) * w + mid_x) * 2, 2);
+            const float db = tonemap::decode_db(q);
+            if (db > best_db) {
+                best_db = db;
+                best_y = y;
+            }
+        }
+        const double peak_hz = (static_cast<double>(best_y) / static_cast<double>(h - 1)) * 24000.0;
+        REQUIRE(peak_hz == Catch::Approx(tc.freq_hz).margin(25.0));
+        REQUIRE(best_db == Catch::Approx(-6.02f).margin(0.8f));
+
+        REQUIRE(engine.close_document(meta->doc_id));
+        std::error_code ec;
+        std::filesystem::remove(tmp, ec);
+    }
+}

@@ -1,27 +1,39 @@
 <script lang="ts">
-  import type { SpectrogramConfig, TransformMode, WindowFunction } from "../bridge/protocol";
+  import {
+    MAX_LINEAR_FFT_SIZE,
+    STFT_WINDOW_SIZES,
+    type SpectrogramConfig,
+    type WindowFunction,
+    clampZeroPadForWindow,
+    formatWindowDurationMs,
+  } from "../bridge/protocol";
   import { i18n } from "../i18n/i18n.svelte";
 
   interface Props {
     stft: SpectrogramConfig;
+    sampleRate: number;
     onChange: (patch: Partial<SpectrogramConfig>) => void;
   }
 
-  let { stft, onChange }: Props = $props();
+  let { stft, sampleRate, onChange }: Props = $props();
 
   const selectCls =
     "w-full px-2.5 py-2 rounded-md border border-slate-400/20 bg-elevated text-slate-100 text-[13px] focus-visible:outline-2 focus-visible:outline-sky-400";
 
-  const modes: {
-    id: TransformMode;
-    labelKey: "mode.stft" | "mode.multires" | "mode.wavelet" | "mode.reassigned";
-    tipKey: "mode.stft.tip" | "mode.multires.tip" | "mode.wavelet.tip" | "mode.reassigned.tip";
-  }[] = [
-    { id: "reassigned", labelKey: "mode.reassigned", tipKey: "mode.reassigned.tip" },
-    { id: "wavelet", labelKey: "mode.wavelet", tipKey: "mode.wavelet.tip" },
-    { id: "stft", labelKey: "mode.stft", tipKey: "mode.stft.tip" },
-    { id: "multires", labelKey: "mode.multires", tipKey: "mode.multires.tip" },
-  ];
+  // Remember each family's sub-option when switching between Wavelet and STFT
+  let preferSswt = $state(true);
+  let preferMultiRes = $state(true);
+
+  const isWaveletFamily = $derived(stft.transformMode === "wavelet" || stft.transformMode === "reassigned");
+  const isSswt = $derived(stft.transformMode === "reassigned");
+  const isMultiRes = $derived(stft.transformMode === "multires");
+
+  $effect(() => {
+    if (stft.transformMode === "reassigned") preferSswt = true;
+    else if (stft.transformMode === "wavelet") preferSswt = false;
+    else if (stft.transformMode === "multires") preferMultiRes = true;
+    else if (stft.transformMode === "stft") preferMultiRes = false;
+  });
 
   const badgeText = $derived(
     stft.transformMode === "reassigned"
@@ -32,6 +44,30 @@
           ? i18n.t("mode.multires.badge")
           : i18n.t("mode.stft.badge"),
   );
+
+  const bandLo = $derived(Math.min(stft.windowSize * 2, MAX_LINEAR_FFT_SIZE));
+  const bandMid = $derived(stft.windowSize);
+  const bandHi = $derived(Math.max(Math.floor(stft.windowSize / 2), 64));
+
+  function selectFamily(family: "wavelet" | "stft"): void {
+    if (family === "wavelet") {
+      onChange({ transformMode: preferSswt ? "reassigned" : "wavelet" });
+    } else {
+      onChange({ transformMode: preferMultiRes ? "multires" : "stft" });
+    }
+  }
+
+  function toggleSswt(): void {
+    const next = !isSswt;
+    preferSswt = next;
+    onChange({ transformMode: next ? "reassigned" : "wavelet" });
+  }
+
+  function toggleMultiRes(): void {
+    const next = !isMultiRes;
+    preferMultiRes = next;
+    onChange({ transformMode: next ? "multires" : "stft" });
+  }
 </script>
 
 <section class="pb-3.5 mb-3.5 border-b border-slate-400/15">
@@ -50,67 +86,65 @@
     </span>
   </div>
 
-  <!-- Transform Mode 2x2 Grid Switcher -->
-  <div class="mb-3">
+  <!-- 2-Family Transform Engine Switcher: Wavelet | STFT -->
+  <div class="mb-2.5">
     <div class="text-[13px] text-slate-300 mb-1.5">{i18n.t("lbl.transformMode")}</div>
     <div class="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#0d1119] border border-slate-400/15" role="group" aria-label={i18n.t("lbl.transformMode")}>
-      {#each modes as m (m.id)}
-        <button
-          type="button"
-          class={`min-w-0 truncate py-1.5 px-2 rounded-md text-[12.5px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
-            stft.transformMode === m.id
-              ? "bg-amber-500/25 border border-amber-500/70 text-amber-100 shadow-xs"
-              : "border border-transparent text-slate-400 hover:text-slate-100 hover:bg-hover/60"
-          }`}
-          aria-pressed={stft.transformMode === m.id}
-          title={i18n.t(m.tipKey)}
-          onclick={() => onChange({ transformMode: m.id })}
-        >
-          {i18n.t(m.labelKey)}
-        </button>
-      {/each}
+      <button
+        type="button"
+        class={`min-w-0 truncate py-1.5 px-2 rounded-md text-[12.5px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+          isWaveletFamily
+            ? "bg-amber-500/25 border border-amber-500/70 text-amber-100 shadow-xs"
+            : "border border-transparent text-slate-400 hover:text-slate-100 hover:bg-hover/60"
+        }`}
+        aria-pressed={isWaveletFamily}
+        title={i18n.t("mode.wavelet.tip")}
+        onclick={() => selectFamily("wavelet")}
+      >
+        {i18n.t("mode.wavelet")}
+      </button>
+      <button
+        type="button"
+        class={`min-w-0 truncate py-1.5 px-2 rounded-md text-[12.5px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+          !isWaveletFamily
+            ? "bg-amber-500/25 border border-amber-500/70 text-amber-100 shadow-xs"
+            : "border border-transparent text-slate-400 hover:text-slate-100 hover:bg-hover/60"
+        }`}
+        aria-pressed={!isWaveletFamily}
+        title={i18n.t("mode.stft.tip")}
+        onclick={() => selectFamily("stft")}
+      >
+        {i18n.t("mode.stft")}
+      </button>
     </div>
-    {#if stft.transformMode === "multires"}
-      <p class="mt-2 mb-0 text-[11.5px] leading-relaxed text-slate-400">{i18n.t("mode.multires.desc")}</p>
-    {:else if stft.transformMode === "wavelet"}
-      <p class="mt-2 mb-0 text-[11.5px] leading-relaxed text-sky-300/85">{i18n.t("mode.wavelet.desc")}</p>
-    {:else if stft.transformMode === "reassigned"}
-      <p class="mt-2 mb-0 text-[11.5px] leading-relaxed text-fuchsia-300/85">{i18n.t("mode.reassigned.desc")}</p>
-    {/if}
   </div>
 
-  {#if stft.transformMode === "stft"}
-    <div class="grid grid-cols-2 gap-2.5 mb-2.5">
-      <div>
-        <label class="block text-[13px] text-slate-300 mb-1.5" for="sel-ws">{i18n.t("lbl.windowSize")}</label>
-        <select
-          id="sel-ws"
-          class={selectCls}
-          value={stft.windowSize}
-          onchange={(e) => onChange({ windowSize: Number((e.currentTarget as HTMLSelectElement).value) })}
-        >
-          {#each [512, 1024, 2048, 4096, 8192, 16384] as ws (ws)}
-            <option value={ws}>{ws}</option>
-          {/each}
-        </select>
-      </div>
-      <div>
-        <label class="block text-[13px] text-slate-300 mb-1.5" for="sel-zp">{i18n.t("lbl.zeroPad")}</label>
-        <select
-          id="sel-zp"
-          class={selectCls}
-          value={stft.zeroPadFactor}
-          onchange={(e) => onChange({ zeroPadFactor: Number((e.currentTarget as HTMLSelectElement).value) as 1 | 2 | 4 })}
-        >
-          <option value={1}>{i18n.t("opt.zeroPad1")}</option>
-          <option value={2}>2×</option>
-          <option value={4}>4×</option>
-        </select>
-      </div>
+  {#if isWaveletFamily}
+    <!-- Wavelet Enhancement Toggle: Synchrosqueeze (SSWT) -->
+    <div class="mb-3">
+      <button
+        type="button"
+        class={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md border text-[12.5px] font-medium cursor-pointer transition-colors ${
+          isSswt
+            ? "border-fuchsia-400/50 bg-fuchsia-400/12 text-fuchsia-100"
+            : "border-slate-400/20 bg-elevated text-slate-300 hover:bg-hover/70"
+        }`}
+        aria-pressed={isSswt}
+        title={i18n.t("mode.reassigned.tip")}
+        onclick={toggleSswt}
+      >
+        <span class="truncate">{i18n.t("lbl.reassignedOption")}</span>
+        <span class={`inline-flex items-center w-8 h-4.5 rounded-full p-0.5 shrink-0 transition-colors ${
+          isSswt ? "bg-fuchsia-400/75 justify-end" : "bg-slate-600/80 justify-start"
+        }`}>
+          <span class="w-3.5 h-3.5 rounded-full bg-white shadow-xs"></span>
+        </span>
+      </button>
+      <p class={`mt-1.5 mb-0 text-[11.5px] leading-relaxed ${isSswt ? "text-fuchsia-300/85" : "text-sky-300/85"}`}>
+        {isSswt ? i18n.t("mode.reassigned.desc") : i18n.t("mode.wavelet.desc")}
+      </p>
     </div>
-  {/if}
 
-  {#if stft.transformMode === "wavelet" || stft.transformMode === "reassigned"}
     <div class="mb-2.5">
       <label class="block text-[13px] text-slate-300 mb-1.5" for="sel-wq">{i18n.t("lbl.waveletQ")}</label>
       <select
@@ -139,6 +173,66 @@
       </select>
     </div>
   {:else}
+    <!-- STFT Enhancement Toggle: 3-Band Multi-Resolution -->
+    <div class="mb-3">
+      <button
+        type="button"
+        class={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md border text-[12.5px] font-medium cursor-pointer transition-colors ${
+          isMultiRes
+            ? "border-emerald-400/50 bg-emerald-400/12 text-emerald-100"
+            : "border-slate-400/20 bg-elevated text-slate-300 hover:bg-hover/70"
+        }`}
+        aria-pressed={isMultiRes}
+        title={i18n.t("mode.multires.tip")}
+        onclick={toggleMultiRes}
+      >
+        <span class="truncate">{i18n.t("lbl.multiresOption")}</span>
+        <span class={`inline-flex items-center w-8 h-4.5 rounded-full p-0.5 shrink-0 transition-colors ${
+          isMultiRes ? "bg-emerald-400/75 justify-end" : "bg-slate-600/80 justify-start"
+        }`}>
+          <span class="w-3.5 h-3.5 rounded-full bg-white shadow-xs"></span>
+        </span>
+      </button>
+      {#if isMultiRes}
+        <div class="mt-1.5 px-2 py-1 rounded bg-[#0d1119] border border-emerald-400/20 text-[11px] font-mono text-emerald-200/90 truncate">
+          {i18n.t("lbl.bandSplit", { lo: bandLo, mid: bandMid, hi: bandHi })}
+        </div>
+        <p class="mt-1.5 mb-0 text-[11.5px] leading-relaxed text-slate-400">{i18n.t("mode.multires.desc")}</p>
+      {/if}
+    </div>
+
+    <div class="grid grid-cols-2 gap-2.5 mb-2.5">
+      <div>
+        <label class="block text-[13px] text-slate-300 mb-1.5" for="sel-ws">{i18n.t("lbl.windowSize")}</label>
+        <select
+          id="sel-ws"
+          class={selectCls}
+          value={stft.windowSize}
+          onchange={(e) => {
+            const ws = Number((e.currentTarget as HTMLSelectElement).value);
+            onChange({ windowSize: ws, zeroPadFactor: clampZeroPadForWindow(ws, stft.zeroPadFactor) });
+          }}
+        >
+          {#each STFT_WINDOW_SIZES as ws (ws)}
+            <option value={ws}>{ws} ({formatWindowDurationMs(ws, sampleRate)})</option>
+          {/each}
+        </select>
+      </div>
+      <div>
+        <label class="block text-[13px] text-slate-300 mb-1.5" for="sel-zp">{i18n.t("lbl.zeroPad")}</label>
+        <select
+          id="sel-zp"
+          class={selectCls}
+          value={stft.zeroPadFactor}
+          onchange={(e) => onChange({ zeroPadFactor: Number((e.currentTarget as HTMLSelectElement).value) as 1 | 2 | 4 })}
+        >
+          <option value={1}>{i18n.t("opt.zeroPad1")}</option>
+          <option value={2} disabled={stft.windowSize * 2 > MAX_LINEAR_FFT_SIZE}>2×</option>
+          <option value={4} disabled={stft.windowSize * 4 > MAX_LINEAR_FFT_SIZE}>4×</option>
+        </select>
+      </div>
+    </div>
+
     <div class="mb-2.5">
       <label class="block text-[13px] text-slate-300 mb-1.5" for="sel-wf">{i18n.t("lbl.windowFn")}</label>
       <select

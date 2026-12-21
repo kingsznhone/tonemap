@@ -5,7 +5,39 @@
 export const DB_MIN = -160.0;
 export const DB_MAX = 20.0;
 export const DB_RANGE = DB_MAX - DB_MIN;
+export const MIN_WINDOW_SIZE = 128;
+export const MAX_WINDOW_SIZE = 32768;
+export const MAX_LINEAR_FFT_SIZE = 32768;
+export const STFT_WINDOW_SIZES = [128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768] as const;
 const TILE_HEADER_BYTES = 32;
+
+/** Sample-rate-normalized default STFT window size (~85 ms physical window across rates). */
+export function defaultStftWindowSize(sampleRate: number): number {
+  if (sampleRate <= 12000) return 1024;
+  if (sampleRate <= 24000) return 2048;
+  if (sampleRate <= 48000) return 4096;
+  if (sampleRate <= 96000) return 8192;
+  if (sampleRate <= 192000) return 16384;
+  return 32768;
+}
+
+/** Clamps zero-padding factor so linear FFT size never exceeds MAX_LINEAR_FFT_SIZE (32768). */
+export function clampZeroPadForWindow(windowSize: number, zp: 1 | 2 | 4): 1 | 2 | 4 {
+  let out: 1 | 2 | 4 = zp;
+  while (out > 1 && windowSize * out > MAX_LINEAR_FFT_SIZE) {
+    out = (out / 2) as 1 | 2 | 4;
+  }
+  return out;
+}
+
+/** Formats physical STFT window length in ms (or s when >= 1000 ms) for display in dropdowns. */
+export function formatWindowDurationMs(windowSize: number, sampleRate: number): string {
+  const sr = Math.max(1, sampleRate);
+  const ms = (windowSize / sr) * 1000;
+  if (ms >= 1000) return `${(ms / 1000).toFixed(2)} s`;
+  if (ms >= 10) return `${Math.round(ms)} ms`;
+  return `${ms.toFixed(1)} ms`;
+}
 
 export type TransformMode = "stft" | "multires" | "wavelet" | "reassigned";
 export type TileFreqAxis = "linear" | "log";

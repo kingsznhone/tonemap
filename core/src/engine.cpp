@@ -264,6 +264,7 @@ std::optional<AudioDocumentMeta> Engine::open_document(
     if (!decoder->meta().streams.empty()) {
         default_cfg.stream_index = decoder->meta().streams[0].index;
     }
+    default_cfg.window_size = default_stft_window_size(decoder->sample_rate());
     doc->config = sanitize_config(default_cfg);
     doc->config_hash = hash_spectrogram_config(doc->config);
     doc->lod_levels = dsp::build_lod_pyramid(decoder->total_samples(), decoder->sample_rate(), doc->config);

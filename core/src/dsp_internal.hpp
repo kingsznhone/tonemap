@@ -147,6 +147,39 @@ inline void execute_frame_db(
     fft_complex_to_db(bufs.out, bins, win.coherent_gain, out_db);
 }
 
+/// 3-band relative multi-resolution STFT plan anchored to nominal window size W (750 Hz - 3 kHz):
+///   Band 0 (< 750 Hz):      2 * W  (capped at kMaxLinearFftSize)
+///   Band 1 (750 Hz - 3 kHz): W
+///   Band 2 (> 3 kHz):       W / 2  (floored at 64)
+struct MultiResBandPlan {
+    std::array<uint32_t, 3> win_sizes{};
+    std::array<uint32_t, 3> fft_sizes{};
+    uint32_t max_win = 0;
+    uint32_t max_fft = 0;
+    uint32_t short_win = 0;
+    uint32_t tile_height = 0;
+};
+
+[[nodiscard]] inline MultiResBandPlan plan_multires_bands(const SpectrogramConfig& cfg) noexcept {
+    const uint32_t w_mid = cfg.window_size;
+    const uint32_t w_lo = std::min<uint32_t>(w_mid * 2u, kMaxLinearFftSize);
+    const uint32_t w_hi = std::max<uint32_t>(w_mid / 2u, 64u);
+
+    auto padded_fft = [&](uint32_t w) noexcept -> uint32_t {
+        const uint64_t f = static_cast<uint64_t>(w) * static_cast<uint64_t>(cfg.zero_pad_factor);
+        return static_cast<uint32_t>(std::min<uint64_t>(std::max<uint64_t>(w, f), kMaxLinearFftSize));
+    };
+
+    MultiResBandPlan p{};
+    p.win_sizes = {w_lo, w_mid, w_hi};
+    p.fft_sizes = {padded_fft(w_lo), padded_fft(w_mid), padded_fft(w_hi)};
+    p.max_win = w_lo;
+    p.max_fft = p.fft_sizes[0];
+    p.short_win = w_hi;
+    p.tile_height = p.max_fft / 2u + 1u;
+    return p;
+}
+
 [[nodiscard]] std::optional<RenderedTile> compute_tile_multires(
     AudioDecoder& decoder,
     const SpectrogramConfig& cfg,

@@ -216,7 +216,7 @@ std::optional<std::string> RpcDispatcher::handle_message(const std::string& json
             cfg.channel_mode = parse_channel_mode(cfg_json.value("channelMode", "mono_mix"));
             cfg.channel_index = cfg_json.value("channelIndex", 0u);
             cfg.transform_mode = parse_transform_mode(cfg_json.value("transformMode", "stft"));
-            cfg.window_size = cfg_json.value("windowSize", 2048u);
+            cfg.window_size = cfg_json.value("windowSize", 4096u);
             cfg.zero_pad_factor = cfg_json.value("zeroPadFactor", 1u);
             cfg.window_fn = parse_window_fn(cfg_json.value("windowFn", "hann"));
             cfg.kaiser_beta = cfg_json.value("kaiserBeta", 8.6f);

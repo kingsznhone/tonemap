@@ -122,11 +122,10 @@ std::vector<LodInfo> build_lod_pyramid(
     double freq_max_hz = static_cast<double>(sr) * 0.5;
 
     if (cfg.transform_mode == TransformMode::MultiRes) {
-        const uint32_t base_win = (sr >= 80000u) ? 16384u : 8192u;
-        const uint32_t short_win = base_win / 16u;
-        const double hop_d = std::floor(static_cast<double>(short_win) * (1.0 - static_cast<double>(cfg.overlap_ratio)));
-        hop_min = std::max<uint64_t>(16ULL, static_cast<uint64_t>(hop_d));
-        tile_height = base_win / 2u + 1u;
+        const auto plan = detail::plan_multires_bands(cfg);
+        const double hop_d = std::floor(static_cast<double>(plan.short_win) * (1.0 - static_cast<double>(cfg.overlap_ratio)));
+        hop_min = std::max<uint64_t>(8ULL, static_cast<uint64_t>(hop_d));
+        tile_height = plan.tile_height;
     } else if (cfg.transform_mode == TransformMode::Wavelet || cfg.transform_mode == TransformMode::Reassigned) {
         freq_axis = FreqAxisMapping::Log;
         freq_min_hz = 20.0;
@@ -141,7 +140,7 @@ std::vector<LodInfo> build_lod_pyramid(
         hop_min = std::max<uint64_t>(32ULL, static_cast<uint64_t>(hop_d));
     } else {
         const double hop_min_d = std::floor(static_cast<double>(cfg.window_size) * (1.0 - static_cast<double>(cfg.overlap_ratio)));
-        hop_min = std::max<uint64_t>(16ULL, static_cast<uint64_t>(hop_min_d));
+        hop_min = std::max<uint64_t>(8ULL, static_cast<uint64_t>(hop_min_d));
     }
 
     const uint64_t finest_cols = std::max<uint64_t>(
@@ -274,7 +273,7 @@ std::optional<RenderedTile> compute_tile(
     // When step_samples > window_size/2, sample up to 6 sub-positions per column
     // and take bin-wise max so transients/clicks are preserved even at LOD 0 overview.
     const double hop_min_d = std::floor(static_cast<double>(win_len) * (1.0 - static_cast<double>(cfg.overlap_ratio)));
-    const int64_t hop_min = std::max<int64_t>(16, static_cast<int64_t>(hop_min_d));
+    const int64_t hop_min = std::max<int64_t>(8, static_cast<int64_t>(hop_min_d));
 
     uint32_t sub_frames = 1;
     if (step_samples > 2 * hop_min) {

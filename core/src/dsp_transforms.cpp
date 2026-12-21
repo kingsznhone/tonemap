@@ -138,16 +138,14 @@ std::optional<RenderedTile> compute_tile_multires(
     uint32_t tile_x,
     const std::function<bool()>& is_cancelled) {
     const uint32_t sr = std::max(1u, decoder.sample_rate());
-    const uint32_t base_win = (sr >= 80000u) ? 16384u : 8192u;
-    const std::array<uint32_t, 4> band_wins = {
-        base_win,          // Band 0: sub/low (< ~300 Hz)
-        base_win / 2u,     // Band 1: low-mid (~300 - 1200 Hz)
-        base_win / 8u,     // Band 2: mid (~1200 - 4500 Hz)
-        base_win / 16u,    // Band 3: high / transients (> ~4500 Hz)
-    };
+    const MultiResBandPlan band_plan = plan_multires_bands(cfg);
+    const auto& band_wins = band_plan.win_sizes;
+    const auto& band_ffts = band_plan.fft_sizes;
+    const uint32_t max_win = band_plan.max_win;
+    const uint32_t max_fft = band_plan.max_fft;
 
     const uint32_t bins = info.tile_height;
-    const int64_t half_max_win = static_cast<int64_t>(base_win / 2u);
+    const int64_t half_max_win = static_cast<int64_t>(max_win / 2u);
 
     const uint64_t col_start = static_cast<uint64_t>(tile_x) * static_cast<uint64_t>(info.tile_width);
     if (col_start >= info.total_columns) return std::nullopt;
@@ -158,11 +156,11 @@ std::optional<RenderedTile> compute_tile_multires(
         1, static_cast<int64_t>(std::llround(info.step_sec * static_cast<double>(sr))));
 
     const int64_t short_hop = std::max<int64_t>(
-        16, static_cast<int64_t>(std::floor(static_cast<double>(band_wins[3]) * (1.0 - static_cast<double>(cfg.overlap_ratio)))));
+        8, static_cast<int64_t>(std::floor(static_cast<double>(band_plan.short_win) * (1.0 - static_cast<double>(cfg.overlap_ratio)))));
 
     uint32_t sub_frames = 1;
     if (step_samples > 2 * short_hop) {
-        const int64_t ratio = step_samples / std::max<int64_t>(short_hop, static_cast<int64_t>(band_wins[3] / 2u));
+        const int64_t ratio = step_samples / std::max<int64_t>(short_hop, static_cast<int64_t>(band_plan.short_win / 2u));
         sub_frames = static_cast<uint32_t>(std::clamp<int64_t>(ratio, 2, 4));
     }
 
@@ -170,22 +168,25 @@ std::optional<RenderedTile> compute_tile_multires(
     const int64_t last_center = static_cast<int64_t>(col_start + width - 1) * step_samples +
         (sub_frames > 1 ? step_samples : 0);
     const int64_t read_start = first_center - half_max_win;
-    const int64_t read_end = last_center + static_cast<int64_t>(base_win) - half_max_win;
-    const size_t read_count = static_cast<size_t>(std::max<int64_t>(base_win, read_end - read_start));
+    const int64_t read_end = last_center + static_cast<int64_t>(max_win) - half_max_win;
+    const size_t read_count = static_cast<size_t>(std::max<int64_t>(max_win, read_end - read_start));
 
     if (is_cancelled && is_cancelled()) return std::nullopt;
 
     std::vector<float> pcm;
     decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, pcm);
 
-    std::array<WindowData, 4> wins;
-    std::array<fftwf_plan, 4> plans{};
-    for (size_t b = 0; b < 4; ++b) {
+    std::array<WindowData, 3> wins;
+    std::array<fftwf_plan, 3> plans{};
+    for (size_t b = 0; b < 3; ++b) {
         wins[b] = make_window(cfg.window_fn, band_wins[b], cfg.kaiser_beta);
-        plans[b] = FftPlanCache::instance().get_r2c(band_wins[b]);
+        plans[b] = FftPlanCache::instance().get_r2c(band_ffts[b]);
     }
 
-    // Precompute smooth log-frequency crossfade table for every output bin k
+    // Precompute smooth log-frequency crossfade table centered at 750 Hz and 3000 Hz:
+    //   Band 0 (< 750 Hz):       2 * W   (pure < 560 Hz, crossfade 560..1000 Hz)
+    //   Band 1 (750 Hz - 3 kHz): W       (pure 1000..2250 Hz, crossfade 2250..4000 Hz)
+    //   Band 2 (> 3 kHz):        W / 2   (pure >= 4000 Hz)
     struct BinBlend {
         uint8_t b0;
         uint8_t b1;
@@ -194,35 +195,31 @@ std::optional<RenderedTile> compute_tile_multires(
         float pos1;
     };
     std::vector<BinBlend> blend_lut(bins);
-    const double hz_per_bin = static_cast<double>(sr) / static_cast<double>(base_win);
+    const double hz_per_bin = static_cast<double>(sr) / static_cast<double>(max_fft);
 
     for (uint32_t k = 0; k < bins; ++k) {
         const double f = static_cast<double>(k) * hz_per_bin;
         uint8_t b0 = 0;
         uint8_t b1 = 0;
         float t = 0.0f;
-        if (f < 180.0) {
+        if (f < 560.0) {
             b0 = 0; b1 = 0; t = 0.0f;
-        } else if (f < 360.0) {
-            b0 = 0; b1 = 1; t = smoothstep_log(f, 180.0, 360.0);
-        } else if (f < 850.0) {
+        } else if (f < 1000.0) {
+            b0 = 0; b1 = 1; t = smoothstep_log(f, 560.0, 1000.0);
+        } else if (f < 2250.0) {
             b0 = 1; b1 = 1; t = 0.0f;
-        } else if (f < 1600.0) {
-            b0 = 1; b1 = 2; t = smoothstep_log(f, 850.0, 1600.0);
-        } else if (f < 3200.0) {
-            b0 = 2; b1 = 2; t = 0.0f;
-        } else if (f < 5600.0) {
-            b0 = 2; b1 = 3; t = smoothstep_log(f, 3200.0, 5600.0);
+        } else if (f < 4000.0) {
+            b0 = 1; b1 = 2; t = smoothstep_log(f, 2250.0, 4000.0);
         } else {
-            b0 = 3; b1 = 3; t = 0.0f;
+            b0 = 2; b1 = 2; t = 0.0f;
         }
-        const float r0 = static_cast<float>(band_wins[b0]) / static_cast<float>(base_win);
-        const float r1 = static_cast<float>(band_wins[b1]) / static_cast<float>(base_win);
+        const float r0 = static_cast<float>(band_ffts[b0]) / static_cast<float>(max_fft);
+        const float r1 = static_cast<float>(band_ffts[b1]) / static_cast<float>(max_fft);
         blend_lut[k] = {b0, b1, t, static_cast<float>(k) * r0, static_cast<float>(k) * r1};
     }
 
     auto& bufs = thread_fft_buffers();
-    bufs.ensure(base_win);
+    bufs.ensure(max_fft);
 
     RenderedTile tile;
     tile.header.generation_id = generation_id;
@@ -232,14 +229,14 @@ std::optional<RenderedTile> compute_tile_multires(
     tile.header.step_sec = info.step_sec;
     tile.quantized_db.resize(static_cast<size_t>(width) * static_cast<size_t>(bins));
 
-    std::array<std::vector<float>, 4> band_db;
+    std::array<std::vector<float>, 3> band_db;
     std::vector<float> col_db(bins, kDbMin);
 
     auto eval_multires_at = [&](int64_t center, bool accumulate_max) {
-        for (size_t b = 0; b < 4; ++b) {
+        for (size_t b = 0; b < 3; ++b) {
             run_centered_stft_db(
                 pcm.data(), pcm.size(), read_start, center,
-                wins[b], band_wins[b], plans[b], bufs, band_db[b]);
+                wins[b], band_ffts[b], plans[b], bufs, band_db[b]);
         }
         for (uint32_t k = 0; k < bins; ++k) {
             const auto& bl = blend_lut[k];

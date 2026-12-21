@@ -18,6 +18,7 @@
   interface Props {
     hasDoc: boolean;
     docId: string | null;
+    sampleRate: number;
     playing: boolean;
     colormap: ColormapId;
     floorDb: number;
@@ -42,6 +43,7 @@
   let {
     hasDoc,
     docId,
+    sampleRate,
     playing,
     colormap,
     floorDb,
@@ -149,7 +151,7 @@
   </section>
 
   <ToneMappingCard {colormap} {floorDb} {ceilingDb} {gamma} onChange={onToneChange} onReset={onResetTone} />
-  <StftConfigCard {stft} onChange={onStftChange} />
+  <StftConfigCard {stft} {sampleRate} onChange={onStftChange} />
 
   <!-- Shortcuts -->
   <section>

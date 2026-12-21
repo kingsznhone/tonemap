@@ -20,6 +20,8 @@ struct RenderOptions {
     ChannelMode channel_mode = ChannelMode::MonoMix;
     FreqScale freq_scale = FreqScale::Mel;
     std::string palette = "inferno";
+    uint32_t window_size = 0;      // 0 -> sample-rate-normalized default
+    uint32_t zero_pad_factor = 1;  // 1 | 2 | 4
     uint32_t width = 1280;
     uint32_t height = 600;
     double floor_db = -110.0;

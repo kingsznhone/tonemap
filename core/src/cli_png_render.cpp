@@ -224,8 +224,8 @@ RenderSummary render_spectrogram_png(Engine& engine, const RenderOptions& opts) 
     cfg.stream_index = meta->streams.empty() ? 0 : meta->streams[0].index;
     cfg.channel_mode = opts.channel_mode;
     cfg.transform_mode = opts.transform_mode;
-    cfg.window_size = 2048;
-    cfg.zero_pad_factor = 1;
+    cfg.window_size = opts.window_size > 0 ? opts.window_size : default_stft_window_size(meta->sample_rate);
+    cfg.zero_pad_factor = opts.zero_pad_factor;
     cfg.window_fn = WindowFunction::Hann;
     cfg.overlap_ratio = 0.75f;
     cfg.wavelet_q = 24.0f;

@@ -104,6 +104,8 @@ void print_usage() {
         << "Render Options (tonemap render <file> -o <out.png>):\n"
         << "  -o, --output <png>         Output PNG file path (required)\n"
         << "  --mode <name>              reassigned (default) | wavelet | multires | stft\n"
+        << "  --window-size <N>          STFT/Multi-Res nominal window size 128..32768 (default: auto by sample rate)\n"
+        << "  --zero-pad <1|2|4>         STFT/Multi-Res zero-padding factor (default: 1)\n"
         << "  --scale <name>             mel (default) | linear | log\n"
         << "  --palette <name>           inferno (default) | magma | rx_classic | viridis | sox | grayscale\n"
         << "  --channel <name>           mono (default) | stereo_pan | mid | side | left | right\n"
@@ -484,6 +486,14 @@ int cmd_render(const std::vector<std::string>& args) {
             else if (*v == "multires") opts.transform_mode = tonemap::TransformMode::MultiRes;
             else if (*v == "stft") opts.transform_mode = tonemap::TransformMode::Stft;
             else { std::cerr << "Error: unknown --mode '" << *v << "'\n"; return 2; }
+        } else if (a == "--window-size" || a == "--fft-size") {
+            const auto* v = need_val("--window-size");
+            if (!v) return 2;
+            opts.window_size = static_cast<uint32_t>(std::stoul(*v));
+        } else if (a == "--zero-pad") {
+            const auto* v = need_val("--zero-pad");
+            if (!v) return 2;
+            opts.zero_pad_factor = static_cast<uint32_t>(std::stoul(*v));
         } else if (a == "--scale") {
             const auto* v = need_val("--scale");
             if (!v) return 2;

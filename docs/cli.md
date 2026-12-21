@@ -230,6 +230,8 @@ tonemap render <file> -o <out.png> [options]
 | :--- | :--- | :--- | :--- |
 | `-o, --output <png>` | File path | **Required** | Output PNG path (auto-creates parent dirs) |
 | `--mode <name>` | `reassigned` (`sswt`) \| `wavelet` \| `multires` \| `stft` | `reassigned` | Time-frequency transform engine |
+| `--window-size <N>` | Power of two `128` – `32768` (alias `--fft-size`) | Auto (~85 ms by sample rate) | Nominal STFT / 3-band Multi-Res window size |
+| `--zero-pad <N>` | `1` \| `2` \| `4` | `1` | STFT / Multi-Res zero-padding factor (capped at 32768 linear FFT) |
 | `--scale <name>` | `mel` \| `linear` (`lin`) \| `log` | `mel` | Vertical frequency scale |
 | `--palette <name>` | `inferno` \| `magma` \| `rx_classic` (`rx`) \| `viridis` \| `sox` \| `grayscale` (`gray`) | `inferno` | Color palette |
 | `--channel <name>` | `mono` (`mono_mix`) \| `stereo_pan` (`pan`) \| `mid` \| `side` \| `left` (`l`) \| `right` (`r`) | `mono` | Channel / soundstage rendering mode (`stereo_pan` maps L/C/R to cyan/gold/magenta) |

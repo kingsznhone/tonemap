@@ -14,6 +14,9 @@ inline constexpr float kDbMin = -160.0f;
 inline constexpr float kDbMax = 20.0f;
 inline constexpr float kDbRange = kDbMax - kDbMin;
 inline constexpr uint32_t kDefaultTileWidth = 512;
+inline constexpr uint32_t kMinWindowSize = 128;
+inline constexpr uint32_t kMaxWindowSize = 32768;
+inline constexpr uint32_t kMaxLinearFftSize = 32768;
 inline constexpr std::array<char, 4> kTileMagic = {'T', 'M', 'T', '1'};
 inline constexpr std::array<char, 4> kTileMagicStereo = {'T', 'M', 'T', '2'};
 inline constexpr std::array<char, 4> kScopeMagic = {'T', 'M', 'S', '1'};
@@ -53,7 +56,7 @@ struct SpectrogramConfig {
     ChannelMode channel_mode = ChannelMode::MonoMix;
     uint32_t channel_index = 0;
     TransformMode transform_mode = TransformMode::Stft;
-    uint32_t window_size = 2048;
+    uint32_t window_size = 4096;
     uint32_t zero_pad_factor = 1;
     WindowFunction window_fn = WindowFunction::Hann;
     float kaiser_beta = 8.6f;
@@ -216,16 +219,31 @@ struct TileHeader {
     return h;
 }
 
+/// Sample-rate-normalized default STFT window size (~85 ms physical window across rates).
+[[nodiscard]] inline uint32_t default_stft_window_size(uint32_t sample_rate) noexcept {
+    if (sample_rate <= 12000u) return 1024u;
+    if (sample_rate <= 24000u) return 2048u;
+    if (sample_rate <= 48000u) return 4096u;
+    if (sample_rate <= 96000u) return 8192u;
+    if (sample_rate <= 192000u) return 16384u;
+    return 32768u;
+}
+
 [[nodiscard]] inline SpectrogramConfig sanitize_config(SpectrogramConfig cfg) noexcept {
-    // Clamp window_size to power of two in [256, 16384]
-    uint32_t ws = 256;
-    while (ws < cfg.window_size && ws < 16384) {
+    // Clamp window_size to power of two in [kMinWindowSize, kMaxWindowSize] (128..32768)
+    uint32_t ws = kMinWindowSize;
+    while (ws < cfg.window_size && ws < kMaxWindowSize) {
         ws <<= 1;
     }
-    cfg.window_size = std::clamp(ws, 256u, 16384u);
+    cfg.window_size = std::clamp(ws, kMinWindowSize, kMaxWindowSize);
 
     if (cfg.zero_pad_factor != 1 && cfg.zero_pad_factor != 2 && cfg.zero_pad_factor != 4) {
         cfg.zero_pad_factor = 1;
+    }
+    // Keep linear tile height within GPU GL_MAX_TEXTURE_SIZE + 1 (16385 bins -> 32768 FFT)
+    while (cfg.zero_pad_factor > 1 &&
+           static_cast<uint64_t>(cfg.window_size) * static_cast<uint64_t>(cfg.zero_pad_factor) > kMaxLinearFftSize) {
+        cfg.zero_pad_factor /= 2u;
     }
     cfg.kaiser_beta = std::clamp(cfg.kaiser_beta, 0.5f, 20.0f);
     cfg.overlap_ratio = std::clamp(cfg.overlap_ratio, 0.5f, 0.9375f);

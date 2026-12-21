@@ -7,6 +7,8 @@
     type ColormapId,
     type FrequencyScale,
     type SpectrogramConfig,
+    clampZeroPadForWindow,
+    defaultStftWindowSize,
     formatFreqHz,
     formatTimeSec,
   } from "./bridge/protocol";
@@ -70,7 +72,7 @@
     streamIndex: 0,
     channelMode: "mono_mix",
     transformMode: "reassigned",
-    windowSize: 2048,
+    windowSize: 4096,
     zeroPadFactor: 1,
     windowFn: "hann",
     kaiserBeta: 8.6,
@@ -78,6 +80,7 @@
     waveletQ: 24,
     waveletBinsPerOctave: 48,
   });
+  let windowSizeCustomized = false;
 
   let crosshair = $state<CrosshairReadout>({
     active: false,
@@ -142,7 +145,15 @@
     try {
       if (activeDoc) await client.closeDocument(activeDoc.docId).catch(() => {});
       const meta = await client.openDocument(filePath);
-      stft = { ...stft, streamIndex: meta.streams[0]?.index ?? 0 };
+      const nextWindowSize = windowSizeCustomized
+        ? stft.windowSize
+        : defaultStftWindowSize(meta.sampleRate);
+      stft = {
+        ...stft,
+        streamIndex: meta.streams[0]?.index ?? 0,
+        windowSize: nextWindowSize,
+        zeroPadFactor: clampZeroPadForWindow(nextWindowSize, stft.zeroPadFactor),
+      };
       const configured = await client.configureSpectrogram(meta.docId, stft);
       meta.initialGenerationId = configured.generationId;
       meta.lodLevels = configured.lodLevels;
@@ -364,7 +375,12 @@
 
   function handleStftChange(patch: Partial<SpectrogramConfig>): void {
     const prevMode = stft.transformMode;
-    stft = { ...stft, ...patch };
+    if (patch.windowSize !== undefined) {
+      windowSizeCustomized = true;
+    }
+    const merged: SpectrogramConfig = { ...stft, ...patch };
+    merged.zeroPadFactor = clampZeroPadForWindow(merged.windowSize, merged.zeroPadFactor);
+    stft = merged;
     if (patch.channelMode !== undefined) {
       renderer?.updateParams({ stereoPanMode: stft.channelMode === "stereo_pan" });
     }
@@ -391,7 +407,7 @@
               bpo: stft.waveletBinsPerOctave ?? 48,
             });
           } else if (stft.transformMode === "multires") {
-            liveMessage = i18n.t("status.multiresUpdated", { fn: stft.windowFn });
+            liveMessage = i18n.t("status.multiresUpdated", { size: stft.windowSize, fn: stft.windowFn });
           } else if (stft.transformMode === "reassigned") {
             liveMessage = i18n.t("status.reassignedUpdated", {
               q: stft.waveletQ ?? 24,
@@ -684,6 +700,7 @@
       <Inspector
         hasDoc={Boolean(activeDoc)}
         docId={activeDoc && !isDemoMode ? activeDoc.docId : null}
+        sampleRate={activeDoc?.sampleRate ?? 48000}
         {playing}
         {colormap}
         {floorDb}
