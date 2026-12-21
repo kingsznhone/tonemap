@@ -19,6 +19,7 @@
     hasDoc: boolean;
     docId: string | null;
     sampleRate: number;
+    activeWindowSize: number;
     playing: boolean;
     colormap: ColormapId;
     floorDb: number;
@@ -44,6 +45,7 @@
     hasDoc,
     docId,
     sampleRate,
+    activeWindowSize,
     playing,
     colormap,
     floorDb,
@@ -151,7 +153,7 @@
   </section>
 
   <ToneMappingCard {colormap} {floorDb} {ceilingDb} {gamma} onChange={onToneChange} onReset={onResetTone} />
-  <StftConfigCard {stft} {sampleRate} onChange={onStftChange} />
+  <StftConfigCard {stft} {sampleRate} {activeWindowSize} onChange={onStftChange} />
 
   <!-- Shortcuts -->
   <section>

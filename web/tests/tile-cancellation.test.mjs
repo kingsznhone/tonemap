@@ -44,3 +44,41 @@ test("a late tile rejection cannot cancel the replacement request tracking", asy
   await Promise.resolve();
   assert.equal(manager.stats.inflightCount, 0);
 });
+
+test("getPlayheadRtaLod keeps spectral resolution in Per-LOD adaptive STFT mode", () => {
+  const manager = new TileManager({ MAX_TEXTURE_SIZE: 1, getParameter: () => 16384 }, async () => null, () => {});
+  // Adaptive STFT pyramid: LOD 0 = 8192 down to LOD 5 = 512
+  manager.setDocument("doc-adaptive", 1, [
+    { lod: 0, tileWidth: 512, tileHeight: 4097, numTiles: 2, totalColumns: 1000, stepSec: 0.1, windowSize: 8192 },
+    { lod: 1, tileWidth: 512, tileHeight: 2049, numTiles: 4, totalColumns: 2000, stepSec: 0.05, windowSize: 4096 },
+    { lod: 2, tileWidth: 512, tileHeight: 1025, numTiles: 8, totalColumns: 4000, stepSec: 0.025, windowSize: 2048 },
+    { lod: 3, tileWidth: 512, tileHeight: 513, numTiles: 16, totalColumns: 8000, stepSec: 0.0125, windowSize: 1024 },
+    { lod: 4, tileWidth: 512, tileHeight: 257, numTiles: 32, totalColumns: 16000, stepSec: 0.00625, windowSize: 512 },
+  ]);
+  assert.equal(manager.getPlayheadRtaLod(), 2);
+
+  // Fixed-window STFT pyramid: keeps finest LOD_max
+  manager.setDocument("doc-fixed", 2, [
+    { lod: 0, tileWidth: 512, tileHeight: 2049, numTiles: 2, totalColumns: 1000, stepSec: 0.1, windowSize: 4096 },
+    { lod: 1, tileWidth: 512, tileHeight: 2049, numTiles: 4, totalColumns: 2000, stepSec: 0.05, windowSize: 4096 },
+  ]);
+  assert.equal(manager.getPlayheadRtaLod(), 1);
+});
+
+test("adaptive STFT LOD selection aligns to CSS width so HiDPI scaling does not prematurely shrink windows", () => {
+  const lods = [
+    { lod: 0, tileWidth: 512, tileHeight: 4097, numTiles: 2, totalColumns: 1000, stepSec: 0.04, windowSize: 8192 },
+    { lod: 1, tileWidth: 512, tileHeight: 2049, numTiles: 4, totalColumns: 2000, stepSec: 0.01, windowSize: 4096 },
+    { lod: 2, tileWidth: 512, tileHeight: 1025, numTiles: 8, totalColumns: 4000, stepSec: 0.002, windowSize: 2048 },
+    { lod: 3, tileWidth: 512, tileHeight: 513, numTiles: 16, totalColumns: 8000, stepSec: 0.0005, windowSize: 1024 },
+  ];
+  const m100 = new TileManager({ MAX_TEXTURE_SIZE: 1, getParameter: () => 16384 }, async () => null, () => {});
+  const m200 = new TileManager({ MAX_TEXTURE_SIZE: 1, getParameter: () => 16384 }, async () => null, () => {});
+  m100.setDocument("a", 1, lods);
+  m200.setDocument("a", 1, lods);
+
+  // Same 3.0s visible span at 1200 CSS px: 100% DPI (1200 phys) vs 200% DPI (2400 phys) must select the same LOD
+  const r100 = m100.requestVisibleTiles(0, 3.0, 1200, 1200);
+  const r200 = m200.requestVisibleTiles(0, 3.0, 2400, 1200);
+  assert.equal(r100.targetLod, r200.targetLod);
+});

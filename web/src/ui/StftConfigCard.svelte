@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    type AdaptiveBias,
     MAX_LINEAR_FFT_SIZE,
     STFT_WINDOW_SIZES,
     type SpectrogramConfig,
@@ -12,10 +13,11 @@
   interface Props {
     stft: SpectrogramConfig;
     sampleRate: number;
+    activeWindowSize: number;
     onChange: (patch: Partial<SpectrogramConfig>) => void;
   }
 
-  let { stft, sampleRate, onChange }: Props = $props();
+  let { stft, sampleRate, activeWindowSize, onChange }: Props = $props();
 
   const selectCls =
     "w-full px-2.5 py-2 rounded-md border border-slate-400/20 bg-elevated text-slate-100 text-[13px] focus-visible:outline-2 focus-visible:outline-sky-400";
@@ -27,6 +29,8 @@
   const isWaveletFamily = $derived(stft.transformMode === "wavelet" || stft.transformMode === "reassigned");
   const isSswt = $derived(stft.transformMode === "reassigned");
   const isMultiRes = $derived(stft.transformMode === "multires");
+  const isAdaptive = $derived(stft.adaptiveWindow ?? false);
+  const adaptiveBias = $derived<AdaptiveBias>(stft.adaptiveBias ?? "balanced");
 
   $effect(() => {
     if (stft.transformMode === "reassigned") preferSswt = true;
@@ -42,12 +46,25 @@
         ? i18n.t("mode.wavelet.badge")
         : stft.transformMode === "multires"
           ? i18n.t("mode.multires.badge")
-          : i18n.t("mode.stft.badge"),
+          : isAdaptive
+            ? i18n.t("mode.stftAuto.badge")
+            : i18n.t("mode.stft.badge"),
   );
 
-  const bandLo = $derived(Math.min(stft.windowSize * 2, MAX_LINEAR_FFT_SIZE));
-  const bandMid = $derived(stft.windowSize);
-  const bandHi = $derived(Math.max(Math.floor(stft.windowSize / 2), 64));
+  const displayWin = $derived(isAdaptive ? (activeWindowSize || stft.windowSize) : stft.windowSize);
+  const bandLo = $derived(Math.min(displayWin * 2, MAX_LINEAR_FFT_SIZE));
+  const bandMid = $derived(displayWin);
+  const bandHi = $derived(Math.max(Math.floor(displayWin / 2), 64));
+
+  const biasOptions: {
+    id: AdaptiveBias;
+    labelKey: "opt.bias.balanced" | "opt.bias.transient" | "opt.bias.frequency";
+    tipKey: "opt.bias.balanced.tip" | "opt.bias.transient.tip" | "opt.bias.frequency.tip";
+  }[] = [
+    { id: "balanced", labelKey: "opt.bias.balanced", tipKey: "opt.bias.balanced.tip" },
+    { id: "transient", labelKey: "opt.bias.transient", tipKey: "opt.bias.transient.tip" },
+    { id: "frequency", labelKey: "opt.bias.frequency", tipKey: "opt.bias.frequency.tip" },
+  ];
 
   function selectFamily(family: "wavelet" | "stft"): void {
     if (family === "wavelet") {
@@ -68,6 +85,18 @@
     preferMultiRes = next;
     onChange({ transformMode: next ? "multires" : "stft" });
   }
+
+  function toggleAdaptive(): void {
+    const next = !isAdaptive;
+    if (!next) {
+      onChange({
+        adaptiveWindow: false,
+        zeroPadFactor: clampZeroPadForWindow(stft.windowSize, stft.zeroPadFactor),
+      });
+    } else {
+      onChange({ adaptiveWindow: true });
+    }
+  }
 </script>
 
 <section class="pb-3.5 mb-3.5 border-b border-slate-400/15">
@@ -80,7 +109,9 @@
           ? "border-sky-400/45 bg-sky-400/15 text-sky-200"
           : stft.transformMode === "multires"
             ? "border-emerald-400/45 bg-emerald-400/15 text-emerald-200"
-            : "border-slate-400/20 bg-elevated text-slate-400"
+            : isAdaptive
+              ? "border-cyan-400/45 bg-cyan-400/15 text-cyan-200"
+              : "border-slate-400/20 bg-elevated text-slate-400"
     }`}>
       {badgeText}
     </span>
@@ -173,8 +204,8 @@
       </select>
     </div>
   {:else}
-    <!-- STFT Enhancement Toggle: 3-Band Multi-Resolution -->
-    <div class="mb-3">
+    <!-- STFT Enhancement Toggle 1: 3-Band Multi-Resolution -->
+    <div class="mb-2">
       <button
         type="button"
         class={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md border text-[12.5px] font-medium cursor-pointer transition-colors ${
@@ -193,6 +224,29 @@
           <span class="w-3.5 h-3.5 rounded-full bg-white shadow-xs"></span>
         </span>
       </button>
+    </div>
+
+    <!-- STFT Enhancement Toggle 2: Per-LOD Adaptive Window -->
+    <div class="mb-2.5">
+      <button
+        type="button"
+        class={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md border text-[12.5px] font-medium cursor-pointer transition-colors ${
+          isAdaptive
+            ? "border-cyan-400/50 bg-cyan-400/12 text-cyan-100"
+            : "border-slate-400/20 bg-elevated text-slate-300 hover:bg-hover/70"
+        }`}
+        aria-pressed={isAdaptive}
+        title={i18n.t("lbl.adaptiveOption.tip")}
+        onclick={toggleAdaptive}
+      >
+        <span class="truncate">{i18n.t("lbl.adaptiveOption")}</span>
+        <span class={`inline-flex items-center w-8 h-4.5 rounded-full p-0.5 shrink-0 transition-colors ${
+          isAdaptive ? "bg-cyan-400/75 justify-end" : "bg-slate-600/80 justify-start"
+        }`}>
+          <span class="w-3.5 h-3.5 rounded-full bg-white shadow-xs"></span>
+        </span>
+      </button>
+
       {#if isMultiRes}
         <div class="mt-1.5 px-2 py-1 rounded bg-[#0d1119] border border-emerald-400/20 text-[11px] font-mono text-emerald-200/90 truncate">
           {i18n.t("lbl.bandSplit", { lo: bandLo, mid: bandMid, hi: bandHi })}
@@ -201,24 +255,35 @@
       {/if}
     </div>
 
-    <div class="grid grid-cols-2 gap-2.5 mb-2.5">
-      <div>
-        <label class="block text-[13px] text-slate-300 mb-1.5" for="sel-ws">{i18n.t("lbl.windowSize")}</label>
-        <select
-          id="sel-ws"
-          class={selectCls}
-          value={stft.windowSize}
-          onchange={(e) => {
-            const ws = Number((e.currentTarget as HTMLSelectElement).value);
-            onChange({ windowSize: ws, zeroPadFactor: clampZeroPadForWindow(ws, stft.zeroPadFactor) });
-          }}
-        >
-          {#each STFT_WINDOW_SIZES as ws (ws)}
-            <option value={ws}>{ws} ({formatWindowDurationMs(ws, sampleRate)})</option>
+    {#if isAdaptive}
+      <!-- Adaptive Priority Switcher (replaces manual Window Size dropdown) -->
+      <div class="mb-2.5">
+        <div class="flex items-center justify-between gap-2 mb-1.5">
+          <span class="text-[13px] text-slate-300">{i18n.t("lbl.adaptiveBias")}</span>
+          <span class="text-[11px] font-mono text-cyan-200/90">
+            {i18n.t("lbl.activeWindow")}: {displayWin} ({formatWindowDurationMs(displayWin, sampleRate)})
+          </span>
+        </div>
+        <div class="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#0d1119] border border-slate-400/15" role="group" aria-label={i18n.t("lbl.adaptiveBias")}>
+          {#each biasOptions as opt (opt.id)}
+            <button
+              type="button"
+              class={`min-w-0 truncate py-1.5 px-1.5 rounded-md text-[12px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                adaptiveBias === opt.id
+                  ? "bg-cyan-500/25 border border-cyan-400/70 text-cyan-100 shadow-xs"
+                  : "border border-transparent text-slate-400 hover:text-slate-100 hover:bg-hover/60"
+              }`}
+              aria-pressed={adaptiveBias === opt.id}
+              title={i18n.t(opt.tipKey)}
+              onclick={() => onChange({ adaptiveBias: opt.id })}
+            >
+              {i18n.t(opt.labelKey)}
+            </button>
           {/each}
-        </select>
+        </div>
       </div>
-      <div>
+
+      <div class="mb-2.5">
         <label class="block text-[13px] text-slate-300 mb-1.5" for="sel-zp">{i18n.t("lbl.zeroPad")}</label>
         <select
           id="sel-zp"
@@ -227,11 +292,43 @@
           onchange={(e) => onChange({ zeroPadFactor: Number((e.currentTarget as HTMLSelectElement).value) as 1 | 2 | 4 })}
         >
           <option value={1}>{i18n.t("opt.zeroPad1")}</option>
-          <option value={2} disabled={stft.windowSize * 2 > MAX_LINEAR_FFT_SIZE}>2×</option>
-          <option value={4} disabled={stft.windowSize * 4 > MAX_LINEAR_FFT_SIZE}>4×</option>
+          <option value={2}>2×</option>
+          <option value={4}>4×</option>
         </select>
       </div>
-    </div>
+    {:else}
+      <div class="grid grid-cols-2 gap-2.5 mb-2.5">
+        <div>
+          <label class="block text-[13px] text-slate-300 mb-1.5" for="sel-ws">{i18n.t("lbl.windowSize")}</label>
+          <select
+            id="sel-ws"
+            class={selectCls}
+            value={stft.windowSize}
+            onchange={(e) => {
+              const ws = Number((e.currentTarget as HTMLSelectElement).value);
+              onChange({ windowSize: ws, zeroPadFactor: clampZeroPadForWindow(ws, stft.zeroPadFactor) });
+            }}
+          >
+            {#each STFT_WINDOW_SIZES as ws (ws)}
+              <option value={ws}>{ws} ({formatWindowDurationMs(ws, sampleRate)})</option>
+            {/each}
+          </select>
+        </div>
+        <div>
+          <label class="block text-[13px] text-slate-300 mb-1.5" for="sel-zp">{i18n.t("lbl.zeroPad")}</label>
+          <select
+            id="sel-zp"
+            class={selectCls}
+            value={stft.zeroPadFactor}
+            onchange={(e) => onChange({ zeroPadFactor: Number((e.currentTarget as HTMLSelectElement).value) as 1 | 2 | 4 })}
+          >
+            <option value={1}>{i18n.t("opt.zeroPad1")}</option>
+            <option value={2} disabled={stft.windowSize * 2 > MAX_LINEAR_FFT_SIZE}>2×</option>
+            <option value={4} disabled={stft.windowSize * 4 > MAX_LINEAR_FFT_SIZE}>4×</option>
+          </select>
+        </div>
+      </div>
+    {/if}
 
     <div class="mb-2.5">
       <label class="block text-[13px] text-slate-300 mb-1.5" for="sel-wf">{i18n.t("lbl.windowFn")}</label>

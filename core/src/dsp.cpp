@@ -114,6 +114,16 @@ std::vector<LodInfo> build_lod_pyramid(
     const uint32_t sr = std::max(1u, sample_rate);
     const int64_t safe_samples = std::max<int64_t>(1, total_samples);
 
+    const bool is_stft_family =
+        (cfg.transform_mode == TransformMode::Stft || cfg.transform_mode == TransformMode::MultiRes);
+    const bool use_adaptive = is_stft_family && cfg.adaptive_window;
+
+    // Reference logical CSS viewport width used to map each LOD's step_sec into an equivalent
+    // visible time span for Per-LOD adaptive window selection (matches TileManager CSS-px LOD selection
+    // so 100%, 150%, and 200% DPI monitors trigger adaptive tiers at the exact same visible span).
+    constexpr double kAdaptiveRefViewportCols = 1200.0;
+    constexpr double kAdaptiveTargetFinestSpanSec = 0.25;
+
     // Finest hop_min and tile height depend on the active transform mode
     uint64_t hop_min = 64ULL;
     uint32_t tile_height = cfg.num_bins();
@@ -122,10 +132,20 @@ std::vector<LodInfo> build_lod_pyramid(
     double freq_max_hz = static_cast<double>(sr) * 0.5;
 
     if (cfg.transform_mode == TransformMode::MultiRes) {
-        const auto plan = detail::plan_multires_bands(cfg);
-        const double hop_d = std::floor(static_cast<double>(plan.short_win) * (1.0 - static_cast<double>(cfg.overlap_ratio)));
-        hop_min = std::max<uint64_t>(8ULL, static_cast<uint64_t>(hop_d));
-        tile_height = plan.tile_height;
+        if (use_adaptive) {
+            const uint32_t finest_win = adaptive_stft_window_size(sr, 0.1, cfg.adaptive_bias);
+            const uint32_t finest_short = std::max<uint32_t>(finest_win / 2u, 64u);
+            const uint64_t win_hop = std::max<uint64_t>(
+                8ULL, static_cast<uint64_t>(std::floor(static_cast<double>(finest_short) * (1.0 - static_cast<double>(cfg.overlap_ratio)))));
+            const uint64_t zoom_hop = std::max<uint64_t>(
+                1ULL, static_cast<uint64_t>(std::floor(static_cast<double>(sr) * (kAdaptiveTargetFinestSpanSec / kAdaptiveRefViewportCols))));
+            hop_min = std::min(win_hop, zoom_hop);
+        } else {
+            const auto plan = detail::plan_multires_bands(cfg);
+            const double hop_d = std::floor(static_cast<double>(plan.short_win) * (1.0 - static_cast<double>(cfg.overlap_ratio)));
+            hop_min = std::max<uint64_t>(8ULL, static_cast<uint64_t>(hop_d));
+            tile_height = plan.tile_height;
+        }
     } else if (cfg.transform_mode == TransformMode::Wavelet || cfg.transform_mode == TransformMode::Reassigned) {
         freq_axis = FreqAxisMapping::Log;
         freq_min_hz = 20.0;
@@ -139,8 +159,17 @@ std::vector<LodInfo> build_lod_pyramid(
         const double hop_d = std::floor(base_hop * (1.0 - static_cast<double>(cfg.overlap_ratio)));
         hop_min = std::max<uint64_t>(32ULL, static_cast<uint64_t>(hop_d));
     } else {
-        const double hop_min_d = std::floor(static_cast<double>(cfg.window_size) * (1.0 - static_cast<double>(cfg.overlap_ratio)));
-        hop_min = std::max<uint64_t>(8ULL, static_cast<uint64_t>(hop_min_d));
+        if (use_adaptive) {
+            const uint32_t finest_win = adaptive_stft_window_size(sr, 0.1, cfg.adaptive_bias);
+            const uint64_t win_hop = std::max<uint64_t>(
+                8ULL, static_cast<uint64_t>(std::floor(static_cast<double>(finest_win) * (1.0 - static_cast<double>(cfg.overlap_ratio)))));
+            const uint64_t zoom_hop = std::max<uint64_t>(
+                1ULL, static_cast<uint64_t>(std::floor(static_cast<double>(sr) * (kAdaptiveTargetFinestSpanSec / kAdaptiveRefViewportCols))));
+            hop_min = std::min(win_hop, zoom_hop);
+        } else {
+            const double hop_min_d = std::floor(static_cast<double>(cfg.window_size) * (1.0 - static_cast<double>(cfg.overlap_ratio)));
+            hop_min = std::max<uint64_t>(8ULL, static_cast<uint64_t>(hop_min_d));
+        }
     }
 
     const uint64_t finest_cols = std::max<uint64_t>(
@@ -153,7 +182,7 @@ std::vector<LodInfo> build_lod_pyramid(
     step_samples_desc.push_back(step);
 
     constexpr uint64_t kOverviewMaxCols = static_cast<uint64_t>(kDefaultTileWidth) * 4ULL;
-    while (cols > kOverviewMaxCols && step_samples_desc.size() < 16) {
+    while (cols > kOverviewMaxCols && step_samples_desc.size() < 20) {
         step *= 2ULL;
         cols = std::max<uint64_t>(
             1ULL, static_cast<uint64_t>((safe_samples + static_cast<int64_t>(step) - 1) / static_cast<int64_t>(step)));
@@ -171,14 +200,29 @@ std::vector<LodInfo> build_lod_pyramid(
         const uint64_t total_cols = std::max<uint64_t>(
             1ULL, static_cast<uint64_t>((safe_samples + static_cast<int64_t>(s) - 1) / static_cast<int64_t>(s)));
         const uint32_t num_tiles = static_cast<uint32_t>((total_cols + kDefaultTileWidth - 1) / kDefaultTileWidth);
+        const double step_sec = static_cast<double>(s) / static_cast<double>(sr);
+
+        uint32_t lod_window_size = is_stft_family ? cfg.window_size : 0u;
+        uint32_t lod_tile_height = tile_height;
+        if (use_adaptive) {
+            const double span_sec = step_sec * kAdaptiveRefViewportCols;
+            SpectrogramConfig lod_cfg = cfg;
+            lod_cfg.window_size = adaptive_stft_window_size(sr, span_sec, cfg.adaptive_bias);
+            lod_cfg = sanitize_config(lod_cfg);
+            lod_window_size = lod_cfg.window_size;
+            lod_tile_height = (cfg.transform_mode == TransformMode::MultiRes)
+                ? detail::plan_multires_bands(lod_cfg).tile_height
+                : lod_cfg.num_bins();
+        }
 
         LodInfo info{};
         info.lod = lod;
         info.tile_width = kDefaultTileWidth;
-        info.tile_height = tile_height;
+        info.tile_height = lod_tile_height;
         info.num_tiles = std::max(1u, num_tiles);
         info.total_columns = total_cols;
-        info.step_sec = static_cast<double>(s) / static_cast<double>(sr);
+        info.step_sec = step_sec;
+        info.window_size = lod_window_size;
         info.freq_axis = freq_axis;
         info.freq_min_hz = freq_min_hz;
         info.freq_max_hz = freq_max_hz;
@@ -243,20 +287,27 @@ std::optional<RenderedTile> compute_tile(
         return tile_l;
     }
 
-    if (cfg.transform_mode == TransformMode::MultiRes) {
-        return detail::compute_tile_multires(decoder, cfg, info, generation_id, tile_x, is_cancelled);
+    SpectrogramConfig eff_cfg = cfg;
+    if ((eff_cfg.transform_mode == TransformMode::Stft || eff_cfg.transform_mode == TransformMode::MultiRes) &&
+        info.window_size > 0u) {
+        eff_cfg.window_size = info.window_size;
+        eff_cfg = sanitize_config(eff_cfg);
     }
-    if (cfg.transform_mode == TransformMode::Wavelet) {
-        return detail::compute_tile_morlet(decoder, cfg, info, generation_id, tile_x, false, is_cancelled);
+
+    if (eff_cfg.transform_mode == TransformMode::MultiRes) {
+        return detail::compute_tile_multires(decoder, eff_cfg, info, generation_id, tile_x, is_cancelled);
     }
-    if (cfg.transform_mode == TransformMode::Reassigned) {
-        return detail::compute_tile_morlet(decoder, cfg, info, generation_id, tile_x, true, is_cancelled);
+    if (eff_cfg.transform_mode == TransformMode::Wavelet) {
+        return detail::compute_tile_morlet(decoder, eff_cfg, info, generation_id, tile_x, false, is_cancelled);
+    }
+    if (eff_cfg.transform_mode == TransformMode::Reassigned) {
+        return detail::compute_tile_morlet(decoder, eff_cfg, info, generation_id, tile_x, true, is_cancelled);
     }
 
     const uint32_t sr = std::max(1u, decoder.sample_rate());
-    const uint32_t fft_size = cfg.fft_size();
-    const uint32_t bins = cfg.num_bins();
-    const uint32_t win_len = cfg.window_size;
+    const uint32_t fft_size = eff_cfg.fft_size();
+    const uint32_t bins = eff_cfg.num_bins();
+    const uint32_t win_len = eff_cfg.window_size;
     const int64_t half_win = static_cast<int64_t>(win_len / 2);
 
     const uint64_t col_start = static_cast<uint64_t>(tile_x) * static_cast<uint64_t>(info.tile_width);

@@ -604,3 +604,104 @@ TEST_CASE("STFT 128/32768 bounds and 3-band Multi-Res with zero-padding", "[dsp]
         std::filesystem::remove(tmp, ec);
     }
 }
+
+TEST_CASE("Per-LOD adaptive STFT window sizing, bias tiers, and tile calibration", "[dsp]") {
+    // 48 kHz Balanced: base = 4096 across converged span tiers (<0.75s /4, 0.75..3s /2, 3..20s 1x, >20s *2)
+    REQUIRE(tonemap::adaptive_stft_window_size(48000, 0.20, tonemap::AdaptiveBias::Balanced) == 1024u);
+    REQUIRE(tonemap::adaptive_stft_window_size(48000, 0.60, tonemap::AdaptiveBias::Balanced) == 1024u);
+    REQUIRE(tonemap::adaptive_stft_window_size(48000, 1.80, tonemap::AdaptiveBias::Balanced) == 2048u);
+    REQUIRE(tonemap::adaptive_stft_window_size(48000, 10.0, tonemap::AdaptiveBias::Balanced) == 4096u);
+    REQUIRE(tonemap::adaptive_stft_window_size(48000, 45.0, tonemap::AdaptiveBias::Balanced) == 8192u);
+
+    // Bias adjustments: Transient (/2, reaches 512 on close zoom) and Frequency (*2)
+    REQUIRE(tonemap::adaptive_stft_window_size(48000, 0.40, tonemap::AdaptiveBias::Transient) == 512u);
+    REQUIRE(tonemap::adaptive_stft_window_size(48000, 10.0, tonemap::AdaptiveBias::Transient) == 2048u);
+    REQUIRE(tonemap::adaptive_stft_window_size(48000, 10.0, tonemap::AdaptiveBias::Frequency) == 8192u);
+
+    // Extreme clamping: 384 kHz + Frequency + >20s caps at 32768; 8 kHz + Transient + <0.75s floors at 128
+    REQUIRE(tonemap::adaptive_stft_window_size(384000, 60.0, tonemap::AdaptiveBias::Frequency) == 32768u);
+    REQUIRE(tonemap::adaptive_stft_window_size(8000, 0.10, tonemap::AdaptiveBias::Transient) == 128u);
+
+    // Config hash must differentiate adaptive flags and bias for TileLruCache isolation
+    {
+        tonemap::SpectrogramConfig c0{};
+        tonemap::SpectrogramConfig c1 = c0;
+        c1.adaptive_window = true;
+        tonemap::SpectrogramConfig c2 = c1;
+        c2.adaptive_bias = tonemap::AdaptiveBias::Transient;
+        REQUIRE(tonemap::hash_spectrogram_config(c0) != tonemap::hash_spectrogram_config(c1));
+        REQUIRE(tonemap::hash_spectrogram_config(c1) != tonemap::hash_spectrogram_config(c2));
+    }
+
+    // 4-minute 48 kHz pyramid with Per-LOD adaptive STFT: coarse LOD uses 8192, finest LOD converges at 1024
+    {
+        tonemap::SpectrogramConfig cfg{};
+        cfg.transform_mode = tonemap::TransformMode::Stft;
+        cfg.adaptive_window = true;
+        cfg.adaptive_bias = tonemap::AdaptiveBias::Balanced;
+        cfg.overlap_ratio = 0.75f;
+        const auto lods = tonemap::dsp::build_lod_pyramid(48000LL * 240LL, 48000, cfg);
+        REQUIRE(lods.size() >= 8);
+        REQUIRE(lods.front().window_size == 8192u);
+        REQUIRE(lods.front().tile_height == 4097u);
+        REQUIRE(lods.back().window_size == 1024u);
+        REQUIRE(lods.back().tile_height == 513u);
+        for (size_t i = 1; i < lods.size(); ++i) {
+            REQUIRE(lods[i].window_size <= lods[i - 1].window_size);
+            REQUIRE(lods[i].tile_height == lods[i].window_size / 2u + 1u);
+        }
+    }
+
+    // End-to-end Engine tile calibration at BOTH coarse LOD 0 and fine LOD_max in Adaptive + Multi-Res mode
+    {
+        const auto tmp = std::filesystem::temp_directory_path() / "tonemap_adaptive_mr_1khz.wav";
+        write_test_wav_16bit(tmp, 48000, 12.0, 1000.0);
+        const auto u8 = tmp.u8string();
+        const std::string path_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+
+        tonemap::Engine engine;
+        auto meta = engine.open_document(path_utf8, nullptr, false);
+        REQUIRE(meta.has_value());
+
+        tonemap::SpectrogramConfig cfg{};
+        cfg.transform_mode = tonemap::TransformMode::MultiRes;
+        cfg.adaptive_window = true;
+        cfg.adaptive_bias = tonemap::AdaptiveBias::Balanced;
+        auto conf = engine.configure(meta->doc_id, cfg);
+        REQUIRE(conf.has_value());
+        REQUIRE(conf->lod_levels.size() >= 4);
+        REQUIRE(conf->lod_levels.front().window_size > conf->lod_levels.back().window_size);
+
+        const uint32_t test_lods[2] = {0u, static_cast<uint32_t>(conf->lod_levels.size() - 1)};
+        for (uint32_t lod : test_lods) {
+            const auto& info = conf->lod_levels[lod];
+            auto tile = engine.render_tile(meta->doc_id, conf->generation_id, lod, 0);
+            REQUIRE(tile.status == tonemap::TileStatus::Ok);
+            uint32_t w = 0, h = 0;
+            std::memcpy(&w, tile.payload.data() + 8, 4);
+            std::memcpy(&h, tile.payload.data() + 12, 4);
+            REQUIRE(h == info.tile_height);
+            REQUIRE(w > 8);
+
+            const uint32_t mid_x = w / 2;
+            uint32_t best_y = 0;
+            float best_db = -160.0f;
+            for (uint32_t y = 0; y < h; ++y) {
+                uint16_t q = 0;
+                std::memcpy(&q, tile.payload.data() + 32 + (static_cast<size_t>(y) * w + mid_x) * 2, 2);
+                const float db = tonemap::decode_db(q);
+                if (db > best_db) {
+                    best_db = db;
+                    best_y = y;
+                }
+            }
+            const double peak_hz = (static_cast<double>(best_y) / static_cast<double>(h - 1)) * 24000.0;
+            REQUIRE(peak_hz == Catch::Approx(1000.0).margin(50.0));
+            REQUIRE(best_db == Catch::Approx(-6.02f).margin(1.0f));
+        }
+
+        REQUIRE(engine.close_document(meta->doc_id));
+        std::error_code ec;
+        std::filesystem::remove(tmp, ec);
+    }
+}

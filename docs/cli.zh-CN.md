@@ -232,6 +232,8 @@ tonemap render <file> -o <out.png> [options]
 | `--mode <name>` | `reassigned` (`sswt`) \| `wavelet` \| `multires` \| `stft` | `reassigned` | 时频变换引擎 |
 | `--window-size <N>` | `128` – `32768` 的 2 的幂（别名 `--fft-size`） | 按采样率自动归一化（约 85 ms） | STFT / 三段多分辨率的名义窗长 |
 | `--zero-pad <N>` | `1` \| `2` \| `4` | `1` | STFT / 多分辨率零填充倍率（线性总 FFT 上限 32768） |
+| `--adaptive` | 开关 | 关 | 开启 Per-LOD 缩放自适应 STFT / 多分辨率窗长 |
+| `--adaptive-bias <mode>` | `balanced` \| `transient` \| `frequency` | `balanced` | 自适应偏好（`transient` ÷2、`frequency` ×2，隐含 `--adaptive`） |
 | `--scale <name>` | `mel` \| `linear` (`lin`) \| `log` | `mel` | 纵轴频率刻度 |
 | `--palette <name>` | `inferno` \| `magma` \| `rx_classic` (`rx`) \| `viridis` \| `sox` \| `grayscale` (`gray`) | `inferno` | 色调映射色板 |
 | `--channel <name>` | `mono` (`mono_mix`) \| `stereo_pan` (`pan`) \| `mid` \| `side` \| `left` (`l`) \| `right` (`r`) | `mono` | 声道/声像渲染模式（`stereo_pan` 采用左青/中金/右品红着色） |

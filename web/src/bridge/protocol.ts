@@ -40,6 +40,7 @@ export function formatWindowDurationMs(windowSize: number, sampleRate: number): 
 }
 
 export type TransformMode = "stft" | "multires" | "wavelet" | "reassigned";
+export type AdaptiveBias = "balanced" | "transient" | "frequency";
 export type TileFreqAxis = "linear" | "log";
 
 export type WindowFunction =
@@ -75,6 +76,8 @@ export interface SpectrogramConfig {
   transformMode: TransformMode;
   windowSize: number;
   zeroPadFactor: 1 | 2 | 4;
+  adaptiveWindow?: boolean;
+  adaptiveBias?: AdaptiveBias;
   windowFn: WindowFunction;
   kaiserBeta?: number;
   overlapRatio: number;
@@ -100,6 +103,7 @@ export interface LodInfo {
   numTiles: number;
   totalColumns: number;
   stepSec: number;
+  windowSize?: number;
   freqAxis?: TileFreqAxis;
   freqMinHz?: number;
   freqMaxHz?: number;

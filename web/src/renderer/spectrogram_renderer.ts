@@ -586,11 +586,16 @@ export class SpectrogramRenderer {
 
     if (this.glDirty) {
       this.glDirty = false;
+      const plotCssW = Math.max(1, Math.round(plot.w));
       const plotPxW = Math.max(1, Math.round(plot.w * this.dpr));
       const { targetLod, drawTiles } = hasDoc
-        ? this.tileManager.requestVisibleTiles(this.viewport.tStart, this.viewport.tEnd, plotPxW)
+        ? this.tileManager.requestVisibleTiles(this.viewport.tStart, this.viewport.tEnd, plotPxW, plotCssW)
         : { targetLod: 0, drawTiles: [] };
+      const lodChanged = targetLod !== this.diagOut.targetLod;
       this.diagOut.targetLod = targetLod;
+      if (lodChanged) {
+        this.callbacks.onDiagnostics?.(this.diagOut);
+      }
       this.webgl.render(
         plot,
         this.dpr,

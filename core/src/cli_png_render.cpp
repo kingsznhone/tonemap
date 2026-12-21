@@ -226,6 +226,8 @@ RenderSummary render_spectrogram_png(Engine& engine, const RenderOptions& opts) 
     cfg.transform_mode = opts.transform_mode;
     cfg.window_size = opts.window_size > 0 ? opts.window_size : default_stft_window_size(meta->sample_rate);
     cfg.zero_pad_factor = opts.zero_pad_factor;
+    cfg.adaptive_window = opts.adaptive_window;
+    cfg.adaptive_bias = opts.adaptive_bias;
     cfg.window_fn = WindowFunction::Hann;
     cfg.overlap_ratio = 0.75f;
     cfg.wavelet_q = 24.0f;
@@ -400,6 +402,7 @@ RenderSummary render_spectrogram_png(Engine& engine, const RenderOptions& opts) 
     summary.width = out_w;
     summary.height = out_h;
     summary.lod_used = chosen_lod;
+    summary.window_size_used = lod_info.window_size;
     summary.tiles_rendered = static_cast<uint32_t>(tiles.size());
     summary.start_sec = t_start;
     summary.end_sec = t_end;

@@ -22,6 +22,8 @@ struct RenderOptions {
     std::string palette = "inferno";
     uint32_t window_size = 0;      // 0 -> sample-rate-normalized default
     uint32_t zero_pad_factor = 1;  // 1 | 2 | 4
+    bool adaptive_window = false;
+    AdaptiveBias adaptive_bias = AdaptiveBias::Balanced;
     uint32_t width = 1280;
     uint32_t height = 600;
     double floor_db = -110.0;
@@ -39,6 +41,7 @@ struct RenderSummary {
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t lod_used = 0;
+    uint32_t window_size_used = 0;
     uint32_t tiles_rendered = 0;
     double start_sec = 0.0;
     double end_sec = 0.0;

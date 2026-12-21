@@ -56,7 +56,7 @@
 
 - **Four High-Precision Time-Frequency Engines (`Ctrl+1..4`)**
   - **Synchrosqueezed Wavelet Transform (SSWT, default)**: Reassigns complex Morlet wavelet energy along instantaneous frequency ridges for razor-sharp 1-pixel harmonic filaments without classic reassignment speckles.
-  - Also includes **Constant-Q Complex Morlet Wavelet**, **3-Band Relative Multi-Resolution STFT** (`<750 Hz: 2×`, `750 Hz–3 kHz: 1×`, `>3 kHz: ½×`), and **Classic STFT** (sample-rate-normalized defaults, `128–32768` window sizes, up to `4×` zero-padding, 5 window functions).
+  - Also includes **Constant-Q Complex Morlet Wavelet**, **3-Band Relative Multi-Resolution STFT** (`<750 Hz: 2×`, `750 Hz–3 kHz: 1×`, `>3 kHz: ½×`), and **Classic STFT** (Per-LOD zoom-adaptive window sizing with Default / Transient / Frequency bias, sample-rate-normalized defaults, `128–32768` window sizes, up to `4×` zero-padding, 5 window functions).
 - **Zero-Latency WebGL2 GPU Tonemapping**
   - Map-grade smooth zooming at 60–240 fps; adjust `Floor`, `Ceiling`, `Gamma`, and 6 scientific colormaps with zero recomputation latency, and export WYSIWYG high-resolution PNG spectrograms.
   - Instant switching between **Mel / Linear / Log** frequency scales (`1 / 2 / 3`), piano pitch grid, and interactive **Harmonic Overtone Cursor** (`H` key for `½f` and `2f–8f`).

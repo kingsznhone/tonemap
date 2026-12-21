@@ -28,6 +28,12 @@ enum class TransformMode : uint8_t {
     Reassigned = 3,
 };
 
+enum class AdaptiveBias : uint8_t {
+    Balanced = 0,
+    Transient = 1,
+    Frequency = 2,
+};
+
 enum class FreqAxisMapping : uint8_t {
     Linear = 0,
     Log = 1,
@@ -58,6 +64,8 @@ struct SpectrogramConfig {
     TransformMode transform_mode = TransformMode::Stft;
     uint32_t window_size = 4096;
     uint32_t zero_pad_factor = 1;
+    bool adaptive_window = false;
+    AdaptiveBias adaptive_bias = AdaptiveBias::Balanced;
     WindowFunction window_fn = WindowFunction::Hann;
     float kaiser_beta = 8.6f;
     float overlap_ratio = 0.75f;
@@ -91,6 +99,7 @@ struct LodInfo {
     uint32_t num_tiles = 0;
     uint64_t total_columns = 0;
     double step_sec = 0.0;
+    uint32_t window_size = 0;  // Effective nominal window size for this LOD (STFT / Multi-Res)
     FreqAxisMapping freq_axis = FreqAxisMapping::Linear;
     double freq_min_hz = 0.0;
     double freq_max_hz = 0.0;
@@ -205,6 +214,8 @@ struct TileHeader {
     mix(static_cast<uint64_t>(cfg.transform_mode));
     mix(cfg.window_size);
     mix(cfg.zero_pad_factor);
+    mix(static_cast<uint64_t>(cfg.adaptive_window));
+    mix(static_cast<uint64_t>(cfg.adaptive_bias));
     mix(static_cast<uint64_t>(cfg.window_fn));
     uint32_t beta_bits = 0;
     std::memcpy(&beta_bits, &cfg.kaiser_beta, sizeof(beta_bits));
@@ -229,6 +240,41 @@ struct TileHeader {
     return 32768u;
 }
 
+/// Zoom-span and sample-rate adaptive nominal STFT window size:
+///   < 0.75 s -> /4 | 0.75..3.0 s -> /2 | 3.0..20.0 s -> 1x | > 20.0 s -> *2
+/// Combined with bias (Transient: /2, Balanced: 1x, Frequency: *2), clamped to [128, 32768].
+/// Converging default zoom shrink to /4 preserves harmonic clarity on close vocal/pitch zoom
+/// while still delivering ~10-21 ms kick/transient sharpness (or /8 via Transient bias).
+[[nodiscard]] inline uint32_t adaptive_stft_window_size(
+    uint32_t sample_rate,
+    double visible_span_sec,
+    AdaptiveBias bias = AdaptiveBias::Balanced) noexcept {
+    uint64_t ws = default_stft_window_size(sample_rate);
+    int shift = 0;
+
+    if (visible_span_sec < 0.75) {
+        shift -= 2;
+    } else if (visible_span_sec < 3.00) {
+        shift -= 1;
+    } else if (visible_span_sec > 20.0) {
+        shift += 1;
+    }
+
+    if (bias == AdaptiveBias::Transient) {
+        shift -= 1;
+    } else if (bias == AdaptiveBias::Frequency) {
+        shift += 1;
+    }
+
+    if (shift > 0) {
+        ws <<= static_cast<unsigned>(shift);
+    } else if (shift < 0) {
+        ws >>= static_cast<unsigned>(-shift);
+    }
+
+    return static_cast<uint32_t>(std::clamp<uint64_t>(ws, kMinWindowSize, kMaxWindowSize));
+}
+
 [[nodiscard]] inline SpectrogramConfig sanitize_config(SpectrogramConfig cfg) noexcept {
     // Clamp window_size to power of two in [kMinWindowSize, kMaxWindowSize] (128..32768)
     uint32_t ws = kMinWindowSize;
@@ -244,6 +290,9 @@ struct TileHeader {
     while (cfg.zero_pad_factor > 1 &&
            static_cast<uint64_t>(cfg.window_size) * static_cast<uint64_t>(cfg.zero_pad_factor) > kMaxLinearFftSize) {
         cfg.zero_pad_factor /= 2u;
+    }
+    if (static_cast<uint8_t>(cfg.adaptive_bias) > static_cast<uint8_t>(AdaptiveBias::Frequency)) {
+        cfg.adaptive_bias = AdaptiveBias::Balanced;
     }
     cfg.kaiser_beta = std::clamp(cfg.kaiser_beta, 0.5f, 20.0f);
     cfg.overlap_ratio = std::clamp(cfg.overlap_ratio, 0.5f, 0.9375f);

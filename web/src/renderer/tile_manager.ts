@@ -100,15 +100,30 @@ export class TileManager {
     };
   }
 
+  /** True when the active pyramid uses Per-LOD adaptive STFT window sizes. */
+  isAdaptivePyramid(): boolean {
+    const count = this.lodLevels.length;
+    if (count <= 1) return false;
+    const coarseWin = this.lodLevels[0]?.windowSize ?? 0;
+    const fineWin = this.lodLevels[count - 1]?.windowSize ?? 0;
+    return coarseWin > 0 && fineWin > 0 && fineWin < coarseWin;
+  }
+
   /**
    * Selects the target LOD with a 37% Schmitt-trigger hysteresis band so panning,
    * resizing, or zooming near an LOD boundary never oscillates between adjacent levels.
+   * For Per-LOD adaptive STFT pyramids, uses logical CSS width so HiDPI scaling (150%/200%)
+   * never triggers premature window shrinking relative to 100% DPI displays.
    */
-  private chooseLod(tStart: number, tEnd: number, viewportWidthPx: number): number {
+  private chooseLod(tStart: number, tEnd: number, viewportWidthPx: number, cssViewportWidthPx?: number): number {
     const count = this.lodLevels.length;
     if (count === 0) return 0;
     const span = Math.max(1e-6, tEnd - tStart);
-    const secPerPx = span / Math.max(1, viewportWidthPx);
+    const effectiveWidth =
+      this.isAdaptivePyramid() && cssViewportWidthPx && cssViewportWidthPx > 0
+        ? cssViewportWidthPx
+        : viewportWidthPx;
+    const secPerPx = span / Math.max(1, effectiveWidth);
 
     if (this.activeLod < 0 || this.activeLod >= count) {
       let init = count - 1;
@@ -135,14 +150,35 @@ export class TileManager {
   }
 
   /**
-   * Plan A: Prefetches the finest-LOD (LOD_max) tile under the active playhead (+ 1 lookahead tile
-   * when approaching the end of the current tile) so the 2D RTA slice runs at native 86-187 Hz STFT
+   * Selects the optimal LOD for 2D RTA playhead prefetching.
+   * In Per-LOD adaptive STFT mode, LOD_max may use a short transient window (128..512),
+   * so we pick the finest LOD that still retains strong spectral resolution for the 2D slice.
+   */
+  getPlayheadRtaLod(): number {
+    const count = this.lodLevels.length;
+    if (count <= 1) return 0;
+    const coarseWin = this.lodLevels[0]?.windowSize ?? 0;
+    const fineWin = this.lodLevels[count - 1]?.windowSize ?? 0;
+    if (coarseWin > 0 && fineWin > 0 && fineWin < coarseWin) {
+      const minRtaWin = Math.min(2048, Math.max(512, Math.floor(coarseWin / 2)));
+      for (let lod = count - 1; lod >= 0; lod--) {
+        if ((this.lodLevels[lod]?.windowSize ?? 0) >= minRtaWin) {
+          return lod;
+        }
+      }
+    }
+    return count - 1;
+  }
+
+  /**
+   * Plan A: Prefetches the finest RTA-suitable LOD tile under the active playhead (+ 1 lookahead tile
+   * when approaching the end of the current tile) so the 2D RTA slice runs at high temporal & spectral
    * resolution even when zoomed out to LOD 0 overview.
    */
   prefetchPlayheadTile(timeSec: number): void {
     if (!this.docId || this.lodLevels.length <= 1) return;
-    const maxLod = this.lodLevels.length - 1;
-    const info = this.lodLevels[maxLod]!;
+    const rtaLod = this.getPlayheadRtaLod();
+    const info = this.lodLevels[rtaLod]!;
     const tileDur = info.tileWidth * info.stepSec;
     if (tileDur <= 0) return;
 
@@ -150,24 +186,24 @@ export class TileManager {
     const fracInTile = (timeSec - tx * tileDur) / tileDur;
 
     this.playheadKeys.clear();
-    const curKey = this.makeKey(maxLod, tx);
+    const curKey = this.makeKey(rtaLod, tx);
     this.playheadKeys.add(curKey);
     const curTile = this.cache.get(curKey);
     if (curTile) {
       curTile.lastUsedFrame = this.frameCounter;
     } else {
-      this.enqueueFetch(maxLod, tx, curKey);
+      this.enqueueFetch(rtaLod, tx, curKey);
     }
 
     // Look ahead to the next tile once > 65% through the current tile for zero-gap transitions
     if (fracInTile > 0.65 && tx + 1 < info.numTiles) {
-      const nextKey = this.makeKey(maxLod, tx + 1);
+      const nextKey = this.makeKey(rtaLod, tx + 1);
       this.playheadKeys.add(nextKey);
       const nextTile = this.cache.get(nextKey);
       if (nextTile) {
         nextTile.lastUsedFrame = this.frameCounter;
       } else {
-        this.enqueueFetch(maxLod, tx + 1, nextKey);
+        this.enqueueFetch(rtaLod, tx + 1, nextKey);
       }
     }
   }
@@ -180,7 +216,12 @@ export class TileManager {
    * Ensures overview (LOD 0) and target LOD tiles covering [tStart, tEnd] are queued.
    * Aborts stale in-flight requests outside the viewport + 1-tile prefetch margin.
    */
-  requestVisibleTiles(tStart: number, tEnd: number, viewportWidthPx: number): {
+  requestVisibleTiles(
+    tStart: number,
+    tEnd: number,
+    viewportWidthPx: number,
+    cssViewportWidthPx?: number,
+  ): {
     targetLod: number;
     drawTiles: GpuTile[];
   } {
@@ -190,7 +231,7 @@ export class TileManager {
       return { targetLod: 0, drawTiles };
     }
 
-    const targetLod = this.chooseLod(tStart, tEnd, viewportWidthPx);
+    const targetLod = this.chooseLod(tStart, tEnd, viewportWidthPx, cssViewportWidthPx);
     const wantedKeys = new Set<string>(this.playheadKeys);
     this.visibleKeys.clear();
 

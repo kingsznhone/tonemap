@@ -21,6 +21,12 @@ TransformMode parse_transform_mode(const std::string& s) {
     return TransformMode::Stft;
 }
 
+AdaptiveBias parse_adaptive_bias(const std::string& s) {
+    if (s == "transient") return AdaptiveBias::Transient;
+    if (s == "frequency") return AdaptiveBias::Frequency;
+    return AdaptiveBias::Balanced;
+}
+
 WindowFunction parse_window_fn(const std::string& s) {
     if (s == "hamming") return WindowFunction::Hamming;
     if (s == "blackman_harris") return WindowFunction::BlackmanHarris;
@@ -49,6 +55,7 @@ json serialize_lods(const std::vector<LodInfo>& lods) {
             {"numTiles", l.num_tiles},
             {"totalColumns", l.total_columns},
             {"stepSec", l.step_sec},
+            {"windowSize", l.window_size},
             {"freqAxis", l.freq_axis == FreqAxisMapping::Log ? "log" : "linear"},
             {"freqMinHz", l.freq_min_hz},
             {"freqMaxHz", l.freq_max_hz},
@@ -218,6 +225,8 @@ std::optional<std::string> RpcDispatcher::handle_message(const std::string& json
             cfg.transform_mode = parse_transform_mode(cfg_json.value("transformMode", "stft"));
             cfg.window_size = cfg_json.value("windowSize", 4096u);
             cfg.zero_pad_factor = cfg_json.value("zeroPadFactor", 1u);
+            cfg.adaptive_window = cfg_json.value("adaptiveWindow", false);
+            cfg.adaptive_bias = parse_adaptive_bias(cfg_json.value("adaptiveBias", "balanced"));
             cfg.window_fn = parse_window_fn(cfg_json.value("windowFn", "hann"));
             cfg.kaiser_beta = cfg_json.value("kaiserBeta", 8.6f);
             cfg.overlap_ratio = cfg_json.value("overlapRatio", 0.75f);

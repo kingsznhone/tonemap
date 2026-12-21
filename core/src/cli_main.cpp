@@ -106,6 +106,8 @@ void print_usage() {
         << "  --mode <name>              reassigned (default) | wavelet | multires | stft\n"
         << "  --window-size <N>          STFT/Multi-Res nominal window size 128..32768 (default: auto by sample rate)\n"
         << "  --zero-pad <1|2|4>         STFT/Multi-Res zero-padding factor (default: 1)\n"
+        << "  --adaptive                 Enable Per-LOD zoom-adaptive STFT window size\n"
+        << "  --adaptive-bias <mode>     balanced (default) | transient (/2) | frequency (*2) (implies --adaptive)\n"
         << "  --scale <name>             mel (default) | linear | log\n"
         << "  --palette <name>           inferno (default) | magma | rx_classic | viridis | sox | grayscale\n"
         << "  --channel <name>           mono (default) | stereo_pan | mid | side | left | right\n"
@@ -494,6 +496,16 @@ int cmd_render(const std::vector<std::string>& args) {
             const auto* v = need_val("--zero-pad");
             if (!v) return 2;
             opts.zero_pad_factor = static_cast<uint32_t>(std::stoul(*v));
+        } else if (a == "--adaptive") {
+            opts.adaptive_window = true;
+        } else if (a == "--adaptive-bias") {
+            const auto* v = need_val("--adaptive-bias");
+            if (!v) return 2;
+            opts.adaptive_window = true;
+            if (*v == "balanced" || *v == "default") opts.adaptive_bias = tonemap::AdaptiveBias::Balanced;
+            else if (*v == "transient") opts.adaptive_bias = tonemap::AdaptiveBias::Transient;
+            else if (*v == "frequency" || *v == "freq") opts.adaptive_bias = tonemap::AdaptiveBias::Frequency;
+            else { std::cerr << "Error: unknown --adaptive-bias '" << *v << "'\n"; return 2; }
         } else if (a == "--scale") {
             const auto* v = need_val("--scale");
             if (!v) return 2;
@@ -598,6 +610,7 @@ int cmd_render(const std::vector<std::string>& args) {
             {"width", res.width},
             {"height", res.height},
             {"lod", res.lod_used},
+            {"windowSize", res.window_size_used},
             {"tilesRendered", res.tiles_rendered},
             {"startSec", round3(res.start_sec)},
             {"endSec", round3(res.end_sec)},

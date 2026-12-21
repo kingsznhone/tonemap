@@ -6,6 +6,7 @@
     type AudioMetrics,
     type ColormapId,
     type FrequencyScale,
+    type LodInfo,
     type SpectrogramConfig,
     clampZeroPadForWindow,
     defaultStftWindowSize,
@@ -43,6 +44,7 @@
   let resizeObserver = $state<ResizeObserver | null>(null);
 
   let activeDoc = $state<AudioDocumentMeta | null>(null);
+  let currentLodLevels = $state<LodInfo[]>([]);
   let metrics = $state<AudioMetrics | null>(null);
   let decodeProgress = $state<number | null>(null);
   let playing = $state(false);
@@ -74,6 +76,8 @@
     transformMode: "reassigned",
     windowSize: 4096,
     zeroPadFactor: 1,
+    adaptiveWindow: true,
+    adaptiveBias: "balanced",
     windowFn: "hann",
     kaiserBeta: 8.6,
     overlapRatio: 0.75,
@@ -96,6 +100,12 @@
     vramMb: 0,
     inflightCount: 0,
   });
+
+  const activeLodWindowSize = $derived(
+    currentLodLevels[diag.targetLod]?.windowSize ||
+      currentLodLevels[0]?.windowSize ||
+      stft.windowSize,
+  );
 
   let configDebounceTimer = 0;
 
@@ -159,6 +169,7 @@
       meta.lodLevels = configured.lodLevels;
 
       activeDoc = meta;
+      currentLodLevels = configured.lodLevels;
       metrics = null;
       decodeProgress = 0;
       playing = false;
@@ -175,6 +186,7 @@
     isDemoMode = true;
     const demoMeta = createDemoDocumentMeta();
     activeDoc = demoMeta;
+    currentLodLevels = demoMeta.lodLevels;
     metrics = null;
     decodeProgress = null;
     soloBox = null;
@@ -379,7 +391,9 @@
       windowSizeCustomized = true;
     }
     const merged: SpectrogramConfig = { ...stft, ...patch };
-    merged.zeroPadFactor = clampZeroPadForWindow(merged.windowSize, merged.zeroPadFactor);
+    if (!merged.adaptiveWindow) {
+      merged.zeroPadFactor = clampZeroPadForWindow(merged.windowSize, merged.zeroPadFactor);
+    }
     stft = merged;
     if (patch.channelMode !== undefined) {
       renderer?.updateParams({ stereoPanMode: stft.channelMode === "stereo_pan" });
@@ -400,21 +414,26 @@
       void client
         .configureSpectrogram(activeDoc.docId, stft)
         .then((res) => {
+          currentLodLevels = res.lodLevels;
           renderer?.updateGeneration(res.generationId, res.lodLevels);
+          const effectiveSize =
+            res.lodLevels[diag.targetLod]?.windowSize ||
+            res.lodLevels[0]?.windowSize ||
+            stft.windowSize;
           if (stft.transformMode === "wavelet") {
             liveMessage = i18n.t("status.waveletUpdated", {
               q: stft.waveletQ ?? 24,
               bpo: stft.waveletBinsPerOctave ?? 48,
             });
           } else if (stft.transformMode === "multires") {
-            liveMessage = i18n.t("status.multiresUpdated", { size: stft.windowSize, fn: stft.windowFn });
+            liveMessage = i18n.t("status.multiresUpdated", { size: effectiveSize, fn: stft.windowFn });
           } else if (stft.transformMode === "reassigned") {
             liveMessage = i18n.t("status.reassignedUpdated", {
               q: stft.waveletQ ?? 24,
               bpo: stft.waveletBinsPerOctave ?? 48,
             });
           } else {
-            liveMessage = i18n.t("status.stftUpdated", { size: stft.windowSize, fn: stft.windowFn });
+            liveMessage = i18n.t("status.stftUpdated", { size: effectiveSize, fn: stft.windowFn });
           }
         })
         .catch(() => {});
@@ -701,6 +720,7 @@
         hasDoc={Boolean(activeDoc)}
         docId={activeDoc && !isDemoMode ? activeDoc.docId : null}
         sampleRate={activeDoc?.sampleRate ?? 48000}
+        activeWindowSize={activeLodWindowSize}
         {playing}
         {colormap}
         {floorDb}
