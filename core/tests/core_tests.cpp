@@ -6,11 +6,13 @@
 #include "tonemap/types.hpp"
 
 #include <cmath>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <functional>
 #include <vector>
 
 namespace {
@@ -158,6 +160,37 @@ void write_test_wav_16bit(const std::filesystem::path& path, uint32_t sample_rat
         const int16_t s = static_cast<int16_t>(std::lround(val * 32767.0));
         ofs.write(reinterpret_cast<const char*>(&s), 2);
         ofs.write(reinterpret_cast<const char*>(&s), 2);
+    }
+}
+
+void write_test_wav_signal_16bit(
+    const std::filesystem::path& path,
+    uint32_t sample_rate,
+    double seconds,
+    const std::function<double(double)>& signal) {
+    const uint32_t num_samples = static_cast<uint32_t>(sample_rate * seconds);
+    const uint16_t channels = 2;
+    const uint32_t data_bytes = num_samples * channels * 2u;
+    std::ofstream ofs(path, std::ios::binary);
+    auto write_u16 = [&ofs](uint16_t v) { ofs.write(reinterpret_cast<const char*>(&v), 2); };
+    auto write_u32 = [&ofs](uint32_t v) { ofs.write(reinterpret_cast<const char*>(&v), 4); };
+    ofs.write("RIFF", 4);
+    write_u32(36u + data_bytes);
+    ofs.write("WAVEfmt ", 8);
+    write_u32(16);
+    write_u16(1);
+    write_u16(channels);
+    write_u32(sample_rate);
+    write_u32(sample_rate * channels * 2u);
+    write_u16(channels * 2u);
+    write_u16(16);
+    ofs.write("data", 4);
+    write_u32(data_bytes);
+    for (uint32_t i = 0; i < num_samples; ++i) {
+        const double value = std::clamp(signal(static_cast<double>(i) / sample_rate), -1.0, 1.0);
+        const auto sample = static_cast<int16_t>(std::lround(value * 32767.0));
+        ofs.write(reinterpret_cast<const char*>(&sample), 2);
+        ofs.write(reinterpret_cast<const char*>(&sample), 2);
     }
 }
 
@@ -393,6 +426,57 @@ TEST_CASE("Engine concurrent async tiles, generation cancellation, and metrics",
     REQUIRE(engine.close_document(meta->doc_id));
     std::error_code ec;
     std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("MultiRes keeps calibrated tone level across 750 Hz and 3 kHz crossovers", "[dsp][multires]") {
+    constexpr uint32_t sr = 48000;
+    constexpr double segment = 1.0;
+    const std::array<double, 8> freqs = {500.0, 560.0, 750.0, 1000.0, 2250.0, 3000.0, 4000.0, 4500.0};
+    const auto path = std::filesystem::temp_directory_path() / "tonemap_multires_crossover.wav";
+    write_test_wav_signal_16bit(path, sr, segment * freqs.size(), [&](double t) {
+        const size_t i = std::min(static_cast<size_t>(t / segment), freqs.size() - 1u);
+        const double local_t = t - static_cast<double>(i) * segment;
+        return 0.5 * std::sin(kTwoPi * freqs[i] * local_t);
+    });
+    const auto u8 = path.u8string();
+    const std::string path_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+    tonemap::Engine engine;
+    std::string err;
+    auto meta = engine.open_document(path_utf8, &err, false);
+    REQUIRE(meta.has_value());
+    tonemap::SpectrogramConfig cfg{};
+    cfg.transform_mode = tonemap::TransformMode::MultiRes;
+    cfg.window_size = 4096;
+    auto conf = engine.configure(meta->doc_id, cfg);
+    REQUIRE(conf.has_value());
+    for (size_t i = 0; i < freqs.size(); ++i) {
+        const double target_time = static_cast<double>(i) * segment + 0.5;
+        const auto& lod = conf->lod_levels[0];
+        const uint32_t tile_x = static_cast<uint32_t>(target_time / (lod.tile_width * lod.step_sec));
+        auto result = engine.render_tile(meta->doc_id, conf->generation_id, 0, tile_x);
+        REQUIRE(result.status == tonemap::TileStatus::Ok);
+        uint32_t width = 0, height = 0;
+        std::memcpy(&width, result.payload.data() + 8, 4);
+        std::memcpy(&height, result.payload.data() + 12, 4);
+        double start_sec = 0.0, step_sec = 0.0;
+        std::memcpy(&start_sec, result.payload.data() + 16, 8);
+        std::memcpy(&step_sec, result.payload.data() + 24, 8);
+        const auto column = std::clamp(
+            std::llround((target_time - start_sec) / step_sec), 0LL, static_cast<long long>(width - 1u));
+        const uint32_t x = static_cast<uint32_t>(column);
+        const int expected_y = static_cast<int>(std::lround(freqs[i] * static_cast<double>(height - 1u) / (sr * 0.5)));
+        float peak_db = -160.0f;
+        for (int dy = -10; dy <= 10; ++dy) {
+            const uint32_t y = static_cast<uint32_t>(std::clamp(expected_y + dy, 0, static_cast<int>(height - 1u)));
+            uint16_t q = 0;
+            std::memcpy(&q, result.payload.data() + 32 + (static_cast<size_t>(y) * width + x) * 2, 2);
+            peak_db = std::max(peak_db, tonemap::decode_db(q));
+        }
+        INFO("tone frequency " << freqs[i] << " Hz measured " << peak_db << " dBFS");
+        REQUIRE(peak_db == Catch::Approx(-6.02f).margin(1.5f));
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
 }
 
 TEST_CASE("Sample-rate-normalized default STFT window size and config clamping", "[types]") {
