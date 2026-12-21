@@ -27,7 +27,10 @@ const LOG_FREQ_CANDIDATES = [
 ] as const;
 
 const NICE_TIME_STEPS = [
-  0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600,
+  0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5,
+  1, 2, 5, 10, 15, 30,
+  60, 120, 300, 600, 900, 1200, 1800,
+  3600, 7200, 10800, 14400, 21600, 43200, 86400,
 ] as const;
 
 export function drawFrequencyAxis(
@@ -123,23 +126,37 @@ export function drawTimeAxis(
   timeToPlotX: (t: number, plotW: number) => number,
 ): void {
   const span = Math.max(1e-6, tEnd - tStart);
-  const targetTicks = Math.max(4, Math.floor(plot.w / 95));
-  let step = 60;
+
+  ctx.font = "500 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+
+  // Adapt minimum tick spacing to actual formatted label width (handles H:MM:SS and MM:SS.mmm cleanly)
+  const roughMs = span < 8;
+  const sampleLabel = formatTimeSec(Math.max(tEnd, span), roughMs);
+  const minLabelSpacingPx = Math.max(76, Math.ceil(ctx.measureText(sampleLabel).width) + 26);
+  const targetTicks = Math.max(2, Math.floor(plot.w / minLabelSpacingPx));
+
+  let step: number | null = null;
   for (const s of NICE_TIME_STEPS) {
     if (span / s <= targetTicks) {
       step = s;
       break;
     }
   }
+  if (step === null) {
+    const rawHours = Math.max(1, span / targetTicks / 3600);
+    const mag = Math.pow(10, Math.floor(Math.log10(rawHours)));
+    const norm = rawHours / mag;
+    const niceH = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+    step = niceH * mag * 3600;
+  }
 
   const showMs = step < 1;
   const start = Math.ceil(tStart / step) * step;
+  let lastLabelRight = -Infinity;
 
-  ctx.font = "500 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "top";
-
-  for (let t = start; t <= tEnd + 1e-6; t += step) {
+  for (let t = start; t <= tEnd + step * 1e-6; t += step) {
     const x = plot.x + timeToPlotX(t, plot.w);
     if (x < plot.x - 1 || x > plot.x + plot.w + 1) continue;
 
@@ -158,8 +175,13 @@ export function drawTimeAxis(
     ctx.lineTo(x, plot.y + plot.h + 5);
     ctx.stroke();
 
-    ctx.fillStyle = "#94a3b8";
-    ctx.fillText(formatTimeSec(t, showMs), x, plot.y + plot.h + 8);
+    const label = formatTimeSec(t, showMs);
+    const halfW = ctx.measureText(label).width * 0.5;
+    if (x - halfW >= lastLabelRight + 8) {
+      ctx.fillStyle = "#94a3b8";
+      ctx.fillText(label, x, plot.y + plot.h + 8);
+      lastLabelRight = x + halfW;
+    }
   }
 }
 

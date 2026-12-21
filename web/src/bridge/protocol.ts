@@ -307,15 +307,18 @@ export function formatPitchNote(hz: number): string {
 
 export function formatTimeSec(sec: number, showMillis = false): string {
   const s = Math.max(0, sec);
-  const mins = Math.floor(s / 60);
-  const rem = s - mins * 60;
-  if (showMillis) {
-    const whole = Math.floor(rem);
-    const ms = Math.floor((rem - whole) * 1000);
-    return `${String(mins).padStart(2, "0")}:${String(whole).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
+  const totalWhole = Math.floor(s);
+  const hours = Math.floor(totalWhole / 3600);
+  const mins = Math.floor((totalWhole % 3600) / 60);
+  const whole = totalWhole % 60;
+  const ms = Math.floor((s - totalWhole) * 1000);
+
+  if (hours > 0) {
+    const base = `${hours}:${String(mins).padStart(2, "0")}:${String(whole).padStart(2, "0")}`;
+    return showMillis ? `${base}.${String(ms).padStart(3, "0")}` : base;
   }
-  const whole = Math.floor(rem);
-  return `${String(mins).padStart(2, "0")}:${String(whole).padStart(2, "0")}`;
+  const base = `${String(mins).padStart(2, "0")}:${String(whole).padStart(2, "0")}`;
+  return showMillis ? `${base}.${String(ms).padStart(3, "0")}` : base;
 }
 
 export function formatFreqHz(hz: number): string {

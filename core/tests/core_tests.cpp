@@ -1265,3 +1265,107 @@ TEST_CASE("Wavelet Smooth, SSWT 1D, and 2D VQT Reassignment are seamless across 
     std::error_code ec;
     std::filesystem::remove(tmp, ec);
 }
+
+TEST_CASE("Multi-hour audio LOD pyramid, persistent seek, and sparse coarse-LOD rendering stay compact and calibrated", "[dsp][decoder]") {
+    // 1) Multi-hour LOD pyramid must keep LOD 0 <= 4 tiles even for 3h@44.1kHz and 24h@96kHz
+    {
+        const tonemap::TransformMode modes[4] = {
+            tonemap::TransformMode::Stft,
+            tonemap::TransformMode::MultiRes,
+            tonemap::TransformMode::Wavelet,
+            tonemap::TransformMode::Reassigned,
+        };
+        for (auto mode : modes) {
+            tonemap::SpectrogramConfig cfg{};
+            cfg.transform_mode = mode;
+            cfg.adaptive_window = true;
+            cfg.overlap_ratio = 0.875f;
+
+            const auto lods_3h = tonemap::dsp::build_lod_pyramid(10800LL * 44100LL, 44100u, cfg);
+            REQUIRE(!lods_3h.empty());
+            REQUIRE(lods_3h[0].num_tiles <= 4u);
+            REQUIRE(lods_3h[0].total_columns <= 2048u);
+
+            const auto lods_24h = tonemap::dsp::build_lod_pyramid(86400LL * 96000LL, 96000u, cfg);
+            REQUIRE(!lods_24h.empty());
+            REQUIRE(lods_24h[0].num_tiles <= 4u);
+            REQUIRE(lods_24h[0].total_columns <= 2048u);
+        }
+    }
+
+    // 2) Forced exceeds_pcm_cache() (1 MB cache on 10 s 48 kHz stereo = 3.84 MB PCM) exercises
+    //    persistent seek_fmt_ctx + direct decode_window_by_seek AND sparse coarse-LOD fast paths.
+    {
+        const auto tmp = std::filesystem::temp_directory_path() / "tonemap_long_audio_seek_1khz.wav";
+        write_test_wav_16bit(tmp, 48000, 10.0, 1000.0);
+        const auto u8 = tmp.u8string();
+        const std::string path_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+
+        tonemap::AudioDecoder dec(1024ULL * 1024ULL);  // 1 MB cache -> exceeds_pcm_cache() == true
+        std::string err;
+        REQUIRE(dec.open(path_utf8, &err));
+        REQUIRE(dec.exceeds_pcm_cache());
+
+        // Sparse window read at t = 7.5 s (well past 1 MB cache) must match calibrated 1 kHz sine
+        std::vector<float> win_pcm;
+        dec.read_mono(static_cast<int64_t>(7.5 * 48000.0), 4096u, tonemap::ChannelMode::MonoMix, 0u, win_pcm);
+        REQUIRE(win_pcm.size() == 4096u);
+        double energy = 0.0;
+        for (float v : win_pcm) energy += static_cast<double>(v) * static_cast<double>(v);
+        const double rms = std::sqrt(energy / static_cast<double>(win_pcm.size()));
+        // 0.5 peak sine -> RMS = 0.5 / sqrt(2) = 0.35355
+        REQUIRE(rms == Catch::Approx(0.35355).margin(0.01));
+
+        // Synthetic coarse LOD spanning > 4M samples (512 cols * 0.25 s = 128 s = 6.14M samples > kMaxBatchPcmSamples)
+        // exercises the sparse coarse-LOD fast paths on columns covering [0..10 s] cleanly without multi-GB allocations.
+        const tonemap::TransformMode modes[4] = {
+            tonemap::TransformMode::Stft,
+            tonemap::TransformMode::MultiRes,
+            tonemap::TransformMode::Wavelet,
+            tonemap::TransformMode::Reassigned,
+        };
+        for (auto mode : modes) {
+            tonemap::SpectrogramConfig cfg{};
+            cfg.transform_mode = mode;
+            cfg.window_size = 4096;
+            cfg.overlap_ratio = 0.75f;
+            cfg.wavelet_q = 24.0f;
+            cfg.wavelet_bins_per_octave = 48;
+            cfg.wavelet_vqt_gamma = 12.0f;
+
+            auto lods = tonemap::dsp::build_lod_pyramid(128LL * 48000LL, 48000u, cfg);
+            REQUIRE(!lods.empty());
+            tonemap::LodInfo coarse = lods[0];
+            coarse.step_sec = 0.25;  // 512 * 0.25 s = 128 s -> 6.14M samples > kMaxBatchPcmSamples
+            coarse.tile_width = 512;
+            coarse.total_columns = 512;
+            coarse.num_tiles = 1;
+
+            auto rendered = tonemap::dsp::compute_tile(dec, cfg, std::vector<tonemap::LodInfo>{coarse}, 1u, 0u, 0u);
+            REQUIRE(rendered.has_value());
+            REQUIRE(rendered->header.width == 512u);
+            const uint32_t h = rendered->header.height;
+            // Column x = 20 is at t = 5.0 s (right in the middle of our 10 s 1 kHz sine)
+            const uint32_t col_5s = 20u;
+            uint32_t best_y = 0;
+            float best_db = -160.0f;
+            for (uint32_t y = 0; y < h; ++y) {
+                const float db = tonemap::decode_db(rendered->quantized_db[static_cast<size_t>(y) * 512u + col_5s]);
+                if (db > best_db) {
+                    best_db = db;
+                    best_y = y;
+                }
+            }
+            const double peak_hz = (coarse.freq_axis == tonemap::FreqAxisMapping::Log)
+                ? (coarse.freq_min_hz * std::pow(coarse.freq_max_hz / coarse.freq_min_hz, static_cast<double>(best_y) / static_cast<double>(h - 1)))
+                : (coarse.freq_axis == tonemap::FreqAxisMapping::Mel)
+                    ? (700.0 * (std::pow(10.0, ((2595.0 * std::log10(1.0 + 24000.0 / 700.0)) * static_cast<double>(best_y) / static_cast<double>(h - 1)) / 2595.0) - 1.0))
+                    : ((static_cast<double>(best_y) / static_cast<double>(h - 1)) * 24000.0);
+            REQUIRE(peak_hz == Catch::Approx(1000.0).margin(35.0));
+            REQUIRE(best_db == Catch::Approx(-6.02f).margin(2.0f));
+        }
+
+        std::error_code ec;
+        std::filesystem::remove(tmp, ec);
+    }
+}

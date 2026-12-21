@@ -187,7 +187,7 @@ std::vector<LodInfo> build_lod_pyramid(
     step_samples_desc.push_back(step);
 
     constexpr uint64_t kOverviewMaxCols = static_cast<uint64_t>(kDefaultTileWidth) * 4ULL;
-    while (cols > kOverviewMaxCols && step_samples_desc.size() < 20) {
+    while (cols > kOverviewMaxCols && step_samples_desc.size() < 28) {
         step *= 2ULL;
         cols = std::max<uint64_t>(
             1ULL, static_cast<uint64_t>((safe_samples + static_cast<int64_t>(step) - 1) / static_cast<int64_t>(step)));
@@ -349,20 +349,30 @@ std::optional<RenderedTile> compute_tile(
         sub_frames = static_cast<uint32_t>(std::clamp<int64_t>(ratio, 2, 6));
     }
 
-    // Batch-read all PCM samples needed for this entire tile in one call to AudioDecoder
+    // Batch-read all PCM samples when the tile span fits comfortably in <= 16 MB;
+    // on coarse overview LODs of multi-hour recordings, use sparse per-frame reads
+    // (16-128 KB buffer instead of 650 MB+ contiguous allocation!).
+    constexpr size_t kMaxBatchPcmSamples = 4u * 1024u * 1024u;
     const int64_t first_center = static_cast<int64_t>(col_start) * step_samples;
     const int64_t last_center = static_cast<int64_t>(col_start + width - 1) * step_samples +
         (sub_frames > 1 ? step_samples : 0);
     const int64_t read_start = first_center - half_win;
     const int64_t read_end = last_center + static_cast<int64_t>(win_len) - half_win;
     const size_t read_count = static_cast<size_t>(std::max<int64_t>(win_len, read_end - read_start));
+    const bool sparse_read = (read_count > kMaxBatchPcmSamples);
+    if (sparse_read && step_samples > static_cast<int64_t>(sr)) {
+        sub_frames = std::min<uint32_t>(sub_frames, 2u);
+    }
 
     if (is_cancelled && is_cancelled()) {
         return std::nullopt;
     }
 
     std::vector<float> pcm;
-    decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, pcm);
+    if (!sparse_read) {
+        decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, pcm);
+    }
+    std::vector<float> sparse_buf;
 
     const WindowData win = make_window(cfg.window_fn, win_len, cfg.kaiser_beta);
     fftwf_plan plan = detail::FftPlanCache::instance().get_r2c(fft_size);
@@ -387,6 +397,18 @@ std::optional<RenderedTile> compute_tile(
     std::vector<float> col_db(bins, kDbMin);
     std::vector<float> sub_db(bins, kDbMin);
 
+    auto eval_frame_at = [&](int64_t center, float* dst_db) {
+        const int64_t sample_pos = center - half_win;
+        if (sparse_read) {
+            decoder.read_mono(sample_pos, win_len, cfg.channel_mode, cfg.channel_index, sparse_buf);
+            detail::execute_frame_db(sparse_buf.data(), sparse_buf.size(), win, fft_size, plan, bufs, dst_db);
+        } else {
+            const size_t offset = static_cast<size_t>(std::max<int64_t>(0, sample_pos - read_start));
+            const size_t avail = offset < pcm.size() ? (pcm.size() - offset) : 0;
+            detail::execute_frame_db(pcm.data() + offset, avail, win, fft_size, plan, bufs, dst_db);
+        }
+    };
+
     for (uint32_t x = 0; x < width; ++x) {
         // Poll cancellation every 16 columns
         if ((x & 15u) == 0u && is_cancelled && is_cancelled()) {
@@ -395,19 +417,13 @@ std::optional<RenderedTile> compute_tile(
 
         const int64_t col_center = static_cast<int64_t>(col_start + x) * step_samples;
         if (sub_frames == 1) {
-            const int64_t sample_pos = col_center - half_win;
-            const size_t offset = static_cast<size_t>(std::max<int64_t>(0, sample_pos - read_start));
-            const size_t avail = offset < pcm.size() ? (pcm.size() - offset) : 0;
-            detail::execute_frame_db(pcm.data() + offset, avail, win, fft_size, plan, bufs, col_db.data());
+            eval_frame_at(col_center, col_db.data());
         } else {
             std::fill(col_db.begin(), col_db.end(), kDbMin);
             for (uint32_t s = 0; s < sub_frames; ++s) {
                 const double frac = (static_cast<double>(s) + 0.5) / static_cast<double>(sub_frames) - 0.5;
                 const int64_t sub_center = col_center + static_cast<int64_t>(std::llround(frac * static_cast<double>(step_samples)));
-                const int64_t sample_pos = sub_center - half_win;
-                const size_t offset = static_cast<size_t>(std::max<int64_t>(0, sample_pos - read_start));
-                const size_t avail = offset < pcm.size() ? (pcm.size() - offset) : 0;
-                detail::execute_frame_db(pcm.data() + offset, avail, win, fft_size, plan, bufs, sub_db.data());
+                eval_frame_at(sub_center, sub_db.data());
                 for (uint32_t k = 0; k < bins; ++k) {
                     if (sub_db[k] > col_db[k]) {
                         col_db[k] = sub_db[k];

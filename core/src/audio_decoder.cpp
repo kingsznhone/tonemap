@@ -107,6 +107,87 @@ struct AudioDecoder::Impl {
     bool seq_eof = false;
     int64_t seq_decoded_samples = 0;
 
+    // Persistent random-access seek decoder (guarded by seek_mutex_) so coarse overview tiles
+    // on multi-hour recordings never re-open/re-probe the file or block on sequential metrics decode.
+    FormatContextPtr seek_fmt_ctx;
+    CodecContextPtr seek_codec_ctx;
+    SwrContextPtr seek_swr_ctx;
+    FramePtr seek_frame;
+    PacketPtr seek_packet;
+    int seek_stream_index = -1;
+    int64_t seek_cursor_sample = -1;
+    bool seek_is_pcm_like = false;
+
+    void reset_seek_context() noexcept {
+        seek_packet.reset();
+        seek_frame.reset();
+        seek_swr_ctx.reset();
+        seek_codec_ctx.reset();
+        seek_fmt_ctx.reset();
+        seek_stream_index = -1;
+        seek_cursor_sample = -1;
+        seek_is_pcm_like = false;
+    }
+
+    bool ensure_seek_context(uint32_t expected_sr, uint32_t expected_ch) {
+        if (seek_fmt_ctx && seek_codec_ctx && seek_swr_ctx && seek_stream_index == active_stream_index) {
+            return true;
+        }
+        reset_seek_context();
+        if (path.empty() || active_stream_index < 0) return false;
+
+        AVFormatContext* raw_fmt = nullptr;
+        if (avformat_open_input(&raw_fmt, path.c_str(), nullptr, nullptr) < 0 || raw_fmt == nullptr) {
+            return false;
+        }
+        FormatContextPtr fmt(raw_fmt);
+        if (avformat_find_stream_info(fmt.get(), nullptr) < 0) {
+            return false;
+        }
+        if (static_cast<unsigned>(active_stream_index) >= fmt->nb_streams) {
+            return false;
+        }
+
+        AVStream* st = fmt->streams[active_stream_index];
+        const AVCodec* dec = avcodec_find_decoder(st->codecpar->codec_id);
+        if (!dec) return false;
+
+        CodecContextPtr cctx(avcodec_alloc_context3(dec));
+        if (!cctx || avcodec_parameters_to_context(cctx.get(), st->codecpar) < 0 ||
+            avcodec_open2(cctx.get(), dec, nullptr) < 0) {
+            return false;
+        }
+
+        AVChannelLayout in_layout{};
+        if (cctx->ch_layout.nb_channels > 0) {
+            av_channel_layout_copy(&in_layout, &cctx->ch_layout);
+        } else {
+            av_channel_layout_default(&in_layout, static_cast<int>(expected_ch));
+        }
+        SwrContext* raw_swr = nullptr;
+        const int rc = swr_alloc_set_opts2(
+            &raw_swr,
+            &in_layout, AV_SAMPLE_FMT_FLTP, static_cast<int>(expected_sr),
+            &in_layout, cctx->sample_fmt, cctx->sample_rate,
+            0, nullptr);
+        av_channel_layout_uninit(&in_layout);
+        if (rc < 0 || !raw_swr) return false;
+        SwrContextPtr swr(raw_swr);
+        if (swr_init(swr.get()) < 0) return false;
+
+        const AVCodecID cid = st->codecpar->codec_id;
+        seek_is_pcm_like = (cid >= AV_CODEC_ID_FIRST_AUDIO && cid < AV_CODEC_ID_ADPCM_IMA_QT) ||
+            cid == AV_CODEC_ID_FLAC || cid == AV_CODEC_ID_ALAC || cid == AV_CODEC_ID_WAVPACK;
+        seek_fmt_ctx = std::move(fmt);
+        seek_codec_ctx = std::move(cctx);
+        seek_swr_ctx = std::move(swr);
+        seek_frame.reset(av_frame_alloc());
+        seek_packet.reset(av_packet_alloc());
+        seek_stream_index = active_stream_index;
+        seek_cursor_sample = -1;
+        return true;
+    }
+
     bool init_stream(int stream_idx, uint32_t& out_sr, uint32_t& out_ch, std::string* err) {
         if (!fmt_ctx || stream_idx < 0 || static_cast<unsigned>(stream_idx) >= fmt_ctx->nb_streams) {
             if (err) *err = "Invalid audio stream index";
@@ -228,8 +309,10 @@ bool AudioDecoder::open(const std::string& utf8_path, std::string* error_out) {
     std::call_once(av_log_once, []() { av_log_set_level(AV_LOG_ERROR); });
 
     std::lock_guard<std::mutex> dlock(decode_mutex_);
+    std::lock_guard<std::mutex> slock(seek_mutex_);
     std::lock_guard<std::mutex> clock(cache_mutex_);
 
+    impl_->reset_seek_context();
     lru_list_.clear();
     lru_map_.clear();
     current_cache_bytes_ = 0;
@@ -318,12 +401,14 @@ bool AudioDecoder::open(const std::string& utf8_path, std::string* error_out) {
 
 bool AudioDecoder::select_stream(uint32_t stream_index, std::string* error_out) {
     std::lock_guard<std::mutex> dlock(decode_mutex_);
+    std::lock_guard<std::mutex> slock(seek_mutex_);
     std::lock_guard<std::mutex> clock(cache_mutex_);
 
     if (impl_->active_stream_index == static_cast<int>(stream_index)) {
         return true;
     }
 
+    impl_->reset_seek_context();
     lru_list_.clear();
     lru_map_.clear();
     current_cache_bytes_ = 0;
@@ -427,56 +512,37 @@ bool AudioDecoder::decode_sequential_until(uint64_t target_chunk) {
 }
 
 std::shared_ptr<const PcmChunk> AudioDecoder::decode_chunk_by_seek(uint64_t chunk_index) {
-    // Caller must hold decode_mutex_
-    // Create a local format+codec context so we don't disturb sequential state if still active,
-    // or seek directly when sequential decode is already done.
-    AVFormatContext* raw_fmt = nullptr;
-    if (avformat_open_input(&raw_fmt, impl_->path.c_str(), nullptr, nullptr) < 0 || raw_fmt == nullptr) {
-        return nullptr;
-    }
-    FormatContextPtr fmt(raw_fmt);
-    if (avformat_find_stream_info(fmt.get(), nullptr) < 0) {
+    std::lock_guard<std::mutex> slock(seek_mutex_);
+    if (!impl_->ensure_seek_context(sample_rate_, channels_)) {
         return nullptr;
     }
 
-    AVStream* st = fmt->streams[impl_->active_stream_index];
-    const AVCodec* dec = avcodec_find_decoder(st->codecpar->codec_id);
-    if (!dec) return nullptr;
-
-    CodecContextPtr cctx(avcodec_alloc_context3(dec));
-    if (!cctx || avcodec_parameters_to_context(cctx.get(), st->codecpar) < 0 ||
-        avcodec_open2(cctx.get(), dec, nullptr) < 0) {
-        return nullptr;
-    }
-
-    AVChannelLayout in_layout{};
-    if (cctx->ch_layout.nb_channels > 0) {
-        av_channel_layout_copy(&in_layout, &cctx->ch_layout);
-    } else {
-        av_channel_layout_default(&in_layout, static_cast<int>(channels_));
-    }
-    SwrContext* raw_swr = nullptr;
-    int rc = swr_alloc_set_opts2(
-        &raw_swr,
-        &in_layout, AV_SAMPLE_FMT_FLTP, static_cast<int>(sample_rate_),
-        &in_layout, cctx->sample_fmt, cctx->sample_rate,
-        0, nullptr);
-    av_channel_layout_uninit(&in_layout);
-    if (rc < 0 || !raw_swr) return nullptr;
-    SwrContextPtr swr(raw_swr);
-    if (swr_init(swr.get()) < 0) return nullptr;
+    AVFormatContext* fmt = impl_->seek_fmt_ctx.get();
+    AVCodecContext* cctx = impl_->seek_codec_ctx.get();
+    SwrContext* swr = impl_->seek_swr_ctx.get();
+    AVStream* st = fmt->streams[impl_->seek_stream_index];
+    AVFrame* frame = impl_->seek_frame.get();
+    AVPacket* pkt = impl_->seek_packet.get();
 
     const int64_t target_start = static_cast<int64_t>(chunk_index) * static_cast<int64_t>(chunk_samples_);
-    const double seek_sec = std::max(0.0, static_cast<double>(target_start) / static_cast<double>(sample_rate_) - 0.5);
+    const int64_t target_end = target_start + static_cast<int64_t>(chunk_samples_);
     const double tb = av_q2d(st->time_base);
-    if (tb > 0.0) {
-        const int64_t seek_ts = static_cast<int64_t>(seek_sec / tb);
-        av_seek_frame(fmt.get(), impl_->active_stream_index, seek_ts, AVSEEK_FLAG_BACKWARD);
-    }
-    avcodec_flush_buffers(cctx.get());
+    const int64_t stream_start_ts = (st->start_time != AV_NOPTS_VALUE) ? st->start_time : 0;
 
-    FramePtr frame(av_frame_alloc());
-    PacketPtr pkt(av_packet_alloc());
+    // Seek only when the persistent decoder cursor is not already right at target_start
+    const bool need_seek = (impl_->seek_cursor_sample < 0) ||
+        (impl_->seek_cursor_sample > target_start) ||
+        (target_start - impl_->seek_cursor_sample > static_cast<int64_t>(sample_rate_));
+    if (need_seek) {
+        const double preroll_sec = impl_->seek_is_pcm_like ? 0.02 : 0.35;
+        const double seek_sec = std::max(0.0, static_cast<double>(target_start) / static_cast<double>(sample_rate_) - preroll_sec);
+        if (tb > 0.0) {
+            const int64_t seek_ts = stream_start_ts + static_cast<int64_t>(seek_sec / tb);
+            av_seek_frame(fmt, impl_->seek_stream_index, seek_ts, AVSEEK_FLAG_BACKWARD);
+        }
+        avcodec_flush_buffers(cctx);
+        impl_->seek_cursor_sample = -1;
+    }
 
     auto chunk = std::make_shared<PcmChunk>();
     chunk->chunk_index = chunk_index;
@@ -485,22 +551,26 @@ std::shared_ptr<const PcmChunk> AudioDecoder::decode_chunk_by_seek(uint64_t chun
     chunk->planes.assign(channels_, std::vector<float>(chunk_samples_, 0.0f));
     uint32_t filled = 0;
 
-    int64_t current_sample = -1;
+    int64_t current_sample = impl_->seek_cursor_sample;
     bool done = false;
-    while (!done && av_read_frame(fmt.get(), pkt.get()) >= 0) {
-        if (pkt->stream_index == impl_->active_stream_index) {
-            if (avcodec_send_packet(cctx.get(), pkt.get()) == 0) {
-                while (avcodec_receive_frame(cctx.get(), frame.get()) == 0) {
+    while (!done && av_read_frame(fmt, pkt) >= 0) {
+        if (pkt->stream_index == impl_->seek_stream_index) {
+            const int64_t pkt_pts = (pkt->pts != AV_NOPTS_VALUE) ? pkt->pts : pkt->dts;
+            if (avcodec_send_packet(cctx, pkt) == 0) {
+                while (avcodec_receive_frame(cctx, frame) == 0) {
                     if (current_sample < 0) {
-                        if (frame->best_effort_timestamp != AV_NOPTS_VALUE) {
-                            const double t = static_cast<double>(frame->best_effort_timestamp) * av_q2d(st->time_base);
-                            current_sample = static_cast<int64_t>(std::llround(t * static_cast<double>(sample_rate_)));
+                        if (frame->best_effort_timestamp != AV_NOPTS_VALUE && tb > 0.0) {
+                            const double t = static_cast<double>(frame->best_effort_timestamp - stream_start_ts) * tb;
+                            current_sample = std::max<int64_t>(0, static_cast<int64_t>(std::llround(t * static_cast<double>(sample_rate_))));
+                        } else if (pkt_pts != AV_NOPTS_VALUE && tb > 0.0) {
+                            const double t = static_cast<double>(pkt_pts - stream_start_ts) * tb;
+                            current_sample = std::max<int64_t>(0, static_cast<int64_t>(std::llround(t * static_cast<double>(sample_rate_))));
                         } else {
-                            current_sample = 0;
+                            current_sample = target_start;
                         }
                     }
 
-                    const int out_s = swr_get_out_samples(swr.get(), frame->nb_samples);
+                    const int out_s = swr_get_out_samples(swr, frame->nb_samples);
                     if (out_s > 0) {
                         std::vector<std::vector<float>> tmp(channels_, std::vector<float>(static_cast<size_t>(out_s)));
                         std::vector<uint8_t*> ptrs(channels_);
@@ -508,12 +578,12 @@ std::shared_ptr<const PcmChunk> AudioDecoder::decode_chunk_by_seek(uint64_t chun
                             ptrs[c] = reinterpret_cast<uint8_t*>(tmp[c].data());
                         }
                         const int conv = swr_convert(
-                            swr.get(), ptrs.data(), out_s,
+                            swr, ptrs.data(), out_s,
                             const_cast<const uint8_t**>(frame->extended_data), frame->nb_samples);
                         if (conv > 0) {
                             const int64_t frame_end = current_sample + conv;
                             const int64_t copy_start = std::max(current_sample, target_start);
-                            const int64_t copy_end = std::min(frame_end, target_start + static_cast<int64_t>(chunk_samples_));
+                            const int64_t copy_end = std::min(frame_end, target_end);
                             if (copy_end > copy_start) {
                                 const size_t src_off = static_cast<size_t>(copy_start - current_sample);
                                 const size_t dst_off = static_cast<size_t>(copy_start - target_start);
@@ -524,28 +594,161 @@ std::shared_ptr<const PcmChunk> AudioDecoder::decode_chunk_by_seek(uint64_t chun
                                 filled = std::max(filled, static_cast<uint32_t>(dst_off + n));
                             }
                             current_sample = frame_end;
-                            if (current_sample >= target_start + static_cast<int64_t>(chunk_samples_)) {
+                            if (current_sample >= target_end) {
                                 done = true;
                             }
                         }
                     }
-                    av_frame_unref(frame.get());
+                    av_frame_unref(frame);
                 }
             }
         }
-        av_packet_unref(pkt.get());
+        av_packet_unref(pkt);
     }
 
+    impl_->seek_cursor_sample = current_sample;
     chunk->sample_count = filled;
     for (uint32_t c = 0; c < channels_; ++c) {
         chunk->planes[c].resize(filled);
     }
 
-    {
+    if (filled > 0) {
         std::lock_guard<std::mutex> clock(cache_mutex_);
         insert_chunk_locked(chunk);
     }
     return chunk;
+}
+
+bool AudioDecoder::decode_window_by_seek(
+    int64_t start_sample,
+    size_t count,
+    ChannelMode mode,
+    uint32_t channel_index,
+    std::vector<float>& out) {
+    std::lock_guard<std::mutex> slock(seek_mutex_);
+    if (!impl_->ensure_seek_context(sample_rate_, channels_)) {
+        return false;
+    }
+
+    AVFormatContext* fmt = impl_->seek_fmt_ctx.get();
+    AVCodecContext* cctx = impl_->seek_codec_ctx.get();
+    SwrContext* swr = impl_->seek_swr_ctx.get();
+    AVStream* st = fmt->streams[impl_->seek_stream_index];
+    AVFrame* frame = impl_->seek_frame.get();
+    AVPacket* pkt = impl_->seek_packet.get();
+
+    const int64_t req_end = start_sample + static_cast<int64_t>(count);
+    const int64_t clamped_start = std::max<int64_t>(0, start_sample);
+    const double tb = av_q2d(st->time_base);
+    const int64_t stream_start_ts = (st->start_time != AV_NOPTS_VALUE) ? st->start_time : 0;
+
+    const bool need_seek = (impl_->seek_cursor_sample < 0) ||
+        (impl_->seek_cursor_sample > clamped_start) ||
+        (clamped_start - impl_->seek_cursor_sample > static_cast<int64_t>(sample_rate_ / 2u));
+    if (need_seek) {
+        const double preroll_sec = impl_->seek_is_pcm_like ? 0.005 : 0.25;
+        const double seek_sec = std::max(0.0, static_cast<double>(clamped_start) / static_cast<double>(sample_rate_) - preroll_sec);
+        if (tb > 0.0) {
+            const int64_t seek_ts = stream_start_ts + static_cast<int64_t>(seek_sec / tb);
+            av_seek_frame(fmt, impl_->seek_stream_index, seek_ts, AVSEEK_FLAG_BACKWARD);
+        }
+        avcodec_flush_buffers(cctx);
+        impl_->seek_cursor_sample = -1;
+    }
+
+    constexpr float kInvSqrt2 = 0.7071067811865475244f;
+    int64_t current_sample = impl_->seek_cursor_sample;
+    bool done = false;
+    while (!done && av_read_frame(fmt, pkt) >= 0) {
+        if (pkt->stream_index == impl_->seek_stream_index) {
+            const int64_t pkt_pts = (pkt->pts != AV_NOPTS_VALUE) ? pkt->pts : pkt->dts;
+            if (avcodec_send_packet(cctx, pkt) == 0) {
+                while (avcodec_receive_frame(cctx, frame) == 0) {
+                    if (current_sample < 0) {
+                        if (frame->best_effort_timestamp != AV_NOPTS_VALUE && tb > 0.0) {
+                            const double t = static_cast<double>(frame->best_effort_timestamp - stream_start_ts) * tb;
+                            current_sample = std::max<int64_t>(0, static_cast<int64_t>(std::llround(t * static_cast<double>(sample_rate_))));
+                        } else if (pkt_pts != AV_NOPTS_VALUE && tb > 0.0) {
+                            const double t = static_cast<double>(pkt_pts - stream_start_ts) * tb;
+                            current_sample = std::max<int64_t>(0, static_cast<int64_t>(std::llround(t * static_cast<double>(sample_rate_))));
+                        } else {
+                            current_sample = clamped_start;
+                        }
+                    }
+
+                    const int out_s = swr_get_out_samples(swr, frame->nb_samples);
+                    if (out_s > 0) {
+                        std::vector<std::vector<float>> tmp(channels_, std::vector<float>(static_cast<size_t>(out_s)));
+                        std::vector<uint8_t*> ptrs(channels_);
+                        for (uint32_t c = 0; c < channels_; ++c) {
+                            ptrs[c] = reinterpret_cast<uint8_t*>(tmp[c].data());
+                        }
+                        const int conv = swr_convert(
+                            swr, ptrs.data(), out_s,
+                            const_cast<const uint8_t**>(frame->extended_data), frame->nb_samples);
+                        if (conv > 0) {
+                            const int64_t frame_end = current_sample + conv;
+                            const int64_t overlap_start = std::max(start_sample, current_sample);
+                            const int64_t overlap_end = std::min(req_end, frame_end);
+                            if (overlap_end > overlap_start) {
+                                const size_t src_off = static_cast<size_t>(overlap_start - current_sample);
+                                const size_t dst_off = static_cast<size_t>(overlap_start - start_sample);
+                                const size_t n = static_cast<size_t>(overlap_end - overlap_start);
+                                if (channels_ == 1) {
+                                    if (mode != ChannelMode::Side) {
+                                        std::memcpy(out.data() + dst_off, tmp[0].data() + src_off, n * sizeof(float));
+                                    }
+                                } else {
+                                    switch (mode) {
+                                        case ChannelMode::Left:
+                                            std::memcpy(out.data() + dst_off, tmp[0].data() + src_off, n * sizeof(float));
+                                            break;
+                                        case ChannelMode::Right:
+                                            std::memcpy(out.data() + dst_off, tmp[std::min(1u, channels_ - 1u)].data() + src_off, n * sizeof(float));
+                                            break;
+                                        case ChannelMode::Mid:
+                                            for (size_t i = 0; i < n; ++i) {
+                                                out[dst_off + i] = (tmp[0][src_off + i] + tmp[1][src_off + i]) * kInvSqrt2;
+                                            }
+                                            break;
+                                        case ChannelMode::Side:
+                                            for (size_t i = 0; i < n; ++i) {
+                                                out[dst_off + i] = (tmp[0][src_off + i] - tmp[1][src_off + i]) * kInvSqrt2;
+                                            }
+                                            break;
+                                        case ChannelMode::ChannelIndex: {
+                                            const uint32_t ci = std::min(channel_index, channels_ - 1u);
+                                            std::memcpy(out.data() + dst_off, tmp[ci].data() + src_off, n * sizeof(float));
+                                            break;
+                                        }
+                                        case ChannelMode::MonoMix:
+                                        default: {
+                                            const float sc = 1.0f / static_cast<float>(channels_);
+                                            for (size_t i = 0; i < n; ++i) {
+                                                float sum = 0.0f;
+                                                for (uint32_t c = 0; c < channels_; ++c) sum += tmp[c][src_off + i];
+                                                out[dst_off + i] = sum * sc;
+                                            }
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            current_sample = frame_end;
+                            if (current_sample >= req_end) {
+                                done = true;
+                            }
+                        }
+                    }
+                    av_frame_unref(frame);
+                }
+            }
+        }
+        av_packet_unref(pkt);
+    }
+
+    impl_->seek_cursor_sample = current_sample;
+    return true;
 }
 
 std::shared_ptr<const PcmChunk> AudioDecoder::get_or_decode_chunk(uint64_t chunk_index) {
@@ -558,29 +761,36 @@ std::shared_ptr<const PcmChunk> AudioDecoder::get_or_decode_chunk(uint64_t chunk
         }
     }
 
-    std::lock_guard<std::mutex> dlock(decode_mutex_);
-    // Re-check cache after acquiring decode lock
+    // For multi-hour recordings, jump directly via the persistent seek decoder whenever the requested
+    // chunk is far ahead of the sequential cursor (avoids blocking tile workers behind 1-hour linear decode).
+    bool use_seek = false;
     {
-        std::lock_guard<std::mutex> clock(cache_mutex_);
-        auto it = lru_map_.find(chunk_index);
-        if (it != lru_map_.end()) {
-            lru_list_.splice(lru_list_.begin(), lru_list_, it->second);
-            return it->second->second;
+        std::unique_lock<std::mutex> dlock(decode_mutex_, std::try_to_lock);
+        if (dlock.owns_lock()) {
+            {
+                std::lock_guard<std::mutex> clock(cache_mutex_);
+                auto it = lru_map_.find(chunk_index);
+                if (it != lru_map_.end()) {
+                    lru_list_.splice(lru_list_.begin(), lru_list_, it->second);
+                    return it->second->second;
+                }
+            }
+            if (!impl_->seq_eof && chunk_index >= next_seq_chunk_ && chunk_index <= next_seq_chunk_ + 2u) {
+                decode_sequential_until(chunk_index);
+                std::lock_guard<std::mutex> clock(cache_mutex_);
+                auto it = lru_map_.find(chunk_index);
+                return (it != lru_map_.end()) ? it->second->second : nullptr;
+            }
+            if (chunk_index < next_seq_chunk_ || !impl_->seq_eof) {
+                use_seek = true;
+            }
+        } else {
+            // Sequential metrics decode is active on decode_mutex_; use the independent persistent seek decoder!
+            use_seek = true;
         }
     }
 
-    if (chunk_index >= next_seq_chunk_ && !impl_->seq_eof) {
-        decode_sequential_until(chunk_index);
-        std::lock_guard<std::mutex> clock(cache_mutex_);
-        auto it = lru_map_.find(chunk_index);
-        if (it != lru_map_.end()) {
-            return it->second->second;
-        }
-        return nullptr;
-    }
-
-    // Previously evicted chunk (only happens on huge files > 512 MB PCM)
-    if (chunk_index < next_seq_chunk_) {
+    if (use_seek) {
         return decode_chunk_by_seek(chunk_index);
     }
 
@@ -602,6 +812,26 @@ void AudioDecoder::read_mono(
     const int64_t clamped_start = std::max<int64_t>(0, start_sample);
     const uint64_t first_chunk = static_cast<uint64_t>(clamped_start / static_cast<int64_t>(chunk_samples_));
     const uint64_t last_chunk = static_cast<uint64_t>((req_end - 1) / static_cast<int64_t>(chunk_samples_));
+
+    // Fast direct sparse seek on huge multi-hour files (> 512 MB PCM) when requesting a short window
+    // whose chunks are not cached: avoids decoding full 10-second chunks or thrashing the LRU cache!
+    if (count <= 65536u && exceeds_pcm_cache()) {
+        bool all_cached = true;
+        {
+            std::lock_guard<std::mutex> clock(cache_mutex_);
+            for (uint64_t ci = first_chunk; ci <= last_chunk; ++ci) {
+                if (lru_map_.find(ci) == lru_map_.end()) {
+                    all_cached = false;
+                    break;
+                }
+            }
+        }
+        if (!all_cached) {
+            if (decode_window_by_seek(start_sample, count, mode, channel_index, out)) {
+                return;
+            }
+        }
+    }
 
     constexpr float kInvSqrt2 = 0.7071067811865475244f;
 

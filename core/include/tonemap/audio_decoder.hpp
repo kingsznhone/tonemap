@@ -48,6 +48,11 @@ public:
     [[nodiscard]] uint32_t sample_rate() const noexcept { return sample_rate_; }
     [[nodiscard]] uint32_t channels() const noexcept { return channels_; }
     [[nodiscard]] int64_t total_samples() const noexcept { return total_samples_.load(std::memory_order_acquire); }
+    [[nodiscard]] bool exceeds_pcm_cache() const noexcept {
+        const uint64_t samples = static_cast<uint64_t>(std::max<int64_t>(0, total_samples()));
+        const uint64_t ch = static_cast<uint64_t>(std::max<uint32_t>(1u, channels_));
+        return samples * ch * sizeof(float) > max_cache_bytes_;
+    }
 
     /// Reads `count` samples starting at `start_sample` (may be negative or past end;
     /// out-of-range samples are zero-filled), mixed according to `channel_mode`.
@@ -75,6 +80,12 @@ private:
     std::shared_ptr<const PcmChunk> get_or_decode_chunk(uint64_t chunk_index);
     bool decode_sequential_until(uint64_t target_chunk);
     std::shared_ptr<const PcmChunk> decode_chunk_by_seek(uint64_t chunk_index);
+    bool decode_window_by_seek(
+        int64_t start_sample,
+        size_t count,
+        ChannelMode mode,
+        uint32_t channel_index,
+        std::vector<float>& out);
     void insert_chunk_locked(std::shared_ptr<PcmChunk> chunk);
     void evict_if_needed_locked();
 
@@ -93,6 +104,7 @@ private:
     std::unordered_map<uint64_t, LruList::iterator> lru_map_;
 
     std::mutex decode_mutex_;
+    std::mutex seek_mutex_;
     uint64_t next_seq_chunk_ = 0;
     std::vector<std::vector<float>> seq_residual_;
 };

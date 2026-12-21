@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   clampZeroPadForWindow,
   defaultStftWindowSize,
+  formatTimeSec,
   formatWindowDurationMs,
 } from "../src/bridge/protocol.ts";
 
@@ -34,4 +35,14 @@ test("formatWindowDurationMs renders crisp ms and s labels", () => {
   assert.equal(formatWindowDurationMs(4096, 48000), "85 ms");
   assert.equal(formatWindowDurationMs(8192, 96000), "85 ms");
   assert.equal(formatWindowDurationMs(32768, 24000), "1.37 s");
+});
+
+test("formatTimeSec switches cleanly from MM:SS to H:MM:SS for multi-hour audio", () => {
+  assert.equal(formatTimeSec(0), "00:00");
+  assert.equal(formatTimeSec(65), "01:05");
+  assert.equal(formatTimeSec(3599), "59:59");
+  assert.equal(formatTimeSec(3600), "1:00:00");
+  assert.equal(formatTimeSec(10865), "3:01:05");
+  assert.equal(formatTimeSec(3661.25, true), "1:01:01.250");
+  assert.equal(formatTimeSec(61.5, true), "01:01.500");
 });
