@@ -3,9 +3,11 @@
   import {
     type AudioDocumentMeta,
     type AudioMetrics,
+    type BandpassSlopeDb,
     type ColormapId,
     type SpectrogramConfig,
     type StereoScopeFrame,
+    type VolumeUnit,
     formatFreqHz,
     formatTimeSec,
   } from "../bridge/protocol";
@@ -35,6 +37,8 @@
     showOverviewClips: boolean;
     collapsedPanels: CollapsedPanels;
     volumePct: number;
+    volumeUnit: VolumeUnit;
+    bandpassSlopeDb: BandpassSlopeDb;
     soloBox: SelectionBox | null;
     getSampleTime: () => number;
     fetchScope: (docId: string, timeSec: number, signal?: AbortSignal) => Promise<StereoScopeFrame | null>;
@@ -48,6 +52,8 @@
     onTogglePanelCollapse: (id: PanelSectionId) => void;
     onJumpClip: (delta: -1 | 1) => void;
     onVolumeChange: (pct: number) => void;
+    onToggleVolumeUnit: () => void;
+    onSetBandpassSlope: (slope: BandpassSlopeDb) => void;
     onExitSolo: () => void;
   }
 
@@ -69,6 +75,8 @@
     showOverviewClips,
     collapsedPanels,
     volumePct,
+    volumeUnit,
+    bandpassSlopeDb,
     soloBox,
     getSampleTime,
     fetchScope,
@@ -80,6 +88,8 @@
     onTogglePanelCollapse,
     onJumpClip,
     onVolumeChange,
+    onToggleVolumeUnit,
+    onSetBandpassSlope,
     onExitSolo,
   }: Props = $props();
 
@@ -131,6 +141,14 @@
               ? "border-red-400/55 bg-red-500/15 text-red-200"
               : "border-amber-500/50 bg-amber-500/15 text-amber-200",
   );
+
+  const SLOPE_OPTIONS: readonly BandpassSlopeDb[] = [12, 24, 48];
+  const volumeLabel = $derived.by(() => {
+    if (volumeUnit === "pct") return `${volumePct}%`;
+    if (volumePct <= 0) return "-∞ dB";
+    const db = 20 * Math.log10(volumePct / 100);
+    return `${db >= 0 ? "+" : ""}${db.toFixed(1)} dB`;
+  });
 
   const kbdCls =
     "px-1.5 py-0.5 rounded border border-slate-400/30 bg-elevated text-slate-100 font-mono text-[11.5px]";
@@ -344,7 +362,14 @@
       <div class="mb-2.5">
         <div class="flex justify-between items-baseline mb-1">
           <label class="text-[13px] text-slate-300" for="rng-vol">{i18n.t("lbl.volume")}</label>
-          <output class="text-[12.5px] font-mono text-slate-100" for="rng-vol">{volumePct}%</output>
+          <button
+            type="button"
+            class="px-1.5 py-0.5 rounded border border-slate-400/20 bg-elevated text-[12px] font-mono text-slate-100 hover:border-sky-400/50 hover:text-sky-200 cursor-pointer transition-colors"
+            title={i18n.t("lbl.volumeUnitTip")}
+            onclick={onToggleVolumeUnit}
+          >
+            {volumeLabel}
+          </button>
         </div>
         <input
           type="range"
@@ -358,6 +383,29 @@
           oninput={(e) => onVolumeChange(Number((e.currentTarget as HTMLInputElement).value))}
           ondblclick={() => onVolumeChange(100)}
         />
+      </div>
+      <div class="mb-2.5">
+        <div class="text-[12px] text-slate-400 mb-1">{i18n.t("lbl.bandpassSlope")}</div>
+        <div
+          class="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#0d1119] border border-slate-400/15"
+          role="group"
+          aria-label={i18n.t("lbl.bandpassSlope")}
+        >
+          {#each SLOPE_OPTIONS as s (s)}
+            <button
+              type="button"
+              class={`py-1 rounded-md text-[11.5px] font-mono font-medium cursor-pointer transition-colors ${
+                bandpassSlopeDb === s
+                  ? "bg-sky-500/25 border border-sky-400/70 text-sky-100 shadow-xs"
+                  : "border border-transparent text-slate-400 hover:text-slate-100 hover:bg-hover/60"
+              }`}
+              aria-pressed={bandpassSlopeDb === s}
+              onclick={() => onSetBandpassSlope(s)}
+            >
+              {s} dB/oct
+            </button>
+          {/each}
+        </div>
       </div>
       <div
         class={`text-xs px-2.5 py-2 rounded-md border leading-relaxed ${soloBox ? "text-sky-300 border-sky-400/45 bg-sky-400/10" : "text-slate-400 border-slate-400/15 bg-elevated"}`}
@@ -416,10 +464,16 @@
           <kbd class={kbdCls}>H</kbd><span>{i18n.t("sc.harmonics")}</span>
         </li>
         <li class="flex justify-between items-center">
+          <kbd class={kbdCls}>Ctrl+H / Shift+H</kbd><span>{i18n.t("sc.harmonicSnapPin")}</span>
+        </li>
+        <li class="flex justify-between items-center">
           <kbd class={kbdCls}>R</kbd><span>{i18n.t("sc.loop")}</span>
         </li>
         <li class="flex justify-between items-center">
           <kbd class={kbdCls}>W A S D X</kbd><span>{i18n.t("sc.channel")}</span>
+        </li>
+        <li class="flex justify-between items-center">
+          <kbd class={kbdCls}>← / →</kbd><span>{i18n.t("sc.panTime")}</span>
         </li>
         <li class="flex justify-between items-center">
           <kbd class={kbdCls}>Esc</kbd><span>{i18n.t("sc.esc")}</span>

@@ -2,16 +2,31 @@
   interface Props {
     visible: boolean;
     onContextMenu?: (clientX: number, clientY: number) => void;
+    onPointerMove?: (cssX: number, cssY: number) => void;
+    onPointerLeave?: () => void;
     paneEl?: HTMLElement;
     canvasEl?: HTMLCanvasElement;
   }
 
-  let { visible, onContextMenu, paneEl = $bindable(), canvasEl = $bindable() }: Props = $props();
+  let {
+    visible,
+    onContextMenu,
+    onPointerMove,
+    onPointerLeave,
+    paneEl = $bindable(),
+    canvasEl = $bindable(),
+  }: Props = $props();
 
   function handleContextMenu(ev: MouseEvent): void {
     ev.preventDefault();
     ev.stopPropagation();
     onContextMenu?.(ev.clientX, ev.clientY);
+  }
+
+  function handlePointerMove(ev: PointerEvent): void {
+    if (!canvasEl) return;
+    const rect = canvasEl.getBoundingClientRect();
+    onPointerMove?.(ev.clientX - rect.left, ev.clientY - rect.top);
   }
 </script>
 
@@ -22,5 +37,10 @@
   aria-label="2D spectrum cross-section"
   oncontextmenu={handleContextMenu}
 >
-  <canvas bind:this={canvasEl} class="block w-full h-full"></canvas>
+  <canvas
+    bind:this={canvasEl}
+    class="block w-full h-full cursor-crosshair"
+    onpointermove={handlePointerMove}
+    onpointerleave={() => onPointerLeave?.()}
+  ></canvas>
 </aside>

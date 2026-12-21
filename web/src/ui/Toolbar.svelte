@@ -18,6 +18,7 @@
     freqScale: FrequencyScale;
     stereoPanMode: boolean;
     showHarmonics: boolean;
+    harmonicSnap: boolean;
     showGrid: boolean;
     showWaveStrip: boolean;
     showSlice: boolean;
@@ -32,6 +33,7 @@
     onResetZoom: () => void;
     onToggleStereoPan: () => void;
     onToggleHarmonics: () => void;
+    onToggleHarmonicSnap: () => void;
     onToggleGrid: () => void;
     onToggleWaveStrip: () => void;
     onToggleSlice: () => void;
@@ -46,6 +48,7 @@
     freqScale,
     stereoPanMode,
     showHarmonics,
+    harmonicSnap,
     showGrid,
     showWaveStrip,
     showSlice,
@@ -60,6 +63,7 @@
     onResetZoom,
     onToggleStereoPan,
     onToggleHarmonics,
+    onToggleHarmonicSnap,
     onToggleGrid,
     onToggleWaveStrip,
     onToggleSlice,
@@ -251,12 +255,22 @@
       </button>
       <button
         type="button"
-        class={btnDefault}
+        class={`${btnDefault} ${
+          showHarmonics && harmonicSnap ? "border-sky-400/75! bg-sky-500/15! text-sky-100!" : ""
+        }`}
         aria-pressed={showHarmonics}
         title={i18n.t("btn.harmonics.tip")}
         onclick={onToggleHarmonics}
+        oncontextmenu={(ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          onToggleHarmonicSnap();
+        }}
       >
-        {i18n.t("btn.harmonics")}
+        <span>{i18n.t("btn.harmonics")}</span>
+        {#if harmonicSnap}
+          <span class="text-[11px] leading-none text-sky-300" aria-hidden="true">♪</span>
+        {/if}
       </button>
       <button
         type="button"

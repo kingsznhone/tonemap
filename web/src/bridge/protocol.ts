@@ -202,6 +202,10 @@ export interface StereoScopeFrame {
   samples: Float32Array; // interleaved [L0, R0, L1, R1, ...]
 }
 
+export type BandpassSlopeDb = 12 | 24 | 48;
+export type MeterRangeDb = 48 | 60 | 96;
+export type VolumeUnit = "pct" | "db";
+
 export interface StereoRtaFrame {
   isStereo: boolean;
   hasSpectrum: boolean;
@@ -213,6 +217,8 @@ export interface StereoRtaFrame {
   rmsR: number;
   peakM: number;
   rmsM: number;
+  peakS: number;
+  rmsS: number;
   correlation: number;
   balance: number;
   midDb?: Float32Array;
@@ -230,6 +236,10 @@ export function parseRtaBuffer(buffer: ArrayBuffer): StereoRtaFrame | null {
   const flags = view.getUint32(4, true);
   const isStereo = (flags & 0x01) !== 0;
   const hasSpectrum = (flags & 0x02) !== 0;
+  const hasSideMeter = (flags & 0x04) !== 0;
+  const headerBytes = hasSideMeter ? 56 : 48;
+  if (buffer.byteLength < headerBytes) return null;
+
   const bins = view.getUint32(8, true);
   const nyquistHz = view.getFloat32(12, true);
   const peakL = view.getFloat32(16, true);
@@ -240,6 +250,8 @@ export function parseRtaBuffer(buffer: ArrayBuffer): StereoRtaFrame | null {
   const rmsM = view.getFloat32(36, true);
   const correlation = view.getFloat32(40, true);
   const balance = view.getFloat32(44, true);
+  const peakS = hasSideMeter ? view.getFloat32(48, true) : 0;
+  const rmsS = hasSideMeter ? view.getFloat32(52, true) : 0;
 
   const out: StereoRtaFrame = {
     isStereo,
@@ -252,18 +264,20 @@ export function parseRtaBuffer(buffer: ArrayBuffer): StereoRtaFrame | null {
     rmsR,
     peakM,
     rmsM,
+    peakS,
+    rmsS,
     correlation,
     balance,
   };
 
   if (hasSpectrum && bins > 0) {
     const curveCount = isStereo ? 4 : 1;
-    const expected = 48 + curveCount * bins * 2;
+    const expected = headerBytes + curveCount * bins * 2;
     if (buffer.byteLength < expected) return null;
 
     const decodeCurve = (curveIdx: number): Float32Array => {
       const arr = new Float32Array(bins);
-      const base = 48 + curveIdx * bins * 2;
+      const base = headerBytes + curveIdx * bins * 2;
       for (let i = 0; i < bins; i++) {
         arr[i] = decodeQuantizedDb(view.getUint16(base + i * 2, true));
       }
@@ -376,6 +390,20 @@ export function formatPitchNote(hz: number): string {
   const octave = Math.floor(midi / 12) - 1;
   const sign = cents >= 0 ? "+" : "";
   return `${name}${octave} ${sign}${cents}¢`;
+}
+
+export function snapFreqToSemitone(hz: number): number {
+  if (!Number.isFinite(hz) || hz < 16.35 || hz > 16744.0) return hz;
+  const midi = Math.round(69.0 + 12.0 * Math.log2(hz / 440.0));
+  return 440.0 * Math.pow(2.0, (midi - 69) / 12.0);
+}
+
+export function formatNoteNameOnly(hz: number): string {
+  if (!Number.isFinite(hz) || hz < 16.35 || hz > 16744.0) return "";
+  const midi = Math.round(69.0 + 12.0 * Math.log2(hz / 440.0));
+  const name = NOTE_NAMES[((midi % 12) + 12) % 12] ?? "C";
+  const octave = Math.floor(midi / 12) - 1;
+  return `${name}${octave}`;
 }
 
 export function formatTimeSec(sec: number, showMillis = false): string {

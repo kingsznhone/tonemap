@@ -25,6 +25,7 @@ inline constexpr std::array<char, 4> kScopeMagic = {'T', 'M', 'S', '1'};
 inline constexpr std::array<char, 4> kRtaMagic = {'T', 'M', 'R', '1'};
 inline constexpr uint32_t kRtaFlagStereo = 0x01u;
 inline constexpr uint32_t kRtaFlagHasSpectrum = 0x02u;
+inline constexpr uint32_t kRtaFlagHasSideMeter = 0x04u;
 
 enum class TransformMode : uint8_t {
     Stft = 0,

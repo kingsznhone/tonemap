@@ -15,6 +15,7 @@ interface InputHost {
   onSelectionMovePreview(box: SelectionBox): void;
   onLoopBandSelect(box: SelectionBox): void;
   onRightClick(clientX: number, clientY: number, plotX: number, plotY: number): void;
+  onZoomToSelection(): void;
   onResetZoom(): void;
   onDirty(): void;
 }
@@ -404,7 +405,33 @@ export class InputController {
     });
 
     el.addEventListener("pointerleave", () => this.host.onPointerLeave());
-    el.addEventListener("dblclick", () => this.host.onResetZoom());
+    el.addEventListener("dblclick", (ev: MouseEvent) => {
+      const sel = this.host.getActiveSelection();
+      if (sel && this.host.hasDocument()) {
+        const rect = el.getBoundingClientRect();
+        const plot = this.host.getPlotRect();
+        const mx = ev.clientX - rect.left - plot.x;
+        const my = ev.clientY - rect.top - plot.y;
+        const vp = this.host.getViewport();
+        if (mx >= 0 && mx <= plot.w && my >= 0 && my <= plot.h) {
+          const x0 = vp.timeToPlotX(sel.t0, plot.w);
+          const x1 = vp.timeToPlotX(sel.t1, plot.w);
+          const pad = 10;
+          const inX = mx >= Math.min(x0, x1) - pad && mx <= Math.max(x0, x1) + pad;
+          let inY = true;
+          if (sel.hasFreqBand) {
+            const y0 = vp.freqToPlotY(sel.f1, plot.h);
+            const y1 = vp.freqToPlotY(sel.f0, plot.h);
+            inY = my >= Math.min(y0, y1) - pad && my <= Math.max(y0, y1) + pad;
+          }
+          if (inX && inY) {
+            this.host.onZoomToSelection();
+            return;
+          }
+        }
+      }
+      this.host.onResetZoom();
+    });
     el.addEventListener("contextmenu", (ev: MouseEvent) => ev.preventDefault());
   }
 }

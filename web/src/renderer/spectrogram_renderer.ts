@@ -7,6 +7,7 @@ import {
   type PlaybackClockAnchor,
   type StereoRtaFrame,
   formatPitchNote,
+  snapFreqToSemitone,
 } from "../bridge/protocol";
 import { type PlotRect, renderMinimapBitmap } from "./axis_drawing";
 import { InputController } from "./input_controller";
@@ -44,6 +45,7 @@ export interface ToneMapParams {
   channelMode: ChannelMode;
   stereoPanMode: boolean;
   showHarmonics: boolean;
+  harmonicSnap: boolean;
   sliceTilt: SliceTilt;
   overviewMode: OverviewMode;
   showOverviewClips: boolean;
@@ -141,6 +143,7 @@ export class SpectrogramRenderer {
     channelMode: "mono_mix",
     stereoPanMode: false,
     showHarmonics: false,
+    harmonicSnap: false,
     sliceTilt: 0,
     overviewMode: "all",
     showOverviewClips: true,
@@ -153,6 +156,7 @@ export class SpectrogramRenderer {
   private activeSelection: SelectionBox | null = null;
   private loopRange: [number, number] | null = null;
   private bandpassRange: [number, number] | null = null;
+  private pinnedHarmonicHz: number | null = null;
 
   // Pre-allocated hot-path objects (Zero-GC)
   private readonly crosshair: CrosshairReadout = {
@@ -275,6 +279,7 @@ export class SpectrogramRenderer {
         }
         this.callbacks.onContextMenu?.(cx, cy, snap);
       },
+      onZoomToSelection: () => this.zoomToSelection(),
       onResetZoom: () => this.resetZoom(),
       onDirty: () => {
         this.dirty = true;
@@ -554,15 +559,98 @@ export class SpectrogramRenderer {
     const prevMap = this.params.colormap;
     const prevScale = this.params.freqScale;
     this.params = { ...this.params, ...patch };
+    if (patch.showHarmonics === false) this.pinnedHarmonicHz = null;
     if (this.params.colormap !== prevMap) this.webgl.uploadColormapLut(this.params.colormap);
     if (this.params.freqScale !== prevScale) this.viewport.setFreqScale(this.params.freqScale);
     if (patch.sliceTilt !== undefined) this.slice?.setTilt(patch.sliceTilt);
     this.invalidateAll();
   }
 
+  togglePinHarmonic(explicitHz?: number): number | null {
+    if (!this.doc) return null;
+    const useSnap = this.params.harmonicSnap;
+    if (explicitHz !== undefined && Number.isFinite(explicitHz) && explicitHz >= 20) {
+      this.pinnedHarmonicHz = useSnap ? snapFreqToSemitone(explicitHz) : explicitHz;
+      this.dirty = true;
+      return this.pinnedHarmonicHz;
+    }
+    if (this.crosshair.active && this.crosshair.freqHz >= 20) {
+      const target = useSnap ? snapFreqToSemitone(this.crosshair.freqHz) : this.crosshair.freqHz;
+      if (
+        this.pinnedHarmonicHz !== null &&
+        Math.abs(this.pinnedHarmonicHz - target) / Math.max(target, 1) < 0.005
+      ) {
+        this.pinnedHarmonicHz = null;
+      } else {
+        this.pinnedHarmonicHz = target;
+      }
+      this.dirty = true;
+      return this.pinnedHarmonicHz;
+    }
+    if (this.pinnedHarmonicHz !== null) {
+      this.pinnedHarmonicHz = null;
+      this.dirty = true;
+    }
+    return null;
+  }
+
+  clearPinnedHarmonic(): boolean {
+    if (this.pinnedHarmonicHz === null) return false;
+    this.pinnedHarmonicHz = null;
+    this.dirty = true;
+    return true;
+  }
+
+  getPinnedHarmonicHz(): number | null {
+    return this.pinnedHarmonicHz;
+  }
+
+  setSliceHover(cssX: number, cssY: number): void {
+    if (!this.slice) return;
+    this.slice.setSliceHover(cssX, cssY);
+    this.dirty = true;
+  }
+
+  clearSliceHover(): void {
+    if (!this.slice) return;
+    this.slice.clearSliceHover();
+    this.dirty = true;
+  }
+
   resetZoom(): void {
     if (!this.doc) return;
     this.viewport.reset();
+    this.invalidateViewport();
+  }
+
+  zoomToSelection(): void {
+    if (!this.doc || !this.activeSelection) return;
+    const sel = this.activeSelection;
+    const tSpan = Math.max(0.01, sel.t1 - sel.t0);
+    const tPad = tSpan * 0.08;
+    this.viewport.tStart = sel.t0 - tPad;
+    this.viewport.tEnd = sel.t1 + tPad;
+    if (sel.hasFreqBand && sel.f1 > sel.f0) {
+      const fSpan = sel.f1 - sel.f0;
+      const fPad = fSpan * 0.08;
+      this.viewport.fMin = Math.max(0, sel.f0 - fPad);
+      this.viewport.fMax = Math.min(this.viewport.nyquistHz, sel.f1 + fPad);
+    }
+    this.viewport.clamp();
+    this.invalidateViewport();
+  }
+
+  panTimeByFraction(fraction: number): void {
+    if (!this.doc) return;
+    const span = this.viewport.tEnd - this.viewport.tStart;
+    const dur = this.viewport.durationSec;
+    if (span >= dur - 1e-4) return;
+    const delta = span * fraction;
+    const clampedStart = Math.max(0, Math.min(dur - span, this.viewport.tStart + delta));
+    if (Math.abs(clampedStart - this.viewport.tStart) < 1e-6) return;
+    this.viewport.tStart = clampedStart;
+    this.viewport.tEnd = clampedStart + span;
+    this.viewport.clamp();
     this.invalidateViewport();
   }
 
@@ -765,6 +853,8 @@ export class SpectrogramRenderer {
       this.pointerPlotY,
       this.params.stereoPanMode,
       this.params.showHarmonics,
+      this.pinnedHarmonicHz,
+      this.params.harmonicSnap,
     );
 
     const sampleT = this.crosshair.active ? this.crosshair.timeSec : this.playheadSec;

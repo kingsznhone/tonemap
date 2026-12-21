@@ -5,13 +5,16 @@
   import {
     type AudioDocumentMeta,
     type AudioMetrics,
+    type BandpassSlopeDb,
     type ColormapId,
     type ComputeBackendInfo,
     type FrequencyScale,
     type LodInfo,
+    type MeterRangeDb,
     type SpectrogramConfig,
     type StereoRtaFrame,
     type StereoScopeFrame,
+    type VolumeUnit,
     clampZeroPadForWindow,
     defaultStftWindowSize,
     formatFreqHz,
@@ -71,6 +74,8 @@
   let gamma = $state(initialPrefs.gamma);
   let freqScale = $state<FrequencyScale>(initialPrefs.freqScale);
   let showHarmonics = $state(initialPrefs.showHarmonics);
+  let harmonicSnap = $state(initialPrefs.harmonicSnap);
+  let pinnedHarmonicHz = $state<number | null>(null);
   let showGrid = $state(initialPrefs.showGrid);
   let showEnvelope = $state(initialPrefs.showEnvelope);
   let showSlicePeak = $state(initialPrefs.showSlicePeak);
@@ -89,6 +94,10 @@
   let showInspector = $state(initialPrefs.showInspector);
   let collapsedPanels = $state<CollapsedPanels>({ ...initialPrefs.collapsedPanels });
   let volumePct = $state(initialPrefs.volumePct);
+  let volumeUnit = $state<VolumeUnit>(initialPrefs.volumeUnit);
+  let bandpassSlopeDb = $state<BandpassSlopeDb>(initialPrefs.bandpassSlopeDb);
+  let meterFollowChannel = $state(initialPrefs.meterFollowChannel);
+  let meterRangeDb = $state<MeterRangeDb>(initialPrefs.meterRangeDb);
   let loopEnabled = $state(initialPrefs.loopEnabled);
 
   let stft = $state<SpectrogramConfig>({
@@ -227,6 +236,7 @@
       freqScale,
       showGrid,
       showHarmonics,
+      harmonicSnap,
       showOverview,
       overviewMode,
       showOverviewClips,
@@ -242,6 +252,10 @@
       sliceLiveMode,
       sliceTilt,
       volumePct,
+      volumeUnit,
+      bandpassSlopeDb,
+      meterFollowChannel,
+      meterRangeDb,
       loopEnabled,
       channelMode: stft.channelMode,
       transformMode: stft.transformMode,
@@ -475,7 +489,7 @@
     renderer?.setLoopRange(null);
     renderer?.setBandpassRange(null);
     if (!isDemoMode) {
-      void client.setBandpass(activeDoc.docId, false, 20, 20000);
+      void client.setBandpass(activeDoc.docId, false, 20, 20000, bandpassSlopeDb);
       if (playing) {
         void client
           .play(activeDoc.docId, undefined, null, loopEnabled)
@@ -483,6 +497,50 @@
       }
     }
     liveMessage = i18n.t("status.loopCleared");
+  }
+
+  function setBandpassSlope(slope: BandpassSlopeDb): void {
+    bandpassSlopeDb = slope;
+    if (activeDoc && !isDemoMode && soloBox && soloBox.hasFreqBand) {
+      void client.setBandpass(activeDoc.docId, true, soloBox.f0, soloBox.f1, slope).catch(() => {});
+    }
+  }
+
+  function toggleHarmonics(): void {
+    showHarmonics = !showHarmonics;
+    if (!showHarmonics) pinnedHarmonicHz = null;
+    renderer?.updateParams({ showHarmonics });
+    liveMessage = i18n.t(showHarmonics ? "status.harmonicsOn" : "status.harmonicsOff");
+  }
+
+  function toggleHarmonicSnap(): void {
+    harmonicSnap = !harmonicSnap;
+    if (harmonicSnap && !showHarmonics) {
+      showHarmonics = true;
+    }
+    renderer?.updateParams({ showHarmonics, harmonicSnap });
+    liveMessage = i18n.t(harmonicSnap ? "status.harmonicSnapOn" : "status.harmonicSnapOff");
+  }
+
+  function pinHarmonic(explicitHz?: number): void {
+    if (!activeDoc || !renderer) return;
+    if (!showHarmonics) {
+      showHarmonics = true;
+      renderer.updateParams({ showHarmonics: true });
+    }
+    const pinned = renderer.togglePinHarmonic(explicitHz);
+    pinnedHarmonicHz = pinned;
+    liveMessage =
+      pinned !== null
+        ? i18n.t("status.harmonicPinned", { freq: formatFreqHz(pinned) })
+        : i18n.t("status.harmonicUnpinned");
+  }
+
+  function clearPinnedHarmonic(): void {
+    if (renderer?.clearPinnedHarmonic()) {
+      pinnedHarmonicHz = null;
+      liveMessage = i18n.t("status.harmonicUnpinned");
+    }
   }
 
   function setFrequencyScale(scale: FrequencyScale): void {
@@ -774,9 +832,9 @@
               });
           if (!isDemoMode) {
             if (box.hasFreqBand) {
-              void client.setBandpass(activeDoc.docId, true, box.f0, box.f1);
+              void client.setBandpass(activeDoc.docId, true, box.f0, box.f1, bandpassSlopeDb);
             } else {
-              void client.setBandpass(activeDoc.docId, false, 20, 20000);
+              void client.setBandpass(activeDoc.docId, false, 20, 20000, bandpassSlopeDb);
             }
             const nextLoop = !hadSelection ? true : loopEnabled;
             void client.play(activeDoc.docId, box.t0, [box.t0, box.t1], nextLoop).then((a) => {
@@ -799,6 +857,7 @@
       freqScale,
       showGrid,
       showHarmonics,
+      harmonicSnap,
       showEnvelope,
       showSlicePeak,
       showSliceAvg,
@@ -877,6 +936,10 @@
           clearLoopAndSolo();
           return true;
         }
+        if (pinnedHarmonicHz !== null) {
+          clearPinnedHarmonic();
+          return true;
+        }
         return false;
       },
       onTogglePlay: () => void togglePlayback(),
@@ -886,11 +949,10 @@
       onSetScale: setFrequencyScale,
       onToggleTransformFamily: toggleTransformFamily,
       onSelectChannelMonitor: selectChannelMonitor,
-      onToggleHarmonics: () => {
-        showHarmonics = !showHarmonics;
-        renderer?.updateParams({ showHarmonics });
-        liveMessage = i18n.t(showHarmonics ? "status.harmonicsOn" : "status.harmonicsOff");
-      },
+      onPanTime: (fraction) => renderer?.panTimeByFraction(fraction),
+      onToggleHarmonics: toggleHarmonics,
+      onToggleHarmonicSnap: toggleHarmonicSnap,
+      onPinHarmonics: () => pinHarmonic(),
       onZoomTime: (f) => renderer?.zoomTimeBy(f),
       onZoomFreq: (f) => renderer?.zoomFreqBy(f),
       onResetZoom: () => renderer?.resetZoom(),
@@ -932,6 +994,7 @@
     {freqScale}
     stereoPanMode={stft.channelMode === "stereo_pan"}
     {showHarmonics}
+    {harmonicSnap}
     {showGrid}
     showWaveStrip={showOverview}
     {showSlice}
@@ -954,11 +1017,8 @@
         handleStftChange({ channelMode: "stereo_pan" });
       }
     }}
-    onToggleHarmonics={() => {
-      showHarmonics = !showHarmonics;
-      renderer?.updateParams({ showHarmonics });
-      liveMessage = i18n.t(showHarmonics ? "status.harmonicsOn" : "status.harmonicsOff");
-    }}
+    onToggleHarmonics={toggleHarmonics}
+    onToggleHarmonicSnap={toggleHarmonicSnap}
     onToggleGrid={() => {
       showGrid = !showGrid;
       renderer?.updateParams({ showGrid });
@@ -1083,9 +1143,13 @@
           <ContextMenu
             bind:this={contextMenu}
             hasSolo={Boolean(soloBox)}
+            hasPinnedHarmonic={pinnedHarmonicHz !== null}
             onPlayFrom={(tSec) => playOrSeek(tSec)}
             onCopyTimestamp={handleCopyTimestamp}
             onCopyReadout={handleCopyReadout}
+            onPinHarmonic={(hz) => pinHarmonic(hz)}
+            onClearPinnedHarmonic={clearPinnedHarmonic}
+            onZoomToSelection={() => renderer?.zoomToSelection()}
             onExitSolo={clearLoopAndSolo}
             onExportPng={handleExportPng}
             onCopyImage={handleCopyImage}
@@ -1098,6 +1162,8 @@
           bind:paneEl={slicePaneEl}
           bind:canvasEl={sliceCanvas}
           onContextMenu={(cx, cy) => sliceContextMenu.openAt(cx, cy)}
+          onPointerMove={(x, y) => renderer?.setSliceHover(x, y)}
+          onPointerLeave={() => renderer?.clearSliceHover()}
         />
       </div>
 
@@ -1106,9 +1172,18 @@
         <LevelMeter
           docId={activeDoc && !isDemoMode ? activeDoc.docId : null}
           channels={activeDoc?.channels ?? 2}
+          channelMode={stft.channelMode}
+          followChannel={meterFollowChannel}
+          rangeDb={meterRangeDb}
           {playing}
           getSampleTime={() => renderer?.getPlayheadTime() ?? 0}
           fetchRta={(id, t, sig) => fetchRtaShared(id, t, !showSlice, sig)}
+          onToggleFollowChannel={() => {
+            meterFollowChannel = !meterFollowChannel;
+          }}
+          onSetRangeDb={(r) => {
+            meterRangeDb = r;
+          }}
         />
         {#if showSlice}
           <div
@@ -1212,6 +1287,8 @@
         {showOverviewClips}
         {collapsedPanels}
         {volumePct}
+        {volumeUnit}
+        {bandpassSlopeDb}
         {soloBox}
         getSampleTime={() => renderer?.getActiveSampleTime() ?? 0}
         fetchScope={(id, t) => fetchScopeShared(id, t)}
@@ -1226,6 +1303,10 @@
           volumePct = pct;
           if (client.isNativeHost) void client.setVolume(pct / 100);
         }}
+        onToggleVolumeUnit={() => {
+          volumeUnit = volumeUnit === "pct" ? "db" : "pct";
+        }}
+        onSetBandpassSlope={setBandpassSlope}
         onExitSolo={clearLoopAndSolo}
       />
     {/if}

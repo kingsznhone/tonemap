@@ -123,13 +123,16 @@ struct PlaybackEngine::Impl {
     std::atomic<bool> bp_enabled{false};
     std::atomic<double> bp_low_hz{20.0};
     std::atomic<double> bp_high_hz{20000.0};
+    std::atomic<uint32_t> bp_slope_db{24};
     std::atomic<uint32_t> bp_version{0};
 
-    // Audio-thread-only filter & epoch state (4th-order Butterworth HP + LP = 24 dB/oct)
+    // Audio-thread-only filter & epoch state (2nd / 4th / 8th-order Butterworth = 12 / 24 / 48 dB/oct)
     uint32_t audio_bp_version = 0;
     uint64_t audio_epoch = 0;
     bool audio_bp_active = false;
-    StereoBiquad hp1{}, hp2{}, lp1{}, lp2{};
+    uint32_t audio_bp_stages = 2;
+    std::array<StereoBiquad, 4> hp{};
+    std::array<StereoBiquad, 4> lp{};
 
     // Feeder thread state (NEVER acquires ctrl_mutex -> strictly deadlock-free!)
     std::atomic<bool> feeder_stop{false};
@@ -159,10 +162,8 @@ struct PlaybackEngine::Impl {
         const uint64_t cur_epoch = self->seek_epoch.load(std::memory_order_acquire);
         if (cur_epoch != self->audio_epoch) {
             self->audio_epoch = cur_epoch;
-            self->hp1.reset();
-            self->hp2.reset();
-            self->lp1.reset();
-            self->lp2.reset();
+            for (auto& s : self->hp) s.reset();
+            for (auto& s : self->lp) s.reset();
         }
 
         // Check bandpass filter update (lock-free)
@@ -174,16 +175,31 @@ struct PlaybackEngine::Impl {
                 const double fs = static_cast<double>(pDevice->sampleRate);
                 const double lo = self->bp_low_hz.load(std::memory_order_relaxed);
                 const double hi = self->bp_high_hz.load(std::memory_order_relaxed);
-                // 4th-order Butterworth Q values: 0.54119610, 1.30656296
-                self->hp1.set_highpass(fs, lo, 0.54119610);
-                self->hp2.set_highpass(fs, lo, 1.30656296);
-                self->lp1.set_lowpass(fs, hi, 0.54119610);
-                self->lp2.set_lowpass(fs, hi, 1.30656296);
+                const uint32_t slope = self->bp_slope_db.load(std::memory_order_relaxed);
+                static constexpr double kQ12[1] = {0.70710678};
+                static constexpr double kQ24[2] = {0.54119610, 1.30656296};
+                static constexpr double kQ48[4] = {0.50979558, 0.60134489, 0.89997622, 2.56291545};
+                const double* qs = kQ24;
+                uint32_t stages = 2;
+                if (slope <= 12u) {
+                    qs = kQ12;
+                    stages = 1;
+                } else if (slope >= 48u) {
+                    qs = kQ48;
+                    stages = 4;
+                }
+                if (stages != self->audio_bp_stages) {
+                    for (auto& s : self->hp) s.reset();
+                    for (auto& s : self->lp) s.reset();
+                    self->audio_bp_stages = stages;
+                }
+                for (uint32_t k = 0; k < stages; ++k) {
+                    self->hp[k].set_highpass(fs, lo, qs[k]);
+                    self->lp[k].set_lowpass(fs, hi, qs[k]);
+                }
             } else {
-                self->hp1.reset();
-                self->hp2.reset();
-                self->lp1.reset();
-                self->lp2.reset();
+                for (auto& s : self->hp) s.reset();
+                for (auto& s : self->lp) s.reset();
             }
         }
 
@@ -216,8 +232,15 @@ struct PlaybackEngine::Impl {
             float l = slot.l;
             float ri = slot.r;
             if (bp) {
-                l = self->lp2.process(0, self->lp1.process(0, self->hp2.process(0, self->hp1.process(0, l))));
-                ri = self->lp2.process(1, self->lp1.process(1, self->hp2.process(1, self->hp1.process(1, ri))));
+                const uint32_t stages = self->audio_bp_stages;
+                for (uint32_t k = 0; k < stages; ++k) {
+                    l = self->hp[k].process(0, l);
+                    ri = self->hp[k].process(1, ri);
+                }
+                for (uint32_t k = 0; k < stages; ++k) {
+                    l = self->lp[k].process(0, l);
+                    ri = self->lp[k].process(1, ri);
+                }
             }
             float out_l = l;
             float out_r = ri;
@@ -637,12 +660,14 @@ bool PlaybackEngine::set_loop_enabled(const std::string& /*doc_id*/, bool enable
     return true;
 }
 
-bool PlaybackEngine::set_bandpass(const std::string& /*doc_id*/, bool enabled, double low_hz, double high_hz) {
+bool PlaybackEngine::set_bandpass(const std::string& /*doc_id*/, bool enabled, double low_hz, double high_hz, uint32_t slope_db) {
     const double lo = std::max(10.0, std::min(low_hz, high_hz));
     const double hi = std::max(lo + 20.0, std::max(low_hz, high_hz));
+    const uint32_t clamped_slope = (slope_db <= 12u) ? 12u : ((slope_db >= 48u) ? 48u : 24u);
     impl_->bp_enabled.store(enabled, std::memory_order_relaxed);
     impl_->bp_low_hz.store(lo, std::memory_order_relaxed);
     impl_->bp_high_hz.store(hi, std::memory_order_relaxed);
+    impl_->bp_slope_db.store(clamped_slope, std::memory_order_relaxed);
     impl_->bp_version.fetch_add(1, std::memory_order_release);
     return true;
 }

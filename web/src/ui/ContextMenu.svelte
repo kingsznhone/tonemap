@@ -5,9 +5,13 @@
 
   interface Props {
     hasSolo: boolean;
+    hasPinnedHarmonic: boolean;
     onPlayFrom: (timeSec: number) => void;
     onCopyTimestamp: (timeSec: number) => void;
     onCopyReadout: (readout: CrosshairReadout) => void;
+    onPinHarmonic: (freqHz: number) => void;
+    onClearPinnedHarmonic: () => void;
+    onZoomToSelection: () => void;
     onExitSolo: () => void;
     onExportPng: () => void;
     onCopyImage: () => void;
@@ -16,9 +20,13 @@
 
   let {
     hasSolo,
+    hasPinnedHarmonic,
     onPlayFrom,
     onCopyTimestamp,
     onCopyReadout,
+    onPinHarmonic,
+    onClearPinnedHarmonic,
+    onZoomToSelection,
     onExitSolo,
     onExportPng,
     onCopyImage,
@@ -144,9 +152,48 @@
           db: readout.db !== null ? `${readout.db.toFixed(1)} dBFS` : "— dBFS",
         })}
       </button>
+      {#if readout.freqHz >= 20}
+        <button
+          type="button"
+          role="menuitem"
+          class={itemCls}
+          onclick={() => {
+            const r = readout;
+            close();
+            if (r) onPinHarmonic(r.freqHz);
+          }}
+        >
+          {i18n.t("ctx.pinHarmonic")}
+        </button>
+      {/if}
+    {/if}
+
+    {#if hasPinnedHarmonic}
+      <button
+        type="button"
+        role="menuitem"
+        class={`${itemCls} text-amber-300!`}
+        onclick={() => {
+          close();
+          onClearPinnedHarmonic();
+        }}
+      >
+        {i18n.t("ctx.clearPinnedHarmonic")}
+      </button>
     {/if}
 
     {#if hasSolo}
+      <button
+        type="button"
+        role="menuitem"
+        class={itemCls}
+        onclick={() => {
+          close();
+          onZoomToSelection();
+        }}
+      >
+        {i18n.t("ctx.zoomToSelection")}
+      </button>
       <button
         type="button"
         role="menuitem"
@@ -160,7 +207,7 @@
       </button>
     {/if}
 
-    {#if readout || hasSolo}
+    {#if readout || hasSolo || hasPinnedHarmonic}
       <div role="separator" class="my-1 mx-1.5 border-t border-slate-400/15"></div>
     {/if}
 

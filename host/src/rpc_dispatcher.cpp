@@ -329,7 +329,8 @@ std::optional<std::string> RpcDispatcher::handle_message(const std::string& json
             const bool enabled = params.value("enabled", false);
             const double low_hz = params.value("lowHz", 20.0);
             const double high_hz = params.value("highHz", 20000.0);
-            const bool ok = engine_.playback_set_bandpass(doc_id, enabled, low_hz, high_hz);
+            const uint32_t slope_db = params.value("slopeDb", 24u);
+            const bool ok = engine_.playback_set_bandpass(doc_id, enabled, low_hz, high_hz, slope_db);
             return make_ok(id, {{"ok", ok}}).dump();
         }
 

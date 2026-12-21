@@ -621,26 +621,33 @@ std::vector<uint8_t> Engine::sample_stereo_rta(
     float peak_l = 0.0f;
     float peak_r = 0.0f;
     float peak_m = 0.0f;
+    float peak_s = 0.0f;
     double sum_ll = 0.0;
     double sum_rr = 0.0;
     double sum_mm = 0.0;
+    double sum_ss = 0.0;
     double sum_lr = 0.0;
     for (size_t i = m_beg; i < m_end; ++i) {
         const float l = interleaved[i * 2u];
         const float r = interleaved[i * 2u + 1u];
         const float m = is_stereo ? (0.5f * (l + r)) : l;
+        const float s = is_stereo ? (0.5f * (l - r)) : 0.0f;
         const float al = std::abs(l);
         const float ar = std::abs(r);
         const float am = std::abs(m);
+        const float as = std::abs(s);
         if (al > peak_l) peak_l = al;
         if (ar > peak_r) peak_r = ar;
         if (am > peak_m) peak_m = am;
+        if (as > peak_s) peak_s = as;
         const double dl = static_cast<double>(l);
         const double dr = static_cast<double>(r);
         const double dm = static_cast<double>(m);
+        const double ds = static_cast<double>(s);
         sum_ll += dl * dl;
         sum_rr += dr * dr;
         sum_mm += dm * dm;
+        sum_ss += ds * ds;
         sum_lr += dl * dr;
     }
 
@@ -648,6 +655,7 @@ std::vector<uint8_t> Engine::sample_stereo_rta(
     const float rms_l = static_cast<float>(std::sqrt(sum_ll * inv_m));
     const float rms_r = static_cast<float>(std::sqrt(sum_rr * inv_m));
     const float rms_m = static_cast<float>(std::sqrt(sum_mm * inv_m));
+    const float rms_s = static_cast<float>(std::sqrt(sum_ss * inv_m));
     const double denom = std::sqrt(sum_ll * sum_rr);
     const float correlation = (denom > 1e-12)
         ? static_cast<float>(std::clamp(sum_lr / denom, -1.0, 1.0))
@@ -657,7 +665,7 @@ std::vector<uint8_t> Engine::sample_stereo_rta(
         ? static_cast<float>(std::clamp((sum_rr - sum_ll) / energy_sum, -1.0, 1.0))
         : 0.0f;
 
-    uint32_t flags = is_stereo ? kRtaFlagStereo : 0u;
+    uint32_t flags = (is_stereo ? kRtaFlagStereo : 0u) | kRtaFlagHasSideMeter;
     uint32_t bins = 0u;
     std::vector<float> mid_spec;
     std::vector<float> side_spec;
@@ -700,7 +708,7 @@ std::vector<uint8_t> Engine::sample_stereo_rta(
 
     const size_t curve_count = meter_only ? 0u : (is_stereo ? 4u : 1u);
     std::vector<uint8_t> out;
-    out.reserve(48u + curve_count * static_cast<size_t>(bins) * 2u);
+    out.reserve(56u + curve_count * static_cast<size_t>(bins) * 2u);
     out.insert(out.end(), kRtaMagic.begin(), kRtaMagic.end());
     append_le_u32(out, flags);
     append_le_u32(out, bins);
@@ -713,6 +721,8 @@ std::vector<uint8_t> Engine::sample_stereo_rta(
     append_le_f32(out, rms_m);
     append_le_f32(out, correlation);
     append_le_f32(out, balance);
+    append_le_f32(out, peak_s);
+    append_le_f32(out, rms_s);
 
     auto append_curve = [&](const std::vector<float>& spec) {
         for (uint32_t k = 0; k < bins; ++k) {
@@ -764,8 +774,8 @@ bool Engine::playback_set_loop_enabled(const std::string& doc_id, bool enabled) 
     return impl_->playback.set_loop_enabled(doc_id, enabled);
 }
 
-bool Engine::playback_set_bandpass(const std::string& doc_id, bool enabled, double low_hz, double high_hz) {
-    return impl_->playback.set_bandpass(doc_id, enabled, low_hz, high_hz);
+bool Engine::playback_set_bandpass(const std::string& doc_id, bool enabled, double low_hz, double high_hz, uint32_t slope_db) {
+    return impl_->playback.set_bandpass(doc_id, enabled, low_hz, high_hz, slope_db);
 }
 
 void Engine::playback_set_channel_mode(ChannelMode mode) {

@@ -203,8 +203,14 @@ export class TonemapClient {
     return this.call("playback.setLoopEnabled", { docId, enabled });
   }
 
-  setBandpass(docId: string, enabled: boolean, lowHz: number, highHz: number): Promise<{ ok: boolean }> {
-    return this.call("playback.setBandpass", { docId, enabled, lowHz, highHz });
+  setBandpass(
+    docId: string,
+    enabled: boolean,
+    lowHz: number,
+    highHz: number,
+    slopeDb = 24,
+  ): Promise<{ ok: boolean }> {
+    return this.call("playback.setBandpass", { docId, enabled, lowHz, highHz, slopeDb });
   }
 
   setChannelMode(channelMode: ChannelMode): Promise<{ ok: boolean }> {

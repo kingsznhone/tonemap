@@ -128,7 +128,7 @@ public:
     [[nodiscard]] PlaybackClockAnchor playback_pause(const std::string& doc_id);
     [[nodiscard]] PlaybackClockAnchor playback_seek(const std::string& doc_id, double time_sec);
     bool playback_set_loop_enabled(const std::string& doc_id, bool enabled);
-    bool playback_set_bandpass(const std::string& doc_id, bool enabled, double low_hz, double high_hz);
+    bool playback_set_bandpass(const std::string& doc_id, bool enabled, double low_hz, double high_hz, uint32_t slope_db = 24);
     void playback_set_channel_mode(ChannelMode mode);
     void playback_set_volume(float gain);
 

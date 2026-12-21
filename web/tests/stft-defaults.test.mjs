@@ -5,10 +5,12 @@ import {
   clampZeroPadForWindow,
   defaultStftWindowSize,
   encodeQuantizedDb,
+  formatNoteNameOnly,
   formatTimeSec,
   formatTimestampFull,
   formatWindowDurationMs,
   parseRtaBuffer,
+  snapFreqToSemitone,
 } from "../src/bridge/protocol.ts";
 import { createShortcutHandler } from "../src/ui/shortcuts.ts";
 
@@ -59,6 +61,14 @@ test("formatTimestampFull always formats as hh:mm:ss.fff", () => {
   assert.equal(formatTimestampFull(74.952), "00:01:14.952");
   assert.equal(formatTimestampFull(3661.25), "01:01:01.250");
   assert.equal(formatTimestampFull(36000.009), "10:00:00.009");
+});
+
+test("snapFreqToSemitone snaps to 12-TET A4=440 Hz semitones", () => {
+  assert.ok(Math.abs(snapFreqToSemitone(444.2) - 440.0) < 1e-6);
+  assert.ok(Math.abs(snapFreqToSemitone(435.0) - 440.0) < 1e-6);
+  assert.equal(formatNoteNameOnly(snapFreqToSemitone(444.2)), "A4");
+  assert.ok(Math.abs(snapFreqToSemitone(260.0) - 261.625565) < 1e-4);
+  assert.equal(formatNoteNameOnly(snapFreqToSemitone(260.0)), "C4");
 });
 
 test("parseRtaBuffer decodes TMR1 meter-only and full stereo 4-curve payloads", () => {
@@ -112,6 +122,18 @@ test("parseRtaBuffer decodes TMR1 meter-only and full stereo 4-curve payloads", 
   assert.ok(Math.abs(full.sideDb[0] - -24) < 0.02);
   assert.ok(Math.abs(full.leftDb[0] - -6) < 0.02);
   assert.ok(Math.abs(full.rightDb[0] - -48) < 0.02);
+
+  // 3. 56-byte TMR1 header with kRtaFlagHasSideMeter (0x04)
+  const sideBuf = new ArrayBuffer(56);
+  new Uint8Array(sideBuf, 0, 48).set(new Uint8Array(meterBuf));
+  const sv = new DataView(sideBuf);
+  sv.setUint32(4, 0x01 | 0x04, true); // stereo | hasSideMeter
+  sv.setFloat32(48, 0.42, true); // peakS
+  sv.setFloat32(52, 0.28, true); // rmsS
+  const sideMeter = parseRtaBuffer(sideBuf);
+  assert.ok(sideMeter);
+  assert.ok(Math.abs(sideMeter.peakS - 0.42) < 1e-5);
+  assert.ok(Math.abs(sideMeter.rmsS - 0.28) < 1e-5);
 });
 
 test("parsePrefsJson validates bounds, preserves stereo_pan, and resets isolated channels", () => {
@@ -129,6 +151,10 @@ test("parsePrefsJson validates bounds, preserves stereo_pan, and resets isolated
       sliceLiveMode: "lr",
       loopEnabled: true,
       volumePct: 80,
+      volumeUnit: "db",
+      bandpassSlopeDb: 48,
+      meterFollowChannel: false,
+      meterRangeDb: 96,
       channelMode: "stereo_pan",
     }),
   );
@@ -139,6 +165,10 @@ test("parsePrefsJson validates bounds, preserves stereo_pan, and resets isolated
   assert.equal(restored.sliceLiveMode, "lr");
   assert.equal(restored.loopEnabled, true);
   assert.equal(restored.volumePct, 80);
+  assert.equal(restored.volumeUnit, "db");
+  assert.equal(restored.bandpassSlopeDb, 48);
+  assert.equal(restored.meterFollowChannel, false);
+  assert.equal(restored.meterRangeDb, 96);
   assert.equal(restored.channelMode, "stereo_pan");
 
   const isolated = parsePrefsJson(JSON.stringify({ channelMode: "side", floorDb: -20, ceilingDb: -40 }));
@@ -152,7 +182,11 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
   let transforms = 0;
   let freqZooms = 0;
   let exports = 0;
+  let harmonics = 0;
+  let harmonicSnaps = 0;
+  let harmonicPins = 0;
   const channels = [];
+  const pans = [];
   const noop = () => {};
   const handler = createShortcutHandler({
     onEscape: () => false,
@@ -171,7 +205,18 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
     onSelectChannelMonitor: (m) => {
       channels.push(m);
     },
-    onToggleHarmonics: noop,
+    onPanTime: (f) => {
+      pans.push(f);
+    },
+    onToggleHarmonics: () => {
+      harmonics++;
+    },
+    onToggleHarmonicSnap: () => {
+      harmonicSnaps++;
+    },
+    onPinHarmonics: () => {
+      harmonicPins++;
+    },
     onZoomTime: noop,
     onZoomFreq: () => {
       freqZooms++;
@@ -275,4 +320,63 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
   assert.equal(prevented, true);
   assert.equal(exports, 1);
   assert.equal(channels.length, 5);
+
+  // Left/Right arrows pan timeline (Shift = fine nudge)
+  for (const [key, shiftKey] of [
+    ["ArrowLeft", false],
+    ["ArrowRight", false],
+    ["ArrowLeft", true],
+    ["ArrowRight", true],
+  ]) {
+    prevented = false;
+    handler({
+      target: null,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey,
+      key,
+      code: key,
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    assert.equal(prevented, true);
+  }
+  assert.deepEqual(pans, [-0.18, 0.18, -0.05, 0.05]);
+
+  // H = toggle harmonics, Ctrl+H = toggle semitone snap, Shift+H = pin harmonic ruler
+  handler({
+    target: null,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    key: "h",
+    code: "KeyH",
+    preventDefault: noop,
+  });
+  handler({
+    target: null,
+    ctrlKey: true,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    key: "h",
+    code: "KeyH",
+    preventDefault: noop,
+  });
+  handler({
+    target: null,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: true,
+    key: "H",
+    code: "KeyH",
+    preventDefault: noop,
+  });
+  assert.equal(harmonics, 1);
+  assert.equal(harmonicSnaps, 1);
+  assert.equal(harmonicPins, 1);
 });

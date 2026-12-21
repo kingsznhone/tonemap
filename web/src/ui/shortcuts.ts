@@ -11,7 +11,10 @@ interface ShortcutHandlers {
   onSetScale: (scale: FrequencyScale) => void;
   onToggleTransformFamily: () => void;
   onToggleHarmonics: () => void;
+  onToggleHarmonicSnap?: () => void;
+  onPinHarmonics?: () => void;
   onSelectChannelMonitor?: (mode: ChannelMonitorTarget) => void;
+  onPanTime?: (fraction: number) => void;
   onZoomTime: (factor: number) => void;
   onZoomFreq: (factor: number) => void;
   onResetZoom: () => void;
@@ -64,6 +67,10 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
     } else if (ctrl && (ev.key === "ArrowDown" || isMinusKey)) {
       ev.preventDefault();
       h.onZoomFreq(1.55);
+    } else if (ctrl && h.onToggleHarmonicSnap && (ev.code === "KeyH" || ev.key.toLowerCase() === "h")) {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onToggleHarmonicSnap();
     } else if (ctrl && isZeroKey) {
       ev.preventDefault();
       h.onResetZoom();
@@ -80,9 +87,18 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       ev.preventDefault();
       blurToolbarButton();
       h.onToggleTransformFamily();
-    } else if (noMod && ev.key.toLowerCase() === "h") {
+    } else if (noMod && !ev.shiftKey && (ev.code === "KeyH" || ev.key.toLowerCase() === "h")) {
       blurToolbarButton();
       h.onToggleHarmonics();
+    } else if (
+      noMod &&
+      ev.shiftKey &&
+      h.onPinHarmonics &&
+      (ev.code === "KeyH" || ev.key.toLowerCase() === "h")
+    ) {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onPinHarmonics();
     } else if (noMod && ev.key.toLowerCase() === "r") {
       ev.preventDefault();
       blurToolbarButton();
@@ -107,6 +123,14 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       ev.preventDefault();
       blurToolbarButton();
       h.onSelectChannelMonitor("side");
+    } else if (noMod && h.onPanTime && ev.key === "ArrowLeft") {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onPanTime(ev.shiftKey ? -0.05 : -0.18);
+    } else if (noMod && h.onPanTime && ev.key === "ArrowRight") {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onPanTime(ev.shiftKey ? 0.05 : 0.18);
     } else if (noMod && isZeroKey) {
       blurToolbarButton();
       h.onResetZoom();

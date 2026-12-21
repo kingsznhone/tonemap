@@ -39,7 +39,7 @@ public:
     void stop();
 
     bool set_loop_enabled(const std::string& doc_id, bool enabled);
-    bool set_bandpass(const std::string& doc_id, bool enabled, double low_hz, double high_hz);
+    bool set_bandpass(const std::string& doc_id, bool enabled, double low_hz, double high_hz, uint32_t slope_db = 24);
     void set_channel_mode(ChannelMode mode);
     void set_volume(float gain);
 

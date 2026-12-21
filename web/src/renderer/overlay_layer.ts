@@ -1,4 +1,10 @@
-import { type ColormapId, formatFreqHz, formatTimeSec } from "../bridge/protocol";
+import {
+  type ColormapId,
+  formatFreqHz,
+  formatNoteNameOnly,
+  formatTimeSec,
+  snapFreqToSemitone,
+} from "../bridge/protocol";
 import { type PlotRect, drawColorbar, drawFrequencyAxis, drawTimeAxis } from "./axis_drawing";
 import type { CrosshairReadout } from "./spectrogram_renderer";
 import type { Viewport } from "./viewport";
@@ -129,6 +135,8 @@ export class OverlayLayer {
     pointerPlotY: number,
     stereoPanMode = false,
     showHarmonics = false,
+    pinnedHarmonicHz: number | null = null,
+    snapHarmonics = false,
   ): void {
     if (this.staticDirty) {
       this.rebuildStatic(
@@ -302,80 +310,23 @@ export class OverlayLayer {
       }
     }
 
+    // Pinned Harmonic Ruler (remains anchored across full plot even when cursor leaves or during playback)
+    if (pinnedHarmonicHz !== null && pinnedHarmonicHz >= 20) {
+      this.drawHarmonicSeries(ctx, plot, viewport, pinnedHarmonicHz, null, true, false);
+    }
+
     // Crosshair lines + optional Harmonic Cursor (1/2f, 2f..8f) + floating HUD pill (hidden while dragging ruler)
     if (crosshair.active && !drag.active) {
       const cx = plot.x + pointerPlotX;
-      const cy = plot.y + pointerPlotY;
+      const shouldSnap = showHarmonics && snapHarmonics && crosshair.freqHz >= 20;
+      const effectiveFreqHz = shouldSnap ? snapFreqToSemitone(crosshair.freqHz) : crosshair.freqHz;
+      const cy = shouldSnap ? plot.y + viewport.freqToPlotY(effectiveFreqHz, plot.h) : plot.y + pointerPlotY;
 
-      if (showHarmonics && crosshair.freqHz >= 20) {
-        const f0 = crosshair.freqHz;
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(plot.x, plot.y, plot.w, plot.h);
-        ctx.clip();
-
-        ctx.font = "600 9.5px 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-        ctx.textAlign = "right";
-        ctx.textBaseline = "middle";
-
-        const partials: { mult: number; label: string; color: string; labelBg: string }[] = [
-          { mult: 0.5, label: "½f", color: "rgba(56, 189, 248, 0.36)", labelBg: "rgba(14, 116, 144, 0.72)" },
-        ];
-        for (let k = 2; k <= 8; k++) {
-          const alpha = Math.max(0.22, 0.68 - (k - 2) * 0.075);
-          partials.push({
-            mult: k,
-            label: `${k}f`,
-            color: `rgba(251, 191, 36, ${alpha.toFixed(2)})`,
-            labelBg: "rgba(120, 53, 15, 0.78)",
-          });
-        }
-
-        let lastLabelY = -1e9;
-        for (let i = 0; i < partials.length; i++) {
-          const p = partials[i]!;
-          const fh = f0 * p.mult;
-          if (fh < viewport.fMin || fh > viewport.fMax) continue;
-          const hy = plot.y + viewport.freqToPlotY(fh, plot.h);
-          if (hy < plot.y + 1 || hy > plot.y + plot.h - 1) continue;
-
-          // Harmonic horizontal reference line
-          ctx.strokeStyle = p.color;
-          ctx.lineWidth = p.mult === 2 ? 1.15 : 0.9;
-          ctx.setLineDash(p.mult < 1 ? [2, 4] : [4, 4]);
-          ctx.beginPath();
-          ctx.moveTo(plot.x, hy);
-          ctx.lineTo(plot.x + plot.w, hy);
-          ctx.stroke();
-
-          // Small diamond marker along the cursor X vertical line
-          ctx.setLineDash([]);
-          ctx.fillStyle = p.color;
-          ctx.beginPath();
-          ctx.moveTo(cx, hy - 3);
-          ctx.lineTo(cx + 3, hy);
-          ctx.lineTo(cx, hy + 3);
-          ctx.lineTo(cx - 3, hy);
-          ctx.closePath();
-          ctx.fill();
-
-          // Right-edge harmonic badge (skip if too close to previous badge)
-          if (Math.abs(hy - lastLabelY) >= 14) {
-            lastLabelY = hy;
-            const lw = ctx.measureText(p.label).width + 8;
-            const lx = plot.x + plot.w - lw - 4;
-            ctx.fillStyle = p.labelBg;
-            ctx.beginPath();
-            ctx.roundRect(lx, hy - 7, lw, 14, 3);
-            ctx.fill();
-            ctx.fillStyle = p.mult < 1 ? "#bae6fd" : "#fef3c7";
-            ctx.fillText(p.label, plot.x + plot.w - 8, hy + 0.5);
-          }
-        }
-        ctx.restore();
+      if (showHarmonics && effectiveFreqHz >= 20 && pinnedHarmonicHz === null) {
+        this.drawHarmonicSeries(ctx, plot, viewport, effectiveFreqHz, cx, false, shouldSnap);
       }
 
-      ctx.strokeStyle = "rgba(248, 250, 252, 0.45)";
+      ctx.strokeStyle = shouldSnap ? "rgba(56, 189, 248, 0.72)" : "rgba(248, 250, 252, 0.45)";
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
@@ -395,8 +346,10 @@ export class OverlayLayer {
               ? `  •  L ${Math.round(-crosshair.pan * 100)}%`
               : `  •  R ${Math.round(crosshair.pan * 100)}%`
           : "";
-      const line1 = `${formatTimeSec(crosshair.timeSec, true)}  •  ${formatFreqHz(crosshair.freqHz)}`;
-      const line2 = `${dbText}  •  ${crosshair.pitch}${panText}`;
+      const snapNote = shouldSnap ? formatNoteNameOnly(effectiveFreqHz) : "";
+      const pitchText = shouldSnap && snapNote ? `♪ ${snapNote} (SNAP)` : crosshair.pitch;
+      const line1 = `${formatTimeSec(crosshair.timeSec, true)}  •  ${formatFreqHz(effectiveFreqHz)}`;
+      const line2 = `${dbText}  •  ${pitchText}${panText}`;
       ctx.font = "500 11px 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
@@ -425,6 +378,114 @@ export class OverlayLayer {
     }
 
     ctx.restore();
+    ctx.restore();
+  }
+
+  private drawHarmonicSeries(
+    ctx: CanvasRenderingContext2D,
+    plot: PlotRect,
+    viewport: Viewport,
+    f0: number,
+    cx: number | null,
+    isPinned: boolean,
+    isSnapped: boolean,
+  ): void {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(plot.x, plot.y, plot.w, plot.h);
+    ctx.clip();
+
+    ctx.font = "600 9.5px 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.textBaseline = "middle";
+
+    const partials: { mult: number; label: string; color: string; labelBg: string; isBase?: boolean }[] = [
+      {
+        mult: 0.5,
+        label: "½f",
+        color: isPinned ? "rgba(56, 189, 248, 0.48)" : "rgba(56, 189, 248, 0.36)",
+        labelBg: "rgba(14, 116, 144, 0.78)",
+      },
+    ];
+    if (isPinned || isSnapped) {
+      partials.push({
+        mult: 1,
+        label: "f₀",
+        color: isPinned ? "rgba(251, 191, 36, 0.92)" : "rgba(56, 189, 248, 0.85)",
+        labelBg: isPinned ? "rgba(180, 83, 9, 0.92)" : "rgba(3, 105, 161, 0.9)",
+        isBase: true,
+      });
+    }
+    for (let k = 2; k <= 8; k++) {
+      const alpha = isPinned ? Math.max(0.28, 0.78 - (k - 2) * 0.08) : Math.max(0.22, 0.68 - (k - 2) * 0.075);
+      partials.push({
+        mult: k,
+        label: `${k}f`,
+        color:
+          isSnapped && !isPinned
+            ? `rgba(56, 189, 248, ${alpha.toFixed(2)})`
+            : `rgba(251, 191, 36, ${alpha.toFixed(2)})`,
+        labelBg: isSnapped && !isPinned ? "rgba(12, 74, 110, 0.82)" : "rgba(120, 53, 15, 0.82)",
+      });
+    }
+
+    let lastLabelY = -1e9;
+    for (let i = 0; i < partials.length; i++) {
+      const p = partials[i]!;
+      const fh = f0 * p.mult;
+      if (fh < viewport.fMin || fh > viewport.fMax) continue;
+      const hy = plot.y + viewport.freqToPlotY(fh, plot.h);
+      if (hy < plot.y + 1 || hy > plot.y + plot.h - 1) continue;
+
+      ctx.strokeStyle = p.color;
+      ctx.lineWidth = p.isBase ? 1.4 : p.mult === 2 ? 1.15 : 0.9;
+      ctx.setLineDash(p.isBase ? [] : p.mult < 1 ? [2, 4] : [4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(plot.x, hy);
+      ctx.lineTo(plot.x + plot.w, hy);
+      ctx.stroke();
+
+      if (cx !== null && !p.isBase) {
+        ctx.setLineDash([]);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.moveTo(cx, hy - 3);
+        ctx.lineTo(cx + 3, hy);
+        ctx.lineTo(cx, hy + 3);
+        ctx.lineTo(cx - 3, hy);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      if (isPinned && p.isBase) {
+        const note = formatNoteNameOnly(f0);
+        const pinText = note ? `PIN ${note} · ${formatFreqHz(f0)}` : `PIN ${formatFreqHz(f0)}`;
+        const tw = ctx.measureText(pinText).width + 10;
+        const py = Math.max(plot.y + 9, Math.min(plot.y + plot.h - 9, hy));
+        ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.75)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(plot.x + 6, py - 8, tw, 16, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.textAlign = "left";
+        ctx.fillStyle = "#fde68a";
+        ctx.fillText(pinText, plot.x + 11, py + 0.5);
+      }
+
+      if (Math.abs(hy - lastLabelY) >= 14) {
+        lastLabelY = hy;
+        ctx.textAlign = "right";
+        const lw = ctx.measureText(p.label).width + 8;
+        const lx = plot.x + plot.w - lw - 4;
+        ctx.fillStyle = p.labelBg;
+        ctx.beginPath();
+        ctx.roundRect(lx, hy - 7, lw, 14, 3);
+        ctx.fill();
+        ctx.fillStyle = p.mult < 1 || (isSnapped && !isPinned) ? "#bae6fd" : "#fef3c7";
+        ctx.fillText(p.label, plot.x + plot.w - 8, hy + 0.5);
+      }
+    }
     ctx.restore();
   }
 }

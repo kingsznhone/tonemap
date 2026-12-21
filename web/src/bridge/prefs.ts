@@ -1,9 +1,12 @@
 import type {
   AdaptiveBias,
+  BandpassSlopeDb,
   ChannelMode,
   ColormapId,
   FrequencyScale,
+  MeterRangeDb,
   TransformMode,
+  VolumeUnit,
   WindowFunction,
 } from "./protocol";
 import type { OverviewMode, SliceLiveMode, SliceTilt } from "../renderer/spectrogram_renderer";
@@ -34,6 +37,7 @@ export interface PersistedPrefs {
   freqScale: FrequencyScale;
   showGrid: boolean;
   showHarmonics: boolean;
+  harmonicSnap: boolean;
   showOverview: boolean;
   overviewMode: OverviewMode;
   showOverviewClips: boolean;
@@ -49,6 +53,10 @@ export interface PersistedPrefs {
   sliceLiveMode: SliceLiveMode;
   sliceTilt: SliceTilt;
   volumePct: number;
+  volumeUnit: VolumeUnit;
+  bandpassSlopeDb: BandpassSlopeDb;
+  meterFollowChannel: boolean;
+  meterRangeDb: MeterRangeDb;
   loopEnabled: boolean;
   channelMode: ChannelMode;
   transformMode: TransformMode;
@@ -72,6 +80,7 @@ export const DEFAULT_PREFS: PersistedPrefs = {
   freqScale: "mel",
   showGrid: true,
   showHarmonics: false,
+  harmonicSnap: false,
   showOverview: true,
   overviewMode: "all",
   showOverviewClips: true,
@@ -87,6 +96,10 @@ export const DEFAULT_PREFS: PersistedPrefs = {
   sliceLiveMode: "single",
   sliceTilt: 0,
   volumePct: 100,
+  volumeUnit: "pct",
+  bandpassSlopeDb: 24,
+  meterFollowChannel: true,
+  meterRangeDb: 60,
   loopEnabled: false,
   channelMode: "mono_mix",
   transformMode: "reassigned",
@@ -118,6 +131,9 @@ const VALID_BIAS = new Set<AdaptiveBias>(["balanced", "transient", "frequency"])
 const VALID_WIN_FN = new Set<WindowFunction>(["hann", "hamming", "blackman_harris", "kaiser", "flat_top"]);
 const VALID_ZPAD = new Set<1 | 2 | 4 | 8>([1, 2, 4, 8]);
 const VALID_TILT = new Set<number>([0, 1.5, 3, 4.5, 6, 7.5]);
+const VALID_SLOPE = new Set<BandpassSlopeDb>([12, 24, 48]);
+const VALID_METER_RANGE = new Set<MeterRangeDb>([48, 60, 96]);
+const VALID_VOL_UNIT = new Set<VolumeUnit>(["pct", "db"]);
 
 function num(v: unknown, fallback: number, min: number, max: number): number {
   return typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
@@ -171,6 +187,7 @@ export function parsePrefsJson(raw: string | null): PersistedPrefs {
         : DEFAULT_PREFS.freqScale,
       showGrid: bool(p["showGrid"], DEFAULT_PREFS.showGrid),
       showHarmonics: bool(p["showHarmonics"], DEFAULT_PREFS.showHarmonics),
+      harmonicSnap: bool(p["harmonicSnap"], DEFAULT_PREFS.harmonicSnap),
       showOverview: bool(p["showOverview"], DEFAULT_PREFS.showOverview),
       overviewMode: VALID_OVERVIEW.has(p["overviewMode"] as OverviewMode)
         ? (p["overviewMode"] as OverviewMode)
@@ -192,6 +209,16 @@ export function parsePrefsJson(raw: string | null): PersistedPrefs {
         ? (p["sliceTilt"] as SliceTilt)
         : DEFAULT_PREFS.sliceTilt,
       volumePct: Math.round(num(p["volumePct"], DEFAULT_PREFS.volumePct, 0, 150)),
+      volumeUnit: VALID_VOL_UNIT.has(p["volumeUnit"] as VolumeUnit)
+        ? (p["volumeUnit"] as VolumeUnit)
+        : DEFAULT_PREFS.volumeUnit,
+      bandpassSlopeDb: VALID_SLOPE.has(p["bandpassSlopeDb"] as BandpassSlopeDb)
+        ? (p["bandpassSlopeDb"] as BandpassSlopeDb)
+        : DEFAULT_PREFS.bandpassSlopeDb,
+      meterFollowChannel: bool(p["meterFollowChannel"], DEFAULT_PREFS.meterFollowChannel),
+      meterRangeDb: VALID_METER_RANGE.has(p["meterRangeDb"] as MeterRangeDb)
+        ? (p["meterRangeDb"] as MeterRangeDb)
+        : DEFAULT_PREFS.meterRangeDb,
       loopEnabled: bool(p["loopEnabled"], DEFAULT_PREFS.loopEnabled),
       channelMode,
       transformMode,

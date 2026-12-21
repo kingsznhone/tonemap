@@ -1,4 +1,10 @@
-import type { AudioMetrics, ChannelMode, StereoRtaFrame } from "../bridge/protocol";
+import {
+  type AudioMetrics,
+  type ChannelMode,
+  type StereoRtaFrame,
+  formatFreqHz,
+  formatPitchNote,
+} from "../bridge/protocol";
 import type { PlotRect } from "./axis_drawing";
 import type { TileAxisMeta, TileManager } from "./tile_manager";
 import type { Viewport } from "./viewport";
@@ -52,6 +58,7 @@ export class SliceLayer {
   private frozen: FrozenSlice | null = null;
   private tiltDbPerOct: SliceTilt = 0;
   private bgDirty = true;
+  private sliceHover: { x: number; y: number } | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -91,6 +98,14 @@ export class SliceLayer {
       this.tiltDbPerOct = tilt;
       this.bgDirty = true;
     }
+  }
+
+  setSliceHover(cssX: number, cssY: number): void {
+    this.sliceHover = { x: cssX, y: cssY };
+  }
+
+  clearSliceHover(): void {
+    this.sliceHover = null;
   }
 
   get hasFrozen(): boolean {
@@ -222,6 +237,12 @@ export class SliceLayer {
       return { data: src, nextBins: 0 };
     };
 
+    let activeData: ArrayLike<number> | null = null;
+    let activeDataB: ArrayLike<number> | null = null;
+    let activeBins = 0;
+    let activeAxisMeta: TileAxisMeta | undefined = undefined;
+    let activeNyq = viewport.nyquistHz;
+
     const useLiveRta = Boolean(rtaFrame && rtaFrame.hasSpectrum && rtaFrame.bins > 1 && rtaFrame.midDb);
     if (useLiveRta && rtaFrame && rtaFrame.midDb) {
       const bins = Math.min(rtaFrame.bins, this.rawBuf.length);
@@ -234,6 +255,9 @@ export class SliceLayer {
       this.lastLiveBins = bins;
       this.lastLiveAxisMeta = axisMeta;
       this.lastNyquistHz = nyq;
+      activeBins = bins;
+      activeAxisMeta = axisMeta;
+      activeNyq = nyq;
 
       if (liveMode === "lr" && rtaFrame.isStereo && rtaFrame.leftDb && rtaFrame.rightDb) {
         this.rawBuf.set(rtaFrame.leftDb.subarray(0, bins));
@@ -243,6 +267,8 @@ export class SliceLayer {
         const smB = applySmoothing(this.rawBufB, this.smoothBufB, bins, this.smoothBinsB);
         this.smoothBins = smA.nextBins;
         this.smoothBinsB = smB.nextBins;
+        activeData = smA.data;
+        activeDataB = smB.data;
 
         this.traceCurve(
           ctx,
@@ -282,6 +308,8 @@ export class SliceLayer {
         const smB = applySmoothing(this.rawBufB, this.smoothBufB, bins, this.smoothBinsB);
         this.smoothBins = smA.nextBins;
         this.smoothBinsB = smB.nextBins;
+        activeData = smA.data;
+        activeDataB = smB.data;
 
         this.traceCurve(
           ctx,
@@ -327,6 +355,7 @@ export class SliceLayer {
         const smA = applySmoothing(this.rawBuf, this.smoothBuf, bins, this.smoothBins);
         this.smoothBins = smA.nextBins;
         this.smoothBinsB = 0;
+        activeData = smA.data;
 
         this.traceCurve(
           ctx,
@@ -362,6 +391,10 @@ export class SliceLayer {
         this.lastLiveBins = bins;
         this.lastLiveAxisMeta = axisMeta;
         this.lastNyquistHz = viewport.nyquistHz;
+        activeData = smA.data;
+        activeBins = bins;
+        activeAxisMeta = axisMeta;
+        activeNyq = viewport.nyquistHz;
         this.traceCurve(
           ctx,
           smA.data,
@@ -380,6 +413,89 @@ export class SliceLayer {
       }
     }
 
+    // Fallback reference curve for peak annotation / hover when idle
+    if (!activeData || activeBins < 2) {
+      if (this.frozen && this.frozen.data.length > 1) {
+        activeData = this.frozen.data;
+        activeDataB = this.frozen.secondary ?? null;
+        activeBins = this.frozen.data.length;
+        activeAxisMeta = this.frozen.axisMeta;
+        activeNyq = this.frozen.nyquistHz;
+      } else if (metrics?.peakSpectrumDb && metrics.peakSpectrumDb.length > 1) {
+        activeData = metrics.peakSpectrumDb;
+        activeBins = metrics.peakSpectrumDb.length;
+        activeAxisMeta = undefined;
+        activeNyq = viewport.nyquistHz;
+      }
+    }
+
+    // Peak frequency pin & compact label along the active curve
+    // Shown only during static inspection (paused, frozen, or hovering) so it never jumps wildly during playback
+    const showPeakAnnotation = !isPlaying || hovering || this.sliceHover !== null;
+    if (showPeakAnnotation && activeData && activeBins > 1 && plot.h > 20) {
+      const scanN = Math.min(Math.round(plot.h), 240);
+      let bestRawDb = -160;
+      let bestTiltedDb = -160;
+      let bestHz = 0;
+      let bestPy = 0;
+      for (let i = 0; i <= scanN; i++) {
+        const py = (i / scanN) * plot.h;
+        const hz = viewport.screenYToFreq(py, plot.h);
+        if (hz < 20) continue;
+        let rawDb = this.sampleCurveRawDb(activeData, activeBins, hz, activeNyq, activeAxisMeta);
+        if (activeDataB) {
+          rawDb = Math.max(
+            rawDb,
+            this.sampleCurveRawDb(activeDataB, activeBins, hz, activeNyq, activeAxisMeta),
+          );
+        }
+        if (rawDb > bestRawDb) {
+          bestRawDb = rawDb;
+          bestHz = hz;
+          bestPy = py;
+          bestTiltedDb =
+            this.tiltDbPerOct > 0 && rawDb > -159
+              ? rawDb + this.tiltDbPerOct * Math.log2(Math.max(20, hz) / 1000.0)
+              : rawDb;
+        }
+      }
+
+      if (bestRawDb > floorDb + 10) {
+        const px = dbToX(bestTiltedDb);
+        const py = plot.y + bestPy;
+
+        ctx.fillStyle = "#fbbf24";
+        ctx.beginPath();
+        ctx.arc(px, py, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(11, 14, 21, 0.9)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        const pkLabel = `${formatFreqHz(bestHz)} · ${bestRawDb.toFixed(1)} dB`;
+        ctx.font = "600 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+        const tw = ctx.measureText(pkLabel).width;
+        const boxW = tw + 8;
+        const boxH = 15;
+        let bx = px - boxW - 6;
+        if (bx < padX + 2) bx = Math.min(padX + innerW - boxW - 2, px + 6);
+        const by = Math.max(plot.y + 3, Math.min(plot.y + plot.h - boxH - 3, py - boxH * 0.5));
+
+        ctx.fillStyle = "rgba(11, 14, 21, 0.84)";
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.45)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, boxW, boxH, 3);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#fde68a";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(pkLabel, bx + 4, by + boxH * 0.5 + 0.5);
+      }
+    }
+
     if (hovering) {
       const cy = plot.y + pointerPlotY;
       ctx.strokeStyle = "rgba(251, 191, 36, 0.6)";
@@ -388,6 +504,91 @@ export class SliceLayer {
       ctx.moveTo(padX, cy);
       ctx.lineTo(padX + innerW, cy);
       ctx.stroke();
+    }
+
+    // 2D Slice direct hover crosshair & readout pill (Freq · Pitch · dBFS)
+    if (this.sliceHover && this.sliceHover.y >= plot.y && this.sliceHover.y <= plot.y + plot.h) {
+      const hy = this.sliceHover.y;
+      const hx = Math.max(padX, Math.min(padX + innerW, this.sliceHover.x));
+      const hoverPy = hy - plot.y;
+      const hoverHz = viewport.screenYToFreq(hoverPy, plot.h);
+      const pitch = formatPitchNote(hoverHz);
+      const cursorDb = floorDb + ((hx - padX) / innerW) * spanDb;
+
+      let curveRawDb: number | null = null;
+      let curveX: number | null = null;
+      if (activeData && activeBins > 1) {
+        let raw = this.sampleCurveRawDb(activeData, activeBins, hoverHz, activeNyq, activeAxisMeta);
+        if (activeDataB) {
+          raw = Math.max(
+            raw,
+            this.sampleCurveRawDb(activeDataB, activeBins, hoverHz, activeNyq, activeAxisMeta),
+          );
+        }
+        if (raw > -158) {
+          curveRawDb = raw;
+          const tilted =
+            this.tiltDbPerOct > 0 ? raw + this.tiltDbPerOct * Math.log2(Math.max(20, hoverHz) / 1000.0) : raw;
+          curveX = dbToX(tilted);
+        }
+      }
+
+      // Crosshair lines
+      ctx.save();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.65)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padX, hy);
+      ctx.lineTo(padX + innerW, hy);
+      ctx.moveTo(hx, plot.y);
+      ctx.lineTo(hx, plot.y + plot.h);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      if (curveX !== null) {
+        ctx.fillStyle = "#38bdf8";
+        ctx.beginPath();
+        ctx.arc(curveX, hy, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#f8fafc";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+
+      // Floating readout card placed away from cursor vertically
+      const line1 = `${formatFreqHz(hoverHz)}  ${pitch}`;
+      const line2 =
+        curveRawDb !== null
+          ? `${curveRawDb.toFixed(1)} dBFS  (${cursorDb.toFixed(0)} dB)`
+          : `${cursorDb.toFixed(1)} dBFS`;
+      ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      const w1 = ctx.measureText(line1).width;
+      ctx.font = "500 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      const w2 = ctx.measureText(line2).width;
+      const cardW = Math.min(innerW - 4, Math.max(w1, w2) + 12);
+      const cardH = 31;
+      const cardX = padX + 2;
+      const nearTop = hoverPy < 52;
+      const cardY = nearTop ? plot.y + plot.h - cardH - 4 : plot.y + 4;
+
+      ctx.fillStyle = "rgba(9, 12, 19, 0.92)";
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(cardX, cardY, cardW, cardH, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      ctx.fillStyle = "#e0f2fe";
+      ctx.fillText(line1, cardX + 6, cardY + 4);
+      ctx.font = "500 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      ctx.fillStyle = "#cbd5e1";
+      ctx.fillText(line2, cardX + 6, cardY + 17);
+      ctx.restore();
     }
 
     ctx.restore();
@@ -612,6 +813,44 @@ export class SliceLayer {
     ctx.fillText(`${Math.round(ceilingDb)} dB`, padX + innerW, plot.y + plot.h + 8);
 
     ctx.restore();
+  }
+
+  private sampleCurveRawDb(
+    data: ArrayLike<number>,
+    len: number,
+    hz: number,
+    nyq: number,
+    axisMeta?: TileAxisMeta,
+  ): number {
+    const isLogTile = axisMeta?.freqAxis === "log" && axisMeta.freqMaxHz > axisMeta.freqMinHz;
+    const isMelTile = axisMeta?.freqAxis === "mel";
+    const tLo = isLogTile ? Math.max(1, axisMeta.freqMinHz) : 0;
+    const tHi = isLogTile || isMelTile ? Math.max(1, axisMeta.freqMaxHz || nyq) : nyq;
+    if (isLogTile) {
+      if (hz < tLo * 0.98 || hz > tHi * 1.02) return -160;
+      const norm = Math.min(1, Math.max(0, Math.log(Math.max(hz, tLo) / tLo) / Math.log(tHi / tLo)));
+      const binF = norm * (len - 1);
+      const b0 = Math.floor(binF);
+      const b1 = Math.min(len - 1, b0 + 1);
+      const frac = binF - b0;
+      return (data[b0] ?? -160) * (1 - frac) + (data[b1] ?? -160) * frac;
+    }
+    if (isMelTile) {
+      if (hz < 0 || hz > tHi * 1.02) return -160;
+      const melMax = Math.max(1e-6, 2595.0 * Math.log10(1.0 + tHi / 700.0));
+      const norm = Math.min(1, Math.max(0, (2595.0 * Math.log10(1.0 + Math.max(0, hz) / 700.0)) / melMax));
+      const binF = norm * (len - 1);
+      const b0 = Math.floor(binF);
+      const b1 = Math.min(len - 1, b0 + 1);
+      const frac = binF - b0;
+      return (data[b0] ?? -160) * (1 - frac) + (data[b1] ?? -160) * frac;
+    }
+    if (hz < 0 || hz > nyq) return -160;
+    const binF = Math.min(len - 1, Math.max(0, (hz / nyq) * (len - 1)));
+    const b0 = Math.floor(binF);
+    const b1 = Math.min(len - 1, b0 + 1);
+    const frac = binF - b0;
+    return (data[b0] ?? -160) * (1 - frac) + (data[b1] ?? -160) * frac;
   }
 
   private traceCurve(

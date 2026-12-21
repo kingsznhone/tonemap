@@ -1,51 +1,115 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { StereoRtaFrame } from "../bridge/protocol";
+  import type { ChannelMode, MeterRangeDb, StereoRtaFrame } from "../bridge/protocol";
+  import { i18n } from "../i18n/i18n.svelte";
   import { ScopeSamplingGate, scopeResponseMatches } from "../renderer/ScopeSampling";
 
   interface Props {
     docId: string | null;
     channels: number;
+    channelMode: ChannelMode;
+    followChannel: boolean;
+    rangeDb: MeterRangeDb;
     playing: boolean;
     getSampleTime: () => number;
     fetchRta: (docId: string, timeSec: number, signal?: AbortSignal) => Promise<StereoRtaFrame | null>;
+    onToggleFollowChannel: () => void;
+    onSetRangeDb: (range: MeterRangeDb) => void;
   }
 
-  let { docId, channels, playing, getSampleTime, fetchRta }: Props = $props();
+  let {
+    docId,
+    channels,
+    channelMode,
+    followChannel,
+    rangeDb,
+    playing,
+    getSampleTime,
+    fetchRta,
+    onToggleFollowChannel,
+    onSetRangeDb,
+  }: Props = $props();
 
-  const isMono = $derived(channels === 1);
+  const isSourceMono = $derived(channels === 1);
+  const activeMonitorSlot = $derived<"stereo" | "mono" | "left" | "right" | "mid" | "side">(
+    isSourceMono
+      ? "mono"
+      : !followChannel || channelMode === "mono_mix" || channelMode === "stereo_pan"
+        ? "stereo"
+        : channelMode === "left"
+          ? "left"
+          : channelMode === "right"
+            ? "right"
+            : channelMode === "mid"
+              ? "mid"
+              : channelMode === "side"
+                ? "side"
+                : "stereo",
+  );
+  const isSingleBar = $derived(activeMonitorSlot !== "stereo");
+  const singleBarLabel = $derived(
+    activeMonitorSlot === "left"
+      ? "L"
+      : activeMonitorSlot === "right"
+        ? "R"
+        : activeMonitorSlot === "side"
+          ? "S"
+          : "M",
+  );
+  const singleBarLabelCls = $derived(
+    activeMonitorSlot === "left"
+      ? "text-sky-300"
+      : activeMonitorSlot === "right"
+        ? "text-pink-300"
+        : activeMonitorSlot === "mid"
+          ? "text-emerald-300"
+          : activeMonitorSlot === "side"
+            ? "text-red-300"
+            : "text-slate-400",
+  );
 
-  const MIN_DB = -60;
   const MAX_DB = 0;
-  const DB_TICKS = [-60, -48, -36, -24, -18, -12, -6, -3, 0] as const;
+  const minDb = $derived(-rangeDb);
+  const dbTicks = $derived<readonly number[]>(
+    rangeDb === 48
+      ? [-48, -36, -24, -18, -12, -6, -3, 0]
+      : rangeDb === 96
+        ? [-96, -72, -48, -36, -24, -12, -6, -3, 0]
+        : [-60, -48, -36, -24, -18, -12, -6, -3, 0],
+  );
+  const RANGE_OPTIONS: readonly MeterRangeDb[] = [48, 60, 96];
 
   let canvasEl: HTMLCanvasElement;
+  let menuEl: HTMLDivElement;
+  let menuX = $state(0);
+  let menuY = $state(0);
   let readoutDb = $state<number | null>(null);
   let clipped = $state(false);
 
   // Meter ballistics state (L = ch 0, R = ch 1)
-  const targetPeak: [number, number] = [MIN_DB, MIN_DB];
-  const targetRms: [number, number] = [MIN_DB, MIN_DB];
-  const dispPeak: [number, number] = [MIN_DB, MIN_DB];
-  const dispRms: [number, number] = [MIN_DB, MIN_DB];
-  const holdPeak: [number, number] = [MIN_DB, MIN_DB];
+  const targetPeak: [number, number] = [-60, -60];
+  const targetRms: [number, number] = [-60, -60];
+  const dispPeak: [number, number] = [-60, -60];
+  const dispRms: [number, number] = [-60, -60];
+  const holdPeak: [number, number] = [-60, -60];
   const holdTimer: [number, number] = [0, 0];
 
   function linToDb(v: number): number {
-    return v > 1e-6 ? Math.min(MAX_DB, 20 * Math.log10(v)) : MIN_DB - 10;
+    return v > 1e-6 ? Math.min(MAX_DB, 20 * Math.log10(v)) : minDb - 10;
   }
 
   function dbToFrac(db: number): number {
-    return Math.min(1, Math.max(0, (db - MIN_DB) / (MAX_DB - MIN_DB)));
+    return Math.min(1, Math.max(0, (db - minDb) / (MAX_DB - minDb)));
   }
 
   function resetMeter(): void {
+    const floor = minDb;
     for (let c = 0; c < 2; c++) {
-      targetPeak[c] = MIN_DB;
-      targetRms[c] = MIN_DB;
-      dispPeak[c] = MIN_DB;
-      dispRms[c] = MIN_DB;
-      holdPeak[c] = MIN_DB;
+      targetPeak[c] = floor;
+      targetRms[c] = floor;
+      dispPeak[c] = floor;
+      dispRms[c] = floor;
+      holdPeak[c] = floor;
       holdTimer[c] = 0;
     }
     readoutDb = null;
@@ -60,22 +124,62 @@
     holdTimer[1] = 0;
   }
 
+  function openMenu(ev: MouseEvent): void {
+    ev.preventDefault();
+    ev.stopPropagation();
+    menuX = Math.max(8, Math.min(ev.clientX, window.innerWidth - 210));
+    menuY = Math.max(8, Math.min(ev.clientY - 110, window.innerHeight - 140));
+    try {
+      menuEl?.showPopover();
+    } catch {
+      // Ignore if already open
+    }
+  }
+
+  function closeMenu(): void {
+    try {
+      menuEl?.hidePopover();
+    } catch {
+      // Ignore if already closed
+    }
+  }
+
+  $effect(() => {
+    void activeMonitorSlot;
+    void rangeDb;
+    clearClipAndHold();
+  });
+
   function measureFrame(frame: StereoRtaFrame): void {
-    if (isMono || !frame.isStereo) {
-      targetPeak[0] = linToDb(frame.peakM);
-      targetRms[0] = linToDb(frame.rmsM);
-      targetPeak[1] = targetPeak[0];
-      targetRms[1] = targetRms[0];
-    } else {
+    if (activeMonitorSlot === "stereo" && frame.isStereo) {
       targetPeak[0] = linToDb(frame.peakL);
       targetRms[0] = linToDb(frame.rmsL);
       targetPeak[1] = linToDb(frame.peakR);
       targetRms[1] = linToDb(frame.rmsR);
+    } else {
+      let pk = frame.peakM;
+      let rm = frame.rmsM;
+      if (frame.isStereo) {
+        if (activeMonitorSlot === "left") {
+          pk = frame.peakL;
+          rm = frame.rmsL;
+        } else if (activeMonitorSlot === "right") {
+          pk = frame.peakR;
+          rm = frame.rmsR;
+        } else if (activeMonitorSlot === "side") {
+          pk = frame.peakS;
+          rm = frame.rmsS;
+        }
+      }
+      targetPeak[0] = linToDb(pk);
+      targetRms[0] = linToDb(rm);
+      targetPeak[1] = targetPeak[0];
+      targetRms[1] = targetRms[0];
     }
 
-    const maxPeak = isMono || !frame.isStereo ? targetPeak[0]! : Math.max(targetPeak[0]!, targetPeak[1]!);
+    const maxPeak = isSingleBar || !frame.isStereo ? targetPeak[0] : Math.max(targetPeak[0], targetPeak[1]);
     if (maxPeak >= -0.05) clipped = true;
-    readoutDb = maxPeak > MIN_DB ? maxPeak : null;
+    readoutDb = maxPeak > minDb ? maxPeak : null;
   }
 
   onMount(() => {
@@ -124,20 +228,24 @@
       ctx.fillStyle = "#111622";
       ctx.fillRect(x, y, w, h);
 
-      // Subtle threshold hairline markers at -12 dB and -3 dB
+      // Subtle threshold hairline markers
       ctx.fillStyle = "rgba(148, 163, 184, 0.14)";
-      for (const tk of DB_TICKS) {
-        if (tk <= MIN_DB || tk >= MAX_DB) continue;
+      const ticks = dbTicks;
+      const floor = minDb;
+      for (const tk of ticks) {
+        if (tk <= floor || tk >= MAX_DB) continue;
         const tx = Math.round(x + dbToFrac(tk) * w);
         ctx.fillRect(tx, y, 1, h);
       }
 
+      const stopWarn = Math.max(0.1, Math.min(0.92, dbToFrac(-12)));
+      const stopHot = Math.max(stopWarn + 0.02, Math.min(0.97, dbToFrac(-3)));
       const grad = ctx.createLinearGradient(x, 0, x + w, 0);
       grad.addColorStop(0.0, "#059669");
-      grad.addColorStop(0.68, "#10b981");
-      grad.addColorStop(0.8, "#f59e0b");
-      grad.addColorStop(0.94, "#fbbf24");
-      grad.addColorStop(0.96, "#f43f5e");
+      grad.addColorStop(Math.max(0.05, stopWarn - 0.08), "#10b981");
+      grad.addColorStop(stopWarn, "#f59e0b");
+      grad.addColorStop(Math.max(stopWarn, stopHot - 0.01), "#fbbf24");
+      grad.addColorStop(stopHot, "#f43f5e");
       grad.addColorStop(1.0, "#fb7185");
 
       const peakW = dbToFrac(peakDb) * w;
@@ -175,26 +283,28 @@
       const barW = Math.max(20, cw - padL - padR);
       const scaleY = ch - 3;
 
-      if (isMono) {
+      if (isSingleBar) {
         const barH = 10;
         const barY = Math.max(4, Math.round((ch - 14 - barH) * 0.5) + 1);
-        drawBar(padL, barY, barW, barH, dispRms[0]!, dispPeak[0]!, holdPeak[0]!);
+        drawBar(padL, barY, barW, barH, dispRms[0], dispPeak[0], holdPeak[0]);
       } else {
         const barH = 7;
         const gap = 3;
         const topY = 5;
-        drawBar(padL, topY, barW, barH, dispRms[0]!, dispPeak[0]!, holdPeak[0]!);
-        drawBar(padL, topY + barH + gap, barW, barH, dispRms[1]!, dispPeak[1]!, holdPeak[1]!);
+        drawBar(padL, topY, barW, barH, dispRms[0], dispPeak[0], holdPeak[0]);
+        drawBar(padL, topY + barH + gap, barW, barH, dispRms[1], dispPeak[1], holdPeak[1]);
       }
 
       // Bottom dBFS scale ticks
       ctx.font = "500 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
       ctx.fillStyle = "rgba(148, 163, 184, 0.7)";
       ctx.textBaseline = "bottom";
-      for (const tk of DB_TICKS) {
+      const ticks = dbTicks;
+      const floor = minDb;
+      for (const tk of ticks) {
         const frac = dbToFrac(tk);
         const tx = padL + frac * barW;
-        if (tk === MIN_DB) ctx.textAlign = "left";
+        if (tk === floor) ctx.textAlign = "left";
         else if (tk === MAX_DB) ctx.textAlign = "right";
         else ctx.textAlign = "center";
         ctx.fillText(tk === 0 ? "0 dB" : `${tk}`, tx, scaleY);
@@ -250,10 +360,11 @@
         }
       } else {
         // When not playing, ignore mouse hover completely and decay meters smoothly to silence
-        targetPeak[0] = MIN_DB;
-        targetRms[0] = MIN_DB;
-        targetPeak[1] = MIN_DB;
-        targetRms[1] = MIN_DB;
+        const floor = minDb;
+        targetPeak[0] = floor;
+        targetRms[0] = floor;
+        targetPeak[1] = floor;
+        targetRms[1] = floor;
         readoutDb = null;
         if (lastSampleMs !== 0) {
           lastSampleMs = 0;
@@ -263,10 +374,11 @@
 
       const atk = 1 - Math.exp(-dt / 0.01);
       const rel = 1 - Math.exp(-dt / 0.16);
-      const chCount = isMono ? 1 : 2;
+      const chCount = isSingleBar ? 1 : 2;
+      const floor = minDb;
       for (let c = 0; c < chCount; c++) {
-        const tp = Math.max(MIN_DB, targetPeak[c]!);
-        const tr = Math.max(MIN_DB, targetRms[c]!);
+        const tp = Math.max(floor, targetPeak[c]!);
+        const tr = Math.max(floor, targetRms[c]!);
         dispPeak[c] = dispPeak[c]! + (tp - dispPeak[c]!) * (tp >= dispPeak[c]! ? atk : rel);
         dispRms[c] = dispRms[c]! + (tr - dispRms[c]!) * (tr >= dispRms[c]! ? atk : rel);
 
@@ -293,41 +405,42 @@
   });
 
   const readoutText = $derived(
-    playing && readoutDb !== null && readoutDb > MIN_DB + 0.1 ? `${readoutDb.toFixed(1)} dB` : "-∞ dB",
+    playing && readoutDb !== null && readoutDb > minDb + 0.1 ? `${readoutDb.toFixed(1)} dB` : "-∞ dB",
   );
 </script>
 
 <div
   class="flex items-center gap-2.5 flex-1 min-w-0 h-full px-3 select-none"
   role="meter"
-  aria-valuemin={MIN_DB}
+  aria-valuemin={minDb}
   aria-valuemax={MAX_DB}
-  aria-valuenow={readoutDb !== null ? Math.round(readoutDb * 10) / 10 : MIN_DB}
-  aria-label={isMono ? "Mono level meter" : "Stereo level meter"}
+  aria-valuenow={readoutDb !== null ? Math.round(readoutDb * 10) / 10 : minDb}
+  aria-label={isSingleBar ? "Mono level meter" : "Stereo level meter"}
   ondblclick={clearClipAndHold}
+  oncontextmenu={openMenu}
 >
   <div
-    class={`flex flex-col justify-center shrink-0 w-3.5 text-[10px] font-mono font-semibold text-slate-400 leading-none ${
-      isMono ? "pb-3" : "gap-1.25 pb-3"
+    class={`flex flex-col justify-center shrink-0 w-3.5 text-[10px] font-mono font-semibold leading-none ${
+      isSingleBar ? `pb-3 ${singleBarLabelCls}` : "gap-1.25 pb-3 text-slate-400"
     }`}
   >
-    {#if isMono}
-      <span>M</span>
+    {#if isSingleBar}
+      <span>{singleBarLabel}</span>
     {:else}
-      <span>L</span>
-      <span>R</span>
+      <span class="text-sky-300/90">L</span>
+      <span class="text-pink-300/90">R</span>
     {/if}
   </div>
 
   <canvas
     bind:this={canvasEl}
     class="block flex-1 min-w-0 h-full cursor-pointer"
-    title="dBFS Peak / RMS (Click to reset peak hold & clip)"
+    title={i18n.t("meter.tip")}
     onclick={clearClipAndHold}
   ></canvas>
 
-  <div class="flex items-center justify-end gap-1.5 shrink-0 w-24">
-    <span class="font-mono text-[11px] tabular-nums text-slate-300">{readoutText}</span>
+  <div class="flex items-center justify-end gap-1.5 shrink-0 w-28">
+    <span class="font-mono text-[11px] tabular-nums text-slate-300 whitespace-nowrap">{readoutText}</span>
     <button
       type="button"
       class={`px-1.5 py-0.5 rounded border text-[9.5px] font-mono font-semibold leading-none tracking-wide cursor-pointer transition-colors ${
@@ -335,10 +448,71 @@
           ? "border-rose-400/80 bg-rose-500/30 text-rose-100"
           : "border-slate-500/25 bg-slate-800/60 text-slate-500 hover:text-slate-300"
       }`}
-      title="Reset Peak Hold & Clip"
+      title={i18n.t("meter.resetClip")}
       onclick={clearClipAndHold}
     >
       CLIP
     </button>
   </div>
+</div>
+
+<div
+  bind:this={menuEl}
+  popover="auto"
+  class="m-0 p-1.5 w-48 rounded-lg border border-slate-400/35 bg-surface/96 text-slate-100 shadow-2xl"
+  style={`position: fixed; left: ${menuX}px; top: ${menuY}px;`}
+  role="menu"
+  aria-label={i18n.t("meter.menuAria")}
+>
+  {#if !isSourceMono}
+    <button
+      type="button"
+      role="menuitemcheckbox"
+      aria-checked={followChannel}
+      class="flex items-center justify-between gap-2 w-full min-h-8 px-2.5 py-1 border-0 rounded-md bg-transparent text-slate-100 text-[12.5px] text-left cursor-pointer hover:bg-hover"
+      onclick={() => {
+        onToggleFollowChannel();
+        closeMenu();
+      }}
+    >
+      <span class="truncate">{i18n.t("meter.followChannel")}</span>
+      <span class={`font-mono text-[12px] ${followChannel ? "text-amber-300" : "text-slate-600"}`}>
+        {followChannel ? "✓" : ""}
+      </span>
+    </button>
+    <div role="separator" class="my-1 mx-1 border-t border-slate-400/15"></div>
+  {/if}
+
+  <div class="px-2 pt-0.5 pb-1 text-[10.5px] text-slate-400">{i18n.t("meter.range")}</div>
+  <div class="grid grid-cols-3 gap-1 px-1 pb-1">
+    {#each RANGE_OPTIONS as r (r)}
+      <button
+        type="button"
+        class={`py-1 rounded border text-[11px] font-mono font-medium cursor-pointer transition-colors ${
+          rangeDb === r
+            ? "border-sky-400/70 bg-sky-500/20 text-sky-100"
+            : "border-slate-400/15 bg-elevated text-slate-300 hover:text-white"
+        }`}
+        onclick={() => {
+          onSetRangeDb(r);
+          closeMenu();
+        }}
+      >
+        {r} dB
+      </button>
+    {/each}
+  </div>
+
+  <div role="separator" class="my-1 mx-1 border-t border-slate-400/15"></div>
+  <button
+    type="button"
+    role="menuitem"
+    class="flex items-center justify-between gap-2 w-full min-h-8 px-2.5 py-1 border-0 rounded-md bg-transparent text-slate-200 text-[12.5px] text-left cursor-pointer hover:bg-hover"
+    onclick={() => {
+      clearClipAndHold();
+      closeMenu();
+    }}
+  >
+    <span>{i18n.t("meter.resetClip")}</span>
+  </button>
 </div>
