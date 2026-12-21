@@ -14,6 +14,7 @@ interface ShortcutHandlers {
   onToggleHarmonicSnap?: () => void;
   onPinHarmonics?: () => void;
   onSelectChannelMonitor?: (mode: ChannelMonitorTarget) => void;
+  onToggleStereoPan?: () => void;
   onPanTime?: (fraction: number) => void;
   onZoomTime: (factor: number) => void;
   onZoomFreq: (factor: number) => void;
@@ -123,6 +124,15 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       ev.preventDefault();
       blurToolbarButton();
       h.onSelectChannelMonitor("side");
+    } else if (
+      noMod &&
+      !ev.shiftKey &&
+      h.onToggleStereoPan &&
+      (ev.code === "KeyV" || ev.key.toLowerCase() === "v")
+    ) {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onToggleStereoPan();
     } else if (noMod && h.onPanTime && ev.key === "ArrowLeft") {
       ev.preventDefault();
       blurToolbarButton();

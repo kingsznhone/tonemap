@@ -39,6 +39,9 @@
         <kbd class={kbdCls}>W A S D X</kbd><span>{i18n.t("sc.channel")}</span>
       </li>
       <li class="flex justify-between items-center">
+        <kbd class={kbdCls}>V</kbd><span>{i18n.t("sc.stereoPan")}</span>
+      </li>
+      <li class="flex justify-between items-center">
         <kbd class={kbdCls}>← / →</kbd><span>{i18n.t("sc.panTime")}</span>
       </li>
       <li class="flex justify-between items-center">

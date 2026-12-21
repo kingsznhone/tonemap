@@ -36,7 +36,7 @@ export const DE_DICT: Record<TranslationKey, string> = {
   "btn.fit.tip": "Gesamten Track anzeigen (0 / Doppelklick)",
 
   "btn.stereoPan": "Pan",
-  "btn.stereoPan.tip": "Stereo-Pan-Farbmodus (Cyan=L · Gold=C · Magenta=R)",
+  "btn.stereoPan.tip": "Stereo-Pan-Farbmodus (V) (Cyan=L · Gold=C · Magenta=R)",
   "btn.harmonics": "Harm.",
   "btn.harmonics.tip":
     "Oberton-Cursor (H umschalten · Strg+H / Rechtsklick Halbton-Raster · Shift+H fixieren)",
@@ -238,6 +238,7 @@ export const DE_DICT: Record<TranslationKey, string> = {
   "sc.harmonics": "Oberton-Cursor umschalten",
   "sc.loop": "Loop-Wiedergabe umschalten",
   "sc.channel": "Kanal-Monitor (Mid/L/Mix/R/Side)",
+  "sc.stereoPan": "Stereo-Pan-Ansicht umschalten",
   "sc.panTime": "Zeitachse verschieben (+Shift Fein)",
   "sc.harmonicSnapPin": "Halbton-Raster / Obertonlineal fixieren",
   "ctx.pinHarmonic": "Obertonlineal fixieren (Shift+H)",

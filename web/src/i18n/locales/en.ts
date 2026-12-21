@@ -34,7 +34,7 @@ export const EN_DICT = {
   "btn.fit.tip": "Fit Full Track (0 / Double-Click)",
 
   "btn.stereoPan": "Pan",
-  "btn.stereoPan.tip": "Stereo Pan Color Mode (Cyan=L · Gold=C · Magenta=R)",
+  "btn.stereoPan.tip": "Stereo Pan Color Mode (V) (Cyan=L · Gold=C · Magenta=R)",
   "btn.harmonics": "Harm",
   "btn.harmonics.tip": "Harmonic Cursor (H toggle · Ctrl+H / Right-click semitone snap · Shift+H pin)",
   "btn.grid": "Grid",
@@ -236,6 +236,7 @@ export const EN_DICT = {
   "sc.harmonics": "Toggle Harmonic Cursor",
   "sc.loop": "Toggle Loop Playback",
   "sc.channel": "Monitor Channel (Mid/L/Mix/R/Side)",
+  "sc.stereoPan": "Toggle Stereo Pan View",
   "sc.panTime": "Pan Timeline (+Shift Fine)",
   "sc.harmonicSnapPin": "Harmonic Semitone Snap / Pin Ruler",
   "ctx.pinHarmonic": "Pin Harmonic Ruler (Shift+H)",

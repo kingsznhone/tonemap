@@ -36,7 +36,7 @@ export const ES_DICT: Record<TranslationKey, string> = {
   "btn.fit.tip": "Ver pista completa (0 / Doble clic)",
 
   "btn.stereoPan": "Pan",
-  "btn.stereoPan.tip": "Color de paneo estéreo (Cian=I · Oro=C · Magenta=D)",
+  "btn.stereoPan.tip": "Color de paneo estéreo (V) (Cian=I · Oro=C · Magenta=D)",
   "btn.harmonics": "Arm.",
   "btn.harmonics.tip": "Cursor de armónicos (H · Ctrl+H / Clic derecho ajuste semitono · Shift+H fijar)",
   "btn.grid": "Rejilla",
@@ -239,6 +239,7 @@ export const ES_DICT: Record<TranslationKey, string> = {
   "sc.harmonics": "Cursor de armónicos",
   "sc.loop": "Alternar bucle",
   "sc.channel": "Monitor de canal (Mid/I/Mix/D/Side)",
+  "sc.stereoPan": "Alternar vista de paneo estéreo",
   "sc.panTime": "Desplazar línea de tiempo (+Shift Fino)",
   "sc.harmonicSnapPin": "Ajuste semitono / Fijar regla armónica",
   "ctx.pinHarmonic": "Fijar regla armónica (Shift+H)",

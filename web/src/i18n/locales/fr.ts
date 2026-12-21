@@ -36,7 +36,7 @@ export const FR_DICT: Record<TranslationKey, string> = {
   "btn.fit.tip": "Afficher toute la piste (0 / Double-clic)",
 
   "btn.stereoPan": "Pan",
-  "btn.stereoPan.tip": "Couleur panoramique stéréo (Cyan=G · Or=C · Magenta=D)",
+  "btn.stereoPan.tip": "Couleur panoramique stéréo (V) (Cyan=G · Or=C · Magenta=D)",
   "btn.harmonics": "Harm.",
   "btn.harmonics.tip": "Curseur d'harmoniques (H · Ctrl+H / Clic droit aimant demi-ton · Shift+H épingler)",
   "btn.grid": "Grille",
@@ -238,6 +238,7 @@ export const FR_DICT: Record<TranslationKey, string> = {
   "sc.harmonics": "Curseur d'harmoniques",
   "sc.loop": "Lecture en boucle",
   "sc.channel": "Écoute canal (Mid/G/Mix/D/Side)",
+  "sc.stereoPan": "Basculer la vue panoramique",
   "sc.panTime": "Défiler la timeline (+Shift Fin)",
   "sc.harmonicSnapPin": "Aimant demi-ton / Épingler harmoniques",
   "ctx.pinHarmonic": "Épingler les harmoniques (Shift+H)",

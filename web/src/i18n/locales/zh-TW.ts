@@ -36,7 +36,7 @@ export const ZH_TW_DICT: Record<TranslationKey, string> = {
   "btn.fit.tip": "符合全曲檢視 (0 / 雙擊畫布)",
 
   "btn.stereoPan": "聲像",
-  "btn.stereoPan.tip": "立體聲聲像著色模式（左青藍 · 中金黃 · 右品紅）",
+  "btn.stereoPan.tip": "立體聲聲像著色模式 (V)（左青藍 · 中金黃 · 右品紅）",
   "btn.harmonics": "泛音",
   "btn.harmonics.tip": "諧波泛音游標 (H 開關 · Ctrl+H / 右鍵 吸附半音 · Shift+H 釘住)",
   "btn.grid": "格線",
@@ -235,6 +235,7 @@ export const ZH_TW_DICT: Record<TranslationKey, string> = {
   "sc.harmonics": "開啟 / 關閉泛音游標",
   "sc.loop": "開啟 / 關閉循環播放",
   "sc.channel": "聲道監聽 (Mid/L/混音/R/Side)",
+  "sc.stereoPan": "切換聲像視圖",
   "sc.panTime": "左右平移時間軸 (+Shift 精細)",
   "sc.harmonicSnapPin": "泛音半音吸附 / 釘住標尺",
   "ctx.pinHarmonic": "釘住泛音標尺 (Shift+H)",

@@ -152,6 +152,17 @@
     }
   }
 
+  function toggleStereoPan(): void {
+    if (activeDoc && activeDoc.channels <= 1) return;
+    if (stft.channelMode === "stereo_pan") {
+      preferStereoPan = false;
+      handleStftChange({ channelMode: "mono_mix" });
+    } else {
+      preferStereoPan = true;
+      handleStftChange({ channelMode: "stereo_pan" });
+    }
+  }
+
   let crosshair = $state<CrosshairReadout>({
     active: false,
     timeSec: 0,
@@ -977,6 +988,7 @@
       onSetScale: setFrequencyScale,
       onToggleTransformFamily: toggleTransformFamily,
       onSelectChannelMonitor: selectChannelMonitor,
+      onToggleStereoPan: toggleStereoPan,
       onPanTime: (fraction) => renderer?.panTimeByFraction(fraction),
       onToggleHarmonics: toggleHarmonics,
       onToggleHarmonicSnap: toggleHarmonicSnap,
@@ -1036,16 +1048,7 @@
     onZoomIn={() => renderer?.zoomTimeBy(0.55)}
     onZoomOut={() => renderer?.zoomTimeBy(1.8)}
     onResetZoom={() => renderer?.resetZoom()}
-    onToggleStereoPan={() => {
-      if (activeDoc && activeDoc.channels <= 1) return;
-      if (stft.channelMode === "stereo_pan") {
-        preferStereoPan = false;
-        handleStftChange({ channelMode: "mono_mix" });
-      } else {
-        preferStereoPan = true;
-        handleStftChange({ channelMode: "stereo_pan" });
-      }
-    }}
+    onToggleStereoPan={toggleStereoPan}
     onToggleHarmonics={toggleHarmonics}
     onToggleHarmonicSnap={toggleHarmonicSnap}
     onToggleGrid={() => {

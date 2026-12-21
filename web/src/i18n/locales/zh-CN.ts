@@ -36,7 +36,7 @@ export const ZH_CN_DICT: Record<TranslationKey, string> = {
   "btn.fit.tip": "适配全曲视图 (0 / 双击画布)",
 
   "btn.stereoPan": "声像",
-  "btn.stereoPan.tip": "立体声声像着色模式（左青蓝 · 中金黄 · 右品红）",
+  "btn.stereoPan.tip": "立体声声像着色模式 (V)（左青蓝 · 中金黄 · 右品红）",
   "btn.harmonics": "泛音",
   "btn.harmonics.tip": "谐波泛音标尺 (H 开关 · Ctrl+H / 右键 吸附半音 · Shift+H 钉住)",
   "btn.grid": "网格",
@@ -235,6 +235,7 @@ export const ZH_CN_DICT: Record<TranslationKey, string> = {
   "sc.harmonics": "开启 / 关闭泛音标尺",
   "sc.loop": "开启 / 关闭循环播放",
   "sc.channel": "声道监听 (Mid/L/混音/R/Side)",
+  "sc.stereoPan": "切换声像视图",
   "sc.panTime": "左右平移时间轴 (+Shift 精细)",
   "sc.harmonicSnapPin": "泛音半音吸附 / 钉住标尺",
   "ctx.pinHarmonic": "钉住泛音标尺 (Shift+H)",

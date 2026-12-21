@@ -36,7 +36,7 @@ export const KO_DICT: Record<TranslationKey, string> = {
   "btn.fit.tip": "전체 트랙 보기 (0 / 더블 클릭)",
 
   "btn.stereoPan": "패닝",
-  "btn.stereoPan.tip": "스테레오 패닝 색상 모드 (좌=시안 · 중앙=골드 · 우=마젠타)",
+  "btn.stereoPan.tip": "스테레오 패닝 색상 모드 (V) (좌=시안 · 중앙=골드 · 우=마젠타)",
   "btn.harmonics": "배음",
   "btn.harmonics.tip": "배음 커서 (H 전환 · Ctrl+H / 우클릭 반음 스냅 · Shift+H 고정)",
   "btn.grid": "격자",
@@ -235,6 +235,7 @@ export const KO_DICT: Record<TranslationKey, string> = {
   "sc.harmonics": "배음 커서 켜기/끄기",
   "sc.loop": "반복 재생 켜기/끄기",
   "sc.channel": "채널 모니터 (Mid/L/믹스/R/Side)",
+  "sc.stereoPan": "스테레오 패닝 뷰 전환",
   "sc.panTime": "타임라인 좌우 이동 (+Shift 미세)",
   "sc.harmonicSnapPin": "배음 반음 스냅 / 눈금자 고정",
   "ctx.pinHarmonic": "배음 눈금자 고정 (Shift+H)",

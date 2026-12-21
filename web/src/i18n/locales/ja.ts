@@ -36,7 +36,7 @@ export const JA_DICT: Record<TranslationKey, string> = {
   "btn.fit.tip": "曲全体を表示 (0 / ダブルクリック)",
 
   "btn.stereoPan": "定位",
-  "btn.stereoPan.tip": "ステレオ定位カラー表示（左=シアン · 中央=金 · 右=マゼンタ）",
+  "btn.stereoPan.tip": "ステレオ定位カラー表示 (V)（左=シアン · 中央=金 · 右=マゼンタ）",
   "btn.harmonics": "倍音",
   "btn.harmonics.tip": "倍音カーソル (H 切替 · Ctrl+H / 右クリック 半音吸着 · Shift+H 固定)",
   "btn.grid": "グリッド",
@@ -235,6 +235,7 @@ export const JA_DICT: Record<TranslationKey, string> = {
   "sc.harmonics": "倍音カーソル表示切替",
   "sc.loop": "ループ再生を切替",
   "sc.channel": "チャンネル監視 (Mid/L/Mix/R/Side)",
+  "sc.stereoPan": "ステレオ定位ビュー切替",
   "sc.panTime": "時間軸を左右移動 (+Shift 微調整)",
   "sc.harmonicSnapPin": "倍音半音吸着 / ルーラー固定",
   "ctx.pinHarmonic": "倍音ルーラーを固定 (Shift+H)",

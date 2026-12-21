@@ -187,6 +187,7 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
   let harmonics = 0;
   let harmonicSnaps = 0;
   let harmonicPins = 0;
+  let stereoPans = 0;
   const channels = [];
   const pans = [];
   const noop = () => {};
@@ -206,6 +207,9 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
     },
     onSelectChannelMonitor: (m) => {
       channels.push(m);
+    },
+    onToggleStereoPan: () => {
+      stereoPans++;
     },
     onPanTime: (f) => {
       pans.push(f);
@@ -304,6 +308,39 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
     assert.equal(prevented, true);
   }
   assert.deepEqual(channels, ["mid", "left", "mono_mix", "right", "side"]);
+
+  // V toggles Stereo Pan View (works with IME active; Ctrl+V does not toggle)
+  prevented = false;
+  handler({
+    target: null,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    key: "Process",
+    code: "KeyV",
+    preventDefault: () => {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, true);
+  assert.equal(stereoPans, 1);
+
+  prevented = false;
+  handler({
+    target: null,
+    ctrlKey: true,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    key: "v",
+    code: "KeyV",
+    preventDefault: () => {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, false);
+  assert.equal(stereoPans, 1);
 
   // Ctrl+S must still trigger export, never channel switch
   prevented = false;

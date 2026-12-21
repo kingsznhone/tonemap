@@ -21,6 +21,7 @@
 - **按声道数自适应展开**：单声道/立体声文件维持当前清爽的 5 键 `WASDX` 遥控盘；打开 `channels > 2` 环绕声或多轨母带时，在其正下方自动展开独立声道独听矩阵。
 - **语义化声道布局**：读取 FFmpeg `ch_layout`（兜底标准 SMPTE 顺序）自动排布并标注 `L / C / R / LFE / Ls / Rs / SL / SR / BL / BR`（对 `LFE` 低音炮提供醒目视觉区分），支持数字键 `1`–`8` 一键独听对应声道、`S` 一键回全混音。
 - **实时播放与表头贯通**：打通 `PlaybackEngine` 的 `ChannelMode::ChannelIndex` 居中监听（单看且单听中置人声 `C`、低音炮 `LFE` 或环绕 `Ls/Rs`），并同步扩展底部电平表的多声道柱状条与各声道削波计数。
+- **按声道分块并行体检**：随着 5.1 / 7.1 声道采样量成倍增加且未来需要独立声道包络频谱，采用“顺序分块解码（每块 ~65,536 帧，控制内存峰值）+ 上限 4 核按声道并行（各声道无锁独立运行 K-weighting、True Peak、TT-DR 与各自 50% 重叠包络 FFT）+ 结尾按 BS.1770-4 权重聚合”架构，在不抢占首屏瓦片渲染的前提下把 7.1 全量体检压回 ~2 秒级。
 
 ### 3. 计算后端手选切换
 - **GPU / CPU 后端面板**：允许在设置中显式切换计算后端（自动探测 / 独显 / 核显 / 强制 CPU）并查看实时瓦片渲染耗时与后端状态。
@@ -44,17 +45,22 @@
 ### 8. 出版级频谱图导出（GUI & CLI）
 - 在现有纯净像素 PNG 导出基础上，新增可选的**带坐标轴刻度、色标条（dB Colorbar）、曲目母带参数角标与批注**的报告级图像导出，以及 2D 频谱断面 CSV 数据导出。
 
+### 9. 32-bit / 64-bit 浮点音频（f32 / f64）专项验证
+- **异常浮点防护**：在解码/体检入口增加 `std::isfinite` 校验，防止个别 DAW 导出的 `NaN` / `±Inf` 采样污染 K-weighting IIR 滤波状态链。
+- **超 0 dBFS 语义与可视化区分**：区分整数硬削顶与浮点未削顶超 0 dBFS（Over-0dBFS，提醒送入 DAC 播放时会削波但不与硬削顶混淆），并校验 `f64` 在位深展示与无损鉴伪中的口径。
+- **实验室回归补齐**：在 `scripts/lab_calibration.py` 中新增 `pcm_f32le` / `pcm_f64le` 专项测试集（含 `+3 dBFS` 未削顶正弦、`NaN` 免疫、真 32f vs 16-in-32f 填充鉴伪）。
+
 ---
 
 ## 三、实时监听与跨平台桌面端
 
-### 9. 实时系统音频回环监听（纯软件 Loopback，零硬件依赖）
+### 10. 实时系统音频回环监听（纯软件 Loopback，零硬件依赖）
 - 基于 `miniaudio` 的 Windows 系统回环捕获（直接抓取本机播放器的系统混音输出，无需任何外置声卡或硬件），无需先下载/导出文件即可将 Tonemap 当作实时滚动频谱仪 + 2D RTA + 目标斜率仪 + 矢量示波器，用来顺手看网页、流媒体或本地播放器的实时频谱。
 
-### 10. macOS 原生桌面宿主
+### 11. macOS 原生桌面宿主
 - 新增 `host/macos/`（`WKWebView` + 自定义 `WKURLSchemeHandler` + CoreAudio），复用 `core/` 与 `web/`，结合 MoltenVK 或原生 Metal Compute 实现硬件加速，提供 Universal `.app` / `.dmg` 安装包。
 
-### 11. Linux 原生桌面宿主
+### 12. Linux 原生桌面宿主
 - 新增 `host/linux/`（`WebKitGTK` + 自定义 URI Scheme + ALSA/PulseAudio/PipeWire），原生对接 Vulkan Compute 驱动，提供 `AppImage` / `.deb` / Flatpak 发行包（Linux x64 独立 CLI 已先行发布）。
 
 ---
