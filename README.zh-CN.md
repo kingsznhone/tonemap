@@ -136,7 +136,8 @@ tonemap skill -o ~/.agents/skills/tonemap/SKILL.md
 | [DSP 与 GPU 渲染算法](./docs/dsp-and-rendering.md) | Vulkan Compute / CPU FFTW3、全频带双界 VQT、2D 重分配、多分辨率 STFT、WebGL2 着色器与无损鉴定 |
 | [通信协议规范](./docs/protocol.md) | 控制面 JSON-RPC 与 `tonemap://` 二进制瓦片 / 实时表头（`TMT1` / `TMT2` / `TMS1` / `TMR1`）协议 |
 | [CLI 使用指南](./docs/cli.zh-CN.md) | `analyze` / `info` / `render` / `open` / `skill` / `version` 完整用法、JSON Schema 与 AI Agent 集成 |
-| [编码规范与路线图](./docs/coding-standards.md) | C++20 / TypeScript 规范、跨平台边界与测试基线 |
+| [编码规范](./docs/coding-standards.md) | C++20 / TypeScript 规范、跨平台边界与测试基线 |
+| [后续规划备忘录](./docs/roadmap.md) | 候选演进方向备忘（A/B 对比、5.1/7.1 多声道监听、批量质检、实时回环、macOS/Linux 宿主，不承诺版本号） |
 
 ---
 

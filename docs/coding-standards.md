@@ -60,14 +60,9 @@
 ### Phase 2 — v1.1.0（已完成，当前基准 `VERSION = 1.1.0`）
 - [x] **Vulkan Compute 硬件计算核心与异步预热**：`volk` 动态探测（独显 → 核显 → CPU FFTW3 兜底，拒绝软渲染与 Dozen）、`VkFFT` + 8 个内嵌 GLSL 450 着色器全引擎加速、`Engine::prewarm_compute_backend()` 启动异步预热、以及 **GPU Direct-FFT 稀疏粗 LOD 0/1 快路径**（`~10–25 ms/tile`）
 - [x] **全频段双边界 VQT 与 2D 时频重分配默认开启**：4 档单调 VQT（`0/6/12/20 Hz` + `sr_oct` 跨倍频程连续包络）、`48/72/96 BPO`（默认 `72`）、$Q \in \{12, 24, 36, 48\}$，完整覆盖 Wavelet / STFT / Multi-Res 2D 重分配与 Per-LOD 自适应窗长
-- [x] **广播级计量合规（55/55 实验室校准通过）**：ITU-R BS.1770-4 Stage 2 精确 `(1, -2, 1)` 分子、5.0/5.1 环绕加权、EBU Tech 3342 LRA、4× 多相 True Peak、逐声道指标与削波声道掩码
+- [x] **广播级计量合规（55/55 实验室校准通过）**：ITU-R BS.1770-4 Stage 2 精确 `(1, -2, 1)` 分子、5.0/5.1 环绕加权、EBU Tech 3342 LRA、8× 24 抽头 Kaiser 多相 True Peak（含精确 Hölder L1 剪枝）、逐声道指标与削波声道掩码
 - [x] **立体声监听、实时表头与 2D 断面增强**：无锁声道监听路由与 `12/24/48 dB/oct` 多阶带通、`TMR1` 56 字节协议（含 Side 峰值/RMS）、`SharedFrameCache` 14 ms 帧去重、2D 断面目标参考斜率 `±3 dB` 走廊 / 静态峰值徽标 / 悬停读数
 - [x] **全面工程模块化与静态工具链升级**：C++ `dsp/`、`vulkan/`、`cli/` 编译单元拆分，前端 `ui/{chrome,cards,menus}/`、`slice_overlays.ts`、`frame_cache.ts` 分层，以及 `oxlint` v1.99 + `svelte-check` v4.8 (TS 7.1.2) + Prettier 严格流水线
 
-### Phase 3 — v1.2+（后续规划）
-- [ ] macOS 原生 `WKWebView` 宿主与 `.app` / `.dmg` 打包
-- [ ] Linux 原生 `WebKitGTK` 宿主与 `AppImage` / `.deb` 打包
-- [ ] 设置面板 GPU 设备手选切换（自动 / 独显 / 核显 / 强制 CPU）
-- [ ] 按需零常驻 A/B 帘幕 / 差分频谱与残差独听（`A − B`）
-- [ ] 文件夹批量质检抽屉（Batch QC 导出 CSV / Markdown）
-- [ ] 时间/频率书签批注（Markers）与基频追踪曲线（F0 Contour）
+### 后续候选方向（不承诺版本号）
+潜在的演进方向与功能备忘（A/B 对比与盲听、5.1/7.1 多声道控制面、批量质检、实时回环监听、macOS / Linux 桌面宿主等，视后续需求按需推进）统一记录于 [**后续规划备忘录（roadmap.md）**](./roadmap.md)。

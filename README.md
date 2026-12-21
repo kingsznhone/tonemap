@@ -136,7 +136,8 @@ All engineering specifications, build instructions, and architecture notes live 
 | [DSP & GPU Rendering](./docs/dsp-and-rendering.md) | Vulkan Compute / CPU FFTW3, Dual-Bounded VQT, 2D Reassignment, Multi-Res STFT, WebGL2 shaders, and Hi-Res audit |
 | [Wire & RPC Protocol](./docs/protocol.md) | JSON-RPC control plane and `tonemap://` binary tile / meter (`TMT1` / `TMT2` / `TMS1` / `TMR1`) specifications |
 | [CLI Guide](./docs/cli.md) | Complete `analyze` / `info` / `render` / `open` / `skill` / `version` usage, JSON schemas, and AI Agent workflows |
-| [Coding Standards & Roadmap](./docs/coding-standards.md) | C++20 / TypeScript conventions, cross-platform boundaries, and testing baselines |
+| [Coding Standards](./docs/coding-standards.md) | C++20 / TypeScript conventions, cross-platform boundaries, and testing baselines |
+| [Roadmap & Backlog](./docs/roadmap.md) | Candidate future ideas & backlog (A/B compare, 5.1/7.1 surround monitor, Batch QC, live loopback, macOS/Linux — unscheduled) |
 
 ---
 
