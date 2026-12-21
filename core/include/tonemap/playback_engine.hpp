@@ -43,6 +43,9 @@ public:
     void set_channel_mode(ChannelMode mode);
     void set_volume(float gain);
 
+    [[nodiscard]] bool is_bandpass_enabled() const noexcept;
+    [[nodiscard]] bool is_loop_enabled() const noexcept;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

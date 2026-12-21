@@ -260,7 +260,7 @@ tonemap render <file> -o <out.png> [options]
 | `--reassigned-2d` | 开关（别名 `--2d`） | **开** | 开启对称 2D 时频重分配（Wavelet / STFT / 多分辨率均支持；v1.1.0 与 GUI 同步默认开启） |
 | `--no-reassigned-2d` | 开关（别名 `--smooth`） | 关 | 关闭 2D 时频重分配（回退至 1D SSWT、平滑 Morlet 或经典 STFT/多分辨率） |
 | `--bpo <N>` | `48` \| `72` \| `96`（别名 `--wavelet-bpo`） | `72` | Wavelet 音高网格密度（bins/八度） |
-| `--wavelet-q <Q>` | `4` – `96` | `24` | Wavelet Q 值（GUI 预设：`12 / 16 / 24 / 32 / 48`） |
+| `--wavelet-q <Q>` | `4` – `48` | `24` | Wavelet Q 值（GUI 预设：`12 / 16 / 24 / 32 / 48`） |
 | `--vqt-gamma <Hz>` | `0` – `40` | `12` | 全频带双界 VQT 激进档位（`0` = 关闭/恒 Q、`6` = 温和、`12` = 均衡、`20` = 激进） |
 | `--cpu` | 开关 | 关 | 强制使用 CPU FFTW3 后端（跳过 Vulkan GPU 自动探测） |
 | `--scale <name>` | `mel` \| `linear` (`lin`) \| `log` | `mel` | 纵轴频率刻度 |

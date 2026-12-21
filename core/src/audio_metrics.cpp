@@ -167,6 +167,18 @@ struct TruePeakDetector {
             if (a > max_peak) max_peak = a;
         }
     }
+
+    /// Flush the trailing half-filter delay (kTaps / 2 zeros per channel) at stream EOF so
+    /// inter-sample peaks located within the final 12 samples are evaluated through the FIR center.
+    void flush() noexcept {
+        const uint32_t num_ch = static_cast<uint32_t>(history.size());
+        constexpr int kFlushSamples = kTaps / 2;
+        for (uint32_t c = 0; c < num_ch; ++c) {
+            for (int k = 0; k < kFlushSamples; ++k) {
+                push(c, 0.0f);
+            }
+        }
+    }
 };
 
 bool is_lossless_codec_name(std::string codec) {
@@ -489,6 +501,9 @@ std::optional<AudioMetrics> compute_audio_metrics(
         const float inv_ch = 1.0f / static_cast<float>(ch);
         const double inv_sr = 1.0 / static_cast<double>(sr);
         for (uint32_t i = 0; i < count; ++i) {
+            if ((i & 4095u) == 0u && cancel_flag.load(std::memory_order_relaxed)) {
+                return false;
+            }
             float mono = 0.0f;
             float frame_peak = 0.0f;
             uint8_t frame_clip_mask = 0;
@@ -632,6 +647,9 @@ std::optional<AudioMetrics> compute_audio_metrics(
     if (!decoder.visit_all_chunks(visitor, progress_cb)) {
         return std::nullopt;
     }
+
+    // Drain TruePeakDetector's 12-sample half-FIR delay at stream EOF.
+    tp.flush();
 
     // Flush short files (< env_window) or final trailing tail so peak/avg envelopes never miss end transients
     if (!env_buf.empty() && (avg_spec_frames == 0 || env_buf.size() >= env_window / 4u)) {

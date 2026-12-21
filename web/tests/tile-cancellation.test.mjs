@@ -293,3 +293,55 @@ test("getNextTile and sampleColumnSlice interpolate seamlessly across adjacent t
   assert.ok(Math.abs(out[0] - -30.0) < 0.05, `expected -30 dB, got ${out[0]}`);
   assert.ok(Math.abs(out[1] - -40.0) < 0.05, `expected -40 dB, got ${out[1]}`);
 });
+
+test("TileManager accounts for both GPU VRAM and CPU bytes and enforces hard eviction cap (F-10)", () => {
+  const gl = { MAX_TEXTURE_SIZE: 1, getParameter: () => 16384, deleteTexture: () => {} };
+  const manager = new TileManager(
+    gl,
+    async () => null,
+    () => {},
+  );
+  manager.setDocument("doc-mem", 1, [
+    { lod: 0, tileWidth: 512, tileHeight: 256, numTiles: 1, totalColumns: 512, stepSec: 0.1 },
+    { lod: 1, tileWidth: 512, tileHeight: 256, numTiles: 20, totalColumns: 10240, stepSec: 0.01 },
+  ]);
+
+  // Simulate 6 protected visible LOD-1 tiles each accounting for 128 MB (768 MB > 512 MB cap).
+  const oneTileBytes = 128 * 1024 * 1024;
+  for (let i = 0; i < 6; i++) {
+    const key = `doc-mem:1:1:${i}`;
+    manager.visibleKeys.add(key);
+    manager.cache.set(key, {
+      key,
+      docId: "doc-mem",
+      generationId: 1,
+      lod: 1,
+      tileX: i,
+      width: 512,
+      height: 256,
+      texHeight: 256,
+      startSec: i,
+      stepSec: 0.01,
+      endSec: i + 1,
+      freqAxis: "linear",
+      freqMinHz: 0,
+      freqMaxHz: 24000,
+      isStereo: false,
+      texture: {},
+      quantizedDb: new Uint16Array(4),
+      vramBytes: oneTileBytes / 2,
+      cpuBytes: oneTileBytes / 2,
+      byteSize: oneTileBytes,
+      lastUsedFrame: i + 1,
+    });
+    manager.cacheBytes += oneTileBytes;
+    manager.vramCacheBytes += oneTileBytes / 2;
+  }
+
+  manager.evictLruIfNeeded();
+  assert.ok(
+    manager.stats.totalCacheMb <= 512,
+    `expected combined cache <= 512 MB, got ${manager.stats.totalCacheMb} MB`,
+  );
+  assert.ok(manager.stats.vramMb < manager.stats.totalCacheMb, "totalCacheMb must include CPU bytes");
+});

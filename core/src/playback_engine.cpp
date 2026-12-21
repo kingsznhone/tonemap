@@ -119,7 +119,8 @@ struct PlaybackEngine::Impl {
     std::atomic<uint8_t> channel_mode{static_cast<uint8_t>(ChannelMode::MonoMix)};
     std::atomic<bool> reached_eof{false};
 
-    // Bandpass solo filter parameters (atomic snapshot)
+    // Bandpass solo filter parameters (atomic snapshot; bp_doc_id guarded by ctrl_mutex)
+    std::string bp_doc_id;
     std::atomic<bool> bp_enabled{false};
     std::atomic<double> bp_low_hz{20.0};
     std::atomic<double> bp_high_hz{20000.0};
@@ -294,6 +295,7 @@ struct PlaybackEngine::Impl {
     }
 
     void reset_session_state_locked() {
+        bp_doc_id.clear();
         bp_enabled.store(false, std::memory_order_relaxed);
         bp_version.fetch_add(1, std::memory_order_release);
         has_selection.store(false, std::memory_order_release);
@@ -562,8 +564,14 @@ PlaybackClockAnchor PlaybackEngine::play(
     }
 
     if (doc_changed) {
-        impl_->bp_enabled.store(false, std::memory_order_relaxed);
-        impl_->bp_version.fetch_add(1, std::memory_order_release);
+        // Preserve bandpass if it was explicitly armed for THIS document immediately prior to first play
+        // (e.g. Alt+Drag box-select solo calls setBandpass(docId, true, ...) then play(docId)).
+        // Otherwise clear any stale bandpass belonging to a previous document.
+        if (impl_->bp_doc_id != doc_id) {
+            impl_->bp_doc_id.clear();
+            impl_->bp_enabled.store(false, std::memory_order_relaxed);
+            impl_->bp_version.fetch_add(1, std::memory_order_release);
+        }
         impl_->has_selection.store(false, std::memory_order_release);
         impl_->loop_start_sample.store(0, std::memory_order_release);
         impl_->loop_end_sample.store(0, std::memory_order_release);
@@ -673,15 +681,24 @@ void PlaybackEngine::stop() {
     impl_->decoder.reset();
 }
 
-bool PlaybackEngine::set_loop_enabled(const std::string& /*doc_id*/, bool enabled) {
+bool PlaybackEngine::set_loop_enabled(const std::string& doc_id, bool enabled) {
+    std::lock_guard<std::mutex> lock(impl_->ctrl_mutex);
+    if (!doc_id.empty() && !impl_->active_doc_id.empty() && impl_->active_doc_id != doc_id) {
+        return false;
+    }
     impl_->loop_enabled.store(enabled, std::memory_order_release);
     return true;
 }
 
-bool PlaybackEngine::set_bandpass(const std::string& /*doc_id*/, bool enabled, double low_hz, double high_hz, uint32_t slope_db) {
+bool PlaybackEngine::set_bandpass(const std::string& doc_id, bool enabled, double low_hz, double high_hz, uint32_t slope_db) {
+    std::lock_guard<std::mutex> lock(impl_->ctrl_mutex);
+    if (!doc_id.empty() && !impl_->active_doc_id.empty() && impl_->active_doc_id != doc_id) {
+        return false;
+    }
     const double lo = std::max(10.0, std::min(low_hz, high_hz));
     const double hi = std::max(lo + 20.0, std::max(low_hz, high_hz));
     const uint32_t clamped_slope = (slope_db <= 12u) ? 12u : ((slope_db >= 48u) ? 48u : 24u);
+    impl_->bp_doc_id = enabled ? doc_id : std::string{};
     impl_->bp_enabled.store(enabled, std::memory_order_relaxed);
     impl_->bp_low_hz.store(lo, std::memory_order_relaxed);
     impl_->bp_high_hz.store(hi, std::memory_order_relaxed);
@@ -696,6 +713,14 @@ void PlaybackEngine::set_channel_mode(ChannelMode mode) {
 
 void PlaybackEngine::set_volume(float gain) {
     impl_->volume.store(std::clamp(gain, 0.0f, 2.0f), std::memory_order_release);
+}
+
+bool PlaybackEngine::is_bandpass_enabled() const noexcept {
+    return impl_->bp_enabled.load(std::memory_order_acquire);
+}
+
+bool PlaybackEngine::is_loop_enabled() const noexcept {
+    return impl_->loop_enabled.load(std::memory_order_acquire);
 }
 
 }  // namespace tonemap

@@ -6,35 +6,101 @@ export const DEFAULT_FRAME_DEDUP_MS = 14;
 export type FrameCacheClient = Pick<TonemapClient, "fetchStereoRta" | "fetchStereoScope">;
 
 export interface SharedFrameCacheOptions {
-  /** Deduplication window in milliseconds for identical `(docId, round(timeSec * 1000))` requests. */
+  /** Deduplication window in milliseconds after a request settles for identical `(docId, round(timeSec * 1000))` requests. */
   dedupWindowMs?: number;
   /** Clock provider used to evaluate the deduplication window (defaults to `performance.now`). */
   now?: () => number;
 }
 
+interface SharedEntry<T> {
+  key: string;
+  hasSpectrum: boolean;
+  settledAtMs: number;
+  inFlight: boolean;
+  refCount: number;
+  controller: AbortController;
+  promise: Promise<T | null>;
+}
+
+function makeAbortError(signal?: AbortSignal): unknown {
+  if (signal && signal.reason !== undefined) {
+    return signal.reason;
+  }
+  return new DOMException("The operation was aborted.", "AbortError");
+}
+
 /**
  * Deduplicates identical per-frame `TMR1` RTA/meter fetches (shared by LevelMeter & 2D Slice)
- * and `TMS1` stereo scope fetches (Vectorscope) within a short frame window while coalescing
- * concurrent in-flight promises.
+ * and `TMS1` stereo scope fetches (Vectorscope).
+ *
+ * Concurrency guarantees (F-09):
+ * - Each caller keeps an independent `AbortSignal`; aborting one consumer never aborts the
+ *   underlying shared request while another consumer is still awaiting it.
+ * - The underlying request aborts only when all active consumers abort OR when `clear()` runs.
+ * - Coalescing of in-flight promises is decoupled from the settled `dedupWindowMs` cache window.
  */
 export class SharedFrameCache {
   private readonly client: FrameCacheClient;
   private readonly dedupWindowMs: number;
   private readonly now: () => number;
 
-  private rtaKey = "";
-  private rtaTimestampMs = 0;
-  private rtaHasSpectrum = false;
-  private rtaPromise: Promise<StereoRtaFrame | null> | null = null;
-
-  private scopeKey = "";
-  private scopeTimestampMs = 0;
-  private scopePromise: Promise<StereoScopeFrame | null> | null = null;
+  private rtaEntry: SharedEntry<StereoRtaFrame> | null = null;
+  private scopeEntry: SharedEntry<StereoScopeFrame> | null = null;
 
   constructor(client: FrameCacheClient, options: SharedFrameCacheOptions = {}) {
     this.client = client;
     this.dedupWindowMs = options.dedupWindowMs ?? DEFAULT_FRAME_DEDUP_MS;
     this.now = options.now ?? (() => performance.now());
+  }
+
+  private attachConsumer<T>(
+    entry: SharedEntry<T>,
+    signal: AbortSignal | undefined,
+    onEvict: () => void,
+  ): Promise<T | null> {
+    if (signal?.aborted) {
+      return Promise.reject(makeAbortError(signal));
+    }
+
+    entry.refCount++;
+    return new Promise<T | null>((resolve, reject) => {
+      let finished = false;
+
+      const releaseConsumer = (abortedByCaller: boolean): void => {
+        if (finished) return;
+        finished = true;
+        if (signal) {
+          signal.removeEventListener("abort", onAbort);
+        }
+        entry.refCount = Math.max(0, entry.refCount - 1);
+        if (abortedByCaller && entry.inFlight && entry.refCount === 0) {
+          onEvict();
+          entry.controller.abort();
+        }
+      };
+
+      const onAbort = (): void => {
+        releaseConsumer(true);
+        reject(makeAbortError(signal));
+      };
+
+      if (signal) {
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+
+      entry.promise.then(
+        (value) => {
+          if (finished) return;
+          releaseConsumer(false);
+          resolve(value);
+        },
+        (err) => {
+          if (finished) return;
+          releaseConsumer(false);
+          reject(err);
+        },
+      );
+    });
   }
 
   getRtaFrame(
@@ -43,62 +109,114 @@ export class SharedFrameCache {
     meterOnly = false,
     signal?: AbortSignal,
   ): Promise<StereoRtaFrame | null> {
-    const key = `${docId}:${Math.round(timeSec * 1000)}`;
-    const nowMs = this.now();
-    if (
-      this.rtaPromise &&
-      this.rtaKey === key &&
-      nowMs - this.rtaTimestampMs < this.dedupWindowMs &&
-      (meterOnly || this.rtaHasSpectrum)
-    ) {
-      return this.rtaPromise;
+    if (signal?.aborted) {
+      return Promise.reject(makeAbortError(signal));
     }
 
-    const req = this.client.fetchStereoRta(docId, timeSec, meterOnly, signal);
-    this.rtaKey = key;
-    this.rtaTimestampMs = nowMs;
-    this.rtaHasSpectrum = !meterOnly;
-    this.rtaPromise = req;
-    void req.catch(() => {
-      if (this.rtaPromise === req) {
-        this.rtaKey = "";
-        this.rtaTimestampMs = 0;
-        this.rtaHasSpectrum = false;
-        this.rtaPromise = null;
-      }
+    const key = `${docId}:${Math.round(timeSec * 1000)}`;
+    const nowMs = this.now();
+    const cur = this.rtaEntry;
+    const canReuse =
+      cur !== null &&
+      cur.key === key &&
+      (meterOnly || cur.hasSpectrum) &&
+      (cur.inFlight || nowMs - cur.settledAtMs < this.dedupWindowMs);
+
+    if (canReuse) {
+      return this.attachConsumer(cur, signal, () => {
+        if (this.rtaEntry === cur) this.rtaEntry = null;
+      });
+    }
+
+    const controller = new AbortController();
+    const entry: SharedEntry<StereoRtaFrame> = {
+      key,
+      hasSpectrum: !meterOnly,
+      settledAtMs: nowMs,
+      inFlight: true,
+      refCount: 0,
+      controller,
+      promise: Promise.resolve(null),
+    };
+
+    const req = this.client.fetchStereoRta(docId, timeSec, meterOnly, controller.signal);
+    entry.promise = req.then(
+      (frame) => {
+        entry.inFlight = false;
+        entry.settledAtMs = this.now();
+        return frame;
+      },
+      (err) => {
+        entry.inFlight = false;
+        if (this.rtaEntry === entry) this.rtaEntry = null;
+        throw err;
+      },
+    );
+    // Prevent unhandled rejection if every consumer detached before rejection
+    void entry.promise.catch(() => {});
+
+    this.rtaEntry = entry;
+    return this.attachConsumer(entry, signal, () => {
+      if (this.rtaEntry === entry) this.rtaEntry = null;
     });
-    return req;
   }
 
   getScopeFrame(docId: string, timeSec: number, signal?: AbortSignal): Promise<StereoScopeFrame | null> {
-    const key = `${docId}:${Math.round(timeSec * 1000)}`;
-    const nowMs = this.now();
-    if (this.scopePromise && this.scopeKey === key && nowMs - this.scopeTimestampMs < this.dedupWindowMs) {
-      return this.scopePromise;
+    if (signal?.aborted) {
+      return Promise.reject(makeAbortError(signal));
     }
 
-    const req = this.client.fetchStereoScope(docId, timeSec, signal);
-    this.scopeKey = key;
-    this.scopeTimestampMs = nowMs;
-    this.scopePromise = req;
-    void req.catch(() => {
-      if (this.scopePromise === req) {
-        this.scopeKey = "";
-        this.scopeTimestampMs = 0;
-        this.scopePromise = null;
-      }
+    const key = `${docId}:${Math.round(timeSec * 1000)}`;
+    const nowMs = this.now();
+    const cur = this.scopeEntry;
+    const canReuse =
+      cur !== null && cur.key === key && (cur.inFlight || nowMs - cur.settledAtMs < this.dedupWindowMs);
+
+    if (canReuse) {
+      return this.attachConsumer(cur, signal, () => {
+        if (this.scopeEntry === cur) this.scopeEntry = null;
+      });
+    }
+
+    const controller = new AbortController();
+    const entry: SharedEntry<StereoScopeFrame> = {
+      key,
+      hasSpectrum: false,
+      settledAtMs: nowMs,
+      inFlight: true,
+      refCount: 0,
+      controller,
+      promise: Promise.resolve(null),
+    };
+
+    const req = this.client.fetchStereoScope(docId, timeSec, controller.signal);
+    entry.promise = req.then(
+      (frame) => {
+        entry.inFlight = false;
+        entry.settledAtMs = this.now();
+        return frame;
+      },
+      (err) => {
+        entry.inFlight = false;
+        if (this.scopeEntry === entry) this.scopeEntry = null;
+        throw err;
+      },
+    );
+    void entry.promise.catch(() => {});
+
+    this.scopeEntry = entry;
+    return this.attachConsumer(entry, signal, () => {
+      if (this.scopeEntry === entry) this.scopeEntry = null;
     });
-    return req;
   }
 
-  /** Invalidates all cached RTA and scope entries (e.g. on document or demo switch). */
+  /** Invalidates all cached entries and aborts any in-flight fetches (e.g. on document or demo switch). */
   clear(): void {
-    this.rtaKey = "";
-    this.rtaTimestampMs = 0;
-    this.rtaHasSpectrum = false;
-    this.rtaPromise = null;
-    this.scopeKey = "";
-    this.scopeTimestampMs = 0;
-    this.scopePromise = null;
+    const rta = this.rtaEntry;
+    const scope = this.scopeEntry;
+    this.rtaEntry = null;
+    this.scopeEntry = null;
+    if (rta?.inFlight) rta.controller.abort();
+    if (scope?.inFlight) scope.controller.abort();
   }
 }

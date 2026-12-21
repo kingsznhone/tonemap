@@ -48,6 +48,10 @@ public:
 
     void set_callbacks(EngineCallbacks callbacks);
 
+    /// Deterministically stops playback, closes all documents, drains/joins tile workers,
+    /// prewarm thread, and metrics threads. Safe to call explicitly before destroying host UI state.
+    void shutdown();
+
     /// Opens an audio file via FFmpeg, initializes metadata + default LOD pyramid,
     /// and starts background AudioMetrics analysis.
     [[nodiscard]] std::optional<AudioDocumentMeta> open_document(

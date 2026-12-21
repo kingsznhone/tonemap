@@ -260,7 +260,7 @@ tonemap render <file> -o <out.png> [options]
 | `--reassigned-2d` | Flag (alias `--2d`) | **On** | Enable symmetric 2D time-frequency reassignment for Wavelet / STFT / Multi-Res (default ON in v1.1.0, aligned with GUI) |
 | `--no-reassigned-2d` | Flag (alias `--smooth`) | Off | Disable 2D reassignment (fall back to 1D SSWT, Smooth Morlet, or classic STFT/Multi-Res) |
 | `--bpo <N>` | `48` \| `72` \| `96` (alias `--wavelet-bpo`) | `72` | Wavelet pitch grid density in bins per octave |
-| `--wavelet-q <Q>` | `4` – `96` | `24` | Wavelet Q factor (GUI presets: `12 / 16 / 24 / 32 / 48`) |
+| `--wavelet-q <Q>` | `4` – `48` | `24` | Wavelet Q factor (GUI presets: `12 / 16 / 24 / 32 / 48`) |
 | `--vqt-gamma <Hz>` | `0` – `40` | `12` | Full-band dual-bounded VQT aggressiveness (`0` = Off / Constant-Q, `6` = Mild, `12` = Balanced, `20` = Aggressive) |
 | `--cpu` | Flag | Off | Force CPU FFTW3 backend (skip Vulkan GPU auto-probe) |
 | `--scale <name>` | `mel` \| `linear` (`lin`) \| `log` | `mel` | Vertical frequency scale |

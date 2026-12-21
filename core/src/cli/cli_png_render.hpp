@@ -25,7 +25,7 @@ struct RenderOptions {
     bool adaptive_window = false;
     AdaptiveBias adaptive_bias = AdaptiveBias::Balanced;
     bool reassigned_2d = true;            // Aligned with GUI v1.1.0 default (disable via --no-reassigned-2d)
-    float wavelet_q = 24.0f;              // Wavelet Q factor (typical: 12 | 16 | 24 | 32 | 48)
+    float wavelet_q = 24.0f;              // Wavelet Q factor 4..48 (GUI presets: 12 | 16 | 24 | 32 | 48)
     uint32_t wavelet_bins_per_octave = 72; // Wavelet pitch grid density (48 | 72 | 96)
     float wavelet_vqt_gamma = 12.0f;      // Full-band dual-bounded VQT aggressiveness (0=Constant-Q, 6=Mild, 12=Balanced, 20=Aggressive)
     bool force_cpu = false;               // Force CPU FFTW3 backend (skip Vulkan GPU auto-probe)

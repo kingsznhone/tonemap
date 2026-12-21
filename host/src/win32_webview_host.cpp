@@ -254,7 +254,7 @@ std::optional<ParsedTileUri> parse_tile_uri(const std::string& uri) {
     }
 }
 
-struct AppState {
+struct AppState : std::enable_shared_from_this<AppState> {
     HWND hwnd = nullptr;
     Engine* engine = nullptr;
     HostOptions options;
@@ -264,18 +264,26 @@ struct AppState {
     wil::com_ptr<ICoreWebView2Controller> controller;
     wil::com_ptr<ICoreWebView2> webview;
     bool initial_files_dispatched = false;
+    std::atomic<bool> shutting_down{false};
 
     std::mutex queue_mutex;
     std::queue<std::function<void()>> ui_tasks;
     std::unique_ptr<SerialWorker> scope_worker;
+    std::unique_ptr<SerialWorker> rpc_worker;
+    std::atomic<uint64_t> latest_scope_seq{0};
+    std::atomic<uint64_t> latest_rta_full_seq{0};
+    std::atomic<uint64_t> latest_rta_meter_seq{0};
 
     ~AppState() {
+        shutting_down.store(true, std::memory_order_release);
         // Finish jobs while the UI queue, Engine and WebView still exist.
+        rpc_worker.reset();
         scope_worker.reset();
         drain_ui_tasks();
     }
 
     void post_ui(std::function<void()> fn) {
+        if (shutting_down.load(std::memory_order_acquire)) return;
         {
             std::lock_guard<std::mutex> lock(queue_mutex);
             ui_tasks.push(std::move(fn));
@@ -314,23 +322,30 @@ struct AppState {
     void handle_scope_request(
         const ParsedScopeUri& parsed,
         ICoreWebView2WebResourceRequestedEventArgs* args) {
-        if (!env || !engine) return;
+        if (!env || !engine || shutting_down.load(std::memory_order_acquire)) return;
         wil::com_ptr<ICoreWebView2Deferral> deferral;
         if (FAILED(args->GetDeferral(&deferral))) return;
         wil::com_ptr<ICoreWebView2WebResourceRequestedEventArgs> request = args;
         if (!scope_worker) scope_worker = std::make_unique<SerialWorker>();
-        scope_worker->enqueue([this, parsed, request = std::move(request), deferral = std::move(deferral)]() mutable {
-            // A cache miss can decode audio or wait for the metrics decoder lock.
-            // Keep that work off the window's message thread and the tile queue.
+        const uint64_t seq = latest_scope_seq.fetch_add(1, std::memory_order_acq_rel) + 1u;
+        std::weak_ptr<AppState> weak_self = shared_from_this();
+        scope_worker->enqueue([weak_self, seq, parsed, request = std::move(request), deferral = std::move(deferral)]() mutable {
+            auto st = weak_self.lock();
+            if (!st || st->shutting_down.load(std::memory_order_acquire)) return;
+            // Drop superseded scope timestamps immediately without decoding stale PCM.
             std::vector<uint8_t> payload;
-            try {
-                payload = engine->sample_stereo_scope(parsed.doc_id, parsed.time_sec);
-            } catch (...) {
-                // Still complete the deferred request on the UI thread.
+            if (seq == st->latest_scope_seq.load(std::memory_order_acquire)) {
+                try {
+                    payload = st->engine->sample_stereo_scope(parsed.doc_id, parsed.time_sec);
+                } catch (...) {
+                    // Still complete the deferred request on the UI thread.
+                }
             }
-            post_ui([this, payload = std::move(payload), request = std::move(request),
-                     deferral = std::move(deferral)]() {
-                complete_scope_request(payload, request.get());
+            st->post_ui([weak_self, payload = std::move(payload), request = std::move(request),
+                         deferral = std::move(deferral)]() {
+                if (auto s = weak_self.lock()) {
+                    s->complete_scope_request(payload, request.get());
+                }
                 deferral->Complete();
             });
         });
@@ -339,21 +354,32 @@ struct AppState {
     void handle_rta_request(
         const ParsedRtaUri& parsed,
         ICoreWebView2WebResourceRequestedEventArgs* args) {
-        if (!env || !engine) return;
+        if (!env || !engine || shutting_down.load(std::memory_order_acquire)) return;
         wil::com_ptr<ICoreWebView2Deferral> deferral;
         if (FAILED(args->GetDeferral(&deferral))) return;
         wil::com_ptr<ICoreWebView2WebResourceRequestedEventArgs> request = args;
         if (!scope_worker) scope_worker = std::make_unique<SerialWorker>();
-        scope_worker->enqueue([this, parsed, request = std::move(request), deferral = std::move(deferral)]() mutable {
+        auto& seq_counter = parsed.meter_only ? latest_rta_meter_seq : latest_rta_full_seq;
+        const uint64_t seq = seq_counter.fetch_add(1, std::memory_order_acq_rel) + 1u;
+        std::weak_ptr<AppState> weak_self = shared_from_this();
+        scope_worker->enqueue([weak_self, seq, parsed, request = std::move(request), deferral = std::move(deferral)]() mutable {
+            auto st = weak_self.lock();
+            if (!st || st->shutting_down.load(std::memory_order_acquire)) return;
+            auto& cur_counter = parsed.meter_only ? st->latest_rta_meter_seq : st->latest_rta_full_seq;
+            // Drop superseded RTA/meter timestamps immediately so rapid scrubbing never builds a backlog.
             std::vector<uint8_t> payload;
-            try {
-                payload = engine->sample_stereo_rta(parsed.doc_id, parsed.time_sec, parsed.meter_only);
-            } catch (...) {
-                // Still complete the deferred request on the UI thread.
+            if (seq == cur_counter.load(std::memory_order_acquire)) {
+                try {
+                    payload = st->engine->sample_stereo_rta(parsed.doc_id, parsed.time_sec, parsed.meter_only);
+                } catch (...) {
+                    // Still complete the deferred request on the UI thread.
+                }
             }
-            post_ui([this, payload = std::move(payload), request = std::move(request),
-                     deferral = std::move(deferral)]() {
-                complete_scope_request(payload, request.get());
+            st->post_ui([weak_self, payload = std::move(payload), request = std::move(request),
+                         deferral = std::move(deferral)]() {
+                if (auto s = weak_self.lock()) {
+                    s->complete_scope_request(payload, request.get());
+                }
                 deferral->Complete();
             });
         });
@@ -385,17 +411,23 @@ struct AppState {
     void handle_tile_request(
         const ParsedTileUri& parsed,
         wil::com_ptr<ICoreWebView2WebResourceRequestedEventArgs> args) {
+        if (shutting_down.load(std::memory_order_acquire) || !engine) return;
         wil::com_ptr<ICoreWebView2Deferral> deferral;
         if (FAILED(args->GetDeferral(&deferral))) {
             return;
         }
 
+        std::weak_ptr<AppState> weak_self = shared_from_this();
         engine->render_tile_async(
             parsed.doc_id,
             parsed.generation_id,
             parsed.lod,
             parsed.tile_x,
-            [this, args = std::move(args), deferral = std::move(deferral)](TileResult result) mutable {
+            [weak_self, args = std::move(args), deferral = std::move(deferral)](TileResult result) mutable {
+                auto self = weak_self.lock();
+                if (!self || self->shutting_down.load(std::memory_order_acquire)) {
+                    return;
+                }
                 // Allocate & copy tile stream on the worker thread so large 8-16 MB payloads
                 // never stall the Win32 HWND message loop with synchronous memcpy.
                 wil::com_ptr<IStream> stream;
@@ -408,11 +440,13 @@ struct AppState {
                 result.payload.clear();
                 result.payload.shrink_to_fit();
 
-                post_ui([this, args = std::move(args), deferral = std::move(deferral), status, stream = std::move(stream)]() mutable {
-                    if (env) {
+                self->post_ui([weak_self, args = std::move(args), deferral = std::move(deferral), status, stream = std::move(stream)]() mutable {
+                    auto st = weak_self.lock();
+                    if (!st) return;
+                    if (st->env) {
                         wil::com_ptr<ICoreWebView2WebResourceResponse> resp;
                         if (status == TileStatus::Ok && stream) {
-                            env->CreateWebResourceResponse(
+                            st->env->CreateWebResourceResponse(
                                 stream.get(),
                                 200,
                                 L"OK",
@@ -421,14 +455,14 @@ struct AppState {
                                 L"Cache-Control: no-store",
                                 &resp);
                         } else if (status == TileStatus::StaleGeneration || status == TileStatus::Cancelled) {
-                            env->CreateWebResourceResponse(
+                            st->env->CreateWebResourceResponse(
                                 nullptr,
                                 410,
                                 L"Gone",
                                 L"Access-Control-Allow-Origin: *",
                                 &resp);
                         } else {
-                            env->CreateWebResourceResponse(
+                            st->env->CreateWebResourceResponse(
                                 nullptr,
                                 404,
                                 L"Not Found",
@@ -585,7 +619,7 @@ int run_native_host(Engine& engine, const HostOptions& options) {
         return 1;
     }
 
-    auto state = std::make_unique<AppState>();
+    auto state = std::make_shared<AppState>();
     state->engine = &engine;
     state->options = options;
 
@@ -668,19 +702,32 @@ int run_native_host(Engine& engine, const HostOptions& options) {
     };
     state->dispatcher = std::make_unique<RpcDispatcher>(engine, std::move(dialogs));
 
-    // Wire asynchronous engine events -> WebView UI thread
+    // Wire asynchronous engine events -> WebView UI thread using weak_ptr lifetime guard
+    std::weak_ptr<AppState> weak_state = state;
     EngineCallbacks cbs{};
-    cbs.on_progress = [st = state.get()](const std::string& doc_id, double ratio) {
+    cbs.on_progress = [weak_state](const std::string& doc_id, double ratio) {
+        auto st = weak_state.lock();
+        if (!st || st->shutting_down.load(std::memory_order_acquire)) return;
         auto payload = RpcDispatcher::make_progress_event(doc_id, ratio);
-        st->post_ui([st, payload = std::move(payload)]() { st->post_json_to_web(payload); });
+        st->post_ui([weak_state, payload = std::move(payload)]() {
+            if (auto s = weak_state.lock()) s->post_json_to_web(payload);
+        });
     };
-    cbs.on_metrics = [st = state.get()](const AudioMetrics& m) {
+    cbs.on_metrics = [weak_state](const AudioMetrics& m) {
+        auto st = weak_state.lock();
+        if (!st || st->shutting_down.load(std::memory_order_acquire)) return;
         auto payload = RpcDispatcher::make_metrics_event(m);
-        st->post_ui([st, payload = std::move(payload)]() { st->post_json_to_web(payload); });
+        st->post_ui([weak_state, payload = std::move(payload)]() {
+            if (auto s = weak_state.lock()) s->post_json_to_web(payload);
+        });
     };
-    cbs.on_playback_sync = [st = state.get()](const PlaybackClockAnchor& a) {
+    cbs.on_playback_sync = [weak_state](const PlaybackClockAnchor& a) {
+        auto st = weak_state.lock();
+        if (!st || st->shutting_down.load(std::memory_order_acquire)) return;
         auto payload = RpcDispatcher::make_playback_sync_event(a);
-        st->post_ui([st, payload = std::move(payload)]() { st->post_json_to_web(payload); });
+        st->post_ui([weak_state, payload = std::move(payload)]() {
+            if (auto s = weak_state.lock()) s->post_json_to_web(payload);
+        });
     };
     engine.set_callbacks(std::move(cbs));
 
@@ -804,14 +851,37 @@ int run_native_host(Engine& engine, const HostOptions& options) {
                                             }
                                         }
 
-                                        // 2. Standard JSON-RPC message
+                                        // 2. Standard JSON-RPC message:
+                                        //    - Native dialogs & O(1) lock-free hints run immediately on the UI thread.
+                                        //    - Blocking/heavy engine RPCs (open, close, configure, play/seek, computeInfo)
+                                        //      run in FIFO order on rpc_worker so the WebView2 UI thread never stalls.
                                         wil::unique_cotaskmem_string raw_json;
                                         if (FAILED(args->get_WebMessageAsJson(&raw_json)) || !raw_json) {
                                             return S_OK;
                                         }
                                         const std::string msg = wide_to_utf8(raw_json.get());
-                                        if (auto reply = raw_state->dispatcher->handle_message(msg)) {
-                                            raw_state->post_json_to_web(*reply);
+                                        if (RpcDispatcher::requires_ui_thread(msg)) {
+                                            if (auto reply = raw_state->dispatcher->handle_message(msg)) {
+                                                raw_state->post_json_to_web(*reply);
+                                            }
+                                        } else {
+                                            if (!raw_state->rpc_worker) {
+                                                raw_state->rpc_worker = std::make_unique<SerialWorker>();
+                                            }
+                                            std::weak_ptr<AppState> weak_self = raw_state->shared_from_this();
+                                            raw_state->rpc_worker->enqueue([weak_self, msg]() {
+                                                auto st = weak_self.lock();
+                                                if (!st || st->shutting_down.load(std::memory_order_acquire) || !st->dispatcher) {
+                                                    return;
+                                                }
+                                                if (auto reply = st->dispatcher->handle_message(msg)) {
+                                                    st->post_ui([weak_self, reply = std::move(*reply)]() {
+                                                        if (auto s = weak_self.lock()) {
+                                                            s->post_json_to_web(reply);
+                                                        }
+                                                    });
+                                                }
+                                            });
                                         }
                                         return S_OK;
                                     }).Get(),
@@ -880,7 +950,15 @@ int run_native_host(Engine& engine, const HostOptions& options) {
         DispatchMessageW(&msg);
     }
 
+    state->shutting_down.store(true, std::memory_order_release);
     engine.set_callbacks({});
+    // Drain/stop host RPC & scope workers before Engine::shutdown() so no background RPC
+    // calls into Engine after shutdown begins.
+    state->rpc_worker.reset();
+    state->scope_worker.reset();
+    // Stop and join all Engine worker/metrics/prewarm threads BEFORE releasing COM/WebView2 state.
+    engine.shutdown();
+    state->drain_ui_tasks();
     state.reset();
     CoUninitialize();
     return static_cast<int>(msg.wParam);

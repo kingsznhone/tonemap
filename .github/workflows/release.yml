@@ -79,10 +79,13 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Install & build web/dist (v${{ needs.resolve-version.outputs.version }})
+      - name: Install, verify & build web/dist (v${{ needs.resolve-version.outputs.version }})
         working-directory: web
         run: |
           npm ci
+          npm run format:check
+          npm run lint
+          npm test
           npm run build
 
       - name: Upload web/dist bundle (1-day retention)

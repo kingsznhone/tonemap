@@ -1,6 +1,10 @@
 name: Test (3-Platform Matrix)
 
 on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -8,7 +12,7 @@ permissions:
 
 jobs:
   web:
-    name: Web Frontend (tsc + Vite)
+    name: Web Frontend (format + lint + check + test + build)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -24,6 +28,18 @@ jobs:
       - name: Install dependencies
         working-directory: web
         run: npm ci
+
+      - name: Format check (Prettier)
+        working-directory: web
+        run: npm run format:check
+
+      - name: Lint (oxlint)
+        working-directory: web
+        run: npm run lint
+
+      - name: Unit tests
+        working-directory: web
+        run: npm test
 
       - name: Typecheck & production build
         working-directory: web

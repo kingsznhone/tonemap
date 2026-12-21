@@ -176,6 +176,31 @@ std::vector<uint8_t> decode_base64(const std::string& input) {
 RpcDispatcher::RpcDispatcher(Engine& engine, PlatformDialogs dialogs)
     : engine_(engine), dialogs_(std::move(dialogs)) {}
 
+bool RpcDispatcher::requires_ui_thread(const std::string& json_str) {
+    try {
+        const auto req = json::parse(json_str);
+        if (!req.is_object() || !req.contains("method")) {
+            return true;
+        }
+        const std::string method = req.value("method", "");
+        // Native Win32 modal file dialogs require the STA HWND UI thread.
+        if (method == "dialog.openAudio" || method == "export.png") {
+            return true;
+        }
+        // O(1) lock-free atomic hints/controls execute in <1 us without blocking UI.
+        if (method == "tile.setViewport" ||
+            method == "playback.setVolume" ||
+            method == "playback.setChannelMode") {
+            return true;
+        }
+        // Blocking/stateful engine RPCs (open, close, configure, play/pause/seek/bandpass/loop,
+        // system.computeInfo) run on the host's FIFO SerialWorker off the WebView2 UI thread.
+        return false;
+    } catch (...) {
+        return true;
+    }
+}
+
 std::optional<std::string> RpcDispatcher::handle_message(const std::string& json_str) {
     json req;
     try {

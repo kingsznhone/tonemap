@@ -236,7 +236,7 @@ RenderSummary render_spectrogram_png(Engine& engine, const RenderOptions& opts) 
     cfg.reassigned_2d = opts.reassigned_2d;
     cfg.window_fn = WindowFunction::Hann;
     cfg.overlap_ratio = 0.75f;
-    cfg.wavelet_q = std::clamp(opts.wavelet_q, 4.0f, 96.0f);
+    cfg.wavelet_q = std::clamp(opts.wavelet_q, 4.0f, 48.0f);
     cfg.wavelet_bins_per_octave = std::clamp(opts.wavelet_bins_per_octave, 48u, 96u);
     cfg.wavelet_vqt_gamma = std::clamp(opts.wavelet_vqt_gamma, 0.0f, 40.0f);
 

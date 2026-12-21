@@ -47,6 +47,9 @@ public:
     [[nodiscard]] const AudioDocumentMeta& meta() const noexcept { return meta_; }
     [[nodiscard]] uint32_t sample_rate() const noexcept { return sample_rate_; }
     [[nodiscard]] uint32_t channels() const noexcept { return channels_; }
+    [[nodiscard]] uint32_t active_stream_index() const noexcept {
+        return active_stream_index_.load(std::memory_order_acquire);
+    }
     [[nodiscard]] int64_t total_samples() const noexcept { return total_samples_.load(std::memory_order_acquire); }
     [[nodiscard]] bool exceeds_pcm_cache() const noexcept {
         const uint64_t samples = static_cast<uint64_t>(std::max<int64_t>(0, total_samples()));
@@ -93,6 +96,7 @@ private:
     uint32_t sample_rate_ = 0;
     uint32_t channels_ = 0;
     uint32_t chunk_samples_ = 0;
+    std::atomic<uint32_t> active_stream_index_{0};
     std::atomic<int64_t> total_samples_{0};
 
     size_t max_cache_bytes_ = 512ULL * 1024 * 1024;

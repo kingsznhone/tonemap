@@ -56,7 +56,7 @@ Key options (all optional except `-o`):
 - `--adaptive` / `--adaptive-bias <balanced|transient|frequency>`: Per-LOD zoom-adaptive STFT / Multi-Res windowing
 - `--reassigned-2d` (alias `--2d`) / `--no-reassigned-2d` (alias `--smooth`): toggle 2D time-frequency reassignment (default: **on**, aligned with GUI v1.1.0)
 - `--bpo <48|72|96>`: Wavelet pitch grid density in bins/octave (default `72`)
-- `--wavelet-q <Q>`: Wavelet Q factor `4–96` (default `24`; GUI presets `12 / 16 / 24 / 32 / 48`)
+- `--wavelet-q <Q>`: Wavelet Q factor `4–48` (default `24`; GUI presets `12 / 16 / 24 / 32 / 48`)
 - `--vqt-gamma <Hz>`: `0–40` (default `12`; Full-Band Dual-Bounded VQT aggressiveness: `0` = Constant-Q, `6` = Mild, `12` = Balanced, `20` = Aggressive)
 - `--cpu`: force CPU FFTW3 backend (skip Vulkan GPU auto-probe)
 - `--scale`: `mel` (default) | `linear` | `log`

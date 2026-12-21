@@ -117,7 +117,7 @@ void print_usage() {
         << "  --reassigned-2d            Enable 2D time-frequency reassignment (default: on, aligned with GUI)\n"
         << "  --no-reassigned-2d         Disable 2D reassignment (use smooth STFT / Wavelet or 1D SSWT)\n"
         << "  --bpo <48|72|96>           Wavelet pitch grid density in bins/octave (default: 72)\n"
-        << "  --wavelet-q <Q>            Wavelet Q factor 4..96 (default: 24; GUI presets: 12/16/24/32/48)\n"
+        << "  --wavelet-q <Q>            Wavelet Q factor 4..48 (default: 24; GUI presets: 12/16/24/32/48)\n"
         << "  --vqt-gamma <Hz>           Full-band dual-bounded VQT aggressiveness 0..40 (default: 12; 0=Off, 6=Mild, 12=Balanced, 20=Aggressive)\n"
         << "  --cpu                      Force CPU FFTW3 backend (disable Vulkan GPU auto-probe)\n"
         << "  --scale <name>             mel (default) | linear | log\n"

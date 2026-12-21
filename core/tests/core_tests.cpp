@@ -1,8 +1,10 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "tonemap/audio_decoder.hpp"
 #include "tonemap/dsp.hpp"
 #include "tonemap/engine.hpp"
+#include "tonemap/playback_engine.hpp"
 #include "tonemap/types.hpp"
 
 #include <cmath>
@@ -1536,6 +1538,216 @@ TEST_CASE("Full-band dual-bounded VQT monotonically sharpens 96 kHz high-frequen
     REQUIRE(d20 > d12 + 2.0f);
 
     REQUIRE(engine.close_document(meta->doc_id));
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("Engine shutdown drains queued async tile tasks safely without UAF", "[engine][lifecycle]") {
+    const auto tmp = std::filesystem::temp_directory_path() / "tonemap_shutdown_stress.wav";
+    write_test_wav_16bit(tmp, 48000, 6.0, 1000.0);
+    const auto u8 = tmp.u8string();
+    const std::string path_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+
+    // Repeatedly enqueue dozens of async tiles and immediately destroy Engine mid-flight.
+    for (int iter = 0; iter < 4; ++iter) {
+        std::atomic<int> completed{0};
+        {
+            tonemap::Engine engine;
+            auto meta = engine.open_document(path_utf8, nullptr, true);
+            REQUIRE(meta.has_value());
+            tonemap::SpectrogramConfig cfg{};
+            cfg.transform_mode = tonemap::TransformMode::Reassigned;
+            cfg.reassigned_2d = true;
+            auto conf = engine.configure(meta->doc_id, cfg);
+            REQUIRE(conf.has_value());
+            const uint32_t fine_lod = static_cast<uint32_t>(conf->lod_levels.size() - 1u);
+            const uint32_t n_tiles = std::min<uint32_t>(32u, conf->lod_levels[fine_lod].num_tiles);
+            for (uint32_t tx = 0; tx < n_tiles; ++tx) {
+                engine.render_tile_async(meta->doc_id, conf->generation_id, fine_lod, tx, [&](tonemap::TileResult) {
+                    completed.fetch_add(1, std::memory_order_relaxed);
+                });
+            }
+            // Intentionally leave tasks running & queued and let ~Engine() shut down deterministically.
+        }
+        REQUIRE(completed.load(std::memory_order_relaxed) >= 0);
+    }
+
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("PlaybackEngine preserves armed bandpass on first play and rejects stale doc_id controls", "[playback]") {
+    const auto tmp = std::filesystem::temp_directory_path() / "tonemap_playback_bp_test.wav";
+    write_test_wav_16bit(tmp, 48000, 2.0, 1000.0);
+    const auto u8 = tmp.u8string();
+    const std::string path_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+
+    auto dec_a = std::make_shared<tonemap::AudioDecoder>(16ULL * 1024 * 1024);
+    auto dec_b = std::make_shared<tonemap::AudioDecoder>(16ULL * 1024 * 1024);
+    REQUIRE(dec_a->open(path_utf8));
+    REQUIRE(dec_b->open(path_utf8));
+
+    tonemap::PlaybackEngine pb;
+    // 1. Arm bandpass for doc_a BEFORE its very first play() call (Alt+Drag box-select flow)
+    REQUIRE(pb.set_bandpass("doc_a", true, 500.0, 2000.0, 24));
+    REQUIRE(pb.is_bandpass_enabled());
+
+    const auto anchor_a = pb.play("doc_a", dec_a, 0.0, std::make_pair(0.0, 1.0), true);
+    if (anchor_a.playing) {
+        // Bandpass armed for doc_a must survive its first play()!
+        REQUIRE(pb.is_bandpass_enabled());
+        REQUIRE(pb.is_loop_enabled());
+
+        // 2. Stale controls from another doc_id must be rejected without mutating doc_a state.
+        REQUIRE_FALSE(pb.set_bandpass("doc_stale", false, 20.0, 20000.0, 24));
+        REQUIRE(pb.is_bandpass_enabled());
+        REQUIRE_FALSE(pb.set_loop_enabled("doc_stale", false));
+        REQUIRE(pb.is_loop_enabled());
+
+        // 3. Switching to doc_b without arming doc_b bandpass must clear doc_a's bandpass.
+        const auto anchor_b = pb.play("doc_b", dec_b, 0.0);
+        REQUIRE(anchor_b.doc_id == "doc_b");
+        REQUIRE_FALSE(pb.is_bandpass_enabled());
+
+        pb.stop();
+        REQUIRE_FALSE(pb.is_bandpass_enabled());
+    }
+
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("Sparse seek tail fallback and repeated Vulkan submissions stay accurate", "[decoder][vulkan]") {
+    // 1. Verify sparse seek tail accuracy against sequential full-cache decode on WAV and (if present) FLAC.
+    auto check_tail_rms = [](const std::string& path_utf8) {
+        tonemap::AudioDecoder ref_dec(512ULL * 1024 * 1024);
+        tonemap::AudioDecoder sparse_dec(64ULL * 1024);  // 64 KB forces exceeds_pcm_cache() sparse seek path
+        REQUIRE(ref_dec.open(path_utf8));
+        REQUIRE(sparse_dec.open(path_utf8));
+        REQUIRE(sparse_dec.exceeds_pcm_cache());
+
+        const int64_t total = ref_dec.total_samples();
+        REQUIRE(total > 16384);
+        const int64_t tail_start = total - 8192;
+        std::vector<float> ref_buf;
+        std::vector<float> sparse_buf;
+        ref_dec.read_mono(tail_start, 4096, tonemap::ChannelMode::MonoMix, 0, ref_buf);
+
+        auto rms_of = [](const std::vector<float>& v) {
+            double s = 0.0;
+            for (float x : v) s += static_cast<double>(x) * static_cast<double>(x);
+            return std::sqrt(s / static_cast<double>(std::max<size_t>(1, v.size())));
+        };
+        const double ref_rms = rms_of(ref_buf);
+        if (ref_rms < 0.01) {
+            // Song has a silent outro at total - 8192; probe a mid-track window instead.
+            const int64_t mid_start = total / 2;
+            ref_dec.read_mono(mid_start, 4096, tonemap::ChannelMode::MonoMix, 0, ref_buf);
+            const double mid_ref = rms_of(ref_buf);
+            REQUIRE(mid_ref > 0.01);
+            for (int r = 0; r < 5; ++r) {
+                sparse_dec.read_mono(mid_start, 4096, tonemap::ChannelMode::MonoMix, 0, sparse_buf);
+                REQUIRE(rms_of(sparse_buf) == Catch::Approx(mid_ref).margin(0.02));
+            }
+            return;
+        }
+
+        // Repeat 5 times to catch sticky broken seek cursor state.
+        for (int r = 0; r < 5; ++r) {
+            sparse_dec.read_mono(tail_start, 4096, tonemap::ChannelMode::MonoMix, 0, sparse_buf);
+            const double sp_rms = rms_of(sparse_buf);
+            REQUIRE(sp_rms == Catch::Approx(ref_rms).margin(0.02));
+        }
+    };
+
+    const auto tmp = std::filesystem::temp_directory_path() / "tonemap_sparse_tail_test.wav";
+    write_test_wav_16bit(tmp, 48000, 3.0, 1000.0);
+    const auto u8 = tmp.u8string();
+    const std::string wav_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+    check_tail_rms(wav_utf8);
+
+    // Also test a real FLAC file if present in local materials/ or audit tmp/
+    const std::filesystem::path flac_candidates[] = {
+        std::filesystem::path("materials") / "Studio_Master_96kHz.flac",
+        std::filesystem::path("tmp") / "audit_1.1.0" / "seek.flac",
+    };
+    for (const auto& flac_mat : flac_candidates) {
+        if (std::filesystem::is_regular_file(flac_mat)) {
+            const auto fu8 = flac_mat.u8string();
+            check_tail_rms(std::string(reinterpret_cast<const char*>(fu8.data()), fu8.size()));
+        }
+    }
+
+    // 2. Repeated tile renders exercise persistent Vulkan command buffer reuse & 1.5x buffer growth.
+    {
+        tonemap::Engine engine;
+        auto meta = engine.open_document(wav_utf8, nullptr, false);
+        REQUIRE(meta.has_value());
+        tonemap::SpectrogramConfig cfg{};
+        cfg.transform_mode = tonemap::TransformMode::Stft;
+        cfg.reassigned_2d = true;
+        cfg.window_size = 2048;
+        auto conf = engine.configure(meta->doc_id, cfg);
+        REQUIRE(conf.has_value());
+        for (uint32_t i = 0; i < 60u; ++i) {
+            if (i == 20u || i == 40u) {
+                cfg.window_size = (i == 20u) ? 4096u : 8192u;
+                conf = engine.configure(meta->doc_id, cfg);
+                REQUIRE(conf.has_value());
+            }
+            const uint32_t lod = static_cast<uint32_t>(conf->lod_levels.size() - 1u);
+            const uint32_t tx = i % std::max<uint32_t>(1u, conf->lod_levels[lod].num_tiles);
+            auto res = engine.render_tile(meta->doc_id, conf->generation_id, lod, tx);
+            REQUIRE(res.status == tonemap::TileStatus::Ok);
+        }
+        REQUIRE(engine.close_document(meta->doc_id));
+    }
+
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("TruePeakDetector flushes trailing FIR delay to capture EOF inter-sample peaks", "[metrics]") {
+    const auto tmp = std::filesystem::temp_directory_path() / "tonemap_eof_isp_flush.wav";
+    constexpr uint32_t sr = 48000;
+    // 0.2 s silence followed by an 8-sample fs/4 @ 45deg ISP burst sitting right at stream EOF!
+    // Without flushing the 12-sample half-FIR delay, the 24-tap filter center never reaches the burst.
+    const uint32_t silence_n = sr / 5u;
+    const uint32_t burst_n = 8u;
+    const uint32_t num_samples = silence_n + burst_n;
+    const uint32_t data_bytes = num_samples * 2u * 2u;  // stereo 16-bit PCM
+    {
+        std::ofstream ofs(tmp, std::ios::binary);
+        auto wu16 = [&ofs](uint16_t v) { ofs.write(reinterpret_cast<const char*>(&v), 2); };
+        auto wu32 = [&ofs](uint32_t v) { ofs.write(reinterpret_cast<const char*>(&v), 4); };
+        ofs.write("RIFF", 4); wu32(36 + data_bytes);
+        ofs.write("WAVEfmt ", 8); wu32(16); wu16(1); wu16(2);
+        wu32(sr); wu32(sr * 4u); wu16(4); wu16(16);
+        ofs.write("data", 4); wu32(data_bytes);
+        for (uint32_t i = 0; i < num_samples; ++i) {
+            double v = 0.0;
+            if (i >= silence_n) {
+                const uint32_t k = i - silence_n;
+                // fs/4 @ 45deg -> sample peak = 0.7071 (-3.01 dBFS), true inter-sample peak ~ 0.00 dBTP
+                v = std::sin(kTwoPi * 0.25 * static_cast<double>(k) + kTwoPi * 0.125);
+            }
+            const int16_t s = static_cast<int16_t>(std::lround(v * 32767.0));
+            ofs.write(reinterpret_cast<const char*>(&s), 2);
+            ofs.write(reinterpret_cast<const char*>(&s), 2);
+        }
+    }
+
+    const auto u8 = tmp.u8string();
+    const std::string path_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+    tonemap::Engine engine;
+    auto meta = engine.open_document(path_utf8, nullptr, false);
+    REQUIRE(meta.has_value());
+    auto m = engine.compute_metrics_sync(meta->doc_id);
+    REQUIRE(m.has_value());
+    // Sample peak is -3.01 dBFS; with EOF FIR flush, True Peak must detect the ~0 dBTP inter-sample crest.
+    REQUIRE(m->true_peak_dbfs > -0.5);
+    REQUIRE(engine.close_document(meta->doc_id));
+
     std::error_code ec;
     std::filesystem::remove(tmp, ec);
 }

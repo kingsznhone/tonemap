@@ -271,11 +271,19 @@
   });
 
   let openReqSeq = 0;
+  let configReqSeq = 0;
+  let openingDocId: string | null = null;
+  const pendingMetricsByDoc = new Map<string, AudioMetrics>();
+  const pendingProgressByDoc = new Map<string, number>();
 
   async function openPath(filePath: string): Promise<void> {
     if (!filePath) return;
     const reqSeq = ++openReqSeq;
+    ++configReqSeq;
     ++playbackReqSeq;
+    openingDocId = null;
+    pendingMetricsByDoc.clear();
+    pendingProgressByDoc.clear();
     window.clearTimeout(configDebounceTimer);
     isDemoMode = false;
     liveMessage = i18n.t("status.opening", { name: filePath.split(/[\\/]/).pop() ?? filePath });
@@ -296,6 +304,9 @@
         void client.closeDocument(meta.docId).catch(() => {});
         return;
       }
+      // Track the document ID being opened so early background metrics/progress events
+      // arriving during configureSpectrogram() are buffered instead of dropped (F-05).
+      openingDocId = meta.docId;
 
       const nextWindowSize = windowSizeCustomized ? stft.windowSize : defaultStftWindowSize(meta.sampleRate);
       const nextChannelMode =
@@ -313,21 +324,32 @@
       });
       const configured = await client.configureSpectrogram(meta.docId, stft);
       if (reqSeq !== openReqSeq) {
+        pendingMetricsByDoc.delete(meta.docId);
+        pendingProgressByDoc.delete(meta.docId);
         void client.closeDocument(meta.docId).catch(() => {});
         return;
       }
       meta.initialGenerationId = configured.generationId;
       meta.lodLevels = configured.lodLevels;
 
+      openingDocId = null;
+      const earlyMetrics = pendingMetricsByDoc.get(meta.docId) ?? null;
+      const earlyProgress = pendingProgressByDoc.get(meta.docId);
+      pendingMetricsByDoc.delete(meta.docId);
+      pendingProgressByDoc.delete(meta.docId);
+
       activeDoc = meta;
       currentLodLevels = configured.lodLevels;
-      metrics = null;
-      decodeProgress = 0;
+      metrics = earlyMetrics;
+      decodeProgress = earlyMetrics ? null : (earlyProgress ?? 0);
       playing = false;
       soloBox = null;
       pinnedHarmonicHz = null;
       clipIdx = -1;
       renderer?.setDocument(meta);
+      if (earlyMetrics) {
+        renderer?.setMetrics(earlyMetrics);
+      }
       renderer?.setLoopEnabled(loopEnabled);
       if (client.isNativeHost) {
         void client.setBandpass(meta.docId, false, 20, 20000, bandpassSlopeDb).catch(() => {});
@@ -338,6 +360,7 @@
       liveMessage = i18n.t("status.loaded", { name: meta.filePath.split(/[\\/]/).pop() ?? meta.filePath });
     } catch (err) {
       if (reqSeq === openReqSeq) {
+        openingDocId = null;
         liveMessage = i18n.t("status.openFailed", { msg: err instanceof Error ? err.message : String(err) });
       }
     }
@@ -345,7 +368,11 @@
 
   function loadDemoSignal(): void {
     ++openReqSeq;
+    ++configReqSeq;
     ++playbackReqSeq;
+    openingDocId = null;
+    pendingMetricsByDoc.clear();
+    pendingProgressByDoc.clear();
     window.clearTimeout(configDebounceTimer);
     if (activeDoc && !isDemoMode && client.isNativeHost) {
       void client.closeDocument(activeDoc.docId).catch(() => {});
@@ -438,11 +465,12 @@
 
   function playOrSeek(timeSec?: number): void {
     if (!activeDoc || isDemoMode) return;
+    const docId = activeDoc.docId;
     const seq = ++playbackReqSeq;
     const loopRange: [number, number] | null = soloBox ? [soloBox.t0, soloBox.t1] : null;
     // Always invoke playback.play so clicking anywhere after natural EOF reliably resumes audio!
-    void client.play(activeDoc.docId, timeSec, loopRange, loopEnabled).then((a) => {
-      if (seq !== playbackReqSeq) return;
+    void client.play(docId, timeSec, loopRange, loopEnabled).then((a) => {
+      if (seq !== playbackReqSeq || activeDoc?.docId !== docId) return;
       playing = a.playing;
       renderer?.setPlaybackAnchor(a);
     });
@@ -469,9 +497,10 @@
   async function togglePlayback(): Promise<void> {
     if (!activeDoc || isDemoMode) return;
     if (playing) {
+      const docId = activeDoc.docId;
       const seq = ++playbackReqSeq;
-      const a = await client.pause(activeDoc.docId);
-      if (seq !== playbackReqSeq) return;
+      const a = await client.pause(docId);
+      if (seq !== playbackReqSeq || activeDoc?.docId !== docId) return;
       playing = a.playing;
       renderer?.setPlaybackAnchor(a);
     } else {
@@ -481,15 +510,19 @@
 
   function clearLoopAndSolo(): void {
     if (!activeDoc || !soloBox) return;
+    const docId = activeDoc.docId;
     soloBox = null;
     renderer?.setLoopRange(null);
     renderer?.setBandpassRange(null);
     if (!isDemoMode) {
-      void client.setBandpass(activeDoc.docId, false, 20, 20000, bandpassSlopeDb);
+      void client.setBandpass(docId, false, 20, 20000, bandpassSlopeDb).catch(() => {});
       if (playing) {
-        void client
-          .play(activeDoc.docId, undefined, null, loopEnabled)
-          .then((a) => renderer?.setPlaybackAnchor(a));
+        const seq = ++playbackReqSeq;
+        void client.play(docId, undefined, null, loopEnabled).then((a) => {
+          if (seq !== playbackReqSeq || activeDoc?.docId !== docId) return;
+          playing = a.playing;
+          renderer?.setPlaybackAnchor(a);
+        });
       }
     }
     liveMessage = i18n.t("status.loopCleared");
@@ -741,29 +774,33 @@
     }
     if (!activeDoc || isDemoMode) return;
     window.clearTimeout(configDebounceTimer);
+    const reqDocId = activeDoc.docId;
+    const reqCfgSeq = ++configReqSeq;
+    const reqStft = { ...stft };
     configDebounceTimer = window.setTimeout(() => {
-      if (!activeDoc) return;
+      if (reqCfgSeq !== configReqSeq || activeDoc?.docId !== reqDocId) return;
       void client
-        .configureSpectrogram(activeDoc.docId, stft)
+        .configureSpectrogram(reqDocId, reqStft)
         .then((res) => {
+          if (reqCfgSeq !== configReqSeq || activeDoc?.docId !== reqDocId) return;
           currentLodLevels = res.lodLevels;
           renderer?.updateGeneration(res.generationId, res.lodLevels);
           const effectiveSize =
-            res.lodLevels[diag.targetLod]?.windowSize || res.lodLevels[0]?.windowSize || stft.windowSize;
-          if (stft.transformMode === "wavelet") {
+            res.lodLevels[diag.targetLod]?.windowSize || res.lodLevels[0]?.windowSize || reqStft.windowSize;
+          if (reqStft.transformMode === "wavelet") {
             liveMessage = i18n.t("status.waveletUpdated", {
-              q: stft.waveletQ ?? 24,
-              bpo: stft.waveletBinsPerOctave ?? 72,
+              q: reqStft.waveletQ ?? 24,
+              bpo: reqStft.waveletBinsPerOctave ?? 72,
             });
-          } else if (stft.transformMode === "multires") {
-            liveMessage = i18n.t("status.multiresUpdated", { size: effectiveSize, fn: stft.windowFn });
-          } else if (stft.transformMode === "reassigned") {
+          } else if (reqStft.transformMode === "multires") {
+            liveMessage = i18n.t("status.multiresUpdated", { size: effectiveSize, fn: reqStft.windowFn });
+          } else if (reqStft.transformMode === "reassigned") {
             liveMessage = i18n.t("status.reassignedUpdated", {
-              q: stft.waveletQ ?? 24,
-              bpo: stft.waveletBinsPerOctave ?? 72,
+              q: reqStft.waveletQ ?? 24,
+              bpo: reqStft.waveletBinsPerOctave ?? 72,
             });
           } else {
-            liveMessage = i18n.t("status.stftUpdated", { size: effectiveSize, fn: stft.windowFn });
+            liveMessage = i18n.t("status.stftUpdated", { size: effectiveSize, fn: reqStft.windowFn });
           }
         })
         .catch(() => {});
@@ -811,13 +848,16 @@
                 t1: formatTimeSec(box.t1, true),
               });
           if (!isDemoMode) {
+            const docId = activeDoc.docId;
+            const seq = ++playbackReqSeq;
             if (box.hasFreqBand) {
-              void client.setBandpass(activeDoc.docId, true, box.f0, box.f1, bandpassSlopeDb);
+              void client.setBandpass(docId, true, box.f0, box.f1, bandpassSlopeDb).catch(() => {});
             } else {
-              void client.setBandpass(activeDoc.docId, false, 20, 20000, bandpassSlopeDb);
+              void client.setBandpass(docId, false, 20, 20000, bandpassSlopeDb).catch(() => {});
             }
             const nextLoop = !hadSelection ? true : loopEnabled;
-            void client.play(activeDoc.docId, box.t0, [box.t0, box.t1], nextLoop).then((a) => {
+            void client.play(docId, box.t0, [box.t0, box.t1], nextLoop).then((a) => {
+              if (seq !== playbackReqSeq || activeDoc?.docId !== docId) return;
               playing = a.playing;
               renderer?.setPlaybackAnchor(a);
             });
@@ -874,13 +914,20 @@
         if (paths[0]) void openPath(paths[0]);
       }),
       client.on("document.progress", ({ docId, decodedRatio }) => {
-        if (activeDoc?.docId === docId) decodeProgress = decodedRatio;
+        if (activeDoc?.docId === docId) {
+          decodeProgress = decodedRatio;
+        } else if (openingDocId === docId) {
+          pendingProgressByDoc.set(docId, decodedRatio);
+        }
       }),
       client.on("document.metrics", (m) => {
-        if (activeDoc?.docId !== m.docId) return;
-        metrics = m;
-        decodeProgress = null;
-        renderer?.setMetrics(m);
+        if (activeDoc?.docId === m.docId) {
+          metrics = m;
+          decodeProgress = null;
+          renderer?.setMetrics(m);
+        } else if (openingDocId === m.docId) {
+          pendingMetricsByDoc.set(m.docId, m);
+        }
       }),
       client.on("playback.sync", (anchor) => {
         if (activeDoc?.docId !== anchor.docId) return;

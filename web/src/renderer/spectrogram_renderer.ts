@@ -188,14 +188,26 @@ export class SpectrogramRenderer {
   private cssWidth = 800;
   private cssHeight = 500;
   private dpr = 1;
-  private dirty = true;
+  private _dirty = true;
   private glDirty = true;
   private minimapDirty = true;
+  private destroyed = false;
   private rafId = 0;
   private lastRenderNow = performance.now();
   private fpsFrames = 0;
   private fpsLastTime = performance.now();
   private lastDiagEmit = performance.now();
+
+  private get dirty(): boolean {
+    return this._dirty;
+  }
+
+  private set dirty(v: boolean) {
+    this._dirty = v;
+    if (v && !this.destroyed) {
+      this.ensureLoopRunning();
+    }
+  }
 
   constructor(
     glCanvas: HTMLCanvasElement,
@@ -297,11 +309,13 @@ export class SpectrogramRenderer {
 
     this.viewport.setFreqScale(this.params.freqScale);
     this.resize();
-    this.startLoop();
+    this.ensureLoopRunning();
   }
 
   destroy(): void {
+    this.destroyed = true;
     cancelAnimationFrame(this.rafId);
+    this.rafId = 0;
     this.setOverviewCanvas(null);
     this.tileManager.clearAll();
     this.webgl.destroy();
@@ -771,49 +785,72 @@ export class SpectrogramRenderer {
     this.callbacks.onCrosshair?.(this.crosshair);
   }
 
-  private startLoop(): void {
-    const tick = (now: number): void => {
-      this.rafId = requestAnimationFrame(tick);
+  private readonly onRafTick = (now: number): void => {
+    this.rafId = 0;
+    if (this.destroyed) return;
 
-      if (this.anchor?.playing) {
-        this.playheadSec = this.getExtrapolatedPlayhead(now);
-        if (this.sliceVisible) this.tileManager.prefetchPlayheadTile(this.playheadSec);
-        this.dirty = true;
-      }
+    if (this.anchor?.playing) {
+      this.playheadSec = this.getExtrapolatedPlayhead(now);
+      if (this.sliceVisible) this.tileManager.prefetchPlayheadTile(this.playheadSec);
+      this._dirty = true;
+    }
 
-      if (
-        this.rtaPendingTimeSec !== null &&
-        !this.rtaInflight &&
-        now - this.rtaLastReqMs >= 15 &&
-        this.sliceVisible &&
-        this.doc
-      ) {
-        const nextT = this.rtaPendingTimeSec;
-        this.rtaPendingTimeSec = null;
-        this.scheduleRtaFetch(nextT, now);
-      }
+    if (
+      this.rtaPendingTimeSec !== null &&
+      !this.rtaInflight &&
+      now - this.rtaLastReqMs >= 15 &&
+      this.sliceVisible &&
+      this.doc
+    ) {
+      const nextT = this.rtaPendingTimeSec;
+      this.rtaPendingTimeSec = null;
+      this.scheduleRtaFetch(nextT, now);
+    }
 
-      if (this.dirty) {
-        this.dirty = false;
-        this.renderFrame(now);
-      }
+    if (this._dirty) {
+      this._dirty = false;
+      this.renderFrame(now);
+    }
 
-      this.fpsFrames++;
-      if (now - this.fpsLastTime >= 500) {
-        this.diagOut.fps = Math.round((this.fpsFrames * 1000) / (now - this.fpsLastTime));
-        this.fpsFrames = 0;
-        this.fpsLastTime = now;
-      }
-      if (now - this.lastDiagEmit >= 250) {
-        this.lastDiagEmit = now;
-        const st = this.tileManager.stats;
-        this.diagOut.cachedTiles = st.cachedTiles;
-        this.diagOut.vramMb = st.vramMb;
-        this.diagOut.inflightCount = st.inflightCount;
-        this.callbacks.onDiagnostics?.(this.diagOut);
-      }
-    };
-    this.rafId = requestAnimationFrame(tick);
+    this.fpsFrames++;
+    if (now - this.fpsLastTime >= 500) {
+      this.diagOut.fps = Math.round((this.fpsFrames * 1000) / (now - this.fpsLastTime));
+      this.fpsFrames = 0;
+      this.fpsLastTime = now;
+    }
+    if (now - this.lastDiagEmit >= 250) {
+      this.lastDiagEmit = now;
+      const st = this.tileManager.stats;
+      this.diagOut.cachedTiles = st.cachedTiles;
+      this.diagOut.vramMb = st.vramMb;
+      this.diagOut.inflightCount = st.inflightCount;
+      this.callbacks.onDiagnostics?.(this.diagOut);
+    }
+
+    // Idle sleep: only schedule the next animation frame when playback, dirty rendering,
+    // pending RTA throttling, or in-flight tile loads require continuous ticks.
+    const st = this.tileManager.stats;
+    const needsNextFrame =
+      this._dirty ||
+      Boolean(this.anchor?.playing) ||
+      this.rtaPendingTimeSec !== null ||
+      this.rtaInflight ||
+      st.inflightCount > 0;
+    if (needsNextFrame) {
+      this.ensureLoopRunning();
+    } else {
+      this.diagOut.cachedTiles = st.cachedTiles;
+      this.diagOut.vramMb = st.vramMb;
+      this.diagOut.inflightCount = st.inflightCount;
+      this.callbacks.onDiagnostics?.(this.diagOut);
+      this.fpsFrames = 0;
+      this.fpsLastTime = now;
+    }
+  };
+
+  private ensureLoopRunning(): void {
+    if (this.destroyed || this.rafId !== 0) return;
+    this.rafId = requestAnimationFrame(this.onRafTick);
   }
 
   private renderFrame(now: number): void {

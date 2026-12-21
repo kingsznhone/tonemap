@@ -343,6 +343,14 @@ void VulkanContext::init() {
     cpci.queueFamilyIndex = queue_family_;
     TONEMAP_VK_CHECK(vkCreateCommandPool(device_, &cpci, nullptr, &cmd_pool_));
 
+    // Allocate a single persistent primary command buffer once and reuse it across all submissions
+    // via vkResetCommandPool, avoiding unbounded per-tile vkAllocateCommandBuffers handle growth.
+    VkCommandBufferAllocateInfo cbai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    cbai.commandPool = cmd_pool_;
+    cbai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    cbai.commandBufferCount = 1;
+    TONEMAP_VK_CHECK(vkAllocateCommandBuffers(device_, &cbai, &cmd_));
+
     VkDescriptorPoolSize dps{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2048};
     VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     dpci.maxSets = 256;
@@ -444,6 +452,7 @@ void VulkanContext::teardown() noexcept {
         vkDestroyDevice(device_, nullptr);
         fence_ = VK_NULL_HANDLE;
         desc_pool_ = VK_NULL_HANDLE;
+        cmd_ = VK_NULL_HANDLE;
         cmd_pool_ = VK_NULL_HANDLE;
         device_ = VK_NULL_HANDLE;
     }
@@ -497,9 +506,10 @@ void VulkanContext::ensure_buf(
     VkMemoryPropertyFlags prefer) {
     const VkDeviceSize aligned = std::max<VkDeviceSize>(256, (need_sz + 255u) & ~VkDeviceSize{255u});
     if (b.buf != VK_NULL_HANDLE && b.size >= aligned) return;
+    const VkDeviceSize prev_size = b.size;
     destroy_buf(b);
 
-    const VkDeviceSize alloc_sz = (b.size == 0) ? aligned : std::max(aligned, b.size * 3 / 2);
+    const VkDeviceSize alloc_sz = (prev_size == 0) ? aligned : std::max(aligned, prev_size * 3 / 2);
     VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     ci.size = alloc_sz;
     ci.usage = usage;
@@ -605,16 +615,10 @@ VkDescriptorSet VulkanContext::alloc_ds(const ComputePipe& cp, const std::vector
 VkCommandBuffer VulkanContext::begin_cmd() {
     TONEMAP_VK_CHECK(vkResetCommandPool(device_, cmd_pool_, 0));
     TONEMAP_VK_CHECK(vkResetDescriptorPool(device_, desc_pool_, 0));
-    VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-    ai.commandPool = cmd_pool_;
-    ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    ai.commandBufferCount = 1;
-    VkCommandBuffer cmd = VK_NULL_HANDLE;
-    TONEMAP_VK_CHECK(vkAllocateCommandBuffers(device_, &ai, &cmd));
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    TONEMAP_VK_CHECK(vkBeginCommandBuffer(cmd, &bi));
-    return cmd;
+    TONEMAP_VK_CHECK(vkBeginCommandBuffer(cmd_, &bi));
+    return cmd_;
 }
 
 void VulkanContext::submit_wait(VkCommandBuffer cmd) {
@@ -624,7 +628,15 @@ void VulkanContext::submit_wait(VkCommandBuffer cmd) {
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cmd;
     TONEMAP_VK_CHECK(vkQueueSubmit(queue_, 1, &si, fence_));
-    TONEMAP_VK_CHECK(vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX));
+    // Bounded 3-second fence timeout so a hung GPU triggers fast fallback to CPU FFTW3.
+    constexpr uint64_t kFenceTimeoutNs = 3'000'000'000ULL;
+    const VkResult wr = vkWaitForFences(device_, 1, &fence_, VK_TRUE, kFenceTimeoutNs);
+    if (wr != VK_SUCCESS) {
+        if (wr == VK_TIMEOUT || wr == VK_ERROR_DEVICE_LOST) {
+            mark_device_lost();
+        }
+        throw VkError("vkWaitForFences", wr);
+    }
 }
 
 void VulkanContext::barrier_compute(VkCommandBuffer cmd) noexcept {

@@ -371,6 +371,7 @@ bool AudioDecoder::open(const std::string& utf8_path, std::string* error_out) {
     if (!impl_->init_stream(default_stream, sample_rate_, channels_, error_out)) {
         return false;
     }
+    active_stream_index_.store(static_cast<uint32_t>(default_stream), std::memory_order_release);
 
     AVStream* active = impl_->fmt_ctx->streams[default_stream];
     double dur = 0.0;
@@ -417,6 +418,7 @@ bool AudioDecoder::select_stream(uint32_t stream_index, std::string* error_out) 
     if (!impl_->init_stream(static_cast<int>(stream_index), sample_rate_, channels_, error_out)) {
         return false;
     }
+    active_stream_index_.store(stream_index, std::memory_order_release);
 
     chunk_samples_ = std::max(1u, sample_rate_ * 10u);
     seq_residual_.assign(channels_, {});
@@ -650,101 +652,153 @@ bool AudioDecoder::decode_window_by_seek(
         const double seek_sec = std::max(0.0, static_cast<double>(clamped_start) / static_cast<double>(sample_rate_) - preroll_sec);
         if (tb > 0.0) {
             const int64_t seek_ts = stream_start_ts + static_cast<int64_t>(seek_sec / tb);
-            av_seek_frame(fmt, impl_->seek_stream_index, seek_ts, AVSEEK_FLAG_BACKWARD);
+            if (av_seek_frame(fmt, impl_->seek_stream_index, seek_ts, AVSEEK_FLAG_BACKWARD) < 0) {
+                impl_->seek_cursor_sample = -1;
+                return false;
+            }
         }
         avcodec_flush_buffers(cctx);
+        // Reset any buffered samples in SwrContext after a seek discontinuity.
+        (void)swr_convert(swr, nullptr, 0, nullptr, 0);
         impl_->seek_cursor_sample = -1;
     }
 
     constexpr float kHalf = 0.5f;
     int64_t current_sample = impl_->seek_cursor_sample;
+    size_t filled_samples = 0;
     bool done = false;
+
+    auto write_converted = [&](const std::vector<std::vector<float>>& tmp, int conv) {
+        if (conv <= 0) return;
+        const int64_t frame_end = current_sample + conv;
+        const int64_t overlap_start = std::max(start_sample, current_sample);
+        const int64_t overlap_end = std::min(req_end, frame_end);
+        if (overlap_end > overlap_start) {
+            const size_t src_off = static_cast<size_t>(overlap_start - current_sample);
+            const size_t dst_off = static_cast<size_t>(overlap_start - start_sample);
+            const size_t n = static_cast<size_t>(overlap_end - overlap_start);
+            if (channels_ == 1) {
+                if (mode != ChannelMode::Side) {
+                    std::memcpy(out.data() + dst_off, tmp[0].data() + src_off, n * sizeof(float));
+                }
+            } else {
+                switch (mode) {
+                    case ChannelMode::Left:
+                        std::memcpy(out.data() + dst_off, tmp[0].data() + src_off, n * sizeof(float));
+                        break;
+                    case ChannelMode::Right:
+                        std::memcpy(out.data() + dst_off, tmp[std::min(1u, channels_ - 1u)].data() + src_off, n * sizeof(float));
+                        break;
+                    case ChannelMode::Mid:
+                        for (size_t i = 0; i < n; ++i) {
+                            out[dst_off + i] = (tmp[0][src_off + i] + tmp[1][src_off + i]) * kHalf;
+                        }
+                        break;
+                    case ChannelMode::Side:
+                        for (size_t i = 0; i < n; ++i) {
+                            out[dst_off + i] = (tmp[0][src_off + i] - tmp[1][src_off + i]) * kHalf;
+                        }
+                        break;
+                    case ChannelMode::ChannelIndex: {
+                        const uint32_t ci = std::min(channel_index, channels_ - 1u);
+                        std::memcpy(out.data() + dst_off, tmp[ci].data() + src_off, n * sizeof(float));
+                        break;
+                    }
+                    case ChannelMode::MonoMix:
+                    default: {
+                        const float sc = 1.0f / static_cast<float>(channels_);
+                        for (size_t i = 0; i < n; ++i) {
+                            float sum = 0.0f;
+                            for (uint32_t c = 0; c < channels_; ++c) sum += tmp[c][src_off + i];
+                            out[dst_off + i] = sum * sc;
+                        }
+                        break;
+                    }
+                }
+            }
+            filled_samples += n;
+        }
+        current_sample = frame_end;
+        if (current_sample >= req_end) {
+            done = true;
+        }
+    };
+
+    auto drain_frames = [&](int64_t pkt_pts) {
+        while (avcodec_receive_frame(cctx, frame) == 0) {
+            if (current_sample < 0) {
+                if (frame->best_effort_timestamp != AV_NOPTS_VALUE && tb > 0.0) {
+                    const double t = static_cast<double>(frame->best_effort_timestamp - stream_start_ts) * tb;
+                    current_sample = std::max<int64_t>(0, static_cast<int64_t>(std::llround(t * static_cast<double>(sample_rate_))));
+                } else if (pkt_pts != AV_NOPTS_VALUE && tb > 0.0) {
+                    const double t = static_cast<double>(pkt_pts - stream_start_ts) * tb;
+                    current_sample = std::max<int64_t>(0, static_cast<int64_t>(std::llround(t * static_cast<double>(sample_rate_))));
+                } else {
+                    current_sample = clamped_start;
+                }
+            }
+
+            const int out_s = swr_get_out_samples(swr, frame->nb_samples);
+            if (out_s > 0) {
+                std::vector<std::vector<float>> tmp(channels_, std::vector<float>(static_cast<size_t>(out_s)));
+                std::vector<uint8_t*> ptrs(channels_);
+                for (uint32_t c = 0; c < channels_; ++c) {
+                    ptrs[c] = reinterpret_cast<uint8_t*>(tmp[c].data());
+                }
+                const int conv = swr_convert(
+                    swr, ptrs.data(), out_s,
+                    const_cast<const uint8_t**>(frame->extended_data), frame->nb_samples);
+                write_converted(tmp, conv);
+            }
+            av_frame_unref(frame);
+            if (done) break;
+        }
+    };
+
     while (!done && av_read_frame(fmt, pkt) >= 0) {
         if (pkt->stream_index == impl_->seek_stream_index) {
             const int64_t pkt_pts = (pkt->pts != AV_NOPTS_VALUE) ? pkt->pts : pkt->dts;
             if (avcodec_send_packet(cctx, pkt) == 0) {
-                while (avcodec_receive_frame(cctx, frame) == 0) {
-                    if (current_sample < 0) {
-                        if (frame->best_effort_timestamp != AV_NOPTS_VALUE && tb > 0.0) {
-                            const double t = static_cast<double>(frame->best_effort_timestamp - stream_start_ts) * tb;
-                            current_sample = std::max<int64_t>(0, static_cast<int64_t>(std::llround(t * static_cast<double>(sample_rate_))));
-                        } else if (pkt_pts != AV_NOPTS_VALUE && tb > 0.0) {
-                            const double t = static_cast<double>(pkt_pts - stream_start_ts) * tb;
-                            current_sample = std::max<int64_t>(0, static_cast<int64_t>(std::llround(t * static_cast<double>(sample_rate_))));
-                        } else {
-                            current_sample = clamped_start;
-                        }
-                    }
-
-                    const int out_s = swr_get_out_samples(swr, frame->nb_samples);
-                    if (out_s > 0) {
-                        std::vector<std::vector<float>> tmp(channels_, std::vector<float>(static_cast<size_t>(out_s)));
-                        std::vector<uint8_t*> ptrs(channels_);
-                        for (uint32_t c = 0; c < channels_; ++c) {
-                            ptrs[c] = reinterpret_cast<uint8_t*>(tmp[c].data());
-                        }
-                        const int conv = swr_convert(
-                            swr, ptrs.data(), out_s,
-                            const_cast<const uint8_t**>(frame->extended_data), frame->nb_samples);
-                        if (conv > 0) {
-                            const int64_t frame_end = current_sample + conv;
-                            const int64_t overlap_start = std::max(start_sample, current_sample);
-                            const int64_t overlap_end = std::min(req_end, frame_end);
-                            if (overlap_end > overlap_start) {
-                                const size_t src_off = static_cast<size_t>(overlap_start - current_sample);
-                                const size_t dst_off = static_cast<size_t>(overlap_start - start_sample);
-                                const size_t n = static_cast<size_t>(overlap_end - overlap_start);
-                                if (channels_ == 1) {
-                                    if (mode != ChannelMode::Side) {
-                                        std::memcpy(out.data() + dst_off, tmp[0].data() + src_off, n * sizeof(float));
-                                    }
-                                } else {
-                                    switch (mode) {
-                                        case ChannelMode::Left:
-                                            std::memcpy(out.data() + dst_off, tmp[0].data() + src_off, n * sizeof(float));
-                                            break;
-                                        case ChannelMode::Right:
-                                            std::memcpy(out.data() + dst_off, tmp[std::min(1u, channels_ - 1u)].data() + src_off, n * sizeof(float));
-                                            break;
-                                        case ChannelMode::Mid:
-                                            for (size_t i = 0; i < n; ++i) {
-                                                out[dst_off + i] = (tmp[0][src_off + i] + tmp[1][src_off + i]) * kHalf;
-                                            }
-                                            break;
-                                        case ChannelMode::Side:
-                                            for (size_t i = 0; i < n; ++i) {
-                                                out[dst_off + i] = (tmp[0][src_off + i] - tmp[1][src_off + i]) * kHalf;
-                                            }
-                                            break;
-                                        case ChannelMode::ChannelIndex: {
-                                            const uint32_t ci = std::min(channel_index, channels_ - 1u);
-                                            std::memcpy(out.data() + dst_off, tmp[ci].data() + src_off, n * sizeof(float));
-                                            break;
-                                        }
-                                        case ChannelMode::MonoMix:
-                                        default: {
-                                            const float sc = 1.0f / static_cast<float>(channels_);
-                                            for (size_t i = 0; i < n; ++i) {
-                                                float sum = 0.0f;
-                                                for (uint32_t c = 0; c < channels_; ++c) sum += tmp[c][src_off + i];
-                                                out[dst_off + i] = sum * sc;
-                                            }
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-                            current_sample = frame_end;
-                            if (current_sample >= req_end) {
-                                done = true;
-                            }
-                        }
-                    }
-                    av_frame_unref(frame);
-                }
+                drain_frames(pkt_pts);
             }
         }
         av_packet_unref(pkt);
+    }
+
+    // Flush delayed codec and swresample frames when reaching stream EOF before req_end.
+    if (!done) {
+        if (avcodec_send_packet(cctx, nullptr) == 0) {
+            drain_frames(AV_NOPTS_VALUE);
+        }
+        const int64_t delayed = swr_get_delay(swr, static_cast<int64_t>(sample_rate_));
+        if (!done && delayed > 0 && current_sample >= 0) {
+            const int out_s = static_cast<int>(std::min<int64_t>(delayed + 64, 16384));
+            std::vector<std::vector<float>> tmp(channels_, std::vector<float>(static_cast<size_t>(out_s)));
+            std::vector<uint8_t*> ptrs(channels_);
+            for (uint32_t c = 0; c < channels_; ++c) {
+                ptrs[c] = reinterpret_cast<uint8_t*>(tmp[c].data());
+            }
+            const int conv = swr_convert(swr, ptrs.data(), out_s, nullptr, 0);
+            write_converted(tmp, conv);
+        }
+    }
+
+    // Validate actual sample coverage: if sparse seek yielded zero samples or missed a large
+    // portion of the expected in-bounds range (e.g. FLAC timestamp-seek failure near EOF),
+    // report failure so read_mono() falls back to safe sequential/chunk decoding.
+    const int64_t avail_end = (total_samples_ > 0)
+        ? std::min(req_end, static_cast<int64_t>(total_samples_))
+        : req_end;
+    const size_t expected_samples = (avail_end > clamped_start)
+        ? static_cast<size_t>(avail_end - clamped_start)
+        : 0u;
+    if (expected_samples > 0 &&
+        (filled_samples == 0 ||
+         (filled_samples < expected_samples &&
+          (expected_samples - filled_samples) > std::max<size_t>(256u, expected_samples / 8u)))) {
+        impl_->seek_cursor_sample = -1;
+        out.assign(count, 0.0f);
+        return false;
     }
 
     impl_->seek_cursor_sample = current_sample;

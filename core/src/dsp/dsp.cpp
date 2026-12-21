@@ -336,6 +336,9 @@ std::optional<RenderedTile> compute_tile(
 }
 
 ComputeBackendInfo compute_backend_info() {
+    if (!vk::is_enabled()) {
+        return ComputeBackendInfo{ComputeBackendKind::Cpu, "CPU (FFTW3)", ""};
+    }
     return vk::backend_info();
 }
 

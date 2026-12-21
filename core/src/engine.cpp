@@ -123,8 +123,13 @@ public:
     }
 
     ~WorkerPool() {
+        shutdown();
+    }
+
+    void shutdown() {
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            if (stopping_) return;
             stopping_ = true;
         }
         cv_.notify_all();
@@ -133,6 +138,7 @@ public:
                 worker.join();
             }
         }
+        workers_.clear();
     }
 
     void enqueue(std::function<void()> task) {
@@ -205,7 +211,6 @@ struct DocumentState {
 struct Engine::Impl {
     size_t pcm_cache_bytes;
     TileLruCache tile_cache;
-    WorkerPool tile_pool;
     PlaybackEngine playback;
 
     std::mutex cb_mutex;
@@ -217,6 +222,10 @@ struct Engine::Impl {
     std::atomic<uint32_t> next_generation{1};
     std::once_flag prewarm_once;
     std::thread gpu_prewarm_thread;
+    std::atomic<bool> shutting_down{false};
+    // Declared LAST so C++ reverse-order destruction always stops & joins tile workers
+    // before docs_mutex, docs, tile_cache, or callbacks are destroyed.
+    WorkerPool tile_pool;
 
     Impl(size_t pcm_bytes, size_t tile_bytes)
         : pcm_cache_bytes(pcm_bytes),
@@ -225,11 +234,12 @@ struct Engine::Impl {
           // CPU headroom for WebView2/GPU compositing and bound peak scratch RAM across workers.
           tile_pool(std::clamp<size_t>(std::thread::hardware_concurrency() / 2u, 2u, 6u)) {}
 
-    ~Impl() {
+    void shutdown() {
+        shutting_down.store(true, std::memory_order_release);
         playback.stop();
-        if (gpu_prewarm_thread.joinable()) {
-            gpu_prewarm_thread.join();
-        }
+
+        // 1. Mark every open document closed and detach from `docs` FIRST so any in-flight
+        //    or queued tile workers abort immediately instead of running full DSP work.
         std::vector<std::shared_ptr<DocumentState>> to_close;
         {
             std::lock_guard<std::mutex> lock(docs_mutex);
@@ -239,11 +249,23 @@ struct Engine::Impl {
             }
             docs.clear();
         }
+
+        // 2. Stop and join all tile worker threads BEFORE any member state is destroyed.
+        tile_pool.shutdown();
+
+        // 3. Join async Vulkan prewarm and background metrics threads.
+        if (gpu_prewarm_thread.joinable()) {
+            gpu_prewarm_thread.join();
+        }
         for (auto& doc : to_close) {
             if (doc->metrics_thread.joinable()) {
                 doc->metrics_thread.join();
             }
         }
+    }
+
+    ~Impl() {
+        shutdown();
     }
 
     std::shared_ptr<DocumentState> find_doc(const std::string& doc_id) {
@@ -257,6 +279,12 @@ Engine::Engine(size_t pcm_cache_bytes, size_t tile_cache_bytes)
     : impl_(std::make_unique<Impl>(pcm_cache_bytes, tile_cache_bytes)) {}
 
 Engine::~Engine() = default;
+
+void Engine::shutdown() {
+    if (impl_) {
+        impl_->shutdown();
+    }
+}
 
 void Engine::set_callbacks(EngineCallbacks callbacks) {
     {
@@ -292,9 +320,7 @@ std::optional<AudioDocumentMeta> Engine::open_document(
     doc->decoder = decoder;
 
     SpectrogramConfig default_cfg{};
-    if (!decoder->meta().streams.empty()) {
-        default_cfg.stream_index = decoder->meta().streams[0].index;
-    }
+    default_cfg.stream_index = decoder->active_stream_index();
     default_cfg.window_size = default_stft_window_size(decoder->sample_rate());
     doc->config = sanitize_config(default_cfg);
     doc->config_hash = hash_spectrogram_config(doc->config);
@@ -490,8 +516,14 @@ void Engine::render_tile_async(
     uint32_t lod,
     uint32_t tile_x,
     std::function<void(TileResult)> on_complete) {
+    if (impl_->shutting_down.load(std::memory_order_acquire)) {
+        if (on_complete) on_complete({TileStatus::Cancelled, {}});
+        return;
+    }
     impl_->tile_pool.enqueue([this, doc_id, generation_id, lod, tile_x, cb = std::move(on_complete)]() mutable {
-        TileResult res = render_tile(doc_id, generation_id, lod, tile_x);
+        TileResult res = impl_->shutting_down.load(std::memory_order_acquire)
+            ? TileResult{TileStatus::Cancelled, {}}
+            : render_tile(doc_id, generation_id, lod, tile_x);
         if (cb) {
             cb(std::move(res));
         }

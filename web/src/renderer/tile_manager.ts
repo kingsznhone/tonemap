@@ -27,6 +27,11 @@ export interface GpuTile {
   texture: WebGLTexture;
   quantizedDb: Uint16Array;
   stereoPan?: Uint8Array;
+  /** Estimated GPU texture bytes (RG8 / RGBA8). */
+  vramBytes: number;
+  /** Retained CPU JS typed-array bytes (quantizedDb + stereoPan). */
+  cpuBytes: number;
+  /** Combined GPU + CPU bytes accounted against the LRU tile budget. */
   byteSize: number;
   lastUsedFrame: number;
 }
@@ -43,7 +48,7 @@ function hzToMel(hz: number): number {
   return 2595.0 * Math.log10(1.0 + Math.max(0, hz) / 700.0);
 }
 
-const MAX_GPU_CACHE_BYTES = 1024 * 1024 * 1024; // 1 GB GPU LRU cache
+const MAX_GPU_CACHE_BYTES = 512 * 1024 * 1024; // 512 MB combined GPU + CPU tile LRU budget
 // Bound concurrent native tile fetches so rapid panning drops stale tiles in JS before
 // saturating the C++ WorkerPool with off-screen work.
 const MAX_CONCURRENT_FETCHES = 6;
@@ -76,6 +81,7 @@ export class TileManager {
   private readonly playheadKeys = new Set<string>();
   private readonly visibleKeys = new Set<string>();
   private cacheBytes = 0;
+  private vramCacheBytes = 0;
   private frameCounter = 0;
 
   private docId = "";
@@ -117,12 +123,14 @@ export class TileManager {
     }
     this.cache.clear();
     this.cacheBytes = 0;
+    this.vramCacheBytes = 0;
   }
 
-  get stats(): { cachedTiles: number; vramMb: number; inflightCount: number } {
+  get stats(): { cachedTiles: number; vramMb: number; totalCacheMb: number; inflightCount: number } {
     return {
       cachedTiles: this.cache.size,
-      vramMb: this.cacheBytes / (1024 * 1024),
+      vramMb: this.vramCacheBytes / (1024 * 1024),
+      totalCacheMb: this.cacheBytes / (1024 * 1024),
       inflightCount: this.inflight.size,
     };
   }
@@ -700,7 +708,9 @@ export class TileManager {
     const freqMinHz = lodInfo?.freqMinHz ?? 0;
     const freqMaxHz = lodInfo?.freqMaxHz ?? 0;
 
-    const byteSize = parsed.width * uploadHeight * bpp;
+    const vramBytes = parsed.width * uploadHeight * bpp;
+    const cpuBytes = parsed.quantizedDb.byteLength + (parsed.stereoPan?.byteLength ?? 0);
+    const byteSize = vramBytes + cpuBytes;
     const gpuTile: GpuTile = {
       key,
       docId,
@@ -720,6 +730,8 @@ export class TileManager {
       texture: tex,
       quantizedDb: parsed.quantizedDb,
       stereoPan: parsed.stereoPan,
+      vramBytes,
+      cpuBytes,
       byteSize,
       lastUsedFrame: this.frameCounter,
     };
@@ -728,10 +740,12 @@ export class TileManager {
     if (existing) {
       gl.deleteTexture(existing.texture);
       this.cacheBytes -= existing.byteSize;
+      this.vramCacheBytes -= existing.vramBytes;
     }
 
     this.cache.set(key, gpuTile);
     this.cacheBytes += byteSize;
+    this.vramCacheBytes += vramBytes;
     this.evictLruIfNeeded();
   }
 
@@ -739,6 +753,7 @@ export class TileManager {
     while (this.cacheBytes > MAX_GPU_CACHE_BYTES && this.cache.size > 4) {
       let oldestKey: string | null = null;
       let oldestFrame = Infinity;
+      // Pass 1: evict unprotected off-screen non-LOD-0 tiles first.
       for (const [k, tile] of this.cache.entries()) {
         if (tile.lod === 0 || this.playheadKeys.has(k) || this.visibleKeys.has(k)) continue;
         if (tile.lastUsedFrame < oldestFrame) {
@@ -746,11 +761,23 @@ export class TileManager {
           oldestKey = k;
         }
       }
+      // Pass 2 (hard ceiling fallback, F-10): if protected tiles alone exceed the budget,
+      // allow evicting the oldest non-LOD-0 tile so total memory stays strictly bounded.
+      if (!oldestKey) {
+        for (const [k, tile] of this.cache.entries()) {
+          if (tile.lod === 0) continue;
+          if (tile.lastUsedFrame < oldestFrame) {
+            oldestFrame = tile.lastUsedFrame;
+            oldestKey = k;
+          }
+        }
+      }
       if (!oldestKey) break;
       const victim = this.cache.get(oldestKey);
       if (!victim) break;
       this.gl.deleteTexture(victim.texture);
       this.cacheBytes -= victim.byteSize;
+      this.vramCacheBytes -= victim.vramBytes;
       this.cache.delete(oldestKey);
     }
   }
