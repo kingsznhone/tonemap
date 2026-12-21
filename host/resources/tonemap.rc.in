@@ -1,6 +1,8 @@
 #include "resource.h"
 #include <winver.h>
 
+#pragma code_page(65001)
+
 IDI_APP_ICON ICON "@TONEMAP_ICO_PATH@"
 
 VS_VERSION_INFO VERSIONINFO

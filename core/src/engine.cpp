@@ -461,9 +461,10 @@ std::vector<uint8_t> Engine::sample_stereo_scope(
     if (!doc || doc->closed.load(std::memory_order_acquire)) return {};
 
     const uint32_t sr = std::max(1u, doc->decoder->sample_rate());
-    const uint32_t pts = std::clamp(max_points, 64u, 1024u);
-    // ~24 ms stereo window so Lissajous loops show rich phase geometry across bass & mids
-    const uint32_t window_frames = std::clamp(static_cast<uint32_t>(sr / 40u), pts, 4096u);
+    const uint32_t pts = std::clamp(max_points, 64u, 16384u);
+    // Keep every sample in a 25 ms window, including high-sample-rate sources.
+    // The hard cap bounds payloads to 128 KiB for unusually high sample rates.
+    const uint32_t window_frames = std::clamp(sr / 40u, 64u, 16384u);
     const int64_t center = static_cast<int64_t>(std::llround(std::max(0.0, time_sec) * static_cast<double>(sr)));
     const int64_t start = std::max<int64_t>(0, center - static_cast<int64_t>(window_frames / 2u));
 
@@ -471,7 +472,7 @@ std::vector<uint8_t> Engine::sample_stereo_scope(
     const size_t read = doc->decoder->read_stereo_interleaved(start, window_frames, interleaved.data());
     if (read == 0) return {};
 
-    // Compute exact Pearson L/R phase correlation and L/R RMS balance across the full 24ms window
+    // Normalized L/R cross-correlation and RMS balance across the full window.
     double sum_ll = 0.0;
     double sum_rr = 0.0;
     double sum_lr = 0.0;
@@ -500,9 +501,11 @@ std::vector<uint8_t> Engine::sample_stereo_scope(
     append_le_f32(out, correlation);
     append_le_f32(out, balance);
 
-    const double stride = static_cast<double>(read) / static_cast<double>(out_count);
+    // Joining strided samples draws chords across missing waveform detail. A limited
+    // caller gets a shorter centered trace instead; metering still uses the full window.
+    const size_t first = (read - out_count) / 2u;
     for (uint32_t i = 0; i < out_count; ++i) {
-        const size_t idx = std::min(read - 1, static_cast<size_t>(std::floor(static_cast<double>(i) * stride)));
+        const size_t idx = first + i;
         append_le_f32(out, interleaved[idx * 2u]);
         append_le_f32(out, interleaved[idx * 2u + 1u]);
     }

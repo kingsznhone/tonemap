@@ -60,6 +60,7 @@ vcpkg install --triplet x64-windows-static --overlay-triplets=cmake/ci-triplets 
 # 2. 类型检查并构建前端（产出 web/dist，供宿主编译期内嵌）
 cd web
 npm ci
+npm test
 npm run build
 cd ..
 

@@ -22,19 +22,46 @@ function lufsToY(lufs: number, top: number, h: number): number {
 export class OverviewStripLayer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
+  private readonly bgCanvas: HTMLCanvasElement;
+  private readonly bgCtx: CanvasRenderingContext2D;
+  private backgroundState: {
+    metrics: AudioMetrics | null;
+    spec: HTMLCanvasElement;
+    mode: OverviewMode;
+    hasDoc: boolean;
+    duration: number;
+    start: number;
+    end: number;
+    loopStart: number | undefined;
+    loopEnd: number | undefined;
+    plotX: number;
+    plotW: number;
+    dpr: number;
+  } | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("Overview strip 2D canvas unavailable");
     this.ctx = ctx;
+    this.bgCanvas = canvas.ownerDocument.createElement("canvas");
+    const bgCtx = this.bgCanvas.getContext("2d");
+    if (!bgCtx) throw new Error("Overview strip background canvas unavailable");
+    this.bgCtx = bgCtx;
   }
 
   resize(pw: number, ph: number): void {
     if (this.canvas.width !== pw || this.canvas.height !== ph) {
       this.canvas.width = pw;
       this.canvas.height = ph;
+      this.bgCanvas.width = pw;
+      this.bgCanvas.height = ph;
+      this.invalidateBackground();
     }
+  }
+
+  invalidateBackground(): void {
+    this.backgroundState = null;
   }
 
   private sampleShortTermLufsAt(metrics: AudioMetrics | null, timeSec: number): number | null {
@@ -65,7 +92,97 @@ export class OverviewStripLayer {
     hoverTimeSec: number,
     sampleTimeSec: number,
   ): void {
+    const previous = this.backgroundState;
+    if (!previous || previous.metrics !== metrics || previous.spec !== specCacheCanvas ||
+        previous.mode !== mode || previous.hasDoc !== hasDoc || previous.duration !== viewport.durationSec ||
+        previous.start !== viewport.tStart || previous.end !== viewport.tEnd ||
+        previous.loopStart !== loopRange?.[0] || previous.loopEnd !== loopRange?.[1] ||
+        previous.plotX !== plot.x || previous.plotW !== plot.w || previous.dpr !== dpr) {
+      this.rebuildBackground(plot, dpr, viewport, metrics, specCacheCanvas, mode, hasDoc, loopRange);
+      this.backgroundState = {
+        metrics, spec: specCacheCanvas, mode, hasDoc, duration: viewport.durationSec,
+        start: viewport.tStart, end: viewport.tEnd, loopStart: loopRange?.[0], loopEnd: loopRange?.[1],
+        plotX: plot.x, plotW: plot.w, dpr,
+      };
+    }
     const ctx = this.ctx;
+    const cw = this.canvas.width / dpr;
+    const ch = this.canvas.height / dpr;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.bgCanvas, 0, 0);
+    if (!hasDoc) {
+      ctx.restore();
+      return;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const dur = Math.max(0.05, viewport.durationSec);
+    const timeToX = (t: number): number => plot.x + Math.min(1, Math.max(0, t / dur)) * plot.w;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(plot.x, 1, plot.w, ch - 2);
+    ctx.clip();
+
+    // 7. Playhead & hover hairline
+    const px = timeToX(playheadSec);
+    ctx.strokeStyle = "#22d3ee";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(px, 1);
+    ctx.lineTo(px, ch - 1);
+    ctx.stroke();
+
+    if (hovering) {
+      const hx = timeToX(hoverTimeSec);
+      ctx.strokeStyle = "rgba(248, 250, 252, 0.42)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 2]);
+      ctx.beginPath();
+      ctx.moveTo(hx, 1);
+      ctx.lineTo(hx, ch - 1);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    ctx.restore();
+
+    // Outer subtle border around track area
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(plot.x - 0.5, 0.5, plot.w + 1, ch - 1);
+
+    // Right gutter (above colorbar): Live Short-Term LUFS readout
+    const gutterX = plot.x + plot.w + 4;
+    const gutterW = Math.max(20, cw - gutterX - 2);
+    const liveSt = this.sampleShortTermLufsAt(metrics, sampleTimeSec);
+    ctx.font = "600 10px 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const gx = gutterX + gutterW * 0.5;
+    ctx.fillStyle = "#64748b";
+    ctx.fillText("ST", gx, ch * 0.3);
+    if (liveSt !== null && liveSt > -69.5) {
+      ctx.fillStyle = liveSt > -8 ? "#fb7185" : liveSt > -13 ? "#fbbf24" : "#34d399";
+      ctx.fillText(liveSt.toFixed(1), gx, ch * 0.68);
+    } else {
+      ctx.fillStyle = "#64748b";
+      ctx.fillText("—", gx, ch * 0.68);
+    }
+
+    ctx.restore();
+  }
+
+  private rebuildBackground(
+    plot: PlotRect,
+    dpr: number,
+    viewport: Viewport,
+    metrics: AudioMetrics | null,
+    specCacheCanvas: HTMLCanvasElement,
+    mode: OverviewMode,
+    hasDoc: boolean,
+    loopRange: [number, number] | null,
+  ): void {
+    const ctx = this.bgCtx;
     const cw = this.canvas.width / dpr;
     const ch = this.canvas.height / dpr;
 
@@ -236,52 +353,7 @@ export class OverviewStripLayer {
       ctx.strokeRect(vx0 + 0.5, 1.5, Math.max(5, vx1 - vx0 - 1), ch - 3);
     }
 
-    // 7. Playhead & hover hairline
-    const px = timeToX(playheadSec);
-    ctx.strokeStyle = "#22d3ee";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(px, 1);
-    ctx.lineTo(px, ch - 1);
-    ctx.stroke();
-
-    if (hovering) {
-      const hx = timeToX(hoverTimeSec);
-      ctx.strokeStyle = "rgba(248, 250, 252, 0.42)";
-      ctx.lineWidth = 1;
-      ctx.setLineDash([2, 2]);
-      ctx.beginPath();
-      ctx.moveTo(hx, 1);
-      ctx.lineTo(hx, ch - 1);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
     ctx.restore();
-
-    // Outer subtle border around track area
-    ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(plot.x - 0.5, 0.5, plot.w + 1, ch - 1);
-
-    // Right gutter (above colorbar): Live Short-Term LUFS readout
-    const gutterX = plot.x + plot.w + 4;
-    const gutterW = Math.max(20, cw - gutterX - 2);
-    const liveSt = this.sampleShortTermLufsAt(metrics, sampleTimeSec);
-    ctx.font = "600 10px 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    const gx = gutterX + gutterW * 0.5;
-    ctx.fillStyle = "#64748b";
-    ctx.fillText("ST", gx, ch * 0.3);
-    if (liveSt !== null && liveSt > -69.5) {
-      ctx.fillStyle = liveSt > -8 ? "#fb7185" : liveSt > -13 ? "#fbbf24" : "#34d399";
-      ctx.fillText(liveSt.toFixed(1), gx, ch * 0.68);
-    } else {
-      ctx.fillStyle = "#64748b";
-      ctx.fillText("—", gx, ch * 0.68);
-    }
-
     ctx.restore();
   }
 

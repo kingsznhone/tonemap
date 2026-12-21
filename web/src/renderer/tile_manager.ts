@@ -402,7 +402,9 @@ export class TileManager {
 
     this.fetcher(docId, gen, lod, tileX, ctrl.signal)
       .then((parsed) => {
+        if (this.inflight.get(key) !== ctrl) return;
         this.inflight.delete(key);
+        if (ctrl.signal.aborted) return;
         if (!parsed || this.docId !== docId || this.generationId !== gen) {
           return;
         }
@@ -413,7 +415,7 @@ export class TileManager {
         this.onTileReady(lod);
       })
       .catch((err: unknown) => {
-        this.inflight.delete(key);
+        if (this.inflight.get(key) === ctrl) this.inflight.delete(key);
         if (err instanceof DOMException && err.name === "AbortError") {
           return;
         }

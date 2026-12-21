@@ -86,11 +86,12 @@ public:
     [[nodiscard]] std::optional<AudioMetrics> compute_metrics_sync(const std::string& doc_id);
 
     /// Samples a ~25ms stereo PCM window centered at `time_sec` for the real-time Lissajous
-    /// vectorscope and Pearson L/R phase correlation meter. Returns a serialized TMS1 binary payload.
+    /// vectorscope and L/R correlation meter. Returns consecutive PCM pairs in a TMS1 payload.
+    /// A smaller point budget returns the centered contiguous part, never a strided polyline.
     [[nodiscard]] std::vector<uint8_t> sample_stereo_scope(
         const std::string& doc_id,
         double time_sec,
-        uint32_t max_points = 512);
+        uint32_t max_points = 16384);
 
     // Playback control (delegated to miniaudio PlaybackEngine)
     [[nodiscard]] PlaybackClockAnchor playback_play(

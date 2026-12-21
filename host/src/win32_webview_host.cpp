@@ -3,6 +3,7 @@
 #include "embedded_assets.hpp"
 #include "platform_host.hpp"
 #include "rpc_dispatcher.hpp"
+#include "serial_worker.hpp"
 #include "../resources/resource.h"
 
 #ifndef NOMINMAX
@@ -236,6 +237,13 @@ struct AppState {
 
     std::mutex queue_mutex;
     std::queue<std::function<void()>> ui_tasks;
+    std::unique_ptr<SerialWorker> scope_worker;
+
+    ~AppState() {
+        // Finish jobs while the UI queue, Engine and WebView still exist.
+        scope_worker.reset();
+        drain_ui_tasks();
+    }
 
     void post_ui(std::function<void()> fn) {
         {
@@ -277,7 +285,31 @@ struct AppState {
         const ParsedScopeUri& parsed,
         ICoreWebView2WebResourceRequestedEventArgs* args) {
         if (!env || !engine) return;
-        const auto payload = engine->sample_stereo_scope(parsed.doc_id, parsed.time_sec, 512u);
+        wil::com_ptr<ICoreWebView2Deferral> deferral;
+        if (FAILED(args->GetDeferral(&deferral))) return;
+        wil::com_ptr<ICoreWebView2WebResourceRequestedEventArgs> request = args;
+        if (!scope_worker) scope_worker = std::make_unique<SerialWorker>();
+        scope_worker->enqueue([this, parsed, request = std::move(request), deferral = std::move(deferral)]() mutable {
+            // A cache miss can decode audio or wait for the metrics decoder lock.
+            // Keep that work off the window's message thread and the tile queue.
+            std::vector<uint8_t> payload;
+            try {
+                payload = engine->sample_stereo_scope(parsed.doc_id, parsed.time_sec);
+            } catch (...) {
+                // Still complete the deferred request on the UI thread.
+            }
+            post_ui([this, payload = std::move(payload), request = std::move(request),
+                     deferral = std::move(deferral)]() {
+                complete_scope_request(payload, request.get());
+                deferral->Complete();
+            });
+        });
+    }
+
+    void complete_scope_request(
+        const std::vector<uint8_t>& payload,
+        ICoreWebView2WebResourceRequestedEventArgs* args) {
+        if (!env) return;
         wil::com_ptr<ICoreWebView2WebResourceResponse> resp;
         if (!payload.empty()) {
             wil::com_ptr<IStream> stream;

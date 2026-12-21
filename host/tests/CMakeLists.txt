@@ -1,0 +1,5 @@
+find_package(Catch2 3 CONFIG REQUIRED)
+add_executable(tonemap_host_tests serial_worker_tests.cpp)
+target_link_libraries(tonemap_host_tests PRIVATE tonemap_warnings Catch2::Catch2WithMain)
+include(Catch)
+catch_discover_tests(tonemap_host_tests)

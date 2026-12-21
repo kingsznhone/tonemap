@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { StereoScopeRenderer } from "../renderer/StereoScopeRenderer";
+  import { ScopeSamplingGate, scopeResponseMatches } from "../renderer/ScopeSampling";
   import type { StereoScopeFrame } from "../bridge/protocol";
   import { i18n } from "../i18n/i18n.svelte";
 
@@ -20,138 +22,24 @@
   let smoothCorr = 0;
   let smoothBal = 0;
 
-  function drawGraticule(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    const cx = w * 0.5;
-    const cy = h * 0.5;
-    const r = Math.min(cx, cy) - 10;
-
-    ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
-    ctx.lineWidth = 1;
-
-    // Outer & inner rings
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(cx, cy, r * 0.5, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Vertical (Mono M) & Horizontal (Side S) axes
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - r);
-    ctx.lineTo(cx, cy + r);
-    ctx.moveTo(cx - r, cy);
-    ctx.lineTo(cx + r, cy);
-    ctx.stroke();
-
-    // Diagonal L (-45 deg) and R (+45 deg) axes
-    const diag = r * 0.7071;
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.18)";
-    ctx.beginPath();
-    ctx.moveTo(cx - diag, cy - diag);
-    ctx.lineTo(cx + diag, cy + diag);
-    ctx.stroke();
-
-    ctx.strokeStyle = "rgba(251, 113, 133, 0.18)";
-    ctx.beginPath();
-    ctx.moveTo(cx + diag, cy - diag);
-    ctx.lineTo(cx - diag, cy + diag);
-    ctx.stroke();
-
-    ctx.font = "600 9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillStyle = "rgba(56, 189, 248, 0.75)";
-    ctx.fillText("L", cx - diag - 4, cy - diag - 3);
-    ctx.fillStyle = "rgba(251, 113, 133, 0.75)";
-    ctx.fillText("R", cx + diag + 4, cy - diag - 3);
-    ctx.fillStyle = "rgba(251, 191, 36, 0.7)";
-    ctx.fillText("M", cx, cy - r - 4);
-  }
-
-  function renderScopeFrame(frame: StereoScopeFrame | null, trailFade: boolean): void {
-    const ctx = canvasEl?.getContext("2d");
-    if (!ctx) return;
-
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
-    const rect = canvasEl.getBoundingClientRect();
-    const cssW = Math.max(80, rect.width);
-    const cssH = Math.max(80, rect.height);
-    const pw = Math.round(cssW * dpr);
-    const ph = Math.round(cssH * dpr);
-    if (canvasEl.width !== pw || canvasEl.height !== ph) {
-      canvasEl.width = pw;
-      canvasEl.height = ph;
-      trailFade = false;
-    }
-
-    ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    if (trailFade) {
-      ctx.fillStyle = "rgba(11, 14, 21, 0.34)";
-      ctx.fillRect(0, 0, cssW, cssH);
-    } else {
-      ctx.fillStyle = "#0b0e15";
-      ctx.fillRect(0, 0, cssW, cssH);
-    }
-
-    drawGraticule(ctx, cssW, cssH);
-
-    if (frame && frame.count > 1) {
-      const cx = cssW * 0.5;
-      const cy = cssH * 0.5;
-      const r = Math.min(cx, cy) - 12;
-      const s = frame.samples;
-      const invSqrt2 = 0.70710678;
-
-      // Color trace subtly by live stereo balance & phase correlation
-      let strokeColor = "rgba(251, 191, 36, 0.85)"; // warm gold center
-      if (frame.correlation < -0.25) {
-        strokeColor = "rgba(244, 63, 94, 0.88)"; // anti-phase rose warning
-      } else if (frame.balance < -0.18) {
-        strokeColor = "rgba(34, 211, 238, 0.85)"; // left cyan
-      } else if (frame.balance > 0.18) {
-        strokeColor = "rgba(251, 113, 133, 0.85)"; // right coral-magenta
-      }
-
-      ctx.strokeStyle = strokeColor;
-      ctx.lineWidth = 1.15;
-      ctx.beginPath();
-      for (let i = 0; i < frame.count; i++) {
-        const l = s[i * 2] ?? 0;
-        const rCh = s[i * 2 + 1] ?? 0;
-        // Classic 45-deg goniometer: X = Side (R - L), Y = Mid (L + R) upward
-        const gx = Math.max(-1, Math.min(1, (rCh - l) * invSqrt2));
-        const gy = Math.max(-1, Math.min(1, (l + rCh) * invSqrt2));
-        const px = cx + gx * r;
-        const py = cy - gy * r;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.stroke();
-
-      // Subtle bright point cloud overlay on every 4th sample for CRT phosphor sparkle
-      ctx.fillStyle = "rgba(254, 249, 195, 0.55)";
-      for (let i = 0; i < frame.count; i += 4) {
-        const l = s[i * 2] ?? 0;
-        const rCh = s[i * 2 + 1] ?? 0;
-        const gx = Math.max(-1, Math.min(1, (rCh - l) * invSqrt2));
-        const gy = Math.max(-1, Math.min(1, (l + rCh) * invSqrt2));
-        ctx.fillRect(cx + gx * r - 0.6, cy - gy * r - 0.6, 1.3, 1.3);
-      }
-    }
-
-    ctx.restore();
-  }
-
   onMount(() => {
+    const scopeRenderer = new StereoScopeRenderer(canvasEl);
+    const renderScopeFrame = (frame: StereoScopeFrame | null, trailFade: boolean) =>
+      scopeRenderer.render(frame, trailFade, performance.now());
     let rafId = 0;
-    let lastFetchMs = 0;
-    let lastSampleT = -1;
+    const sampling = new ScopeSamplingGate();
     let lastDocId: string | null = null;
+    let lastRenderedT = -1;
+    let disposed = false;
     let inflight = false;
     let abortCtrl: AbortController | null = null;
+    let visible = true;
+    const visibilityObserver = new IntersectionObserver(([entry]) => {
+      visible = entry?.isIntersecting ?? false;
+    });
+    visibilityObserver.observe(canvasEl);
+    const resizeObserver = new ResizeObserver(() => sampling.invalidate());
+    resizeObserver.observe(canvasEl);
 
     renderScopeFrame(null, false);
 
@@ -163,6 +51,7 @@
           lastDocId = null;
           correlation = null;
           balance = 0;
+          sampling.invalidate();
           renderScopeFrame(null, false);
         }
         return;
@@ -170,42 +59,50 @@
 
       const tSec = getSampleTime();
       const docChanged = docId !== lastDocId;
-      const moved = Math.abs(tSec - lastSampleT) > 0.004;
-      const minInterval = playing ? 16 : 33;
 
-      if (!inflight && (docChanged || ((playing || moved) && now - lastFetchMs >= minInterval))) {
+      if (!inflight && sampling.shouldRequest(docId, tSec, playing, visible && !document.hidden, now)) {
         lastDocId = docId;
-        lastSampleT = tSec;
-        lastFetchMs = now;
         inflight = true;
         abortCtrl = new AbortController();
         const reqDoc = docId;
-        const useFade = playing && !docChanged;
+        const requestedPlaying = playing;
+        const requestedMs = performance.now();
+        const useFade = playing && !docChanged && Math.abs(tSec - lastRenderedT) < 0.1;
 
         void fetchScope(reqDoc, tSec, abortCtrl.signal)
           .then((frame) => {
             inflight = false;
-            if (reqDoc !== docId) return;
+            if (disposed || reqDoc !== docId) return;
+            if (!scopeResponseMatches(tSec, getSampleTime(), (performance.now() - requestedMs) / 1000,
+                                      requestedPlaying && playing)) {
+              sampling.invalidate();
+              return;
+            }
             if (frame) {
               const alpha = playing ? 0.25 : 0.65;
               smoothCorr = correlation === null ? frame.correlation : smoothCorr + (frame.correlation - smoothCorr) * alpha;
               smoothBal = balance + (frame.balance - smoothBal) * alpha;
               correlation = smoothCorr;
               balance = smoothBal;
-              renderScopeFrame(frame, useFade);
+              lastRenderedT = tSec;
+              renderScopeFrame(frame, useFade && playing);
             } else {
               renderScopeFrame(null, false);
             }
           })
           .catch(() => {
             inflight = false;
+            sampling.invalidate();
           });
       }
     };
 
     rafId = requestAnimationFrame(tick);
     return () => {
+      disposed = true;
       cancelAnimationFrame(rafId);
+      visibilityObserver.disconnect();
+      resizeObserver.disconnect();
       abortCtrl?.abort();
     };
   });

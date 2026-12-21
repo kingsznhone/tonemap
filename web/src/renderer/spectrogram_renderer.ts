@@ -80,6 +80,7 @@ export class SpectrogramRenderer {
   private readonly webgl: WebGLLayer;
   private readonly overlay: OverlayLayer;
   private readonly slice: SliceLayer | null;
+  private sliceVisible = false;
   private overviewCanvas: HTMLCanvasElement | null = null;
   private overviewStrip: OverviewStripLayer | null = null;
   private overviewWheelHandler: ((ev: WheelEvent) => void) | null = null;
@@ -247,6 +248,11 @@ export class SpectrogramRenderer {
 
     if (this.sliceCanvas && this.slice) {
       const sr = this.sliceCanvas.getBoundingClientRect();
+      this.sliceVisible = sr.width > 0 && sr.height > 0;
+      if (!this.sliceVisible) {
+        this.tileManager.clearPlayheadPrefetch();
+        this.slice.resetSmoothing();
+      }
       this.slice.resize(Math.max(1, Math.round(sr.width * this.dpr)), Math.max(1, Math.round(sr.height * this.dpr)));
     }
     if (this.overviewCanvas && this.overviewStrip) {
@@ -410,7 +416,7 @@ export class SpectrogramRenderer {
     this.anchor = anchor;
     this.localAnchorMs = now;
     this.playheadSec = anchor.audioTimeSec;
-    if (anchor.playing) this.tileManager.prefetchPlayheadTile(this.playheadSec);
+    if (anchor.playing && this.sliceVisible) this.tileManager.prefetchPlayheadTile(this.playheadSec);
     else this.tileManager.clearPlayheadPrefetch();
     this.dirty = true;
   }
@@ -545,7 +551,7 @@ export class SpectrogramRenderer {
 
       if (this.anchor?.playing) {
         this.playheadSec = this.getExtrapolatedPlayhead(now);
-        this.tileManager.prefetchPlayheadTile(this.playheadSec);
+        if (this.sliceVisible) this.tileManager.prefetchPlayheadTile(this.playheadSec);
         this.dirty = true;
       }
 
@@ -622,7 +628,7 @@ export class SpectrogramRenderer {
     );
 
     const sampleT = this.crosshair.active ? this.crosshair.timeSec : this.playheadSec;
-    this.slice?.render(
+    if (this.sliceVisible) this.slice?.render(
       plot,
       this.dpr,
       this.viewport,
@@ -646,6 +652,7 @@ export class SpectrogramRenderer {
     if (!this.overviewStrip) return;
     if (this.minimapDirty) {
       this.minimapDirty = false;
+      this.overviewStrip.invalidateBackground();
       renderMinimapBitmap(
         this.minimapCacheCanvas,
         this.minimapCacheCtx,

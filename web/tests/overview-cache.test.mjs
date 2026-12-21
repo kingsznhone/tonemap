@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { OverviewStripLayer } from "../src/renderer/waveform_strip.ts";
+
+function setup() {
+  const context = () => new Proxy({}, { get: (target, key) => target[key] ?? (() => {}) });
+  const canvas = {
+    width: 0, height: 0,
+    getContext: () => context(),
+    ownerDocument: { createElement: () => ({ width: 0, height: 0, getContext: () => context() }) },
+    getBoundingClientRect: () => ({ left: 0 }),
+  };
+  const layer = new OverviewStripLayer(canvas);
+  layer.resize(1200, 48);
+  const plot = { x: 64, y: 16, w: 1080, h: 500 };
+  const viewport = { durationSec: 300, tStart: 0, tEnd: 300 };
+  const metrics = { waveformPeak: [0.2, 0.8], waveformRms: [0.1, 0.5], shortTermLufs: [-16, -12], clippedTimesSec: [30] };
+  const spec = {};
+  const rebuild = layer.rebuildBackground.bind(layer);
+  let rebuilds = 0;
+  layer.rebuildBackground = (...args) => { rebuilds++; rebuild(...args); };
+  const render = (time = 10, mode = "all", loop = null, data = metrics) =>
+    layer.render(plot, 1, viewport, data, spec, mode, true, time, loop, true, time + 2, time);
+  return { layer, plot, viewport, render, metrics, count: () => rebuilds };
+}
+
+test("overview playback and hover reuse waveform, loudness and clip geometry", () => {
+  const { render, count } = setup();
+  for (let i = 0; i < 240; i++) render(i / 240);
+  assert.equal(count(), 1);
+});
+
+test("overview background updates for modes, loops, zoom, metrics, minimap and resize", () => {
+  const { layer, render, count, viewport, metrics } = setup();
+  render();
+  render(11, "wave");
+  const loop = [12, 35];
+  render(12, "wave", loop);
+  loop[1] = 40;
+  render(13, "wave", loop);
+  viewport.tStart = 5;
+  render(14, "wave", loop);
+  render(15, "wave", loop, { ...metrics });
+  layer.invalidateBackground();
+  render(16, "wave", loop, metrics);
+  layer.resize(900, 48);
+  render(17, "wave", loop);
+  assert.equal(count(), 8);
+});
+
+test("overview clip hit testing still uses original timestamps", () => {
+  const { layer, plot, viewport, metrics } = setup();
+  assert.deepEqual(layer.hitTest(plot.x + plot.w / 10, plot, viewport, metrics), { timeSec: 30, isClip: true });
+  assert.deepEqual(layer.hitTest(plot.x + plot.w / 2, plot, viewport, metrics), { timeSec: 150, isClip: false });
+});
