@@ -656,7 +656,7 @@ bool AudioDecoder::decode_window_by_seek(
         impl_->seek_cursor_sample = -1;
     }
 
-    constexpr float kInvSqrt2 = 0.7071067811865475244f;
+    constexpr float kHalf = 0.5f;
     int64_t current_sample = impl_->seek_cursor_sample;
     bool done = false;
     while (!done && av_read_frame(fmt, pkt) >= 0) {
@@ -708,12 +708,12 @@ bool AudioDecoder::decode_window_by_seek(
                                             break;
                                         case ChannelMode::Mid:
                                             for (size_t i = 0; i < n; ++i) {
-                                                out[dst_off + i] = (tmp[0][src_off + i] + tmp[1][src_off + i]) * kInvSqrt2;
+                                                out[dst_off + i] = (tmp[0][src_off + i] + tmp[1][src_off + i]) * kHalf;
                                             }
                                             break;
                                         case ChannelMode::Side:
                                             for (size_t i = 0; i < n; ++i) {
-                                                out[dst_off + i] = (tmp[0][src_off + i] - tmp[1][src_off + i]) * kInvSqrt2;
+                                                out[dst_off + i] = (tmp[0][src_off + i] - tmp[1][src_off + i]) * kHalf;
                                             }
                                             break;
                                         case ChannelMode::ChannelIndex: {
@@ -838,7 +838,7 @@ void AudioDecoder::read_mono(
         }
     }
 
-    constexpr float kInvSqrt2 = 0.7071067811865475244f;
+    constexpr float kHalf = 0.5f;
 
     for (uint64_t ci = first_chunk; ci <= last_chunk; ++ci) {
         auto chunk = get_or_decode_chunk(ci);
@@ -878,7 +878,7 @@ void AudioDecoder::read_mono(
                     const float* r = chunk->planes[1].data() + src_off;
                     float* dst = out.data() + dst_off;
                     for (size_t i = 0; i < n; ++i) {
-                        dst[i] = (l[i] + r[i]) * kInvSqrt2;
+                        dst[i] = (l[i] + r[i]) * kHalf;
                     }
                     break;
                 }
@@ -887,7 +887,7 @@ void AudioDecoder::read_mono(
                     const float* r = chunk->planes[1].data() + src_off;
                     float* dst = out.data() + dst_off;
                     for (size_t i = 0; i < n; ++i) {
-                        dst[i] = (l[i] - r[i]) * kInvSqrt2;
+                        dst[i] = (l[i] - r[i]) * kHalf;
                     }
                     break;
                 }

@@ -1,10 +1,12 @@
 #include "tonemap/audio_metrics.hpp"
 #include "tonemap/dsp.hpp"
+#include "dsp_internal.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -356,14 +358,26 @@ std::optional<AudioMetrics> compute_audio_metrics(
     std::vector<float> raw_wave_peak;
     std::vector<float> raw_wave_rms;
 
-    // Spectrum envelope (2048-pt FFT -> 1025 bins for crisp brickwall cutoff detection, sampled every ~150 ms)
-    SpectrogramConfig env_cfg{};
-    env_cfg.window_size = 2048;
-    env_cfg.zero_pad_factor = 1;
-    env_cfg.window_fn = WindowFunction::Hann;
-    const uint32_t env_bins = env_cfg.num_bins();
-    const uint32_t env_hop = std::max(2048u, sr / 7u);
+    // Spectrum envelope: exact same Hann FFT window as live TMR1 (4096 <=96k, 8192 >96k)
+    // with 50% continuous overlap (capped at ~16,000 frames on multi-hour files) so transient
+    // peaks are never missed and live curves stay strictly aligned with peak envelopes.
+    const uint32_t env_window = (sr > 96000u) ? 8192u : 4096u;
+    const uint32_t env_bins = env_window / 2u + 1u;
+    uint32_t env_hop = env_window / 2u;
+    const uint64_t est_total = static_cast<uint64_t>(std::max<int64_t>(0, decoder.total_samples()));
+    if (est_total > static_cast<uint64_t>(env_hop) * 16000ULL) {
+        env_hop = static_cast<uint32_t>(est_total / 16000ULL);
+    }
+    const dsp::WindowData env_win = dsp::make_window(WindowFunction::Hann, env_window, 8.6f);
+    fftwf_plan env_plan = dsp::detail::FftPlanCache::instance().get_r2c(env_window);
+    auto& env_fft_bufs = dsp::detail::thread_fft_buffers();
+    env_fft_bufs.ensure(env_window);
+    std::vector<float> tmp_spec(env_bins, kDbMin);
+
     std::vector<float> peak_spec(env_bins, kDbMin);
+    std::vector<float> peak_side_spec(ch >= 2 ? env_bins : 0, kDbMin);
+    std::vector<float> peak_left_spec(ch >= 2 ? env_bins : 0, kDbMin);
+    std::vector<float> peak_right_spec(ch >= 2 ? env_bins : 0, kDbMin);
     std::vector<double> avg_spec_acc(env_bins, 0.0);
     std::vector<double> side_spec_acc(ch >= 2 ? env_bins : 0, 0.0);
     std::vector<double> left_spec_acc(ch >= 2 ? env_bins : 0, 0.0);
@@ -373,13 +387,43 @@ std::optional<AudioMetrics> compute_audio_metrics(
     std::vector<float> side_env_buf;
     std::vector<float> left_env_buf;
     std::vector<float> right_env_buf;
-    env_buf.reserve(env_cfg.window_size);
+    env_buf.reserve(env_window);
     if (ch >= 2) {
-        side_env_buf.reserve(env_cfg.window_size);
-        left_env_buf.reserve(env_cfg.window_size);
-        right_env_buf.reserve(env_cfg.window_size);
+        side_env_buf.reserve(env_window);
+        left_env_buf.reserve(env_window);
+        right_env_buf.reserve(env_window);
     }
     uint64_t env_skip_counter = 0;
+
+    auto process_env_frame = [&]() {
+        dsp::detail::execute_frame_db(
+            env_buf.data(), env_buf.size(), env_win, env_window, env_plan, env_fft_bufs, tmp_spec.data());
+        for (uint32_t k = 0; k < env_bins; ++k) {
+            if (tmp_spec[k] > peak_spec[k]) peak_spec[k] = tmp_spec[k];
+            avg_spec_acc[k] += static_cast<double>(tmp_spec[k]);
+        }
+        if (ch >= 2 && side_env_buf.size() >= env_buf.size()) {
+            dsp::detail::execute_frame_db(
+                side_env_buf.data(), side_env_buf.size(), env_win, env_window, env_plan, env_fft_bufs, tmp_spec.data());
+            for (uint32_t k = 0; k < env_bins; ++k) {
+                if (tmp_spec[k] > peak_side_spec[k]) peak_side_spec[k] = tmp_spec[k];
+                side_spec_acc[k] += static_cast<double>(tmp_spec[k]);
+            }
+            dsp::detail::execute_frame_db(
+                left_env_buf.data(), left_env_buf.size(), env_win, env_window, env_plan, env_fft_bufs, tmp_spec.data());
+            for (uint32_t k = 0; k < env_bins; ++k) {
+                if (tmp_spec[k] > peak_left_spec[k]) peak_left_spec[k] = tmp_spec[k];
+                left_spec_acc[k] += static_cast<double>(tmp_spec[k]);
+            }
+            dsp::detail::execute_frame_db(
+                right_env_buf.data(), right_env_buf.size(), env_win, env_window, env_plan, env_fft_bufs, tmp_spec.data());
+            for (uint32_t k = 0; k < env_bins; ++k) {
+                if (tmp_spec[k] > peak_right_spec[k]) peak_right_spec[k] = tmp_spec[k];
+                right_spec_acc[k] += static_cast<double>(tmp_spec[k]);
+            }
+        }
+        ++avg_spec_frames;
+    };
 
     auto visitor = [&](const std::vector<std::vector<float>>& planes, uint32_t count) -> bool {
         if (cancel_flag.load(std::memory_order_acquire)) {
@@ -489,28 +533,28 @@ std::optional<AudioMetrics> compute_audio_metrics(
                     left_env_buf.push_back(planes[0][i]);
                     right_env_buf.push_back(planes[1][i]);
                 }
-                if (env_buf.size() >= env_cfg.window_size) {
-                    auto spec = dsp::compute_spectrum_db(env_buf.data(), env_buf.size(), env_cfg);
-                    for (uint32_t k = 0; k < env_bins; ++k) {
-                        if (spec[k] > peak_spec[k]) peak_spec[k] = spec[k];
-                        avg_spec_acc[k] += static_cast<double>(spec[k]);
-                    }
-                    if (ch >= 2 && side_env_buf.size() >= env_cfg.window_size) {
-                        auto side_spec = dsp::compute_spectrum_db(side_env_buf.data(), side_env_buf.size(), env_cfg);
-                        auto left_spec = dsp::compute_spectrum_db(left_env_buf.data(), left_env_buf.size(), env_cfg);
-                        auto right_spec = dsp::compute_spectrum_db(right_env_buf.data(), right_env_buf.size(), env_cfg);
-                        for (uint32_t k = 0; k < env_bins; ++k) {
-                            side_spec_acc[k] += static_cast<double>(side_spec[k]);
-                            left_spec_acc[k] += static_cast<double>(left_spec[k]);
-                            right_spec_acc[k] += static_cast<double>(right_spec[k]);
+                if (env_buf.size() >= env_window) {
+                    process_env_frame();
+                    if (env_hop < env_window) {
+                        const size_t keep = static_cast<size_t>(env_window - env_hop);
+                        std::memmove(env_buf.data(), env_buf.data() + env_hop, keep * sizeof(float));
+                        env_buf.resize(keep);
+                        if (ch >= 2) {
+                            std::memmove(side_env_buf.data(), side_env_buf.data() + env_hop, keep * sizeof(float));
+                            side_env_buf.resize(keep);
+                            std::memmove(left_env_buf.data(), left_env_buf.data() + env_hop, keep * sizeof(float));
+                            left_env_buf.resize(keep);
+                            std::memmove(right_env_buf.data(), right_env_buf.data() + env_hop, keep * sizeof(float));
+                            right_env_buf.resize(keep);
                         }
+                        env_skip_counter = 0;
+                    } else {
+                        env_buf.clear();
+                        side_env_buf.clear();
+                        left_env_buf.clear();
+                        right_env_buf.clear();
+                        env_skip_counter = env_hop - env_window;
                     }
-                    ++avg_spec_frames;
-                    env_buf.clear();
-                    side_env_buf.clear();
-                    left_env_buf.clear();
-                    right_env_buf.clear();
-                    env_skip_counter = env_hop > env_cfg.window_size ? (env_hop - env_cfg.window_size) : 0;
                 }
             } else {
                 --env_skip_counter;
@@ -521,6 +565,17 @@ std::optional<AudioMetrics> compute_audio_metrics(
 
     if (!decoder.visit_all_chunks(visitor, progress_cb)) {
         return std::nullopt;
+    }
+
+    // Flush short files (< env_window) or final trailing tail so peak/avg envelopes never miss end transients
+    if (!env_buf.empty() && (avg_spec_frames == 0 || env_buf.size() >= env_window / 4u)) {
+        env_buf.resize(env_window, 0.0f);
+        if (ch >= 2) {
+            side_env_buf.resize(env_window, 0.0f);
+            left_env_buf.resize(env_window, 0.0f);
+            right_env_buf.resize(env_window, 0.0f);
+        }
+        process_env_frame();
     }
 
     AudioMetrics m{};
@@ -593,6 +648,11 @@ std::optional<AudioMetrics> compute_audio_metrics(
         decoder.meta(), sr, peak_spec, bit_counts, nonzero_samples, sub24_float_samples);
 
     m.peak_spectrum_db = std::move(peak_spec);
+    if (ch >= 2 && peak_side_spec.size() == env_bins) {
+        m.peak_side_spectrum_db = std::move(peak_side_spec);
+        m.peak_left_spectrum_db = std::move(peak_left_spec);
+        m.peak_right_spectrum_db = std::move(peak_right_spec);
+    }
     m.avg_spectrum_db.resize(env_bins, kDbMin);
     if (avg_spec_frames > 0) {
         const double inv = 1.0 / static_cast<double>(avg_spec_frames);

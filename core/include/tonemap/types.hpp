@@ -187,6 +187,9 @@ struct AudioMetrics {
     double dr_score = 0.0;
     uint64_t clipped_samples = 0;
     std::vector<float> peak_spectrum_db;
+    std::vector<float> peak_side_spectrum_db;
+    std::vector<float> peak_left_spectrum_db;
+    std::vector<float> peak_right_spectrum_db;
     std::vector<float> avg_spectrum_db;
     std::vector<float> side_spectrum_db;
     std::vector<float> left_spectrum_db;

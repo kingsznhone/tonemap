@@ -39,9 +39,12 @@ export class SliceLayer {
   private readonly rawBufB = new Float32Array(65536);
   private readonly smoothBuf = new Float32Array(65536);
   private readonly smoothBufB = new Float32Array(65536);
+  private readonly peakComboBuf = new Float32Array(16384);
   private smoothBins = 0;
   private smoothBinsB = 0;
   private lastLiveMode: SliceLiveMode = "single";
+  private lastBgLiveMode: SliceLiveMode = "single";
+  private lastBgChannelMode: ChannelMode = "mono_mix";
   private lastLiveBins = 0;
   private lastLiveHasSecondary = false;
   private lastLiveAxisMeta: TileAxisMeta | undefined = undefined;
@@ -156,9 +159,14 @@ export class SliceLayer {
     pointerPlotY: number,
     dtSec: number,
   ): void {
+    if (liveMode !== this.lastBgLiveMode || channelMode !== this.lastBgChannelMode) {
+      this.lastBgLiveMode = liveMode;
+      this.lastBgChannelMode = channelMode;
+      this.bgDirty = true;
+    }
     if (this.bgDirty) {
       this.bgDirty = false;
-      this.rebuildBg(plot, dpr, viewport, metrics, floorDb, ceilingDb, curves, hasDoc);
+      this.rebuildBg(plot, dpr, viewport, metrics, floorDb, ceilingDb, curves, liveMode, channelMode, hasDoc);
     }
 
     const ctx = this.ctx;
@@ -396,6 +404,8 @@ export class SliceLayer {
     floorDb: number,
     ceilingDb: number,
     curves: SliceCurveVisibility,
+    liveMode: SliceLiveMode,
+    channelMode: ChannelMode,
     hasDoc: boolean,
   ): void {
     const ctx = this.bgCtx;
@@ -444,18 +454,56 @@ export class SliceLayer {
     ctx.rect(padX, plot.y, innerW, plot.h);
     ctx.clip();
 
-    if (curves.peak && metrics?.peakSpectrumDb && metrics.peakSpectrumDb.length > 1) {
-      this.traceCurve(
-        ctx,
-        metrics.peakSpectrumDb,
-        viewport,
-        plot,
-        floorDb,
-        dbToX,
-        "rgba(245, 158, 11, 0.5)",
-        1.1,
-        false,
-      );
+    if (curves.peak && metrics) {
+      let peakData: ArrayLike<number> | null = null;
+      let peakLen = 0;
+      const pMid = metrics.peakSpectrumDb;
+      const pSide = metrics.peakSideSpectrumDb;
+      const pLeft = metrics.peakLeftSpectrumDb;
+      const pRight = metrics.peakRightSpectrumDb;
+
+      if (liveMode === "lr" && pLeft && pRight && pLeft.length > 1 && pRight.length === pLeft.length) {
+        const n = Math.min(pLeft.length, this.peakComboBuf.length);
+        for (let i = 0; i < n; i++) {
+          this.peakComboBuf[i] = Math.max(pLeft[i] ?? -160, pRight[i] ?? -160);
+        }
+        peakData = this.peakComboBuf;
+        peakLen = n;
+      } else if (liveMode === "ms" && pMid && pSide && pMid.length > 1 && pSide.length === pMid.length) {
+        const n = Math.min(pMid.length, this.peakComboBuf.length);
+        for (let i = 0; i < n; i++) {
+          this.peakComboBuf[i] = Math.max(pMid[i] ?? -160, pSide[i] ?? -160);
+        }
+        peakData = this.peakComboBuf;
+        peakLen = n;
+      } else if (liveMode === "single" && channelMode === "left" && pLeft && pLeft.length > 1) {
+        peakData = pLeft;
+        peakLen = pLeft.length;
+      } else if (liveMode === "single" && channelMode === "right" && pRight && pRight.length > 1) {
+        peakData = pRight;
+        peakLen = pRight.length;
+      } else if (liveMode === "single" && channelMode === "side" && pSide && pSide.length > 1) {
+        peakData = pSide;
+        peakLen = pSide.length;
+      } else if (pMid && pMid.length > 1) {
+        peakData = pMid;
+        peakLen = pMid.length;
+      }
+
+      if (peakData && peakLen > 1) {
+        this.traceCurve(
+          ctx,
+          peakData,
+          viewport,
+          plot,
+          floorDb,
+          dbToX,
+          "rgba(245, 158, 11, 0.5)",
+          1.1,
+          false,
+          peakLen,
+        );
+      }
     }
     if (curves.avg && metrics?.avgSpectrumDb && metrics.avgSpectrumDb.length > 1) {
       this.traceCurve(

@@ -186,5 +186,31 @@ TEST_CASE("Stereo RTA TMR1 returns calibrated L/R/M/S spectra and meter-only hea
     REQUIRE(side_db == Catch::Approx(left_db - 6.02f).margin(0.8f));
     REQUIRE(right_db < -90.0f);
 
+    // 3. Full-track metrics peaks use the exact same 4096-pt Hann FFT and track L/R/M/S independently.
+    const auto metrics = engine.compute_metrics_sync(meta->doc_id);
+    REQUIRE(metrics.has_value());
+    REQUIRE(metrics->peak_spectrum_db.size() == bins);
+    REQUIRE(metrics->peak_side_spectrum_db.size() == bins);
+    REQUIRE(metrics->peak_left_spectrum_db.size() == bins);
+    REQUIRE(metrics->peak_right_spectrum_db.size() == bins);
+    auto metrics_peak = [&](const std::vector<float>& spec) -> float {
+        float best = -200.0f;
+        for (uint32_t b = target_bin - 2u; b <= target_bin + 2u; ++b) {
+            best = std::max(best, spec[b]);
+        }
+        return best;
+    };
+    const float m_peak_mid = metrics_peak(metrics->peak_spectrum_db);
+    const float m_peak_side = metrics_peak(metrics->peak_side_spectrum_db);
+    const float m_peak_left = metrics_peak(metrics->peak_left_spectrum_db);
+    const float m_peak_right = metrics_peak(metrics->peak_right_spectrum_db);
+    REQUIRE(m_peak_left == Catch::Approx(left_db).margin(0.35f));
+    REQUIRE(m_peak_mid == Catch::Approx(mid_db).margin(0.35f));
+    REQUIRE(m_peak_side == Catch::Approx(side_db).margin(0.35f));
+    REQUIRE(m_peak_right < -90.0f);
+    // Live curves must stay within their corresponding peak envelope.
+    REQUIRE(left_db <= m_peak_left + 0.35f);
+    REQUIRE(mid_db <= m_peak_mid + 0.35f);
+
     REQUIRE(engine.close_document(meta->doc_id));
 }

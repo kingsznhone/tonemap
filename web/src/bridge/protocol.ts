@@ -157,6 +157,9 @@ export interface AudioMetrics {
   drScore: number;
   clippedSamples: number;
   peakSpectrumDb?: number[];
+  peakSideSpectrumDb?: number[];
+  peakLeftSpectrumDb?: number[];
+  peakRightSpectrumDb?: number[];
   avgSpectrumDb?: number[];
   sideSpectrumDb?: number[];
   leftSpectrumDb?: number[];
