@@ -125,7 +125,7 @@
           aria-checked={liveMode === "lr"}
           class={`py-1 px-1.5 rounded border text-[11px] font-mono cursor-pointer transition-colors ${
             liveMode === "lr"
-              ? "border-emerald-400/70 bg-emerald-500/20 text-emerald-100"
+              ? "border-sky-400/70 bg-sky-500/20 text-sky-100"
               : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
           }`}
           onclick={() => onSetLiveMode("lr")}
@@ -138,7 +138,7 @@
           aria-checked={liveMode === "ms"}
           class={`py-1 px-1.5 rounded border text-[11px] font-mono cursor-pointer transition-colors ${
             liveMode === "ms"
-              ? "border-sky-400/70 bg-sky-500/20 text-sky-100"
+              ? "border-emerald-400/70 bg-emerald-500/20 text-emerald-100"
               : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
           }`}
           onclick={() => onSetLiveMode("ms")}
@@ -189,12 +189,12 @@
       onclick={onToggleAvg}
     >
       <span class="inline-flex items-center gap-2">
-        <span class={`w-2 h-2 rounded-full bg-sky-400 ${showEnvelope && showAvg ? "" : "opacity-30"}`}></span>
+        <span class={`w-2 h-2 rounded-full bg-emerald-400 ${showEnvelope && showAvg ? "" : "opacity-30"}`}></span>
         <span class={showEnvelope && showAvg ? "text-slate-100" : "text-slate-400"}>
           {hasSide ? "Mid (L+R)" : i18n.t("slice.avg")}
         </span>
       </span>
-      <span class={`font-mono text-[11px] ${showEnvelope && showAvg ? "text-sky-300" : "text-slate-500"}`}>
+      <span class={`font-mono text-[11px] ${showEnvelope && showAvg ? "text-emerald-300" : "text-slate-500"}`}>
         {showEnvelope && showAvg ? "✓" : ""}
       </span>
     </button>
@@ -208,10 +208,10 @@
         onclick={onToggleSide}
       >
         <span class="inline-flex items-center gap-2">
-          <span class={`w-2 h-2 rounded-full bg-pink-400 ${showEnvelope && showSide ? "" : "opacity-30"}`}></span>
+          <span class={`w-2 h-2 rounded-full bg-red-400 ${showEnvelope && showSide ? "" : "opacity-30"}`}></span>
           <span class={showEnvelope && showSide ? "text-slate-100" : "text-slate-400"}>{i18n.t("slice.side")} (L−R)</span>
         </span>
-        <span class={`font-mono text-[11px] ${showEnvelope && showSide ? "text-pink-300" : "text-slate-500"}`}>
+        <span class={`font-mono text-[11px] ${showEnvelope && showSide ? "text-red-300" : "text-slate-500"}`}>
           {showEnvelope && showSide ? "✓" : ""}
         </span>
       </button>
@@ -226,10 +226,10 @@
         onclick={onToggleLeft}
       >
         <span class="inline-flex items-center gap-2">
-          <span class={`w-2 h-2 rounded-full bg-emerald-400 ${showEnvelope && showLeft ? "" : "opacity-30"}`}></span>
+          <span class={`w-2 h-2 rounded-full bg-sky-400 ${showEnvelope && showLeft ? "" : "opacity-30"}`}></span>
           <span class={showEnvelope && showLeft ? "text-slate-100" : "text-slate-400"}>{i18n.t("slice.left")}</span>
         </span>
-        <span class={`font-mono text-[11px] ${showEnvelope && showLeft ? "text-emerald-300" : "text-slate-500"}`}>
+        <span class={`font-mono text-[11px] ${showEnvelope && showLeft ? "text-sky-300" : "text-slate-500"}`}>
           {showEnvelope && showLeft ? "✓" : ""}
         </span>
       </button>
@@ -242,10 +242,10 @@
         onclick={onToggleRight}
       >
         <span class="inline-flex items-center gap-2">
-          <span class={`w-2 h-2 rounded-full bg-red-400 ${showEnvelope && showRight ? "" : "opacity-30"}`}></span>
+          <span class={`w-2 h-2 rounded-full bg-pink-400 ${showEnvelope && showRight ? "" : "opacity-30"}`}></span>
           <span class={showEnvelope && showRight ? "text-slate-100" : "text-slate-400"}>{i18n.t("slice.right")}</span>
         </span>
-        <span class={`font-mono text-[11px] ${showEnvelope && showRight ? "text-red-300" : "text-slate-500"}`}>
+        <span class={`font-mono text-[11px] ${showEnvelope && showRight ? "text-pink-300" : "text-slate-500"}`}>
           {showEnvelope && showRight ? "✓" : ""}
         </span>
       </button>

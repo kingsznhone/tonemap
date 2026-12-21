@@ -932,13 +932,13 @@
             <span class="inline-flex items-center gap-1.5 shrink-0">
               {#if isStereoDoc && sliceLiveMode === "lr"}
                 <span class="inline-flex items-center gap-0.5" title="L / R">
-                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span>
-                  <span class="w-1.5 h-1.5 rounded-full bg-red-400 inline-block"></span>
+                  <span class="w-1.5 h-1.5 rounded-full bg-sky-400 inline-block"></span>
+                  <span class="w-1.5 h-1.5 rounded-full bg-pink-400 inline-block"></span>
                 </span>
               {:else if isStereoDoc && sliceLiveMode === "ms"}
                 <span class="inline-flex items-center gap-0.5" title="M / S">
-                  <span class="w-1.5 h-1.5 rounded-full bg-sky-400 inline-block"></span>
-                  <span class="w-1.5 h-1.5 rounded-full bg-pink-400 inline-block"></span>
+                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span>
+                  <span class="w-1.5 h-1.5 rounded-full bg-red-400 inline-block"></span>
                 </span>
               {:else}
                 <span class="w-1.5 h-1.5 rounded-full bg-slate-50 inline-block" title={i18n.t("slice.live")}></span>
@@ -948,20 +948,20 @@
                 title={i18n.t("slice.peak")}
               ></span>
               <span
-                class={`w-1.5 h-1.5 rounded-full bg-sky-400 inline-block transition-opacity ${showEnvelope && showSliceAvg ? "" : "opacity-25"}`}
+                class={`w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block transition-opacity ${showEnvelope && showSliceAvg ? "" : "opacity-25"}`}
                 title={hasSide ? "Mid (L+R)" : i18n.t("slice.avg")}
               ></span>
               {#if hasSide}
                 <span
-                  class={`w-1.5 h-1.5 rounded-full bg-pink-400 inline-block transition-opacity ${showEnvelope && showSliceSide ? "" : "opacity-25"}`}
+                  class={`w-1.5 h-1.5 rounded-full bg-red-400 inline-block transition-opacity ${showEnvelope && showSliceSide ? "" : "opacity-25"}`}
                   title={`${i18n.t("slice.side")} (L−R)`}
                 ></span>
               {/if}
               {#if hasLR && showEnvelope && showSliceLeft}
-                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block" title={i18n.t("slice.left")}></span>
+                <span class="w-1.5 h-1.5 rounded-full bg-sky-400 inline-block" title={i18n.t("slice.left")}></span>
               {/if}
               {#if hasLR && showEnvelope && showSliceRight}
-                <span class="w-1.5 h-1.5 rounded-full bg-red-400 inline-block" title={i18n.t("slice.right")}></span>
+                <span class="w-1.5 h-1.5 rounded-full bg-pink-400 inline-block" title={i18n.t("slice.right")}></span>
               {/if}
               <span class="text-slate-300 font-medium">{i18n.t("slice.title")}</span>
             </span>

@@ -251,47 +251,8 @@ export class SliceLayer {
           plot,
           floorDb,
           dbToX,
-          "#f87171",
-          1.4,
-          true,
-          bins,
-          axisMeta,
-          nyq,
-          "rgba(248, 113, 113, 0.07)",
-        );
-        this.traceCurve(
-          ctx,
-          smA.data,
-          viewport,
-          plot,
-          floorDb,
-          dbToX,
-          "#34d399",
-          1.45,
-          true,
-          bins,
-          axisMeta,
-          nyq,
-          "rgba(52, 211, 153, 0.07)",
-        );
-      } else if (liveMode === "ms" && rtaFrame.isStereo && rtaFrame.sideDb) {
-        this.rawBuf.set(rtaFrame.midDb.subarray(0, bins));
-        this.rawBufB.set(rtaFrame.sideDb.subarray(0, bins));
-        this.lastLiveHasSecondary = true;
-        const smA = applySmoothing(this.rawBuf, this.smoothBuf, bins, this.smoothBins);
-        const smB = applySmoothing(this.rawBufB, this.smoothBufB, bins, this.smoothBinsB);
-        this.smoothBins = smA.nextBins;
-        this.smoothBinsB = smB.nextBins;
-
-        this.traceCurve(
-          ctx,
-          smB.data,
-          viewport,
-          plot,
-          floorDb,
-          dbToX,
           "#f472b6",
-          1.35,
+          1.4,
           true,
           bins,
           axisMeta,
@@ -312,6 +273,45 @@ export class SliceLayer {
           axisMeta,
           nyq,
           "rgba(56, 189, 248, 0.08)",
+        );
+      } else if (liveMode === "ms" && rtaFrame.isStereo && rtaFrame.sideDb) {
+        this.rawBuf.set(rtaFrame.midDb.subarray(0, bins));
+        this.rawBufB.set(rtaFrame.sideDb.subarray(0, bins));
+        this.lastLiveHasSecondary = true;
+        const smA = applySmoothing(this.rawBuf, this.smoothBuf, bins, this.smoothBins);
+        const smB = applySmoothing(this.rawBufB, this.smoothBufB, bins, this.smoothBinsB);
+        this.smoothBins = smA.nextBins;
+        this.smoothBinsB = smB.nextBins;
+
+        this.traceCurve(
+          ctx,
+          smB.data,
+          viewport,
+          plot,
+          floorDb,
+          dbToX,
+          "#f87171",
+          1.35,
+          true,
+          bins,
+          axisMeta,
+          nyq,
+          "rgba(248, 113, 113, 0.07)",
+        );
+        this.traceCurve(
+          ctx,
+          smA.data,
+          viewport,
+          plot,
+          floorDb,
+          dbToX,
+          "#34d399",
+          1.45,
+          true,
+          bins,
+          axisMeta,
+          nyq,
+          "rgba(52, 211, 153, 0.08)",
         );
       } else {
         const singleSrc =
@@ -513,7 +513,7 @@ export class SliceLayer {
         plot,
         floorDb,
         dbToX,
-        "rgba(56, 189, 248, 0.48)",
+        "rgba(52, 211, 153, 0.56)",
         1.05,
         false,
       );
@@ -527,7 +527,7 @@ export class SliceLayer {
         plot,
         floorDb,
         dbToX,
-        "rgba(244, 114, 182, 0.62)",
+        "rgba(248, 113, 113, 0.64)",
         1.05,
         false,
       );
@@ -542,7 +542,7 @@ export class SliceLayer {
         plot,
         floorDb,
         dbToX,
-        "rgba(52, 211, 153, 0.72)",
+        "rgba(56, 189, 248, 0.72)",
         1.1,
         false,
       );
@@ -557,7 +557,7 @@ export class SliceLayer {
         plot,
         floorDb,
         dbToX,
-        "rgba(248, 113, 113, 0.72)",
+        "rgba(244, 114, 182, 0.72)",
         1.1,
         false,
       );
