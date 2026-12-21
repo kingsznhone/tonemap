@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 namespace tonemap::dsp::detail {
@@ -1089,7 +1090,10 @@ std::optional<RenderedTile> compute_tile_morlet(
     }
 
     const bool enable_2d = synchrosqueeze && reassign_time && (sub_frames == 1u);
-    constexpr int64_t kMaxMorletHalo = 16;
+    // Physical-time reassignment radius (~45 ms) capped at 200 columns per octave so close-zoom
+    // LOD 8-9 (0.24 ms/col) still pulls full low-frequency kick tails onto the transient ridge.
+    constexpr double kMaxMorletShiftSec = 0.045;
+    constexpr int64_t kMaxMorletHaloCols = 200;
 
     struct MorletKernel {
         uint32_t row = 0;
@@ -1102,6 +1106,7 @@ std::optional<RenderedTile> compute_tile_morlet(
         std::vector<float> dweights;  // dG/df_m for zero-extra-FFT group-delay (2D reassignment)
     };
     std::vector<std::vector<MorletKernel>> oct_kernels(num_octaves);
+    std::vector<int64_t> oct_halo(num_octaves, 0);
 
     const double log_ratio = std::log(f_max / f_min);
     const double inv_log_ratio = 1.0 / std::max(log_ratio, 1e-12);
@@ -1111,11 +1116,14 @@ std::optional<RenderedTile> compute_tile_morlet(
     // Variable-Q Transform (VQT): FWHM_f(f) = f / Q + gamma_hz (gamma_hz == 0 -> classic Constant-Q).
     const double gamma_hz = std::max(0.0, static_cast<double>(cfg.wavelet_vqt_gamma));
     const double max_shift_cap = std::max(3.0, 0.85 * bins_per_oct);
+    const double max_col_cap = std::min(
+        kMaxMorletShiftSec / std::max(info.step_sec, 1e-9),
+        static_cast<double>(kMaxMorletHaloCols));
 
     std::vector<double> row_freq_hz(rows, f_min);
     std::vector<double> row_sigma_hz(rows, 1.0);
     std::vector<double> row_max_shift(rows, 2.0);
-    double global_max_col_shift = 0.0;
+    int64_t global_halo = 0;
 
     for (uint32_t row = 0; row < rows; ++row) {
         const double f_hz = f_min * std::exp(log_ratio * static_cast<double>(row) * inv_rows_m1);
@@ -1131,8 +1139,7 @@ std::optional<RenderedTile> compute_tile_morlet(
         double col_shift_cap = 0.0;
         if (enable_2d) {
             const double sigma_t_sec = 1.0 / std::max(kTwoPi * sigma_hz, 1e-6);
-            col_shift_cap = std::clamp(2.2 * sigma_t_sec / std::max(info.step_sec, 1e-9), 0.5, static_cast<double>(kMaxMorletHalo));
-            if (col_shift_cap > global_max_col_shift) global_max_col_shift = col_shift_cap;
+            col_shift_cap = std::clamp(2.4 * sigma_t_sec / std::max(info.step_sec, 1e-9), 0.5, std::max(1.0, max_col_cap));
         }
 
         uint32_t chosen_oct = 0;
@@ -1143,6 +1150,13 @@ std::optional<RenderedTile> compute_tile_morlet(
             } else {
                 break;
             }
+        }
+
+        if (enable_2d) {
+            const int64_t h_row = std::clamp<int64_t>(
+                static_cast<int64_t>(std::ceil(col_shift_cap)), 1, kMaxMorletHaloCols);
+            if (h_row > oct_halo[chosen_oct]) oct_halo[chosen_oct] = h_row;
+            if (h_row > global_halo) global_halo = h_row;
         }
 
         const double sr_oct = static_cast<double>(sr) / static_cast<double>(1u << chosen_oct);
@@ -1189,9 +1203,7 @@ std::optional<RenderedTile> compute_tile_morlet(
         oct_kernels[chosen_oct].push_back(std::move(kern));
     }
 
-    const int64_t halo = enable_2d
-        ? std::clamp<int64_t>(static_cast<int64_t>(std::ceil(global_max_col_shift)), 1, kMaxMorletHalo)
-        : 0;
+    const int64_t halo = enable_2d ? global_halo : 0;
 
     // Compute exact PCM read margin needed for the lowest octave + FIR edge guard + halo columns
     const int64_t max_decim = 1LL << (num_octaves - 1u);
@@ -1304,74 +1316,114 @@ std::optional<RenderedTile> compute_tile_morlet(
         raw_2d.assign(total_px, 0.0f);
         sq_2d.assign(total_px, 0.0f);
 
-        const int64_t x_begin = -halo;
-        const int64_t x_end = static_cast<int64_t>(width) + halo;
-        uint32_t iter = 0;
-        for (int64_t rel_x = x_begin; rel_x < x_end; ++rel_x, ++iter) {
-            if ((iter & 15u) == 0u && is_cancelled && is_cancelled()) return std::nullopt;
-            const int64_t col_center = (static_cast<int64_t>(col_start) + rel_x) * step_samples;
-            const bool in_tile = (rel_x >= 0 && rel_x < static_cast<int64_t>(width));
-            const size_t ux = in_tile ? static_cast<size_t>(rel_x) : 0u;
+        struct CachedKernEval {
+            float p_raw = 0.0f;
+            double target_row = 0.0;
+            double tau_samples = 0.0;  // group delay in full-rate samples relative to eval_sample
+            bool active = false;
+        };
+        std::vector<CachedKernEval> eval_cache;
 
-            for (uint32_t o = 0; o < num_octaves; ++o) {
-                const auto& kernels = oct_kernels[o];
-                if (kernels.empty()) continue;
-                load_octave_fft(o, col_center);
-                const double decim_d = static_cast<double>(1LL << o);
+        uint32_t cancel_tick = 0;
+        for (uint32_t o = 0; o < num_octaves; ++o) {
+            const auto& kernels = oct_kernels[o];
+            if (kernels.empty()) continue;
 
-                for (const auto& kern : kernels) {
-                    float re = 0.0f;
-                    float im = 0.0f;
-                    float re_f = 0.0f;
-                    float im_f = 0.0f;
-                    float re_dg = 0.0f;
-                    float im_dg = 0.0f;
-                    const float* w_ptr = kern.weights.data();
-                    const float* dw_ptr = kern.dweights.data();
-                    const uint32_t len = kern.m_hi - kern.m_lo + 1u;
-                    for (uint32_t i = 0; i < len; ++i) {
-                        const uint32_t m = kern.m_lo + i;
-                        const float br = bufs.out[m][0];
-                        const float bi = bufs.out[m][1];
-                        const float w = w_ptr[i];
-                        const float xr = br * w;
-                        const float xi = bi * w;
-                        re += xr;
-                        im += xi;
-                        const float mf = static_cast<float>(m);
-                        re_f += xr * mf;
-                        im_f += xi * mf;
-                        const float dw = dw_ptr[i];
-                        re_dg += br * dw;
-                        im_dg += bi * dw;
+            const int64_t decim = 1LL << o;
+            const double decim_d = static_cast<double>(decim);
+            const int64_t o_halo = oct_halo[o];
+            const int64_t x_begin = -o_halo;
+            const int64_t x_end = static_cast<int64_t>(width) + o_halo;
+
+            eval_cache.resize(kernels.size());
+            int64_t last_c = std::numeric_limits<int64_t>::min();
+
+            for (int64_t rel_x = x_begin; rel_x < x_end; ++rel_x, ++cancel_tick) {
+                if ((cancel_tick & 31u) == 0u && is_cancelled && is_cancelled()) return std::nullopt;
+                const int64_t col_center = (static_cast<int64_t>(col_start) + rel_x) * step_samples;
+                const int64_t c = (col_center - read_start + (decim / 2)) / decim;
+
+                // Reuse FFT + Morlet kernel dot-products whenever consecutive fine-LOD columns
+                // map to the same decimated octave sample (3x..40x fewer FFTs on low octaves!)
+                if (c != last_c) {
+                    last_c = c;
+                    load_octave_fft(o, col_center);
+
+                    for (size_t ki = 0; ki < kernels.size(); ++ki) {
+                        const auto& kern = kernels[ki];
+                        float re = 0.0f;
+                        float im = 0.0f;
+                        float re_f = 0.0f;
+                        float im_f = 0.0f;
+                        float re_dg = 0.0f;
+                        float im_dg = 0.0f;
+                        const float* w_ptr = kern.weights.data();
+                        const float* dw_ptr = kern.dweights.data();
+                        const uint32_t len = kern.m_hi - kern.m_lo + 1u;
+                        for (uint32_t i = 0; i < len; ++i) {
+                            const uint32_t m = kern.m_lo + i;
+                            const float br = bufs.out[m][0];
+                            const float bi = bufs.out[m][1];
+                            const float w = w_ptr[i];
+                            const float xr = br * w;
+                            const float xi = bi * w;
+                            re += xr;
+                            im += xi;
+                            const float mf = static_cast<float>(m);
+                            re_f += xr * mf;
+                            im_f += xi * mf;
+                            const float dw = dw_ptr[i];
+                            re_dg += br * dw;
+                            im_dg += bi * dw;
+                        }
+
+                        const float mag2 = re * re + im * im;
+                        const float p_raw = mag2 * pow_scale;
+                        auto& ev = eval_cache[ki];
+                        ev.p_raw = p_raw;
+                        if (p_raw <= 1e-14f) {
+                            ev.active = false;
+                            continue;
+                        }
+                        ev.active = true;
+
+                        const double inv_mag2 = 1.0 / static_cast<double>(mag2);
+                        const double u_hat = (static_cast<double>(re_f) * re + static_cast<double>(im_f) * im) *
+                            inv_n_oct * inv_mag2;
+                        const double f_hat = u_hat * kern.sr_oct;
+
+                        double target_row = static_cast<double>(kern.row);
+                        if (f_hat >= f_min * 0.9 && f_hat <= f_max * 1.1) {
+                            const double mapped = std::log(std::max(f_hat, f_min) / f_min) * inv_log_ratio *
+                                static_cast<double>(rows - 1u);
+                            const double delta = std::clamp(mapped - static_cast<double>(kern.row), -kern.max_row_shift, kern.max_row_shift);
+                            target_row = std::clamp(static_cast<double>(kern.row) + delta, 0.0, static_cast<double>(rows - 1u));
+                        }
+                        ev.target_row = target_row;
+
+                        // Group delay (in full-rate samples) relative to eval_sample
+                        const double tau_oct = (static_cast<double>(im_dg) * re - static_cast<double>(re_dg) * im) *
+                            inv_mag2 / kTwoPi;
+                        ev.tau_samples = tau_oct * decim_d;
                     }
+                }
 
-                    const float mag2 = re * re + im * im;
-                    const float p_raw = mag2 * pow_scale;
+                const bool in_tile = (rel_x >= 0 && rel_x < static_cast<int64_t>(width));
+                const size_t ux = in_tile ? static_cast<size_t>(rel_x) : 0u;
+
+                for (size_t ki = 0; ki < kernels.size(); ++ki) {
+                    const auto& ev = eval_cache[ki];
+                    const auto& kern = kernels[ki];
                     if (in_tile) {
-                        raw_2d[static_cast<size_t>(kern.row) * width + ux] = p_raw;
+                        raw_2d[static_cast<size_t>(kern.row) * width + ux] = ev.p_raw;
                     }
-                    if (p_raw <= 1e-14f) continue;
+                    if (!ev.active) continue;
 
-                    const double inv_mag2 = 1.0 / static_cast<double>(mag2);
-                    const double u_hat = (static_cast<double>(re_f) * re + static_cast<double>(im_f) * im) *
-                        inv_n_oct * inv_mag2;
-                    const double f_hat = u_hat * kern.sr_oct;
-
-                    double target_row = static_cast<double>(kern.row);
-                    if (f_hat >= f_min * 0.9 && f_hat <= f_max * 1.1) {
-                        const double mapped = std::log(std::max(f_hat, f_min) / f_min) * inv_log_ratio *
-                            static_cast<double>(rows - 1u);
-                        const double delta = std::clamp(mapped - static_cast<double>(kern.row), -kern.max_row_shift, kern.max_row_shift);
-                        target_row = std::clamp(static_cast<double>(kern.row) + delta, 0.0, static_cast<double>(rows - 1u));
-                    }
-
-                    // Group delay (in octave samples) from frequency-domain derivative: tau = Im(W_dg * conj(W)) / (2*pi*|W|^2)
-                    const double tau_oct = (static_cast<double>(im_dg) * re - static_cast<double>(re_dg) * im) *
-                        inv_mag2 / kTwoPi;
-                    const double dx = std::clamp(tau_oct * decim_d * inv_step_samples, -kern.max_col_shift, kern.max_col_shift);
-
-                    scatter_bilinear_2d(sq_2d, width, rows, static_cast<double>(rel_x) + dx, target_row, p_raw);
+                    const double dx = std::clamp(
+                        ev.tau_samples * inv_step_samples,
+                        -kern.max_col_shift,
+                        kern.max_col_shift);
+                    scatter_bilinear_2d(sq_2d, width, rows, static_cast<double>(rel_x) + dx, ev.target_row, ev.p_raw);
                 }
             }
         }
