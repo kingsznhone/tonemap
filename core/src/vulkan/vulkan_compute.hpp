@@ -18,6 +18,9 @@ enum class DispatchResult : uint8_t {
 /// Returns the auto-probed compute backend info (Vulkan Discrete -> Vulkan Integrated -> CPU FFTW3).
 [[nodiscard]] ComputeBackendInfo backend_info();
 
+/// Initializes the Vulkan Compute backend and pre-warms common FFT plans (safe to call from a background thread).
+void prewarm();
+
 /// Enables or disables GPU acceleration at runtime (default: true).
 void set_enabled(bool enabled) noexcept;
 [[nodiscard]] bool is_enabled() noexcept;

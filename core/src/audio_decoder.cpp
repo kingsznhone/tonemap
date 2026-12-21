@@ -761,12 +761,16 @@ std::shared_ptr<const PcmChunk> AudioDecoder::get_or_decode_chunk(uint64_t chunk
         }
     }
 
-    // For multi-hour recordings, jump directly via the persistent seek decoder whenever the requested
-    // chunk is far ahead of the sequential cursor (avoids blocking tile workers behind 1-hour linear decode).
+    // For multi-hour recordings (> 512 MB PCM), jump directly via the persistent seek decoder whenever
+    // the requested chunk is far ahead or metrics_thread is busy on decode_mutex_.
+    // For normal songs fitting in the 512 MB PCM cache, share the single sequential decode pass so we
+    // never open a second FFmpeg decoder and decode the whole song twice on cold load!
     bool use_seek = false;
+    const bool large_file = exceeds_pcm_cache();
     {
-        std::unique_lock<std::mutex> dlock(decode_mutex_, std::try_to_lock);
-        if (dlock.owns_lock()) {
+        std::unique_lock<std::mutex> dlock(decode_mutex_, std::defer_lock);
+        const bool locked = large_file ? dlock.try_lock() : (dlock.lock(), true);
+        if (locked) {
             {
                 std::lock_guard<std::mutex> clock(cache_mutex_);
                 auto it = lru_map_.find(chunk_index);
@@ -775,7 +779,8 @@ std::shared_ptr<const PcmChunk> AudioDecoder::get_or_decode_chunk(uint64_t chunk
                     return it->second->second;
                 }
             }
-            if (!impl_->seq_eof && chunk_index >= next_seq_chunk_ && chunk_index <= next_seq_chunk_ + 2u) {
+            if (!impl_->seq_eof && chunk_index >= next_seq_chunk_ &&
+                (!large_file || chunk_index <= next_seq_chunk_ + 2u)) {
                 decode_sequential_until(chunk_index);
                 std::lock_guard<std::mutex> clock(cache_mutex_);
                 auto it = lru_map_.find(chunk_index);
@@ -785,7 +790,7 @@ std::shared_ptr<const PcmChunk> AudioDecoder::get_or_decode_chunk(uint64_t chunk
                 use_seek = true;
             }
         } else {
-            // Sequential metrics decode is active on decode_mutex_; use the independent persistent seek decoder!
+            // Sequential metrics decode is active on a huge file; use the independent persistent seek decoder!
             use_seek = true;
         }
     }

@@ -3,6 +3,7 @@
 #include "tonemap/audio_metrics.hpp"
 #include "tonemap/dsp.hpp"
 #include "tonemap/playback_engine.hpp"
+#include "vulkan/vulkan_compute.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -214,6 +215,8 @@ struct Engine::Impl {
     std::unordered_map<std::string, std::shared_ptr<DocumentState>> docs;
     std::atomic<uint64_t> next_doc_num{1};
     std::atomic<uint32_t> next_generation{1};
+    std::once_flag prewarm_once;
+    std::thread gpu_prewarm_thread;
 
     Impl(size_t pcm_bytes, size_t tile_bytes)
         : pcm_cache_bytes(pcm_bytes),
@@ -224,6 +227,9 @@ struct Engine::Impl {
 
     ~Impl() {
         playback.stop();
+        if (gpu_prewarm_thread.joinable()) {
+            gpu_prewarm_thread.join();
+        }
         std::vector<std::shared_ptr<DocumentState>> to_close;
         {
             std::lock_guard<std::mutex> lock(docs_mutex);
@@ -579,6 +585,14 @@ std::vector<uint8_t> Engine::sample_stereo_scope(
 
 ComputeBackendInfo Engine::compute_backend_info() const {
     return dsp::compute_backend_info();
+}
+
+void Engine::prewarm_compute_backend() {
+    std::call_once(impl_->prewarm_once, [this]() {
+        impl_->gpu_prewarm_thread = std::thread([]() {
+            dsp::vk::prewarm();
+        });
+    });
 }
 
 PlaybackClockAnchor Engine::playback_play(

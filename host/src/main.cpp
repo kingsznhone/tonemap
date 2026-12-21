@@ -120,5 +120,6 @@ int main(int argc, char** argv) {
     }
 
     tonemap::Engine engine;
+    engine.prewarm_compute_backend();
     return tonemap::host::run_native_host(engine, opts);
 }

@@ -106,6 +106,10 @@ public:
     /// Returns the active compute backend (Vulkan Discrete / Vulkan Integrated / CPU FFTW3).
     [[nodiscard]] ComputeBackendInfo compute_backend_info() const;
 
+    /// Asynchronously initializes the Vulkan Compute backend (if available) and pre-warms
+    /// common FFT plans on a background thread so the first song opens with zero GPU init stall.
+    void prewarm_compute_backend();
+
     // Playback control (delegated to miniaudio PlaybackEngine)
     [[nodiscard]] PlaybackClockAnchor playback_play(
         const std::string& doc_id,

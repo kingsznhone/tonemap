@@ -157,7 +157,7 @@
     isDemoMode = false;
     liveMessage = i18n.t("status.opening", { name: filePath.split(/[\\/]/).pop() ?? filePath });
     try {
-      if (activeDoc) await client.closeDocument(activeDoc.docId).catch(() => {});
+      if (activeDoc) void client.closeDocument(activeDoc.docId).catch(() => {});
       const meta = await client.openDocument(filePath);
       const nextWindowSize = windowSizeCustomized
         ? stft.windowSize

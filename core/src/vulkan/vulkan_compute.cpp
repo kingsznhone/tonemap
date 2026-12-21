@@ -9,6 +9,8 @@ ComputeBackendInfo backend_info() {
     return ComputeBackendInfo{};
 }
 
+void prewarm() {}
+
 void set_enabled(bool) noexcept {}
 bool is_enabled() noexcept { return false; }
 
@@ -74,7 +76,7 @@ using detail::mel_to_hz;
 using detail::plan_multires_bands;
 using detail::smoothstep_log;
 
-constexpr size_t kMaxGpuPcmSamples = 4u * 1024u * 1024u;  // 16 MB; larger multi-hour tiles use CPU sparse path
+constexpr size_t kMaxGpuPcmSamples = 12u * 1024u * 1024u;  // 48 MB; covers normal 4-6 min 96 kHz LOD 0 while multi-hour tiles stay on CPU sparse path
 constexpr VkDeviceSize kMaxFftChunkBytes = 64ULL * 1024u * 1024u;
 constexpr size_t kMaxCachedFftPlans = 32u;
 
@@ -273,6 +275,22 @@ public:
         return available_ && !device_lost_.load(std::memory_order_acquire) && g_gpu_enabled.load(std::memory_order_acquire);
     }
 
+    void prewarm_plans() {
+        if (!ready()) return;
+        std::lock_guard<std::mutex> lock(submit_mutex_);
+        if (!ready()) return;
+        try {
+            // Pre-allocate 20 MB fft_buf_0_ once so common Wavelet fine & LOD 0 Direct-FFT plans
+            // bind to the final VkBuffer handle and never trigger cold glslang compilation on open.
+            ensure_device_buf(fft_buf_0_, 20ULL * 1024u * 1024u);
+            (void)get_r2c_plan(1024u, 512u, 0u, fft_buf_0_);
+            (void)get_r2c_plan(16384u, 256u, 0u, fft_buf_0_);
+            (void)get_r2c_plan(32768u, 128u, 0u, fft_buf_0_);
+        } catch (...) {
+            // Best-effort pre-warm; any failure is harmless and falls back cleanly on demand.
+        }
+    }
+
     DispatchResult compute_tile(
         AudioDecoder& decoder,
         const SpectrogramConfig& eff_cfg,
@@ -380,6 +398,20 @@ private:
             return static_cast<size_t>(h);
         }
     };
+
+    // Cached Direct-FFT Morlet kernel table for coarse LOD 0/1 (avoids recomputing ~200k exp() per tile)
+    struct DirectKernCacheKey {
+        uint32_t sr = 0, rows = 0, n_fft = 0;
+        double f_min = 0.0, f_max = 0.0, q = 0.0, gamma = 0.0;
+        bool operator==(const DirectKernCacheKey& o) const noexcept {
+            return sr == o.sr && rows == o.rows && n_fft == o.n_fft &&
+                f_min == o.f_min && f_max == o.f_max && q == o.q && gamma == o.gamma;
+        }
+    };
+    DirectKernCacheKey dir_kern_key_{};
+    std::vector<MorletKernMetaGpu> dir_kern_metas_;
+    std::vector<float> dir_kern_weights_;
+    std::vector<float> dir_tukey_;
 
     std::mutex submit_mutex_;
     uint64_t fft_lru_clock_ = 0;
@@ -1814,7 +1846,10 @@ private:
         uint32_t sub_frames = 1u;
         if (step_samples > 2 * fine_hop) {
             const int64_t ratio = step_samples / fine_hop;
-            sub_frames = static_cast<uint32_t>(std::clamp<int64_t>(ratio, 2, 8));
+            // Cap coarse overview LODs (> 50 ms/col) at 2 sub-frames to keep LOD 0 cold load snappy
+            // and reuse small cached VkFFT batch plans (<= 1024) instead of compiling 4096-batch plans.
+            const int64_t max_subs = (step_samples > static_cast<int64_t>(sr / 20u)) ? 2 : 6;
+            sub_frames = static_cast<uint32_t>(std::clamp<int64_t>(ratio, 2, max_subs));
         }
 
         const bool enable_2d = synchrosqueeze && reassign_time && (sub_frames == 1u);
@@ -1921,11 +1956,7 @@ private:
         const int64_t read_start = floor_align(halo_first - margin_samples, max_decim);
         const int64_t read_end = halo_last + margin_samples + max_decim;
         const size_t read_count = static_cast<size_t>(std::max<int64_t>(n_oct, read_end - read_start));
-        if (read_count > kMaxGpuPcmSamples) return DispatchResult::FallbackCpu;
 
-        if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
-        std::vector<float> pcm;
-        decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, pcm);
         if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
 
         std::vector<float> inv_e(rows, 1.0f);
@@ -1952,6 +1983,255 @@ private:
                 inv_e[y] = static_cast<float>(1.0 / std::max(target_energy[y], 1.0));
             }
         }
+
+        // GPU Direct-FFT Sparse Coarse-LOD Fast Path:
+        // Whenever a coarse overview tile spans > 4M samples (e.g. LOD 0 of a 4-min 44.1/96 kHz song
+        // or a 3-hour live recording), skip the 10-stage FIR octave pyramid completely and evaluate
+        // VQT Morlet / 1D SSWT directly on GPU using compact centered Tukey FFT frames (~10-25 ms/tile!).
+        constexpr size_t kMaxOctaveBatchPcm = 4u * 1024u * 1024u;
+        if (!enable_2d && read_count > kMaxOctaveBatchPcm) {
+            const uint32_t n_fft = (sr <= 48000u) ? 16384u : ((sr <= 96000u) ? 32768u : 65536u);
+            const uint32_t half_fft = n_fft / 2u;
+            const uint32_t coarse_subs =
+                (step_samples <= static_cast<int64_t>(n_fft) || step_samples > static_cast<int64_t>(sr))
+                    ? 1u
+                    : std::min<uint32_t>(sub_frames, 2u);
+            const uint32_t virtual_w = width * coarse_subs;
+            const double sr_d = static_cast<double>(sr);
+            const double inv_n_fft = 1.0 / static_cast<double>(n_fft);
+
+            // Pick VRAM-bounded chunk size (<= 16 MB per FFT batch -> fits inside pre-warmed 20 MB fft_buf_0_)
+            const uint32_t max_chunk_ffts = (n_fft <= 16384u) ? 256u : ((n_fft <= 32768u) ? 128u : 64u);
+            const uint32_t chunk_cols = std::max(1u, std::min(width, max_chunk_ffts / coarse_subs));
+
+            // Gather PCM outside GPU lock:
+            // - Normal songs (<= 48 MB tile span): ONE direct batch read uploaded ONCE to oct_bufs_[0] (ZERO 64 MB repacking!)
+            // - Multi-hour recordings (> 48 MB span): sparse per-column reads packed compactly.
+            const int64_t span_first = first_center - static_cast<int64_t>(half_fft);
+            const int64_t span_last = static_cast<int64_t>(col_start + width - 1u) * step_samples +
+                (coarse_subs > 1u ? step_samples : 0) + static_cast<int64_t>(half_fft);
+            const size_t span_samples = static_cast<size_t>(std::max<int64_t>(n_fft, span_last - span_first));
+            const bool direct_pcm_upload = !decoder.exceeds_pcm_cache() && (span_samples <= kMaxGpuPcmSamples);
+
+            std::vector<float> full_pcm;
+            std::vector<int32_t> all_centers(virtual_w, 0);
+            std::vector<float> packed_frames;
+
+            if (direct_pcm_upload) {
+                decoder.read_mono(span_first, span_samples, cfg.channel_mode, cfg.channel_index, full_pcm);
+                if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
+                for (uint32_t x = 0; x < width; ++x) {
+                    const int64_t col_center = static_cast<int64_t>(col_start + x) * step_samples;
+                    for (uint32_t s = 0; s < coarse_subs; ++s) {
+                        const int64_t center = (coarse_subs == 1u)
+                            ? col_center
+                            : (col_center + static_cast<int64_t>(std::llround(
+                                  ((static_cast<double>(s) + 0.5) / static_cast<double>(coarse_subs) - 0.5) *
+                                  static_cast<double>(step_samples))));
+                        all_centers[x * coarse_subs + s] = static_cast<int32_t>(center - span_first);
+                    }
+                }
+            } else {
+                packed_frames.assign(static_cast<size_t>(virtual_w) * n_fft, 0.0f);
+                std::vector<float> tmp_frame;
+                for (uint32_t x = 0; x < width; ++x) {
+                    if ((x & 15u) == 0u && is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
+                    const int64_t col_center = static_cast<int64_t>(col_start + x) * step_samples;
+                    for (uint32_t s = 0; s < coarse_subs; ++s) {
+                        const int64_t center = (coarse_subs == 1u)
+                            ? col_center
+                            : (col_center + static_cast<int64_t>(std::llround(
+                                  ((static_cast<double>(s) + 0.5) / static_cast<double>(coarse_subs) - 0.5) *
+                                  static_cast<double>(step_samples))));
+                        const int64_t f_start = center - static_cast<int64_t>(half_fft);
+                        decoder.read_mono(f_start, n_fft, cfg.channel_mode, cfg.channel_index, tmp_frame);
+                        float* dst = packed_frames.data() + static_cast<size_t>(x * coarse_subs + s) * n_fft;
+                        std::memcpy(dst, tmp_frame.data(), std::min<size_t>(tmp_frame.size(), n_fft) * sizeof(float));
+                    }
+                }
+            }
+
+            const uint32_t max_b_ffts = chunk_cols * coarse_subs;
+            std::vector<int32_t> chunk_centers(max_b_ffts);
+            std::vector<uint32_t> chunk_col_to_fft(max_b_ffts);
+            for (uint32_t i = 0; i < max_b_ffts; ++i) {
+                chunk_centers[i] = static_cast<int32_t>(i * n_fft + half_fft);
+                chunk_col_to_fft[i] = i;
+            }
+
+            const uint32_t out_half_w = (width + 1u) / 2u;
+            const VkDeviceSize out_bytes = static_cast<VkDeviceSize>(out_half_w) * rows * sizeof(uint32_t);
+            const VkDeviceSize grid_bytes = static_cast<VkDeviceSize>(virtual_w) * rows * sizeof(float);
+
+            std::lock_guard<std::mutex> lock(submit_mutex_);
+            if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
+            if (!ready()) return DispatchResult::FallbackCpu;
+
+            // Build or reuse cached Direct-FFT Morlet kernels (eliminates ~200k exp() per tile)
+            const DirectKernCacheKey dkey{sr, rows, n_fft, f_min, f_max, q, gamma_hz};
+            if (!(dir_kern_key_ == dkey)) {
+                dir_kern_metas_.clear();
+                dir_kern_weights_.clear();
+                dir_kern_metas_.reserve(rows);
+                for (uint32_t row = 0; row < rows; ++row) {
+                    const double f_hz = row_freq_hz[row];
+                    const double sigma_hz = row_sigma_hz[row];
+                    const double u = f_hz / sr_d;
+                    const double sigma = std::max(sigma_hz / sr_d, 0.75 * inv_n_fft);
+                    const int m_lo_r = static_cast<int>(std::floor((u - 4.2 * sigma) * static_cast<double>(n_fft)));
+                    const int m_hi_r = static_cast<int>(std::ceil((u + 4.2 * sigma) * static_cast<double>(n_fft)));
+                    const uint32_t m_lo = static_cast<uint32_t>(std::clamp(m_lo_r, 1, static_cast<int>(half_fft - 1u)));
+                    const uint32_t m_hi = static_cast<uint32_t>(std::clamp(m_hi_r, static_cast<int>(m_lo), static_cast<int>(half_fft - 1u)));
+
+                    const uint32_t w_off = static_cast<uint32_t>(dir_kern_weights_.size());
+                    dir_kern_metas_.push_back({row, m_lo, m_hi, w_off, static_cast<float>(row_max_shift[row]), 0.0f, 0u, 0u});
+
+                    const double inv_2sig2 = 0.5 / (sigma * sigma);
+                    const double dc_corr = std::exp(-u * u * inv_2sig2);
+                    const double peak_gain = (dc_corr > 1e-6) ? std::max(1e-6, 1.0 - dc_corr * dc_corr) : 1.0;
+                    const double inv_pg = 1.0 / peak_gain;
+                    for (uint32_t m = m_lo; m <= m_hi; ++m) {
+                        const double fm = static_cast<double>(m) * inv_n_fft;
+                        const double df = fm - u;
+                        double g = std::exp(-df * df * inv_2sig2);
+                        if (dc_corr > 1e-6) g = (g - dc_corr * std::exp(-fm * fm * inv_2sig2)) * inv_pg;
+                        dir_kern_weights_.push_back(static_cast<float>(g));
+                    }
+                }
+                dir_tukey_ = make_tukey_window_shared(n_fft, 0.25);
+                dir_kern_key_ = dkey;
+            }
+
+            const VkDeviceSize pcm_upload_bytes = direct_pcm_upload
+                ? (full_pcm.size() * sizeof(float))
+                : (static_cast<VkDeviceSize>(max_b_ffts) * n_fft * sizeof(float));
+            const VkDeviceSize meta_bytes =
+                dir_tukey_.size() * sizeof(float) + inv_e.size() * sizeof(float) +
+                dir_kern_metas_.size() * sizeof(MorletKernMetaGpu) + dir_kern_weights_.size() * sizeof(float) +
+                max_b_ffts * sizeof(int32_t) + chunk_col_to_fft.size() * sizeof(uint32_t) + 512u;
+
+            ensure_staging_in(pcm_upload_bytes + meta_bytes);
+            ensure_staging_out(out_bytes);
+            ensure_device_buf(oct_bufs_[0], pcm_upload_bytes);
+            ensure_device_buf(tukey_buf_, dir_tukey_.size() * sizeof(float));
+            ensure_device_buf(inv_e_buf_, inv_e.size() * sizeof(float));
+            ensure_device_buf(kern_meta_buf_, dir_kern_metas_.size() * sizeof(MorletKernMetaGpu));
+            ensure_device_buf(kern_w_buf_, dir_kern_weights_.size() * sizeof(float));
+            ensure_device_buf(starts_buf_, max_b_ffts * sizeof(int32_t));
+            ensure_device_buf(col_to_fft_buf_, chunk_col_to_fft.size() * sizeof(uint32_t));
+            ensure_device_buf(sq_buf_, grid_bytes);
+            ensure_device_buf(raw_buf_, grid_bytes);
+            ensure_device_buf(out_q_buf_, out_bytes);
+
+            // Always reuse the single fixed batch plan (max_chunk_ffts = 256 / 128 / 64) even on partial
+            // last tiles so partial chunks NEVER trigger a ~250 ms cold glslang VkFFT plan compilation!
+            const uint32_t fixed_fft_batch = max_chunk_ffts;
+            ensure_device_buf(fft_buf_0_, static_cast<VkDeviceSize>(fixed_fft_batch) * (n_fft + 2u) * sizeof(float));
+            auto& plan = get_r2c_plan(n_fft, fixed_fft_batch, 0u, fft_buf_0_);
+
+            const float amp_s = 2.0f / static_cast<float>(n_fft);
+            const float pow_s = amp_s * amp_s;
+            const uint32_t dir_mode = synchrosqueeze ? 1u : 0u;
+
+            for (uint32_t col_base = 0; col_base < width; col_base += chunk_cols) {
+                if (col_base > 0 && is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
+                const uint32_t bcols = std::min(chunk_cols, width - col_base);
+                const uint32_t b_ffts = bcols * coarse_subs;
+
+                VkCommandBuffer cmd = begin_cmd();
+                VkDeviceSize cur = 0;
+                if (col_base == 0) {
+                    upload_buf(cmd, tukey_buf_, dir_tukey_.data(), dir_tukey_.size() * sizeof(float), cur);
+                    upload_buf(cmd, inv_e_buf_, inv_e.data(), inv_e.size() * sizeof(float), cur);
+                    upload_buf(cmd, kern_meta_buf_, dir_kern_metas_.data(), dir_kern_metas_.size() * sizeof(MorletKernMetaGpu), cur);
+                    upload_buf(cmd, kern_w_buf_, dir_kern_weights_.data(), dir_kern_weights_.size() * sizeof(float), cur);
+                    upload_buf(cmd, col_to_fft_buf_, chunk_col_to_fft.data(), chunk_col_to_fft.size() * sizeof(uint32_t), cur);
+                    if (direct_pcm_upload) {
+                        upload_buf(cmd, oct_bufs_[0], full_pcm.data(), full_pcm.size() * sizeof(float), cur);
+                    } else {
+                        upload_buf(cmd, starts_buf_, chunk_centers.data(), chunk_centers.size() * sizeof(int32_t), cur);
+                    }
+                    vkCmdFillBuffer(cmd, sq_buf_.buf, 0, grid_bytes, 0u);
+                    vkCmdFillBuffer(cmd, raw_buf_.buf, 0, grid_bytes, 0u);
+                }
+                if (direct_pcm_upload) {
+                    upload_buf(cmd, starts_buf_, all_centers.data() + col_base * coarse_subs, b_ffts * sizeof(int32_t), cur);
+                } else {
+                    const float* chunk_src = packed_frames.data() + static_cast<size_t>(col_base * coarse_subs) * n_fft;
+                    upload_buf(cmd, oct_bufs_[0], chunk_src, static_cast<size_t>(b_ffts) * n_fft * sizeof(float), cur);
+                }
+                barrier_compute(cmd);
+
+                {
+                    const uint32_t pcm_len_u = direct_pcm_upload
+                        ? static_cast<uint32_t>(full_pcm.size())
+                        : (b_ffts * n_fft);
+                    struct MPc { uint32_t numFfts, nOct, halfN, pcmLen; } mpc{b_ffts, n_fft, half_fft, pcm_len_u};
+                    VkDescriptorSet ds = alloc_ds(pipe_morlet_win_, {&oct_bufs_[0], &starts_buf_, &tukey_buf_, &fft_buf_0_});
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_morlet_win_.pipe);
+                    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_morlet_win_.layout, 0, 1, &ds, 0, nullptr);
+                    vkCmdPushConstants(cmd, pipe_morlet_win_.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(mpc), &mpc);
+                    vkCmdDispatch(cmd, (b_ffts * n_fft + 255u) / 256u, 1, 1);
+                    barrier_compute(cmd);
+                }
+
+                record_r2c(cmd, plan);
+                barrier_compute(cmd);
+
+                {
+                    struct EPc {
+                        uint32_t width, rows, numCols;
+                        int32_t oHalo;
+                        uint32_t numKernels, specBins, mode;
+                        float powScale, invNOct, fMin, fMax, invLogRatio, srOct, decimInvStep;
+                    } epc{
+                        virtual_w, rows, b_ffts, -static_cast<int32_t>(col_base * coarse_subs),
+                        rows, half_fft + 1u, dir_mode,
+                        pow_s, static_cast<float>(inv_n_fft), static_cast<float>(f_min), static_cast<float>(f_max),
+                        static_cast<float>(inv_log_ratio), static_cast<float>(sr_d), 0.0f};
+                    VkDescriptorSet ds = alloc_ds(pipe_morlet_eval_,
+                        {&fft_buf_0_, &col_to_fft_buf_, &kern_meta_buf_, &kern_w_buf_,
+                         &dummy_buf_, &sq_buf_, &raw_buf_});
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_morlet_eval_.pipe);
+                    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_morlet_eval_.layout, 0, 1, &ds, 0, nullptr);
+                    vkCmdPushConstants(cmd, pipe_morlet_eval_.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(epc), &epc);
+                    vkCmdDispatch(cmd, (b_ffts + 15u) / 16u, (rows + 15u) / 16u, 1);
+                }
+
+                if (col_base + bcols >= width) {
+                    barrier_compute(cmd);
+                    const float w_sq = synchrosqueeze ? 0.94f : 0.0f;
+                    const float w_raw = synchrosqueeze ? 0.06f : 1.0f;
+                    struct FPc { uint32_t width, subFrames, srcBins, outRows, useMel; float wSq, wRaw; } fpc{
+                        width, coarse_subs, rows, rows, 0u, w_sq, w_raw};
+                    VkDescriptorSet ds = alloc_ds(pipe_mel_fin_,
+                        {&sq_buf_, &raw_buf_, &dummy_buf_, &inv_e_buf_, &out_q_buf_});
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_mel_fin_.pipe);
+                    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_mel_fin_.layout, 0, 1, &ds, 0, nullptr);
+                    vkCmdPushConstants(cmd, pipe_mel_fin_.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(fpc), &fpc);
+                    vkCmdDispatch(cmd, (out_half_w + 15u) / 16u, (rows + 15u) / 16u, 1);
+                    barrier_compute(cmd);
+                    VkBufferCopy cp{0, 0, out_bytes};
+                    vkCmdCopyBuffer(cmd, out_q_buf_.buf, stg_out_.buf, 1, &cp);
+                }
+                submit_wait(cmd);
+            }
+
+            out_tile.header.generation_id = generation_id;
+            out_tile.header.width = width;
+            out_tile.header.height = rows;
+            out_tile.header.start_sec = static_cast<double>(first_center) / static_cast<double>(sr);
+            out_tile.header.step_sec = info.step_sec;
+            out_tile.stereo_pan.clear();
+            readback_tile_u16(width, rows, out_tile);
+            return DispatchResult::Rendered;
+        }
+
+        if (read_count > kMaxGpuPcmSamples) return DispatchResult::FallbackCpu;
+
+        std::vector<float> pcm;
+        decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, pcm);
+        if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
 
         const std::vector<float> tukey = make_tukey_window_shared(n_oct, 0.25);
         const uint32_t virtual_width = width * sub_frames;
@@ -2172,6 +2452,11 @@ VulkanComputeEngine& singleton_engine() {
 
 ComputeBackendInfo backend_info() {
     return singleton_engine().info();
+}
+
+void prewarm() {
+    if (!g_gpu_enabled.load(std::memory_order_acquire)) return;
+    singleton_engine().prewarm_plans();
 }
 
 void set_enabled(bool enabled) noexcept {
