@@ -44,6 +44,10 @@ export type TileFetcher = (
   signal: AbortSignal,
 ) => Promise<ParsedTile | null>;
 
+function hzToMel(hz: number): number {
+  return 2595.0 * Math.log10(1.0 + Math.max(0, hz) / 700.0);
+}
+
 const MAX_GPU_CACHE_BYTES = 1024 * 1024 * 1024; // 1 GB GPU LRU cache
 // Bound concurrent native tile fetches so rapid panning drops stale tiles in JS before
 // saturating the C++ WorkerPool with off-screen work.
@@ -368,7 +372,7 @@ export class TileManager {
     return out;
   }
 
-  /** Returns the active tile frequency axis mapping (linear for STFT/MultiRes, log for Wavelet). */
+  /** Returns the active tile frequency axis mapping (linear/mel for STFT/MultiRes, log for Wavelet). */
   getTileAxisMeta(nyquist: number): TileAxisMeta {
     const l0 = this.lodLevels[0];
     if (l0?.freqAxis === "log" && (l0.freqMaxHz ?? 0) > (l0.freqMinHz ?? 0)) {
@@ -376,6 +380,13 @@ export class TileManager {
         freqAxis: "log",
         freqMinHz: Math.max(1, l0.freqMinHz ?? 20),
         freqMaxHz: l0.freqMaxHz ?? nyquist,
+      };
+    }
+    if (l0?.freqAxis === "mel") {
+      return {
+        freqAxis: "mel",
+        freqMinHz: 0,
+        freqMaxHz: Math.max(1, l0.freqMaxHz ?? nyquist),
       };
     }
     return { freqAxis: "linear", freqMinHz: 0, freqMaxHz: Math.max(1, nyquist) };
@@ -407,6 +418,10 @@ export class TileManager {
           Math.log(Math.max(hz, tile.freqMinHz) / tile.freqMinHz) / Math.log(tile.freqMaxHz / tile.freqMinHz),
         ),
       );
+    } else if (tile.freqAxis === "mel") {
+      const fMax = tile.freqMaxHz > 0 ? tile.freqMaxHz : nyquist;
+      if (hz < 0 || hz > fMax * 1.02) return null;
+      normFreq = Math.min(1, Math.max(0, hzToMel(hz) / Math.max(1e-6, hzToMel(fMax))));
     } else {
       normFreq = Math.min(1, Math.max(0, hz / nyquist));
     }
@@ -456,10 +471,17 @@ export class TileManager {
   /**
    * Fills `outDb` with the sub-column linearly interpolated vertical spectrum slice at `timeSec`
    * from the finest cached tile available (including playhead-prefetched LOD_max tiles!).
+   * When `outMeta` is provided, populates it with the exact frequency axis of the sampled tile.
    */
-  sampleColumnSlice(timeSec: number, outDb: Float32Array): number {
+  sampleColumnSlice(timeSec: number, outDb: Float32Array, outMeta?: TileAxisMeta): number {
     const tile = this.findFinestCachedTile(timeSec);
     if (!tile) return 0;
+
+    if (outMeta) {
+      outMeta.freqAxis = tile.freqAxis;
+      outMeta.freqMinHz = tile.freqMinHz;
+      outMeta.freqMaxHz = tile.freqMaxHz;
+    }
 
     const colF = Math.max(0, (timeSec - tile.startSec) / tile.stepSec);
     const col0 = Math.min(tile.width - 1, Math.floor(colF));
@@ -663,7 +685,8 @@ export class TileManager {
     gl.bindTexture(gl.TEXTURE_2D, null);
 
     const lodInfo = this.lodLevels[lod];
-    const freqAxis: TileFreqAxis = lodInfo?.freqAxis === "log" ? "log" : "linear";
+    const freqAxis: TileFreqAxis =
+      lodInfo?.freqAxis === "log" ? "log" : lodInfo?.freqAxis === "mel" ? "mel" : "linear";
     const freqMinHz = lodInfo?.freqMinHz ?? 0;
     const freqMaxHz = lodInfo?.freqMaxHz ?? 0;
 

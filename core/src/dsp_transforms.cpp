@@ -175,6 +175,45 @@ inline void scatter_bilinear_2d(
     }
 }
 
+/// Column-major sliding ring-buffer 2D bilinear scatter for STFT / Multi-Res reassignment.
+/// Keeps only `ring_slots = 2 * halo + 2` contiguous columns (<= 4.7 MB even at 65536 FFT)
+/// instead of a full `width * bins` matrix (134 MB), staying inside L3 CPU cache.
+inline void scatter_bilinear_2d_ring(
+    std::vector<float>& ring,
+    size_t ring_slots,
+    uint32_t bins,
+    uint32_t tile_width,
+    int64_t min_valid_col,
+    double tx,
+    double ty,
+    float energy) noexcept {
+    const int64_t x0 = static_cast<int64_t>(std::floor(tx));
+    const int64_t x1 = x0 + 1;
+    const float fx = static_cast<float>(tx - static_cast<double>(x0));
+    const float wx0 = 1.0f - fx;
+    const float wx1 = fx;
+
+    const double cy = std::clamp(ty, 0.0, static_cast<double>(bins - 1u));
+    const uint32_t y0 = static_cast<uint32_t>(std::floor(cy));
+    const uint32_t y1 = std::min(y0 + 1u, bins - 1u);
+    const float fy = static_cast<float>(cy - static_cast<double>(y0));
+    const float wy0 = 1.0f - fy;
+    const float wy1 = fy;
+
+    const int64_t lo = std::max<int64_t>(0, min_valid_col);
+    const int64_t hi = static_cast<int64_t>(tile_width);
+    if (x0 >= lo && x0 < hi) {
+        const size_t base = (static_cast<size_t>(x0) % ring_slots) * static_cast<size_t>(bins);
+        ring[base + y0] += energy * (wx0 * wy0);
+        ring[base + y1] += energy * (wx0 * wy1);
+    }
+    if (x1 >= lo && x1 < hi) {
+        const size_t base = (static_cast<size_t>(x1) % ring_slots) * static_cast<size_t>(bins);
+        ring[base + y0] += energy * (wx1 * wy0);
+        ring[base + y1] += energy * (wx1 * wy1);
+    }
+}
+
 inline float sample_band_interp(const std::vector<float>& band_db, float pos) noexcept {
     if (band_db.empty()) return kDbMin;
     const float max_idx = static_cast<float>(band_db.size() - 1);
@@ -335,13 +374,20 @@ std::optional<RenderedTile> compute_tile_stft_reassigned(
     auto& bufs = thread_fft_buffers();
     bufs.ensure(fft_size);
 
+    const bool use_mel_tile = (info.freq_axis == FreqAxisMapping::Mel);
+    const uint32_t out_rows = use_mel_tile ? info.tile_height : bins;
+    MelProjectionLut mel_lut;
+    if (use_mel_tile) {
+        mel_lut = MelProjectionLut::build(out_rows, bins, static_cast<double>(sr) * 0.5);
+    }
+
     RenderedTile tile;
     tile.header.generation_id = generation_id;
     tile.header.width = width;
-    tile.header.height = bins;
+    tile.header.height = out_rows;
     tile.header.start_sec = static_cast<double>(first_center) / static_cast<double>(sr);
     tile.header.step_sec = info.step_sec;
-    tile.quantized_db.resize(static_cast<size_t>(width) * static_cast<size_t>(bins));
+    tile.quantized_db.resize(static_cast<size_t>(width) * static_cast<size_t>(out_rows));
 
     const float inv_gc = static_cast<float>(1.0 / std::max(rwin.base.coherent_gain, 1e-12));
     const float pow_scale_edge = inv_gc * inv_gc;
@@ -358,11 +404,12 @@ std::optional<RenderedTile> compute_tile_stft_reassigned(
     auto& vdg = scratch.vdg;
 
     if (enable_time) {
-        const size_t total_px = static_cast<size_t>(width) * static_cast<size_t>(bins);
-        auto& raw_power = scratch.raw_power;
-        auto& sq_power = scratch.sq_power;
-        raw_power.assign(total_px, 0.0f);
-        sq_power.assign(total_px, 0.0f);
+        const size_t ring_slots = static_cast<size_t>(2 * halo + 2);
+        const size_t ring_elems = ring_slots * static_cast<size_t>(bins);
+        auto& ring_raw = scratch.raw_power;
+        auto& ring_sq = scratch.sq_power;
+        ring_raw.assign(ring_elems, 0.0f);
+        ring_sq.assign(ring_elems, 0.0f);
 
         const int64_t x_begin = -halo;
         const int64_t x_end = static_cast<int64_t>(width) + halo;
@@ -387,7 +434,10 @@ std::optional<RenderedTile> compute_tile_stft_reassigned(
             }
 
             const bool in_tile = (rel_x >= 0 && rel_x < static_cast<int64_t>(width));
-            const size_t ux = in_tile ? static_cast<size_t>(rel_x) : 0u;
+            float* raw_dst = in_tile
+                ? (ring_raw.data() + (static_cast<size_t>(rel_x) % ring_slots) * static_cast<size_t>(bins))
+                : nullptr;
+            const int64_t min_valid_col = rel_x - halo;
 
             for (uint32_t k = 0; k < bins; ++k) {
                 const float re_g = vg[k][0];
@@ -395,8 +445,8 @@ std::optional<RenderedTile> compute_tile_stft_reassigned(
                 const float mag2 = re_g * re_g + im_g * im_g;
                 const float p_scale = (k == 0u || k + 1u == bins) ? pow_scale_edge : pow_scale_int;
                 const float p_raw = mag2 * p_scale;
-                if (in_tile) {
-                    raw_power[static_cast<size_t>(k) * width + ux] = p_raw;
+                if (raw_dst != nullptr) {
+                    raw_dst[k] = p_raw;
                 }
                 if (p_raw <= 1e-14f) continue;
 
@@ -406,14 +456,33 @@ std::optional<RenderedTile> compute_tile_stft_reassigned(
                 const float dt_samples = (bufs.out[k][0] * re_g + bufs.out[k][1] * im_g) * inv_mag2;
                 const float dx = std::clamp(dt_samples * inv_step_samples, -max_time_shift_f, max_time_shift_f);
 
-                scatter_bilinear_2d(sq_power, width, bins, static_cast<double>(rel_x) + dx, static_cast<double>(k) + dk, p_raw * inv_enbw_f);
+                scatter_bilinear_2d_ring(
+                    ring_sq, ring_slots, bins, width, min_valid_col,
+                    static_cast<double>(rel_x) + dx, static_cast<double>(k) + dk, p_raw * inv_enbw_f);
             }
-        }
 
-        for (size_t i = 0; i < total_px; ++i) {
-            const float blended = 0.88f * sq_power[i] + 0.12f * raw_power[i];
-            const float db = 10.0f * std::log10(std::max(blended, kMinPower));
-            tile.quantized_db[i] = encode_db(db);
+            const int64_t out_x = rel_x - halo;
+            if (out_x >= 0 && out_x < static_cast<int64_t>(width)) {
+                const size_t slot = static_cast<size_t>(out_x) % ring_slots;
+                float* sq_col = ring_sq.data() + slot * static_cast<size_t>(bins);
+                float* raw_col = ring_raw.data() + slot * static_cast<size_t>(bins);
+                const size_t ux = static_cast<size_t>(out_x);
+                if (use_mel_tile) {
+                    for (uint32_t y = 0; y < out_rows; ++y) {
+                        const float blended = mel_lut.sample_blended_power(sq_col, raw_col, 0.88f, 0.12f, y);
+                        const float db = 10.0f * std::log10(std::max(blended, kMinPower));
+                        tile.quantized_db[static_cast<size_t>(y) * width + ux] = encode_db(db);
+                    }
+                } else {
+                    for (uint32_t y = 0; y < bins; ++y) {
+                        const float blended = 0.88f * sq_col[y] + 0.12f * raw_col[y];
+                        const float db = 10.0f * std::log10(std::max(blended, kMinPower));
+                        tile.quantized_db[static_cast<size_t>(y) * width + ux] = encode_db(db);
+                    }
+                }
+                std::memset(sq_col, 0, static_cast<size_t>(bins) * sizeof(float));
+                std::memset(raw_col, 0, static_cast<size_t>(bins) * sizeof(float));
+            }
         }
         return tile;
     }
@@ -472,8 +541,14 @@ std::optional<RenderedTile> compute_tile_stft_reassigned(
             }
         }
 
-        for (uint32_t y = 0; y < bins; ++y) {
-            tile.quantized_db[static_cast<size_t>(y) * width + x] = encode_db(col_db[y]);
+        if (use_mel_tile) {
+            for (uint32_t y = 0; y < out_rows; ++y) {
+                tile.quantized_db[static_cast<size_t>(y) * width + x] = encode_db(mel_lut.sample_db(col_db.data(), y));
+            }
+        } else {
+            for (uint32_t y = 0; y < bins; ++y) {
+                tile.quantized_db[static_cast<size_t>(y) * width + x] = encode_db(col_db[y]);
+            }
         }
     }
 
@@ -494,7 +569,13 @@ std::optional<RenderedTile> compute_tile_multires(
     const uint32_t max_win = band_plan.max_win;
     const uint32_t max_fft = band_plan.max_fft;
 
-    const uint32_t bins = info.tile_height;
+    const uint32_t bins = band_plan.raw_bins;
+    const bool use_mel_tile = (info.freq_axis == FreqAxisMapping::Mel);
+    const uint32_t out_rows = use_mel_tile ? info.tile_height : bins;
+    MelProjectionLut mel_lut;
+    if (use_mel_tile) {
+        mel_lut = MelProjectionLut::build(out_rows, bins, static_cast<double>(sr) * 0.5);
+    }
     const int64_t half_max_win = static_cast<int64_t>(max_win / 2u);
 
     const uint64_t col_start = static_cast<uint64_t>(tile_x) * static_cast<uint64_t>(info.tile_width);
@@ -579,10 +660,10 @@ std::optional<RenderedTile> compute_tile_multires(
     RenderedTile tile;
     tile.header.generation_id = generation_id;
     tile.header.width = width;
-    tile.header.height = bins;
+    tile.header.height = out_rows;
     tile.header.start_sec = static_cast<double>(first_center) / static_cast<double>(sr);
     tile.header.step_sec = info.step_sec;
-    tile.quantized_db.resize(static_cast<size_t>(width) * static_cast<size_t>(bins));
+    tile.quantized_db.resize(static_cast<size_t>(width) * static_cast<size_t>(out_rows));
 
     if (!use_reassign) {
         std::array<WindowData, 3> wins;
@@ -591,8 +672,77 @@ std::optional<RenderedTile> compute_tile_multires(
         }
 
         std::array<std::vector<float>, 3> band_db;
-        std::vector<float> col_db(bins, kDbMin);
 
+        if (use_mel_tile) {
+            // Direct band -> compact Mel projection avoids double linear interpolation and
+            // skips the 32769-element intermediate blend pass.
+            std::array<MelProjectionLut, 3> band_mel_luts;
+            for (size_t b = 0; b < 3; ++b) {
+                band_mel_luts[b] = MelProjectionLut::build(out_rows, band_ffts[b] / 2u + 1u, static_cast<double>(sr) * 0.5);
+            }
+            struct MelBandBlend {
+                uint8_t b0;
+                uint8_t b1;
+                float t;
+            };
+            std::vector<MelBandBlend> mel_blend(out_rows);
+            const double m_max = hz_to_mel(static_cast<double>(sr) * 0.5);
+            const double inv_rows_m1 = 1.0 / static_cast<double>(std::max(1u, out_rows - 1u));
+            for (uint32_t y = 0; y < out_rows; ++y) {
+                const double f = mel_to_hz(m_max * static_cast<double>(y) * inv_rows_m1);
+                if (f < 560.0) {
+                    mel_blend[y] = {0, 0, 0.0f};
+                } else if (f < 1000.0) {
+                    mel_blend[y] = {0, 1, smoothstep_log(f, 560.0, 1000.0)};
+                } else if (f < 2250.0) {
+                    mel_blend[y] = {1, 1, 0.0f};
+                } else if (f < 4000.0) {
+                    mel_blend[y] = {1, 2, smoothstep_log(f, 2250.0, 4000.0)};
+                } else {
+                    mel_blend[y] = {2, 2, 0.0f};
+                }
+            }
+
+            std::vector<float> col_db(out_rows, kDbMin);
+            auto eval_multires_mel_at = [&](int64_t center, bool accumulate_max) {
+                for (size_t b = 0; b < 3; ++b) {
+                    run_centered_stft_db(
+                        pcm.data(), pcm.size(), read_start, center,
+                        wins[b], band_ffts[b], plans[b], bufs, band_db[b]);
+                }
+                for (uint32_t y = 0; y < out_rows; ++y) {
+                    const auto& bl = mel_blend[y];
+                    const float v0 = band_mel_luts[bl.b0].sample_db(band_db[bl.b0].data(), y);
+                    const float val = (bl.b0 == bl.b1)
+                        ? v0
+                        : (v0 + (band_mel_luts[bl.b1].sample_db(band_db[bl.b1].data(), y) - v0) * bl.t);
+                    if (!accumulate_max || val > col_db[y]) {
+                        col_db[y] = val;
+                    }
+                }
+            };
+
+            for (uint32_t x = 0; x < width; ++x) {
+                if ((x & 15u) == 0u && is_cancelled && is_cancelled()) return std::nullopt;
+                const int64_t col_center = static_cast<int64_t>(col_start + x) * step_samples;
+                if (sub_frames == 1u) {
+                    eval_multires_mel_at(col_center, false);
+                } else {
+                    std::fill(col_db.begin(), col_db.end(), kDbMin);
+                    for (uint32_t s = 0; s < sub_frames; ++s) {
+                        const double frac = (static_cast<double>(s) + 0.5) / static_cast<double>(sub_frames) - 0.5;
+                        const int64_t sub_center = col_center + static_cast<int64_t>(std::llround(frac * static_cast<double>(step_samples)));
+                        eval_multires_mel_at(sub_center, true);
+                    }
+                }
+                for (uint32_t y = 0; y < out_rows; ++y) {
+                    tile.quantized_db[static_cast<size_t>(y) * width + x] = encode_db(col_db[y]);
+                }
+            }
+            return tile;
+        }
+
+        std::vector<float> col_db(bins, kDbMin);
         auto eval_multires_at = [&](int64_t center, bool accumulate_max) {
             for (size_t b = 0; b < 3; ++b) {
                 run_centered_stft_db(
@@ -701,11 +851,12 @@ std::optional<RenderedTile> compute_tile_multires(
     };
 
     if (enable_time) {
-        const size_t total_px = static_cast<size_t>(width) * static_cast<size_t>(bins);
-        auto& raw_power = scratch.raw_power;
-        auto& sq_power = scratch.sq_power;
-        raw_power.assign(total_px, 0.0f);
-        sq_power.assign(total_px, 0.0f);
+        const size_t ring_slots = static_cast<size_t>(2 * halo + 2);
+        const size_t ring_elems = ring_slots * static_cast<size_t>(bins);
+        auto& ring_raw = scratch.raw_power;
+        auto& ring_sq = scratch.sq_power;
+        ring_raw.assign(ring_elems, 0.0f);
+        ring_sq.assign(ring_elems, 0.0f);
 
         const int64_t x_begin = -halo;
         const int64_t x_end = static_cast<int64_t>(width) + halo;
@@ -714,7 +865,7 @@ std::optional<RenderedTile> compute_tile_multires(
             if ((iter & 15u) == 0u && is_cancelled && is_cancelled()) return std::nullopt;
             const int64_t col_center = (static_cast<int64_t>(col_start) + rel_x) * step_samples;
             const bool in_tile = (rel_x >= 0 && rel_x < static_cast<int64_t>(width));
-            const size_t ux = in_tile ? static_cast<size_t>(rel_x) : 0u;
+            const int64_t min_valid_col = rel_x - halo;
 
             for (size_t b = 0; b < 3; ++b) {
                 const int64_t band_halo = static_cast<int64_t>(std::ceil(band_max_dx[b]));
@@ -764,25 +915,45 @@ std::optional<RenderedTile> compute_tile_multires(
                     const float dx = std::clamp(dt_samples * inv_step_samples, -max_dx, max_dx);
 
                     const double ty = (static_cast<double>(k) + static_cast<double>(dk)) * y_scale;
-                    scatter_bilinear_2d(sq_power, width, bins, static_cast<double>(rel_x) + dx, ty, p_raw * inv_enbw_f * bw);
+                    scatter_bilinear_2d_ring(
+                        ring_sq, ring_slots, bins, width, min_valid_col,
+                        static_cast<double>(rel_x) + dx, ty, p_raw * inv_enbw_f * bw);
                 }
             }
 
             if (in_tile) {
+                float* raw_dst = ring_raw.data() + (static_cast<size_t>(rel_x) % ring_slots) * static_cast<size_t>(bins);
                 for (uint32_t k = 0; k < bins; ++k) {
                     const auto& bl = blend_lut[k];
                     const float v0 = sample_band_interp(band_pow_raw[bl.b0], bl.pos0);
-                    raw_power[static_cast<size_t>(k) * width + ux] = (bl.b0 == bl.b1)
+                    raw_dst[k] = (bl.b0 == bl.b1)
                         ? v0
                         : (v0 + (sample_band_interp(band_pow_raw[bl.b1], bl.pos1) - v0) * bl.t);
                 }
             }
-        }
 
-        for (size_t i = 0; i < total_px; ++i) {
-            const float blended = 0.88f * sq_power[i] + 0.12f * raw_power[i];
-            const float db = 10.0f * std::log10(std::max(blended, kMinPower));
-            tile.quantized_db[i] = encode_db(db);
+            const int64_t out_x = rel_x - halo;
+            if (out_x >= 0 && out_x < static_cast<int64_t>(width)) {
+                const size_t slot = static_cast<size_t>(out_x) % ring_slots;
+                float* sq_col = ring_sq.data() + slot * static_cast<size_t>(bins);
+                float* raw_col = ring_raw.data() + slot * static_cast<size_t>(bins);
+                const size_t ux = static_cast<size_t>(out_x);
+                if (use_mel_tile) {
+                    for (uint32_t y = 0; y < out_rows; ++y) {
+                        const float blended = mel_lut.sample_blended_power(sq_col, raw_col, 0.88f, 0.12f, y);
+                        const float db = 10.0f * std::log10(std::max(blended, kMinPower));
+                        tile.quantized_db[static_cast<size_t>(y) * width + ux] = encode_db(db);
+                    }
+                } else {
+                    for (uint32_t y = 0; y < bins; ++y) {
+                        const float blended = 0.88f * sq_col[y] + 0.12f * raw_col[y];
+                        const float db = 10.0f * std::log10(std::max(blended, kMinPower));
+                        tile.quantized_db[static_cast<size_t>(y) * width + ux] = encode_db(db);
+                    }
+                }
+                std::memset(sq_col, 0, static_cast<size_t>(bins) * sizeof(float));
+                std::memset(raw_col, 0, static_cast<size_t>(bins) * sizeof(float));
+            }
         }
         return tile;
     }
@@ -854,8 +1025,14 @@ std::optional<RenderedTile> compute_tile_multires(
             }
         }
 
-        for (uint32_t y = 0; y < bins; ++y) {
-            tile.quantized_db[static_cast<size_t>(y) * width + x] = encode_db(col_db[y]);
+        if (use_mel_tile) {
+            for (uint32_t y = 0; y < out_rows; ++y) {
+                tile.quantized_db[static_cast<size_t>(y) * width + x] = encode_db(mel_lut.sample_db(col_db.data(), y));
+            }
+        } else {
+            for (uint32_t y = 0; y < bins; ++y) {
+                tile.quantized_db[static_cast<size_t>(y) * width + x] = encode_db(col_db[y]);
+            }
         }
     }
 

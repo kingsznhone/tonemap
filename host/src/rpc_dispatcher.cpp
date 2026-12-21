@@ -56,7 +56,10 @@ json serialize_lods(const std::vector<LodInfo>& lods) {
             {"totalColumns", l.total_columns},
             {"stepSec", l.step_sec},
             {"windowSize", l.window_size},
-            {"freqAxis", l.freq_axis == FreqAxisMapping::Log ? "log" : "linear"},
+            {"freqAxis",
+             l.freq_axis == FreqAxisMapping::Log
+                 ? "log"
+                 : (l.freq_axis == FreqAxisMapping::Mel ? "mel" : "linear")},
             {"freqMinHz", l.freq_min_hz},
             {"freqMaxHz", l.freq_max_hz},
         });

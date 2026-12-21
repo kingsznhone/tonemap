@@ -16,7 +16,9 @@ inline constexpr float kDbRange = kDbMax - kDbMin;
 inline constexpr uint32_t kDefaultTileWidth = 512;
 inline constexpr uint32_t kMinWindowSize = 128;
 inline constexpr uint32_t kMaxWindowSize = 32768;
-inline constexpr uint32_t kMaxLinearFftSize = 32768;
+inline constexpr uint32_t kMaxLinearFftSize = 262144;    // 32768 x 8x padding; CPU projects >= 8192 FFT to compact Mel tiles
+inline constexpr uint32_t kMaxNativeLinearBins = 2049;   // <= 4096 FFT stays native compact Linear
+inline constexpr uint32_t kCompactMelTileRows = 2048;    // >= 8192 FFT projects to compact 2048-row Mel tiles on CPU
 inline constexpr std::array<char, 4> kTileMagic = {'T', 'M', 'T', '1'};
 inline constexpr std::array<char, 4> kTileMagicStereo = {'T', 'M', 'T', '2'};
 inline constexpr std::array<char, 4> kScopeMagic = {'T', 'M', 'S', '1'};
@@ -37,6 +39,7 @@ enum class AdaptiveBias : uint8_t {
 enum class FreqAxisMapping : uint8_t {
     Linear = 0,
     Log = 1,
+    Mel = 2,
 };
 
 enum class WindowFunction : uint8_t {
@@ -289,10 +292,12 @@ struct TileHeader {
     }
     cfg.window_size = std::clamp(ws, kMinWindowSize, kMaxWindowSize);
 
-    if (cfg.zero_pad_factor != 1 && cfg.zero_pad_factor != 2 && cfg.zero_pad_factor != 4) {
+    if (cfg.zero_pad_factor != 1 && cfg.zero_pad_factor != 2 &&
+        cfg.zero_pad_factor != 4 && cfg.zero_pad_factor != 8) {
         cfg.zero_pad_factor = 1;
     }
-    // Keep linear tile height within GPU GL_MAX_TEXTURE_SIZE + 1 (16385 bins -> 32768 FFT)
+    // Keep FFT size within kMaxLinearFftSize (65536, e.g. 8192 x 8x padding);
+    // tiles with > 2049 bins are projected onto compact 2048-row Mel grids on CPU.
     while (cfg.zero_pad_factor > 1 &&
            static_cast<uint64_t>(cfg.window_size) * static_cast<uint64_t>(cfg.zero_pad_factor) > kMaxLinearFftSize) {
         cfg.zero_pad_factor /= 2u;

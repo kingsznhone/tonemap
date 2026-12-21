@@ -7,7 +7,7 @@ export const DB_MAX = 20.0;
 export const DB_RANGE = DB_MAX - DB_MIN;
 export const MIN_WINDOW_SIZE = 128;
 export const MAX_WINDOW_SIZE = 32768;
-export const MAX_LINEAR_FFT_SIZE = 32768;
+export const MAX_LINEAR_FFT_SIZE = 262144;
 export const STFT_WINDOW_SIZES = [128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768] as const;
 const TILE_HEADER_BYTES = 32;
 
@@ -21,11 +21,11 @@ export function defaultStftWindowSize(sampleRate: number): number {
   return 32768;
 }
 
-/** Clamps zero-padding factor so linear FFT size never exceeds MAX_LINEAR_FFT_SIZE (32768). */
-export function clampZeroPadForWindow(windowSize: number, zp: 1 | 2 | 4): 1 | 2 | 4 {
-  let out: 1 | 2 | 4 = zp;
+/** Clamps zero-padding factor so FFT size never exceeds MAX_LINEAR_FFT_SIZE (262144). */
+export function clampZeroPadForWindow(windowSize: number, zp: 1 | 2 | 4 | 8): 1 | 2 | 4 | 8 {
+  let out: 1 | 2 | 4 | 8 = zp;
   while (out > 1 && windowSize * out > MAX_LINEAR_FFT_SIZE) {
-    out = (out / 2) as 1 | 2 | 4;
+    out = (out / 2) as 1 | 2 | 4 | 8;
   }
   return out;
 }
@@ -41,7 +41,7 @@ export function formatWindowDurationMs(windowSize: number, sampleRate: number): 
 
 export type TransformMode = "stft" | "multires" | "wavelet" | "reassigned";
 export type AdaptiveBias = "balanced" | "transient" | "frequency";
-export type TileFreqAxis = "linear" | "log";
+export type TileFreqAxis = "linear" | "log" | "mel";
 
 export type WindowFunction =
   | "hann"
@@ -75,7 +75,7 @@ export interface SpectrogramConfig {
   channelIndex?: number;
   transformMode: TransformMode;
   windowSize: number;
-  zeroPadFactor: 1 | 2 | 4;
+  zeroPadFactor: 1 | 2 | 4 | 8;
   adaptiveWindow?: boolean;
   adaptiveBias?: AdaptiveBias;
   reassigned2d?: boolean;

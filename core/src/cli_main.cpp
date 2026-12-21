@@ -105,7 +105,7 @@ void print_usage() {
         << "  -o, --output <png>         Output PNG file path (required)\n"
         << "  --mode <name>              reassigned (default) | wavelet | multires | stft\n"
         << "  --window-size <N>          STFT/Multi-Res nominal window size 128..32768 (default: auto by sample rate)\n"
-        << "  --zero-pad <1|2|4>         STFT/Multi-Res zero-padding factor (default: 1)\n"
+        << "  --zero-pad <1|2|4|8>       STFT/Multi-Res zero-padding factor (default: 1)\n"
         << "  --adaptive                 Enable Per-LOD zoom-adaptive STFT window size\n"
         << "  --adaptive-bias <mode>     balanced (default) | transient (/2) | frequency (*2) (implies --adaptive)\n"
         << "  --reassigned-2d            Enable 2D time-frequency reassignment (STFT / Multi-Res / Wavelet)\n"

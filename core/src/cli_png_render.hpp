@@ -21,7 +21,7 @@ struct RenderOptions {
     FreqScale freq_scale = FreqScale::Mel;
     std::string palette = "inferno";
     uint32_t window_size = 0;      // 0 -> sample-rate-normalized default
-    uint32_t zero_pad_factor = 1;  // 1 | 2 | 4
+    uint32_t zero_pad_factor = 1;  // 1 | 2 | 4 | 8
     bool adaptive_window = false;
     AdaptiveBias adaptive_bias = AdaptiveBias::Balanced;
     bool reassigned_2d = false;

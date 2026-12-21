@@ -188,7 +188,10 @@ export class WebGLLayer {
         gl.uniform1i(this.uHasNextTile, hasNext ? 1 : 0);
         gl.uniform4f(this.uTileRect, x0, 0.0, x1, 1.0);
         gl.uniform2f(this.uTexSize, tile.width, tile.texHeight);
-        gl.uniform1i(this.uTileAxisMode, tile.freqAxis === "log" ? 1 : 0);
+        gl.uniform1i(
+          this.uTileAxisMode,
+          tile.freqAxis === "log" ? 1 : tile.freqAxis === "mel" ? 2 : 0,
+        );
         gl.uniform1f(this.uTileFMin, tile.freqMinHz);
         gl.uniform1f(this.uTileFMax, tile.freqMaxHz);
         gl.uniform1i(this.uIsStereoTile, tile.isStereo ? 1 : 0);

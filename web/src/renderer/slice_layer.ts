@@ -156,7 +156,12 @@ export class SliceLayer {
     ctx.rect(padX, plot.y, innerW, plot.h);
     ctx.clip();
 
-    const bins = tileManager.sampleColumnSlice(sampleTimeSec, this.rawBuf);
+    const sampledMeta: TileAxisMeta = {
+      freqAxis: "linear",
+      freqMinHz: 0,
+      freqMaxHz: viewport.nyquistHz,
+    };
+    const bins = tileManager.sampleColumnSlice(sampleTimeSec, this.rawBuf, sampledMeta);
     if (bins > 1) {
       let curveData = this.rawBuf;
       if (isPlaying && !hovering) {
@@ -178,7 +183,10 @@ export class SliceLayer {
         this.smoothBins = 0;
       }
 
-      const axisMeta = tileManager.getTileAxisMeta(viewport.nyquistHz);
+      const axisMeta: TileAxisMeta =
+        sampledMeta.freqMaxHz > 0
+          ? sampledMeta
+          : tileManager.getTileAxisMeta(viewport.nyquistHz);
       this.lastLiveBins = bins;
       this.lastLiveAxisMeta = axisMeta;
       this.lastNyquistHz = viewport.nyquistHz;
@@ -366,9 +374,11 @@ export class SliceLayer {
     const samples = Math.min(Math.round(plot.h), 260);
     const nyq = Math.max(1, sourceNyquistHz ?? viewport.nyquistHz);
     const isLogTile = axisMeta?.freqAxis === "log" && axisMeta.freqMaxHz > axisMeta.freqMinHz;
+    const isMelTile = axisMeta?.freqAxis === "mel";
     const tLo = isLogTile ? Math.max(1, axisMeta.freqMinHz) : 0;
-    const tHi = isLogTile ? axisMeta.freqMaxHz : nyq;
+    const tHi = isLogTile || isMelTile ? Math.max(1, axisMeta.freqMaxHz || nyq) : nyq;
     const logSpan = isLogTile ? Math.log(tHi / tLo) : 1;
+    const melMax = isMelTile ? Math.max(1e-6, 2595.0 * Math.log10(1.0 + tHi / 700.0)) : 1;
     const tilt = this.tiltDbPerOct;
 
     ctx.beginPath();
@@ -379,6 +389,15 @@ export class SliceLayer {
       if (isLogTile) {
         if (hz >= tLo * 0.98 && hz <= tHi * 1.02) {
           const norm = Math.min(1, Math.max(0, Math.log(Math.max(hz, tLo) / tLo) / logSpan));
+          const binF = norm * (len - 1);
+          const b0 = Math.floor(binF);
+          const b1 = Math.min(len - 1, b0 + 1);
+          const frac = binF - b0;
+          db = (data[b0] ?? -160) * (1 - frac) + (data[b1] ?? -160) * frac;
+        }
+      } else if (isMelTile) {
+        if (hz >= 0 && hz <= tHi * 1.02) {
+          const norm = Math.min(1, Math.max(0, (2595.0 * Math.log10(1.0 + Math.max(0, hz) / 700.0)) / melMax));
           const binF = norm * (len - 1);
           const b0 = Math.floor(binF);
           const b1 = Math.min(len - 1, b0 + 1);

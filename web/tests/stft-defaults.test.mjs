@@ -19,14 +19,14 @@ test("defaultStftWindowSize scales by sample rate tiers (~85 ms physical window)
   assert.equal(defaultStftWindowSize(384000), 32768);
 });
 
-test("clampZeroPadForWindow keeps linear FFT size within 32768", () => {
-  assert.equal(clampZeroPadForWindow(4096, 4), 4);
-  assert.equal(clampZeroPadForWindow(8192, 4), 4);
-  assert.equal(clampZeroPadForWindow(16384, 4), 2);
-  assert.equal(clampZeroPadForWindow(16384, 2), 2);
-  assert.equal(clampZeroPadForWindow(32768, 4), 1);
-  assert.equal(clampZeroPadForWindow(32768, 2), 1);
-  assert.equal(clampZeroPadForWindow(128, 4), 4);
+test("clampZeroPadForWindow unlocks 1x..8x across all 128..32768 windows (up to 262144 FFT)", () => {
+  assert.equal(clampZeroPadForWindow(4096, 8), 8);
+  assert.equal(clampZeroPadForWindow(8192, 8), 8);
+  assert.equal(clampZeroPadForWindow(16384, 8), 8);
+  assert.equal(clampZeroPadForWindow(32768, 8), 8);
+  assert.equal(clampZeroPadForWindow(32768, 4), 4);
+  assert.equal(clampZeroPadForWindow(32768, 2), 2);
+  assert.equal(clampZeroPadForWindow(128, 8), 8);
 });
 
 test("formatWindowDurationMs renders crisp ms and s labels", () => {

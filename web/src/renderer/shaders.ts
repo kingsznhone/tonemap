@@ -48,7 +48,7 @@ uniform int u_freqScale;         // 0 = linear, 1 = log, 2 = mel
 uniform float u_fMin;            // visible min Hz
 uniform float u_fMax;            // visible max Hz
 uniform float u_nyquist;         // sampleRate / 2
-uniform int u_tileAxisMode;      // 0 = linear [0..nyquist], 1 = log [u_tileFMin..u_tileFMax]
+uniform int u_tileAxisMode;      // 0 = linear [0..nyquist], 1 = log [u_tileFMin..u_tileFMax], 2 = mel [0..u_tileFMax]
 uniform float u_tileFMin;        // tile min Hz (for log/wavelet tiles)
 uniform float u_tileFMax;        // tile max Hz (for log/wavelet tiles)
 uniform int u_isStereoTile;      // 0 = RG8 mono, 1 = RGBA8 stereo pan (B = L/R pan)
@@ -187,6 +187,16 @@ void main() {
     float normV = clamp(log(max(hz, tLo) / tLo) / log(tHi / tLo), 0.0, 1.0);
     float dv = abs(dFdy(normV));
     if (hz >= tLo * 0.98 && hz <= tHi * 1.02) {
+      vec2 sp = sampleDbPanPeakFiltered(v_uv.x, normV, dv);
+      db = sp.x;
+      pan = sp.y;
+    }
+  } else if (u_tileAxisMode == 2) {
+    float tHi = max(u_tileFMax > 0.0 ? u_tileFMax : u_nyquist, 1.0);
+    float mHi = max(hzToMel(tHi), 1e-6);
+    float normV = clamp(hzToMel(max(hz, 0.0)) / mHi, 0.0, 1.0);
+    float dv = abs(dFdy(normV));
+    if (hz >= 0.0 && hz <= tHi * 1.02) {
       vec2 sp = sampleDbPanPeakFiltered(v_uv.x, normV, dv);
       db = sp.x;
       pan = sp.y;

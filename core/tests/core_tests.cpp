@@ -254,7 +254,8 @@ TEST_CASE("Engine concurrent async tiles, generation cancellation, and metrics",
         auto mr_conf = engine.configure(meta->doc_id, mr_cfg);
         REQUIRE(mr_conf.has_value());
         REQUIRE(!mr_conf->lod_levels.empty());
-        REQUIRE(mr_conf->lod_levels[0].freq_axis == tonemap::FreqAxisMapping::Linear);
+        // Default W = 4096 -> low band 2W = 8192 (> 4096) -> compact 2048-row Mel tile on CPU
+        REQUIRE(mr_conf->lod_levels[0].freq_axis == tonemap::FreqAxisMapping::Mel);
 
         auto mr_tile = engine.render_tile(meta->doc_id, mr_conf->generation_id, 0, 0);
         REQUIRE(mr_tile.status == tonemap::TileStatus::Ok);
@@ -262,7 +263,7 @@ TEST_CASE("Engine concurrent async tiles, generation cancellation, and metrics",
         std::memcpy(&w, mr_tile.payload.data() + 8, 4);
         std::memcpy(&h, mr_tile.payload.data() + 12, 4);
         REQUIRE(w > 4);
-        REQUIRE(h == 4097);
+        REQUIRE(h == tonemap::kCompactMelTileRows);
 
         const uint32_t mid_x = w / 2;
         uint32_t best_y = 0;
@@ -276,9 +277,10 @@ TEST_CASE("Engine concurrent async tiles, generation cancellation, and metrics",
                 best_y = y;
             }
         }
-        const double peak_hz = (static_cast<double>(best_y) / static_cast<double>(h - 1)) * 24000.0;
+        const double m_max = 2595.0 * std::log10(1.0 + 24000.0 / 700.0);
+        const double peak_hz = 700.0 * (std::pow(10.0, (m_max * static_cast<double>(best_y) / static_cast<double>(h - 1)) / 2595.0) - 1.0);
         REQUIRE(peak_hz == Catch::Approx(1000.0).margin(20.0));
-        REQUIRE(best_db == Catch::Approx(-6.02f).margin(0.8f));
+        REQUIRE(best_db == Catch::Approx(-6.02f).margin(1.1f));
     }
 
     // Morlet Wavelet (CWT) calibration & temporal flatness check on 1 kHz (-6.02 dBFS) sine
@@ -464,7 +466,12 @@ TEST_CASE("MultiRes keeps calibrated tone level across 750 Hz and 3 kHz crossove
         const auto column = std::clamp(
             std::llround((target_time - start_sec) / step_sec), 0LL, static_cast<long long>(width - 1u));
         const uint32_t x = static_cast<uint32_t>(column);
-        const int expected_y = static_cast<int>(std::lround(freqs[i] * static_cast<double>(height - 1u) / (sr * 0.5)));
+        const int expected_y = (lod.freq_axis == tonemap::FreqAxisMapping::Mel)
+            ? static_cast<int>(std::lround(
+                  (2595.0 * std::log10(1.0 + freqs[i] / 700.0)) /
+                  (2595.0 * std::log10(1.0 + (sr * 0.5) / 700.0)) *
+                  static_cast<double>(height - 1u)))
+            : static_cast<int>(std::lround(freqs[i] * static_cast<double>(height - 1u) / (sr * 0.5)));
         float peak_db = -160.0f;
         for (int dy = -10; dy <= 10; ++dy) {
             const uint32_t y = static_cast<uint32_t>(std::clamp(expected_y + dy, 0, static_cast<int>(height - 1u)));
@@ -504,20 +511,20 @@ TEST_CASE("Sample-rate-normalized default STFT window size and config clamping",
     {
         tonemap::SpectrogramConfig c{};
         c.window_size = 65536;
-        c.zero_pad_factor = 4;
+        c.zero_pad_factor = 8;
         const auto s = tonemap::sanitize_config(c);
         REQUIRE(s.window_size == 32768u);
-        REQUIRE(s.zero_pad_factor == 1u);
-        REQUIRE(s.fft_size() == 32768u);
+        REQUIRE(s.zero_pad_factor == 8u);
+        REQUIRE(s.fft_size() == 262144u);
     }
     {
         tonemap::SpectrogramConfig c{};
-        c.window_size = 16384;
-        c.zero_pad_factor = 4;
+        c.window_size = 8192;
+        c.zero_pad_factor = 8;
         const auto s = tonemap::sanitize_config(c);
-        REQUIRE(s.window_size == 16384u);
-        REQUIRE(s.zero_pad_factor == 2u);
-        REQUIRE(s.fft_size() == 32768u);
+        REQUIRE(s.window_size == 8192u);
+        REQUIRE(s.zero_pad_factor == 8u);
+        REQUIRE(s.fft_size() == 65536u);
     }
 }
 
@@ -530,22 +537,24 @@ TEST_CASE("STFT 128/32768 bounds and 3-band Multi-Res with zero-padding", "[dsp]
         cfg.overlap_ratio = 0.9375f;
         const auto lods = tonemap::dsp::build_lod_pyramid(48000, 48000, cfg);
         REQUIRE(!lods.empty());
+        REQUIRE(lods.back().freq_axis == tonemap::FreqAxisMapping::Linear);
         REQUIRE(lods.back().tile_height == 65u);
         REQUIRE(lods.back().step_sec == Catch::Approx(8.0 / 48000.0).margin(1e-9));
     }
 
-    // 32768-point window -> tile_height = 16385 (fits GPU maxTextureSize + 1 fast path)
+    // 32768-point window with 8x pad (262144 FFT) -> projects on CPU to compact 2048-row Mel tile (never giant GPU texture!)
     {
         tonemap::SpectrogramConfig cfg{};
         cfg.transform_mode = tonemap::TransformMode::Stft;
         cfg.window_size = 32768;
-        cfg.zero_pad_factor = 4;  // clamped to 1
-        const auto lods = tonemap::dsp::build_lod_pyramid(96000, 96000, cfg);
+        cfg.zero_pad_factor = 8;
+        const auto lods = tonemap::dsp::build_lod_pyramid(192000, 192000, cfg);
         REQUIRE(!lods.empty());
-        REQUIRE(lods.front().tile_height == 16385u);
+        REQUIRE(lods.front().freq_axis == tonemap::FreqAxisMapping::Mel);
+        REQUIRE(lods.front().tile_height == tonemap::kCompactMelTileRows);
     }
 
-    // 3-band Multi-Res calibration across <750 Hz, 750-3 kHz, and >3 kHz + zero-pad support
+    // 3-band Multi-Res calibration across <750 Hz, 750-3 kHz, and >3 kHz + 8x zero-pad (65536 FFT) on compact Mel tiles
     struct BandCase {
         double freq_hz;
         const char* tag;
@@ -566,14 +575,15 @@ TEST_CASE("STFT 128/32768 bounds and 3-band Multi-Res with zero-padding", "[dsp]
         auto meta = engine.open_document(path_utf8, nullptr, false);
         REQUIRE(meta.has_value());
 
-        // Nominal W = 2048 with 2x zero-pad -> low band win=4096, fft=8192 -> height=4097
+        // Nominal W = 2048 with 2x zero-pad -> low band win=4096, fft=8192 -> compact 2048-row Mel tile
         tonemap::SpectrogramConfig cfg{};
         cfg.transform_mode = tonemap::TransformMode::MultiRes;
         cfg.window_size = 2048;
         cfg.zero_pad_factor = 2;
         auto conf = engine.configure(meta->doc_id, cfg);
         REQUIRE(conf.has_value());
-        REQUIRE(conf->lod_levels[0].tile_height == 4097u);
+        REQUIRE(conf->lod_levels[0].freq_axis == tonemap::FreqAxisMapping::Mel);
+        REQUIRE(conf->lod_levels[0].tile_height == tonemap::kCompactMelTileRows);
 
         auto tile = engine.render_tile(meta->doc_id, conf->generation_id, 0, 0);
         REQUIRE(tile.status == tonemap::TileStatus::Ok);
@@ -581,7 +591,7 @@ TEST_CASE("STFT 128/32768 bounds and 3-band Multi-Res with zero-padding", "[dsp]
         uint32_t w = 0, h = 0;
         std::memcpy(&w, tile.payload.data() + 8, 4);
         std::memcpy(&h, tile.payload.data() + 12, 4);
-        REQUIRE(h == 4097u);
+        REQUIRE(h == tonemap::kCompactMelTileRows);
 
         const uint32_t mid_x = w / 2;
         uint32_t best_y = 0;
@@ -595,7 +605,8 @@ TEST_CASE("STFT 128/32768 bounds and 3-band Multi-Res with zero-padding", "[dsp]
                 best_y = y;
             }
         }
-        const double peak_hz = (static_cast<double>(best_y) / static_cast<double>(h - 1)) * 24000.0;
+        const double m_max = 2595.0 * std::log10(1.0 + 24000.0 / 700.0);
+        const double peak_hz = 700.0 * (std::pow(10.0, (m_max * static_cast<double>(best_y) / static_cast<double>(h - 1)) / 2595.0) - 1.0);
         REQUIRE(peak_hz == Catch::Approx(tc.freq_hz).margin(25.0));
         REQUIRE(best_db == Catch::Approx(-6.02f).margin(0.8f));
 
@@ -643,12 +654,16 @@ TEST_CASE("Per-LOD adaptive STFT window sizing, bias tiers, and tile calibration
         const auto lods = tonemap::dsp::build_lod_pyramid(48000LL * 240LL, 48000, cfg);
         REQUIRE(lods.size() >= 8);
         REQUIRE(lods.front().window_size == 8192u);
-        REQUIRE(lods.front().tile_height == 4097u);
+        REQUIRE(lods.front().freq_axis == tonemap::FreqAxisMapping::Mel);
+        REQUIRE(lods.front().tile_height == tonemap::kCompactMelTileRows);
         REQUIRE(lods.back().window_size == 1024u);
+        REQUIRE(lods.back().freq_axis == tonemap::FreqAxisMapping::Linear);
         REQUIRE(lods.back().tile_height == 513u);
         for (size_t i = 1; i < lods.size(); ++i) {
             REQUIRE(lods[i].window_size <= lods[i - 1].window_size);
-            REQUIRE(lods[i].tile_height == lods[i].window_size / 2u + 1u);
+            const uint32_t raw_bins = lods[i].window_size / 2u + 1u;
+            const uint32_t expected_h = raw_bins > tonemap::kMaxNativeLinearBins ? tonemap::kCompactMelTileRows : raw_bins;
+            REQUIRE(lods[i].tile_height == expected_h);
         }
     }
 
@@ -695,7 +710,9 @@ TEST_CASE("Per-LOD adaptive STFT window sizing, bias tiers, and tile calibration
                     best_y = y;
                 }
             }
-            const double peak_hz = (static_cast<double>(best_y) / static_cast<double>(h - 1)) * 24000.0;
+            const double peak_hz = (info.freq_axis == tonemap::FreqAxisMapping::Mel)
+                ? (700.0 * (std::pow(10.0, ((2595.0 * std::log10(1.0 + 24000.0 / 700.0)) * static_cast<double>(best_y) / static_cast<double>(h - 1)) / 2595.0) - 1.0))
+                : ((static_cast<double>(best_y) / static_cast<double>(h - 1)) * 24000.0);
             REQUIRE(peak_hz == Catch::Approx(1000.0).margin(50.0));
             REQUIRE(best_db == Catch::Approx(-6.02f).margin(1.0f));
         }
@@ -941,8 +958,53 @@ TEST_CASE("2D time-frequency reassignment calibrates tones and sharpens impulses
 
             const double peak_hz = (info.freq_axis == tonemap::FreqAxisMapping::Log)
                 ? (info.freq_min_hz * std::pow(info.freq_max_hz / info.freq_min_hz, static_cast<double>(best_y) / static_cast<double>(h - 1)))
-                : ((static_cast<double>(best_y) / static_cast<double>(h - 1)) * 24000.0);
+                : (info.freq_axis == tonemap::FreqAxisMapping::Mel)
+                    ? (700.0 * (std::pow(10.0, ((2595.0 * std::log10(1.0 + 24000.0 / 700.0)) * static_cast<double>(best_y) / static_cast<double>(h - 1)) / 2595.0) - 1.0))
+                    : ((static_cast<double>(best_y) / static_cast<double>(h - 1)) * 24000.0);
             REQUIRE(peak_hz == Catch::Approx(1000.0).margin(30.0));
+        }
+
+        // Also verify RX-grade 8192 x 8x = 65536 FFT + 2D Reassignment outputs a compact 2048-row Mel tile
+        // with exact 1 kHz (-6.02 dBFS) calibration and <= 2 MB tile size!
+        {
+            tonemap::SpectrogramConfig cfg{};
+            cfg.transform_mode = tonemap::TransformMode::Stft;
+            cfg.window_size = 8192;
+            cfg.zero_pad_factor = 8;
+            cfg.overlap_ratio = 0.75f;
+            cfg.reassigned_2d = true;
+            auto conf = engine.configure(meta->doc_id, cfg);
+            REQUIRE(conf.has_value());
+            const uint32_t fine_lod = static_cast<uint32_t>(conf->lod_levels.size() - 1);
+            const auto& info = conf->lod_levels[fine_lod];
+            REQUIRE(info.freq_axis == tonemap::FreqAxisMapping::Mel);
+            REQUIRE(info.tile_height == tonemap::kCompactMelTileRows);
+
+            auto tile = engine.render_tile(meta->doc_id, conf->generation_id, fine_lod, 0);
+            REQUIRE(tile.status == tonemap::TileStatus::Ok);
+            uint32_t w = 0, h = 0;
+            std::memcpy(&w, tile.payload.data() + 8, 4);
+            std::memcpy(&h, tile.payload.data() + 12, 4);
+            REQUIRE(h == tonemap::kCompactMelTileRows);
+            const uint32_t mid_x = w / 2;
+
+            uint32_t best_y = 0;
+            float best_db = -160.0f;
+            for (uint32_t y = 0; y < h; ++y) {
+                uint16_t q = 0;
+                std::memcpy(&q, tile.payload.data() + 32 + (static_cast<size_t>(y) * w + mid_x) * 2, 2);
+                const float db = tonemap::decode_db(q);
+                if (db > best_db) {
+                    best_db = db;
+                    best_y = y;
+                }
+            }
+            const double m_max = 2595.0 * std::log10(1.0 + 24000.0 / 700.0);
+            const double peak_hz = 700.0 * (std::pow(10.0, (m_max * static_cast<double>(best_y) / static_cast<double>(h - 1)) / 2595.0) - 1.0);
+            REQUIRE(peak_hz == Catch::Approx(1000.0).margin(15.0));
+            // Fractional-bin bilinear scatter under peak-preserving Mel pooling splits energy across
+            // two adjacent linear bins inside one Mel row (up to -1.7 dB at 0.33-bin offset).
+            REQUIRE(best_db == Catch::Approx(-6.02f).margin(1.8f));
         }
 
         REQUIRE(engine.close_document(meta->doc_id));

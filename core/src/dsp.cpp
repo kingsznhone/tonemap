@@ -126,8 +126,9 @@ std::vector<LodInfo> build_lod_pyramid(
 
     // Finest hop_min and tile height depend on the active transform mode
     uint64_t hop_min = 64ULL;
-    uint32_t tile_height = cfg.num_bins();
-    FreqAxisMapping freq_axis = FreqAxisMapping::Linear;
+    const bool stft_mel_default = is_stft_family && (cfg.num_bins() > kMaxNativeLinearBins);
+    uint32_t tile_height = stft_mel_default ? kCompactMelTileRows : cfg.num_bins();
+    FreqAxisMapping freq_axis = stft_mel_default ? FreqAxisMapping::Mel : FreqAxisMapping::Linear;
     double freq_min_hz = 0.0;
     double freq_max_hz = static_cast<double>(sr) * 0.5;
 
@@ -145,6 +146,7 @@ std::vector<LodInfo> build_lod_pyramid(
             const double hop_d = std::floor(static_cast<double>(plan.short_win) * (1.0 - static_cast<double>(cfg.overlap_ratio)));
             hop_min = std::max<uint64_t>(8ULL, static_cast<uint64_t>(hop_d));
             tile_height = plan.tile_height;
+            freq_axis = plan.use_mel_tile ? FreqAxisMapping::Mel : FreqAxisMapping::Linear;
         }
     } else if (cfg.transform_mode == TransformMode::Wavelet || cfg.transform_mode == TransformMode::Reassigned) {
         freq_axis = FreqAxisMapping::Log;
@@ -204,15 +206,22 @@ std::vector<LodInfo> build_lod_pyramid(
 
         uint32_t lod_window_size = is_stft_family ? cfg.window_size : 0u;
         uint32_t lod_tile_height = tile_height;
+        FreqAxisMapping lod_freq_axis = freq_axis;
         if (use_adaptive) {
             const double span_sec = step_sec * kAdaptiveRefViewportCols;
             SpectrogramConfig lod_cfg = cfg;
             lod_cfg.window_size = adaptive_stft_window_size(sr, span_sec, cfg.adaptive_bias);
             lod_cfg = sanitize_config(lod_cfg);
             lod_window_size = lod_cfg.window_size;
-            lod_tile_height = (cfg.transform_mode == TransformMode::MultiRes)
-                ? detail::plan_multires_bands(lod_cfg).tile_height
-                : lod_cfg.num_bins();
+            if (cfg.transform_mode == TransformMode::MultiRes) {
+                const auto plan = detail::plan_multires_bands(lod_cfg);
+                lod_tile_height = plan.tile_height;
+                lod_freq_axis = plan.use_mel_tile ? FreqAxisMapping::Mel : FreqAxisMapping::Linear;
+            } else {
+                const bool use_mel = (lod_cfg.num_bins() > kMaxNativeLinearBins);
+                lod_tile_height = use_mel ? kCompactMelTileRows : lod_cfg.num_bins();
+                lod_freq_axis = use_mel ? FreqAxisMapping::Mel : FreqAxisMapping::Linear;
+            }
         }
 
         LodInfo info{};
@@ -223,7 +232,7 @@ std::vector<LodInfo> build_lod_pyramid(
         info.total_columns = total_cols;
         info.step_sec = step_sec;
         info.window_size = lod_window_size;
-        info.freq_axis = freq_axis;
+        info.freq_axis = lod_freq_axis;
         info.freq_min_hz = freq_min_hz;
         info.freq_max_hz = freq_max_hz;
         levels.push_back(info);
@@ -357,13 +366,20 @@ std::optional<RenderedTile> compute_tile(
     auto& bufs = detail::thread_fft_buffers();
     bufs.ensure(fft_size);
 
+    const bool use_mel_tile = (info.freq_axis == FreqAxisMapping::Mel);
+    const uint32_t out_rows = use_mel_tile ? info.tile_height : bins;
+    detail::MelProjectionLut mel_lut;
+    if (use_mel_tile) {
+        mel_lut = detail::MelProjectionLut::build(out_rows, bins, static_cast<double>(sr) * 0.5);
+    }
+
     RenderedTile tile;
     tile.header.generation_id = generation_id;
     tile.header.width = width;
-    tile.header.height = bins;
+    tile.header.height = out_rows;
     tile.header.start_sec = static_cast<double>(first_center) / static_cast<double>(sr);
     tile.header.step_sec = info.step_sec;
-    tile.quantized_db.resize(static_cast<size_t>(width) * static_cast<size_t>(bins));
+    tile.quantized_db.resize(static_cast<size_t>(width) * static_cast<size_t>(out_rows));
 
     std::vector<float> col_db(bins, kDbMin);
     std::vector<float> sub_db(bins, kDbMin);
@@ -397,9 +413,15 @@ std::optional<RenderedTile> compute_tile(
             }
         }
 
-        // Store row-major: y * width + x (y = 0 is 0 Hz, y = bins - 1 is Nyquist)
-        for (uint32_t y = 0; y < bins; ++y) {
-            tile.quantized_db[static_cast<size_t>(y) * width + x] = encode_db(col_db[y]);
+        // Store row-major: y * width + x (y = 0 is 0 Hz, y = out_rows - 1 is Nyquist)
+        if (use_mel_tile) {
+            for (uint32_t y = 0; y < out_rows; ++y) {
+                tile.quantized_db[static_cast<size_t>(y) * width + x] = encode_db(mel_lut.sample_db(col_db.data(), y));
+            }
+        } else {
+            for (uint32_t y = 0; y < bins; ++y) {
+                tile.quantized_db[static_cast<size_t>(y) * width + x] = encode_db(col_db[y]);
+            }
         }
     }
 

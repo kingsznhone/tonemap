@@ -2,6 +2,7 @@
   import {
     type AdaptiveBias,
     MAX_LINEAR_FFT_SIZE,
+    MAX_WINDOW_SIZE,
     STFT_WINDOW_SIZES,
     type SpectrogramConfig,
     type WindowFunction,
@@ -66,7 +67,7 @@
   );
 
   const displayWin = $derived(isAdaptive ? (activeWindowSize || stft.windowSize) : stft.windowSize);
-  const bandLo = $derived(Math.min(displayWin * 2, MAX_LINEAR_FFT_SIZE));
+  const bandLo = $derived(Math.min(displayWin * 2, MAX_WINDOW_SIZE));
   const bandMid = $derived(displayWin);
   const bandHi = $derived(Math.max(Math.floor(displayWin / 2), 64));
 
@@ -389,15 +390,16 @@
           id="sel-zp"
           class={selectCls}
           value={stft.zeroPadFactor}
-          onchange={(e) => onChange({ zeroPadFactor: Number((e.currentTarget as HTMLSelectElement).value) as 1 | 2 | 4 })}
+          onchange={(e) => onChange({ zeroPadFactor: Number((e.currentTarget as HTMLSelectElement).value) as 1 | 2 | 4 | 8 })}
         >
           <option value={1}>{i18n.t("opt.zeroPad1")}</option>
           <option value={2}>2×</option>
           <option value={4}>4×</option>
+          <option value={8}>8×</option>
         </select>
       </div>
     {:else}
-      <div class="grid grid-cols-2 gap-2.5 mb-2.5">
+      <div class="grid grid-cols-[1.35fr_1fr] gap-2 mb-2.5">
         <div>
           <label class="block text-[13px] text-slate-300 mb-1.5" for="sel-ws">{i18n.t("lbl.windowSize")}</label>
           <select
@@ -420,11 +422,12 @@
             id="sel-zp"
             class={selectCls}
             value={stft.zeroPadFactor}
-            onchange={(e) => onChange({ zeroPadFactor: Number((e.currentTarget as HTMLSelectElement).value) as 1 | 2 | 4 })}
+            onchange={(e) => onChange({ zeroPadFactor: Number((e.currentTarget as HTMLSelectElement).value) as 1 | 2 | 4 | 8 })}
           >
             <option value={1}>{i18n.t("opt.zeroPad1")}</option>
             <option value={2} disabled={stft.windowSize * 2 > MAX_LINEAR_FFT_SIZE}>2×</option>
             <option value={4} disabled={stft.windowSize * 4 > MAX_LINEAR_FFT_SIZE}>4×</option>
+            <option value={8} disabled={stft.windowSize * 8 > MAX_LINEAR_FFT_SIZE}>8×</option>
           </select>
         </div>
       </div>

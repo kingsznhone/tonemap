@@ -291,9 +291,11 @@ RenderSummary render_spectrogram_png(Engine& engine, const RenderOptions& opts) 
     const Lut256 lut = make_palette(opts.palette);
     const double inv_db_span = 1.0 / std::max(1.0, opts.ceiling_db - opts.floor_db);
     const bool is_log_tile = (lod_info.freq_axis == FreqAxisMapping::Log && lod_info.freq_max_hz > lod_info.freq_min_hz);
+    const bool is_mel_tile = (lod_info.freq_axis == FreqAxisMapping::Mel);
     const double tile_fmin = is_log_tile ? std::max(1.0, lod_info.freq_min_hz) : 0.0;
-    const double tile_fmax = is_log_tile ? lod_info.freq_max_hz : nyq;
+    const double tile_fmax = (is_log_tile || is_mel_tile) && lod_info.freq_max_hz > 0.0 ? lod_info.freq_max_hz : nyq;
     const double tile_log_span = is_log_tile ? std::log(tile_fmax / tile_fmin) : 1.0;
+    const double tile_mel_max = is_mel_tile ? std::max(1e-6, hz_to_mel(tile_fmax)) : 1.0;
 
     // Precompute vertical bin mapping per output row
     std::vector<double> row_bin(out_h, -1.0);
@@ -304,6 +306,11 @@ RenderSummary render_spectrogram_png(Engine& engine, const RenderOptions& opts) 
         if (is_log_tile) {
             if (hz >= tile_fmin * 0.98 && hz <= tile_fmax * 1.02) {
                 const double norm = std::clamp(std::log(std::max(hz, tile_fmin) / tile_fmin) / tile_log_span, 0.0, 1.0);
+                row_bin[py] = norm * static_cast<double>(th - 1);
+            }
+        } else if (is_mel_tile) {
+            if (hz >= 0.0 && hz <= tile_fmax * 1.02) {
+                const double norm = std::clamp(hz_to_mel(std::max(0.0, hz)) / tile_mel_max, 0.0, 1.0);
                 row_bin[py] = norm * static_cast<double>(th - 1);
             }
         } else if (hz >= 0.0 && hz <= nyq) {

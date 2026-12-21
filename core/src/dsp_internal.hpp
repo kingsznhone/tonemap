@@ -148,7 +148,7 @@ inline void execute_frame_db(
 }
 
 /// 3-band relative multi-resolution STFT plan anchored to nominal window size W (750 Hz - 3 kHz):
-///   Band 0 (< 750 Hz):      2 * W  (capped at kMaxLinearFftSize)
+///   Band 0 (< 750 Hz):      2 * W  (capped at kMaxWindowSize; FFT up to kMaxLinearFftSize = 65536)
 ///   Band 1 (750 Hz - 3 kHz): W
 ///   Band 2 (> 3 kHz):       W / 2  (floored at 64)
 struct MultiResBandPlan {
@@ -157,12 +157,14 @@ struct MultiResBandPlan {
     uint32_t max_win = 0;
     uint32_t max_fft = 0;
     uint32_t short_win = 0;
+    uint32_t raw_bins = 0;
     uint32_t tile_height = 0;
+    bool use_mel_tile = false;
 };
 
 [[nodiscard]] inline MultiResBandPlan plan_multires_bands(const SpectrogramConfig& cfg) noexcept {
     const uint32_t w_mid = cfg.window_size;
-    const uint32_t w_lo = std::min<uint32_t>(w_mid * 2u, kMaxLinearFftSize);
+    const uint32_t w_lo = std::min<uint32_t>(w_mid * 2u, kMaxWindowSize);
     const uint32_t w_hi = std::max<uint32_t>(w_mid / 2u, 64u);
 
     auto padded_fft = [&](uint32_t w) noexcept -> uint32_t {
@@ -176,9 +178,111 @@ struct MultiResBandPlan {
     p.max_win = w_lo;
     p.max_fft = p.fft_sizes[0];
     p.short_win = w_hi;
-    p.tile_height = p.max_fft / 2u + 1u;
+    p.raw_bins = p.max_fft / 2u + 1u;
+    p.use_mel_tile = (p.raw_bins > kMaxNativeLinearBins);
+    p.tile_height = p.use_mel_tile ? kCompactMelTileRows : p.raw_bins;
     return p;
 }
+
+[[nodiscard]] inline double hz_to_mel(double hz) noexcept {
+    return 2595.0 * std::log10(1.0 + std::max(0.0, hz) / 700.0);
+}
+
+[[nodiscard]] inline double mel_to_hz(double mel) noexcept {
+    return 700.0 * (std::pow(10.0, std::max(0.0, mel) / 2595.0) - 1.0);
+}
+
+struct MelRowSpan {
+    uint32_t k0 = 0;
+    uint32_t k1 = 0;
+    float frac = 0.0f;
+    bool pool = false;  // true: peak max-pool over [k0..k1]; false: linear interp between k0 & k1
+};
+
+/// Precomputed peak-preserving linear-bin -> compact Mel-row projection LUT (0 Hz .. Nyquist).
+/// Low frequencies (< 1 linear bin per Mel row) linearly interpolate; high frequencies (>= 1 bin)
+/// peak max-pool so narrow sine waves & 1-bin reassigned ridges retain exact calibrated dBFS.
+struct MelProjectionLut {
+    uint32_t rows = 0;
+    uint32_t src_bins = 0;
+    std::vector<MelRowSpan> spans;
+
+    [[nodiscard]] static MelProjectionLut build(uint32_t out_rows, uint32_t linear_bins, double nyquist_hz) {
+        MelProjectionLut lut;
+        lut.rows = std::max(2u, out_rows);
+        lut.src_bins = std::max(2u, linear_bins);
+        lut.spans.resize(lut.rows);
+
+        const double nyq = std::max(1.0, nyquist_hz);
+        const double m_max = hz_to_mel(nyq);
+        const double hz_per_bin = nyq / static_cast<double>(lut.src_bins - 1u);
+        const double inv_rows_m1 = 1.0 / static_cast<double>(lut.rows - 1u);
+        const uint32_t max_k = lut.src_bins - 1u;
+
+        for (uint32_t y = 0; y < lut.rows; ++y) {
+            const double f_c = mel_to_hz(m_max * static_cast<double>(y) * inv_rows_m1);
+            const double f_lo = (y == 0u) ? 0.0 : mel_to_hz(m_max * (static_cast<double>(y) - 0.5) * inv_rows_m1);
+            const double f_hi = (y + 1u == lut.rows)
+                ? nyq
+                : mel_to_hz(m_max * (static_cast<double>(y) + 0.5) * inv_rows_m1);
+
+            const double k_lo_f = f_lo / hz_per_bin;
+            const double k_hi_f = f_hi / hz_per_bin;
+            const double k_c_f = std::clamp(f_c / hz_per_bin, 0.0, static_cast<double>(max_k));
+
+            MelRowSpan sp{};
+            if ((k_hi_f - k_lo_f) <= 1.0) {
+                sp.pool = false;
+                sp.k0 = static_cast<uint32_t>(std::floor(k_c_f));
+                sp.k1 = std::min(sp.k0 + 1u, max_k);
+                sp.frac = static_cast<float>(k_c_f - static_cast<double>(sp.k0));
+            } else {
+                sp.pool = true;
+                const int64_t lo_i = std::clamp<int64_t>(
+                    static_cast<int64_t>(std::llround(k_lo_f)), 0, static_cast<int64_t>(max_k));
+                const int64_t hi_i = std::clamp<int64_t>(
+                    static_cast<int64_t>(std::llround(k_hi_f)), lo_i, static_cast<int64_t>(max_k));
+                sp.k0 = static_cast<uint32_t>(lo_i);
+                sp.k1 = static_cast<uint32_t>(hi_i);
+                sp.frac = 0.0f;
+            }
+            lut.spans[y] = sp;
+        }
+        return lut;
+    }
+
+    [[nodiscard]] inline float sample_db(const float* linear_db, uint32_t y) const noexcept {
+        const auto& s = spans[y];
+        if (!s.pool) {
+            return linear_db[s.k0] + (linear_db[s.k1] - linear_db[s.k0]) * s.frac;
+        }
+        float best = linear_db[s.k0];
+        for (uint32_t k = s.k0 + 1u; k <= s.k1; ++k) {
+            if (linear_db[k] > best) best = linear_db[k];
+        }
+        return best;
+    }
+
+    [[nodiscard]] inline float sample_blended_power(
+        const float* sq,
+        const float* raw,
+        float w_sq,
+        float w_raw,
+        uint32_t y) const noexcept {
+        const auto& s = spans[y];
+        if (!s.pool) {
+            const float p0 = w_sq * sq[s.k0] + w_raw * raw[s.k0];
+            const float p1 = w_sq * sq[s.k1] + w_raw * raw[s.k1];
+            return p0 + (p1 - p0) * s.frac;
+        }
+        float best = w_sq * sq[s.k0] + w_raw * raw[s.k0];
+        for (uint32_t k = s.k0 + 1u; k <= s.k1; ++k) {
+            const float p = w_sq * sq[k] + w_raw * raw[k];
+            if (p > best) best = p;
+        }
+        return best;
+    }
+};
 
 [[nodiscard]] std::optional<RenderedTile> compute_tile_stft_reassigned(
     AudioDecoder& decoder,
