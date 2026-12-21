@@ -24,8 +24,11 @@ struct RenderOptions {
     uint32_t zero_pad_factor = 1;  // 1 | 2 | 4 | 8
     bool adaptive_window = false;
     AdaptiveBias adaptive_bias = AdaptiveBias::Balanced;
-    bool reassigned_2d = false;
-    float wavelet_vqt_gamma = 12.0f;  // VQT ERB floor Hz (0 = pure Constant-Q)
+    bool reassigned_2d = true;            // Aligned with GUI v1.1.0 default (disable via --no-reassigned-2d)
+    float wavelet_q = 24.0f;              // Wavelet Q factor (typical: 12 | 16 | 24 | 32 | 48)
+    uint32_t wavelet_bins_per_octave = 72; // Wavelet pitch grid density (48 | 72 | 96)
+    float wavelet_vqt_gamma = 12.0f;      // Full-band dual-bounded VQT aggressiveness (0=Constant-Q, 6=Mild, 12=Balanced, 20=Aggressive)
+    bool force_cpu = false;               // Force CPU FFTW3 backend (skip Vulkan GPU auto-probe)
     uint32_t width = 1280;
     uint32_t height = 600;
     double floor_db = -110.0;
@@ -45,6 +48,8 @@ struct RenderSummary {
     uint32_t lod_used = 0;
     uint32_t window_size_used = 0;
     uint32_t tiles_rendered = 0;
+    bool reassigned_2d_used = false;
+    ComputeBackendInfo backend{};
     double start_sec = 0.0;
     double end_sec = 0.0;
     double fmin_hz = 0.0;

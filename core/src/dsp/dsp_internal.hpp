@@ -5,12 +5,14 @@
 #include <fftw3.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <functional>
 #include <mutex>
 #include <optional>
 #include <unordered_map>
+#include <vector>
 
 namespace tonemap::dsp::detail {
 
@@ -145,6 +147,21 @@ inline ThreadFftBuffers& thread_fft_buffers() {
     return bufs;
 }
 
+/// Reusable per-worker scratch buffers for 2D reassignment to avoid 30-67 MB VirtualAlloc/VirtualFree
+/// kernel page-fault storms on every tile during rapid zooming.
+struct ThreadReassignScratch {
+    std::vector<float> raw_power;
+    std::vector<float> sq_power;
+    std::vector<std::array<float, 2>> vg;
+    std::vector<std::array<float, 2>> vdg;
+    std::array<std::vector<float>, 3> band_pow_raw;
+};
+
+inline ThreadReassignScratch& thread_reassign_scratch() {
+    thread_local ThreadReassignScratch scratch;
+    return scratch;
+}
+
 /// Converts FFTW R2C complex output into single-sided calibrated dBFS.
 inline void fft_complex_to_db(
     const fftwf_complex* spectrum,
@@ -199,6 +216,79 @@ inline void execute_frame_db(
 
     fftwf_execute_dft_r2c(plan, bufs.in, bufs.out);
     fft_complex_to_db(bufs.out, bins, win.coherent_gain, out_db);
+}
+
+/// Executes a centered windowed R2C FFT and copies the raw complex spectrum into `out_complex`.
+inline void run_centered_r2c_complex(
+    const float* pcm,
+    size_t pcm_len,
+    int64_t pcm_origin,
+    int64_t center_sample,
+    const std::vector<float>& weights,
+    uint32_t fft_size,
+    fftwf_plan plan,
+    ThreadFftBuffers& bufs,
+    std::vector<std::array<float, 2>>& out_complex) {
+    const uint32_t win_len = static_cast<uint32_t>(weights.size());
+    const uint32_t bins = fft_size / 2 + 1;
+    out_complex.resize(bins);
+
+    const int64_t start_sample = center_sample - static_cast<int64_t>(win_len / 2);
+    const int64_t rel = start_sample - pcm_origin;
+
+    for (uint32_t i = 0; i < win_len; ++i) {
+        const int64_t idx = rel + static_cast<int64_t>(i);
+        const float sample = (idx >= 0 && static_cast<size_t>(idx) < pcm_len) ? pcm[idx] : 0.0f;
+        bufs.in[i] = sample * weights[i];
+    }
+    if (win_len < fft_size) {
+        std::memset(bufs.in + win_len, 0, (fft_size - win_len) * sizeof(float));
+    }
+
+    fftwf_execute_dft_r2c(plan, bufs.in, bufs.out);
+    for (uint32_t k = 0; k < bins; ++k) {
+        out_complex[k][0] = bufs.out[k][0];
+        out_complex[k][1] = bufs.out[k][1];
+    }
+}
+
+/// Column-major sliding ring-buffer 2D bilinear scatter for STFT / Multi-Res reassignment.
+/// Keeps only `ring_slots = 2 * halo + 2` contiguous columns (<= 4.7 MB even at 65536 FFT)
+/// instead of a full `width * bins` matrix (134 MB), staying inside L3 CPU cache.
+inline void scatter_bilinear_2d_ring(
+    std::vector<float>& ring,
+    size_t ring_slots,
+    uint32_t bins,
+    uint32_t tile_width,
+    int64_t min_valid_col,
+    double tx,
+    double ty,
+    float energy) noexcept {
+    const int64_t x0 = static_cast<int64_t>(std::floor(tx));
+    const int64_t x1 = x0 + 1;
+    const float fx = static_cast<float>(tx - static_cast<double>(x0));
+    const float wx0 = 1.0f - fx;
+    const float wx1 = fx;
+
+    const double cy = std::clamp(ty, 0.0, static_cast<double>(bins - 1u));
+    const uint32_t y0 = static_cast<uint32_t>(std::floor(cy));
+    const uint32_t y1 = std::min(y0 + 1u, bins - 1u);
+    const float fy = static_cast<float>(cy - static_cast<double>(y0));
+    const float wy0 = 1.0f - fy;
+    const float wy1 = fy;
+
+    const int64_t lo = std::max<int64_t>(0, min_valid_col);
+    const int64_t hi = static_cast<int64_t>(tile_width);
+    if (x0 >= lo && x0 < hi) {
+        const size_t base = (static_cast<size_t>(x0) % ring_slots) * static_cast<size_t>(bins);
+        ring[base + y0] += energy * (wx0 * wy0);
+        ring[base + y1] += energy * (wx0 * wy1);
+    }
+    if (x1 >= lo && x1 < hi) {
+        const size_t base = (static_cast<size_t>(x1) % ring_slots) * static_cast<size_t>(bins);
+        ring[base + y0] += energy * (wx1 * wy0);
+        ring[base + y1] += energy * (wx1 * wy1);
+    }
 }
 
 /// 3-band relative multi-resolution STFT plan anchored to nominal window size W (750 Hz - 3 kHz):
@@ -391,6 +481,14 @@ struct ReassignWindowSet {
     for (float& v : h) v = static_cast<float>(v / sum);
     return h;
 }
+
+[[nodiscard]] std::optional<RenderedTile> compute_tile_stft(
+    AudioDecoder& decoder,
+    const SpectrogramConfig& cfg,
+    const LodInfo& info,
+    uint32_t generation_id,
+    uint32_t tile_x,
+    const std::function<bool()>& is_cancelled);
 
 [[nodiscard]] std::optional<RenderedTile> compute_tile_stft_reassigned(
     AudioDecoder& decoder,

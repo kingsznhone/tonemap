@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { TonemapClient } from "./bridge/client";
+  import { SharedFrameCache } from "./bridge/frame_cache";
   import { type CollapsedPanels, type PanelSectionId, loadPrefs, savePrefs } from "./bridge/prefs";
   import {
     type AudioDocumentMeta,
@@ -12,8 +13,6 @@
     type LodInfo,
     type MeterRangeDb,
     type SpectrogramConfig,
-    type StereoRtaFrame,
-    type StereoScopeFrame,
     type VolumeUnit,
     clampZeroPadForWindow,
     defaultStftWindowSize,
@@ -34,17 +33,19 @@
     SpectrogramRenderer,
   } from "./renderer/spectrogram_renderer";
   import { createDemoDocumentMeta, makeSyntheticDemoTile } from "./renderer/synthetic_demo";
-  import ContextMenu from "./ui/ContextMenu.svelte";
+  import BottomDock from "./ui/chrome/BottomDock.svelte";
+  import OverviewDock from "./ui/chrome/OverviewDock.svelte";
+  import SlicePane from "./ui/chrome/SlicePane.svelte";
+  import StageOverlays from "./ui/chrome/StageOverlays.svelte";
+  import StatusBar from "./ui/chrome/StatusBar.svelte";
+  import Toolbar from "./ui/chrome/Toolbar.svelte";
   import Inspector from "./ui/Inspector.svelte";
-  import LevelMeter from "./ui/LevelMeter.svelte";
+  import ContextMenu from "./ui/menus/ContextMenu.svelte";
+  import SliceContextMenu from "./ui/menus/SliceContextMenu.svelte";
   import { createShortcutHandler } from "./ui/shortcuts";
-  import SliceContextMenu from "./ui/SliceContextMenu.svelte";
-  import SlicePane from "./ui/SlicePane.svelte";
-  import StageOverlays from "./ui/StageOverlays.svelte";
-  import StatusBar from "./ui/StatusBar.svelte";
-  import Toolbar from "./ui/Toolbar.svelte";
 
   const client = new TonemapClient();
+  const frameCache = new SharedFrameCache(client);
 
   let glCanvas: HTMLCanvasElement;
   let overlayCanvas: HTMLCanvasElement;
@@ -183,51 +184,6 @@
 
   let configDebounceTimer = 0;
 
-  // Deduplicate identical per-frame TMR1 RTA/meter fetches shared by LevelMeter & 2D Slice
-  let rtaCacheKey = "";
-  let rtaCacheMs = 0;
-  let rtaCacheHasSpectrum = false;
-  let rtaCachePromise: Promise<StereoRtaFrame | null> | null = null;
-  function fetchRtaShared(
-    id: string,
-    tSec: number,
-    meterOnly = false,
-    signal?: AbortSignal,
-  ): Promise<StereoRtaFrame | null> {
-    const key = `${id}:${Math.round(tSec * 1000)}`;
-    const now = performance.now();
-    if (
-      rtaCachePromise &&
-      rtaCacheKey === key &&
-      now - rtaCacheMs < 14 &&
-      (meterOnly || rtaCacheHasSpectrum)
-    ) {
-      return rtaCachePromise;
-    }
-    const req = client.fetchStereoRta(id, tSec, meterOnly, signal);
-    rtaCacheKey = key;
-    rtaCacheMs = now;
-    rtaCacheHasSpectrum = !meterOnly;
-    rtaCachePromise = req;
-    return req;
-  }
-
-  // Deduplicate identical per-frame TMS1 scope fetches (Vectorscope)
-  let scopeCacheKey = "";
-  let scopeCacheMs = 0;
-  let scopeCachePromise: Promise<StereoScopeFrame | null> | null = null;
-  function fetchScopeShared(id: string, tSec: number): Promise<StereoScopeFrame | null> {
-    const key = `${id}:${Math.round(tSec * 1000)}`;
-    const now = performance.now();
-    if (scopeCachePromise && scopeCacheKey === key && now - scopeCacheMs < 14) {
-      return scopeCachePromise;
-    }
-    scopeCacheKey = key;
-    scopeCacheMs = now;
-    scopeCachePromise = client.fetchStereoScope(id, tSec);
-    return scopeCachePromise;
-  }
-
   // Persist user preferences automatically across restarts (playback selection/playing state is intentionally excluded)
   $effect(() => {
     savePrefs({
@@ -333,10 +289,7 @@
         clipIdx = -1;
         void client.closeDocument(prevDoc.docId).catch(() => {});
       }
-      rtaCacheKey = "";
-      rtaCachePromise = null;
-      scopeCacheKey = "";
-      scopeCachePromise = null;
+      frameCache.clear();
 
       const meta = await client.openDocument(filePath);
       if (reqSeq !== openReqSeq) {
@@ -397,10 +350,7 @@
     if (activeDoc && !isDemoMode && client.isNativeHost) {
       void client.closeDocument(activeDoc.docId).catch(() => {});
     }
-    rtaCacheKey = "";
-    rtaCachePromise = null;
-    scopeCacheKey = "";
-    scopeCachePromise = null;
+    frameCache.clear();
     isDemoMode = true;
     const demoMeta = createDemoDocumentMeta();
     activeDoc = demoMeta;
@@ -723,52 +673,31 @@
     liveMessage = `${i18n.t("wave.clipJump", { idx: next + 1, total: clips.length })}${formatClipChannelTag(next)} @ ${formatTimeSec(t, true)}`;
   }
 
-  let overviewDragging = false;
-  let overviewDownX = 0;
-  let overviewMoved = false;
-
-  function handleOverviewPointerDown(ev: PointerEvent): void {
-    if (ev.button !== 0 || !renderer || !activeDoc) return;
-    overviewDragging = true;
-    overviewDownX = ev.clientX;
-    overviewMoved = false;
-    (ev.currentTarget as HTMLCanvasElement).setPointerCapture(ev.pointerId);
-  }
-
-  function handleOverviewPointerMove(ev: PointerEvent): void {
-    if (!overviewDragging || !renderer) return;
-    if (Math.abs(ev.clientX - overviewDownX) > 3) overviewMoved = true;
-    if (overviewMoved && renderer.isTimeZoomed()) {
-      renderer.panOverviewToClientX(ev.clientX);
+  function handleOverviewDragPan(clientX: number): void {
+    if (renderer?.isTimeZoomed()) {
+      renderer.panOverviewToClientX(clientX);
     }
   }
 
-  function handleOverviewPointerUp(ev: PointerEvent): void {
-    if (!overviewDragging) return;
-    overviewDragging = false;
-    const el = ev.currentTarget as HTMLCanvasElement;
-    if (el.hasPointerCapture(ev.pointerId)) el.releasePointerCapture(ev.pointerId);
+  function handleOverviewClickAt(clientX: number): void {
     if (!renderer) return;
-
-    if (!overviewMoved) {
-      const hit = renderer.hitTestOverview(ev.clientX);
-      if (!hit) return;
-      if (hit.isClip) {
-        const clips = metrics?.clippedTimesSec ?? [];
-        const idx = clips.findIndex((c) => Math.abs(c - hit.timeSec) < 1e-4);
-        if (idx >= 0) clipIdx = idx;
-        renderer.focusTimePoint(hit.timeSec, 0.45);
-        if (playing && activeDoc && !isDemoMode) {
-          void client.seek(activeDoc.docId, hit.timeSec).then((a) => renderer?.setPlaybackAnchor(a));
-        }
-        if (idx >= 0) {
-          liveMessage = `${i18n.t("wave.clipJump", { idx: idx + 1, total: clips.length })}${formatClipChannelTag(idx)} @ ${formatTimeSec(hit.timeSec, true)}`;
-        }
-      } else if (renderer.isTimeZoomed()) {
-        renderer.panOverviewToClientX(ev.clientX);
-      } else {
-        playOrSeek(hit.timeSec);
+    const hit = renderer.hitTestOverview(clientX);
+    if (!hit) return;
+    if (hit.isClip) {
+      const clips = metrics?.clippedTimesSec ?? [];
+      const idx = clips.findIndex((c) => Math.abs(c - hit.timeSec) < 1e-4);
+      if (idx >= 0) clipIdx = idx;
+      renderer.focusTimePoint(hit.timeSec, 0.45);
+      if (playing && activeDoc && !isDemoMode) {
+        void client.seek(activeDoc.docId, hit.timeSec).then((a) => renderer?.setPlaybackAnchor(a));
       }
+      if (idx >= 0) {
+        liveMessage = `${i18n.t("wave.clipJump", { idx: idx + 1, total: clips.length })}${formatClipChannelTag(idx)} @ ${formatTimeSec(hit.timeSec, true)}`;
+      }
+    } else if (renderer.isTimeZoomed()) {
+      renderer.panOverviewToClientX(clientX);
+    } else {
+      playOrSeek(hit.timeSec);
     }
   }
 
@@ -926,7 +855,7 @@
     renderer.setLoopEnabled(loopEnabled);
     renderer.setOverviewCanvas(showOverview ? (overviewCanvas ?? null) : null);
     renderer.setRtaFetcher((id, tSec, signal) =>
-      isDemoMode ? Promise.resolve(null) : fetchRtaShared(id, tSec, false, signal),
+      isDemoMode ? Promise.resolve(null) : frameCache.getRtaFrame(id, tSec, false, signal),
     );
 
     if (client.isNativeHost) {
@@ -1032,6 +961,7 @@
       window.removeEventListener("drop", onDrop);
       window.removeEventListener("keydown", onKeyDown);
       ro.disconnect();
+      frameCache.clear();
       renderer?.destroy();
       renderer = null;
     };
@@ -1092,85 +1022,19 @@
   <div class="flex min-h-0 min-w-0">
     <main class="flex flex-col flex-1 min-w-0 min-h-0">
       {#if showOverview}
-        <div class="flex h-12 bg-[#090c13] border-b border-slate-400/15 shrink-0">
-          <div class="relative flex-1 min-w-0 h-full">
-            <canvas
-              bind:this={overviewCanvas}
-              class="block w-full h-full cursor-ew-resize touch-none"
-              aria-label="Unified full-song overview strip"
-              onpointerdown={handleOverviewPointerDown}
-              onpointermove={handleOverviewPointerMove}
-              onpointerup={handleOverviewPointerUp}
-              ondblclick={() => renderer?.resetZoom()}
-            ></canvas>
-            <button
-              type="button"
-              class="absolute left-1.5 top-1/2 -translate-y-1/2 w-13 py-1 px-1 rounded border border-slate-400/25 bg-elevated/90 text-[11px] font-medium text-slate-200 hover:bg-hover hover:text-white cursor-pointer"
-              title={i18n.t("wave.mode.tip")}
-              onclick={cycleOverviewMode}
-            >
-              {overviewMode === "all"
-                ? i18n.t("wave.mode.all")
-                : overviewMode === "wave"
-                  ? i18n.t("wave.mode.wave")
-                  : overviewMode === "lufs"
-                    ? i18n.t("wave.mode.lufs")
-                    : i18n.t("wave.mode.spec")}
-            </button>
-          </div>
-          {#if showSlice}
-            <div
-              class="w-56 shrink-0 flex items-center justify-between gap-1.5 px-2.5 bg-[#0b0e15] border-l border-slate-400/15 text-[11px]"
-            >
-              {#if clippedTimes.length > 0}
-                <span class="text-rose-300 font-mono truncate">
-                  {i18n.t("wave.clipJump", {
-                    idx: clipIdx >= 0 ? clipIdx + 1 : 1,
-                    total: clippedTimes.length,
-                  })}
-                </span>
-                <span class="inline-flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    class="w-6 h-6 p-0 inline-flex items-center justify-center rounded border border-rose-400/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/30 cursor-pointer"
-                    title={i18n.t("wave.clipPrev")}
-                    aria-label={i18n.t("wave.clipPrev")}
-                    onclick={() => jumpClip(-1)}
-                  >
-                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                      <path
-                        d="M10.25 3.25L5.5 8l4.75 4.75"
-                        stroke="currentColor"
-                        stroke-width="1.8"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                      />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
-                    class="w-6 h-6 p-0 inline-flex items-center justify-center rounded border border-rose-400/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/30 cursor-pointer"
-                    title={i18n.t("wave.clipNext")}
-                    aria-label={i18n.t("wave.clipNext")}
-                    onclick={() => jumpClip(1)}
-                  >
-                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                      <path
-                        d="M5.75 3.25L10.5 8l-4.75 4.75"
-                        stroke="currentColor"
-                        stroke-width="1.8"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                      />
-                    </svg>
-                  </button>
-                </span>
-              {:else}
-                <span class="text-slate-400 font-mono truncate">{i18n.t("wave.clipNone")}</span>
-              {/if}
-            </div>
-          {/if}
-        </div>
+        <OverviewDock
+          hasDoc={Boolean(activeDoc)}
+          {overviewMode}
+          {showSlice}
+          clippedCount={clippedTimes.length}
+          {clipIdx}
+          bind:canvasEl={overviewCanvas}
+          onCycleMode={cycleOverviewMode}
+          onJumpClip={jumpClip}
+          onDragPan={handleOverviewDragPan}
+          onClickAt={handleOverviewClickAt}
+          onResetZoom={() => renderer?.resetZoom()}
+        />
       {/if}
 
       <div class="flex flex-1 min-h-0 min-w-0">
@@ -1219,105 +1083,39 @@
         />
       </div>
 
-      <!-- Bottom dock row: [1] Horizontal Mono/Stereo Level Meter | [2] 2D Slice Legend & Controls -->
-      <div class="flex h-10 bg-[#090c13] border-t border-slate-400/15 shrink-0">
-        <LevelMeter
-          docId={activeDoc && !isDemoMode ? activeDoc.docId : null}
-          channels={activeDoc?.channels ?? 2}
-          channelMode={stft.channelMode}
-          followChannel={meterFollowChannel}
-          rangeDb={meterRangeDb}
-          {playing}
-          getSampleTime={() => renderer?.getPlayheadTime() ?? 0}
-          fetchRta={(id, t, sig) => fetchRtaShared(id, t, !showSlice, sig)}
-          onToggleFollowChannel={() => {
-            meterFollowChannel = !meterFollowChannel;
-          }}
-          onSetRangeDb={(r) => {
-            meterRangeDb = r;
-          }}
-        />
-        {#if showSlice}
-          <div
-            role="region"
-            aria-label={i18n.t("slice.title")}
-            class="w-56 shrink-0 flex items-center justify-between gap-1 px-2 bg-[#0b0e15] border-l border-slate-400/15 text-[11px] text-slate-400"
-            oncontextmenu={(ev) => {
-              ev.preventDefault();
-              ev.stopPropagation();
-              sliceContextMenu.openAt(ev.clientX, ev.clientY);
-            }}
-          >
-            <span class="inline-flex items-center gap-1.5 shrink-0">
-              {#if isStereoDoc && sliceLiveMode === "lr"}
-                <span class="inline-flex items-center gap-0.5" title="L / R">
-                  <span class="w-1.5 h-1.5 rounded-full bg-sky-400 inline-block"></span>
-                  <span class="w-1.5 h-1.5 rounded-full bg-pink-400 inline-block"></span>
-                </span>
-              {:else if isStereoDoc && sliceLiveMode === "ms"}
-                <span class="inline-flex items-center gap-0.5" title="M / S">
-                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span>
-                  <span class="w-1.5 h-1.5 rounded-full bg-red-400 inline-block"></span>
-                </span>
-              {:else}
-                <span class="w-1.5 h-1.5 rounded-full bg-slate-50 inline-block" title={i18n.t("slice.live")}
-                ></span>
-              {/if}
-              <span
-                class={`w-1.5 h-1.5 rounded-full bg-amber-500 inline-block transition-opacity ${showEnvelope && showSlicePeak ? "" : "opacity-25"}`}
-                title={i18n.t("slice.peak")}
-              ></span>
-              <span
-                class={`w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block transition-opacity ${showEnvelope && showSliceAvg ? "" : "opacity-25"}`}
-                title={hasSideSpectrum ? "Mid (L+R)" : i18n.t("slice.avg")}
-              ></span>
-              {#if hasSideSpectrum}
-                <span
-                  class={`w-1.5 h-1.5 rounded-full bg-red-400 inline-block transition-opacity ${showEnvelope && showSliceSide ? "" : "opacity-25"}`}
-                  title={`${i18n.t("slice.side")} (L−R)`}
-                ></span>
-              {/if}
-              {#if hasLrSpectrum && showEnvelope && showSliceLeft}
-                <span class="w-1.5 h-1.5 rounded-full bg-sky-400 inline-block" title={i18n.t("slice.left")}
-                ></span>
-              {/if}
-              {#if hasLrSpectrum && showEnvelope && showSliceRight}
-                <span class="w-1.5 h-1.5 rounded-full bg-pink-400 inline-block" title={i18n.t("slice.right")}
-                ></span>
-              {/if}
-              <span class="text-slate-300 font-medium">{i18n.t("slice.title")}</span>
-            </span>
-            <span class="inline-flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                class={`w-10.5 py-0.5 rounded border text-[10.5px] font-mono text-center cursor-pointer transition-colors ${
-                  sliceTilt > 0
-                    ? "border-violet-400/60 bg-violet-500/20 text-violet-200"
-                    : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
-                }`}
-                title={i18n.t("slice.tilt.tip")}
-                onclick={cycleSliceTilt}
-              >
-                {sliceTilt > 0 ? `+${sliceTilt}` : "0 dB"}
-              </button>
-              <button
-                type="button"
-                class={`w-12.5 py-0.5 rounded border text-[10.5px] font-medium text-center truncate cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
-                  sliceFrozen
-                    ? "border-fuchsia-400/70 bg-fuchsia-500/20 text-fuchsia-200"
-                    : "border-slate-400/20 bg-elevated text-slate-300 hover:text-white"
-                }`}
-                disabled={!activeDoc && !sliceFrozen}
-                aria-pressed={sliceFrozen}
-                title={i18n.t("slice.freeze.tip")}
-                onclick={handleToggleSliceFreeze}
-              >
-                {sliceFrozen ? i18n.t("slice.frozen") : i18n.t("slice.freeze")}
-              </button>
-            </span>
-          </div>
-        {/if}
-      </div>
+      <BottomDock
+        hasDoc={Boolean(activeDoc)}
+        docId={activeDoc && !isDemoMode ? activeDoc.docId : null}
+        channels={activeDoc?.channels ?? 2}
+        channelMode={stft.channelMode}
+        followChannel={meterFollowChannel}
+        rangeDb={meterRangeDb}
+        {playing}
+        {showSlice}
+        {isStereoDoc}
+        {hasSideSpectrum}
+        {hasLrSpectrum}
+        {sliceLiveMode}
+        {showEnvelope}
+        {showSlicePeak}
+        {showSliceAvg}
+        {showSliceSide}
+        {showSliceLeft}
+        {showSliceRight}
+        {sliceTilt}
+        {sliceFrozen}
+        getSampleTime={() => renderer?.getPlayheadTime() ?? 0}
+        fetchRta={(id, t, sig) => frameCache.getRtaFrame(id, t, !showSlice, sig)}
+        onToggleFollowChannel={() => {
+          meterFollowChannel = !meterFollowChannel;
+        }}
+        onSetRangeDb={(r) => {
+          meterRangeDb = r;
+        }}
+        onCycleSliceTilt={cycleSliceTilt}
+        onToggleSliceFreeze={handleToggleSliceFreeze}
+        onSliceContextMenu={(cx, cy) => sliceContextMenu.openAt(cx, cy)}
+      />
     </main>
 
     {#if showInspector}
@@ -1343,7 +1141,7 @@
         {bandpassSlopeDb}
         {soloBox}
         getSampleTime={() => renderer?.getActiveSampleTime() ?? 0}
-        fetchScope={(id, t) => fetchScopeShared(id, t)}
+        fetchScope={(id, t, sig) => frameCache.getScopeFrame(id, t, sig)}
         onToneChange={handleToneChange}
         onResetTone={() => handleToneChange({ floorDb: -110, ceilingDb: 0, gamma: 1.0 })}
         onStftChange={handleStftChange}

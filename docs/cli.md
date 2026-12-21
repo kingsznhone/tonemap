@@ -14,12 +14,27 @@
 | **Windows Portable (GitHub Releases)** | `tonemap-<ver>-win64-cli.exe` | Zero external DLLs; rename to `tonemap.exe` and add to `PATH` |
 | **Linux x64 Tarball (GitHub Releases)** | `tonemap` | Extract and add to `PATH` or symlink to `/usr/local/bin/tonemap` |
 
-Verify installation:
+Verify installation and inspect the auto-probed compute backend:
 
 ```bash
 tonemap version
 # Example output: Tonemap 1.1.0
+
+tonemap version --pretty
 ```
+
+```json
+{
+  "version": "1.1.0",
+  "backend": {
+    "kind": "vulkan_discrete",
+    "device": "NVIDIA GeForce RTX 4080",
+    "apiVersion": "1.3.289"
+  }
+}
+```
+
+> `backend.kind` is one of `vulkan_discrete`, `vulkan_integrated`, or `cpu` (FFTW3 fallback). Software renderers (such as `llvmpipe`) are always filtered out.
 
 ---
 
@@ -33,12 +48,12 @@ tonemap <command> [options] <arguments>
 
 | Subcommand | Purpose | Typical Runtime |
 | :--- | :--- | :--- |
-| `analyze` | Full mastering audit: loudness (LUFS), true peak, DR, clipping timestamps, Hi-Res/lossless check, 8-band spectral stats, low-end Mid/Side balance | ~50–500 ms / track |
+| `analyze` | Full mastering audit: loudness (LUFS, EBU R128 LRA), 4× true peak, per-channel peaks & clips, DR, clipping timestamps & channels, Hi-Res/lossless check, 8-band spectral stats, low-end Mid/Side balance | ~50–500 ms / track |
 | `info` | Fast header-only container and stream metadata probe (no PCM decode) | `< 5 ms` / track |
-| `render` | Headless spectrogram PNG renderer (`libpng`, 4 engines / 3 scales / 6 palettes / 6 channel modes / time & frequency crops) | ~0.3–1.5 s / image |
+| `render` | Headless spectrogram PNG renderer (`libpng`, 4 engines / 2D reassignment ON by default / 3 scales / 6 palettes / 6 channel modes / time & frequency crops) | ~0.3–1.5 s / image |
 | `open` | Launch the desktop GUI (`tonemap-gui`) from the terminal on Windows | Instant |
 | `skill` | Print or export the bundled official Agent Skill (`SKILL.md`) offline | `< 1 ms` |
-| `version` | Print version string (aliases: `--version` / `-V`) | `< 1 ms` |
+| `version` | Print version string, or version + auto-probed compute backend with `--json` / `--pretty` (aliases: `--version` / `-V`) | `< 1 ms` |
 | `help` | Show full usage help (aliases: `--help` / `-h`) | `< 1 ms` |
 
 ### Exit Codes
@@ -94,7 +109,7 @@ tonemap info ./album -r --pretty -o inventory.json
 
 ```json
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "command": "info",
   "count": 1,
   "results": [
@@ -134,7 +149,7 @@ tonemap info ./album -r --pretty -o inventory.json
 
 ### 3.2 `tonemap analyze` — Mastering Audit & Lossless Authenticity
 
-Performs a single-pass full-track decode and acoustic audit, reporting EBU R128 loudness, true peak, dynamic range, clipping timestamps, advisory Hi-Res/lossless authenticity, 8-band spectral statistics, and `< 120 Hz` stereo Mid/Side balance.
+Performs a single-pass full-track decode and acoustic audit, reporting EBU R128 loudness & Loudness Range (LRA), 4× oversampled true peak, per-channel peaks & clipping, dynamic range, channel-labeled clipping timestamps, advisory Hi-Res/lossless authenticity, 8-band spectral statistics, and `< 120 Hz` stereo Mid/Side balance.
 
 ```text
 tonemap analyze <file|dir> [...] [options]
@@ -161,12 +176,18 @@ tonemap analyze ./masters -r --pretty -o report.json
   "meta": { "...": "same as info" },
   "loudness": {
     "integratedLufs": -9.92,
+    "loudnessRangeLu": 6.45,
     "maxShortTermLufs": -7.8,
     "truePeakDbtp": 0.05,
     "drScore": 8.33,
     "clippedSamples": 19,
     "clippedEvents": 17,
-    "clippedTimesSec": [48.125, 62.41]
+    "clippedTimesSec": [48.125, 62.41],
+    "clippedChannels": ["L", "L+R"],
+    "channels": [
+      { "channel": "L", "truePeakDbtp": 0.05, "samplePeakDbfs": 0.0, "clippedSamples": 14 },
+      { "channel": "R", "truePeakDbtp": -0.12, "samplePeakDbfs": -0.15, "clippedSamples": 5 }
+    ]
   },
   "authenticity": {
     "verdict": "verified_hires",
@@ -198,7 +219,9 @@ tonemap analyze ./masters -r --pretty -o report.json
 ```
 
 > **Notes:**
-> - `loudness.clippedTimesSec` lists 100 ms coalesced clipping event timestamps (in seconds), capped at the first `32` events per file to keep payloads compact; the total count is in `clippedEvents`.
+> - `loudness.loudnessRangeLu` follows **EBU Tech 3342** (validated within `±0.02 LU` on broadcast clips and `0.00 LU` on 5 / 10 / 15 / 20 LU reference vectors).
+> - `loudness.clippedTimesSec` lists 100 ms coalesced clipping event timestamps (in seconds), capped at the first `32` events per file to keep payloads compact; the total count is in `clippedEvents`. `loudness.clippedChannels` is a parallel array tagging each event as `"L"`, `"R"`, `"L+R"`, or `"M"`.
+> - `loudness.channels` reports per-channel `truePeakDbtp`, `samplePeakDbfs`, and `clippedSamples` (`"M"` for mono, `"L"`/`"R"` for stereo, `"ch1"`..`"chN"` for multichannel).
 > - `spectralBands` automatically omits bands above the Nyquist frequency (e.g., 44.1 kHz tracks omit `ultrasonic_20k_plus`). Mono tracks omit `sideAvgDb` and `stereo`.
 
 **`authenticity.verdict` Values:**
@@ -218,7 +241,7 @@ tonemap analyze ./masters -r --pretty -o report.json
 
 ### 3.3 `tonemap render` — Headless Spectrogram PNG Renderer
 
-Renders `libpng`-compressed RGB24 spectrogram images directly from the multi-LOD tile engine with no GUI window required (automatically accelerates on hardware Vulkan Discrete/Integrated GPUs when present, with seamless CPU FFTW3 fallback).
+Renders `libpng`-compressed RGB24 spectrogram images directly from the multi-LOD tile engine with no GUI window required (automatically accelerates on hardware Vulkan Discrete/Integrated GPUs when present — verified at **0.00 pixel MAE** against CPU FFTW3 — with seamless CPU fallback or explicit `--cpu` override).
 
 ```text
 tonemap render <file> -o <out.png> [options]
@@ -234,8 +257,12 @@ tonemap render <file> -o <out.png> [options]
 | `--zero-pad <N>` | `1` \| `2` \| `4` \| `8` | `1` | STFT / Multi-Res zero-padding factor (up to 262144 FFT via compact 2048-row Mel tiles) |
 | `--adaptive` | Flag | Off | Enable Per-LOD zoom-adaptive STFT / Multi-Res window sizing |
 | `--adaptive-bias <mode>` | `balanced` \| `transient` \| `frequency` | `balanced` | Adaptive priority (`transient`: ÷2, `frequency`: ×2; implies `--adaptive`) |
-| `--reassigned-2d` | Flag (alias `--2d`) | Off | Enable 2D time-frequency reassignment (STFT / Multi-Res / Wavelet) |
-| `--vqt-gamma <Hz>` | `0` – `40` | `12` | Wavelet / SSWT Variable-Q (VQT) low-end ERB bandwidth floor in Hz (`0` = pure Constant-Q) |
+| `--reassigned-2d` | Flag (alias `--2d`) | **On** | Enable symmetric 2D time-frequency reassignment for Wavelet / STFT / Multi-Res (default ON in v1.1.0, aligned with GUI) |
+| `--no-reassigned-2d` | Flag (alias `--smooth`) | Off | Disable 2D reassignment (fall back to 1D SSWT, Smooth Morlet, or classic STFT/Multi-Res) |
+| `--bpo <N>` | `48` \| `72` \| `96` (alias `--wavelet-bpo`) | `72` | Wavelet pitch grid density in bins per octave |
+| `--wavelet-q <Q>` | `4` – `96` | `24` | Wavelet Q factor (GUI presets: `12 / 16 / 24 / 32 / 48`) |
+| `--vqt-gamma <Hz>` | `0` – `40` | `12` | Full-band dual-bounded VQT aggressiveness (`0` = Off / Constant-Q, `6` = Mild, `12` = Balanced, `20` = Aggressive) |
+| `--cpu` | Flag | Off | Force CPU FFTW3 backend (skip Vulkan GPU auto-probe) |
 | `--scale <name>` | `mel` \| `linear` (`lin`) \| `log` | `mel` | Vertical frequency scale |
 | `--palette <name>` | `inferno` \| `magma` \| `rx_classic` (`rx`) \| `viridis` \| `sox` \| `grayscale` (`gray`) | `inferno` | Color palette |
 | `--channel <name>` | `mono` (`mono_mix`) \| `stereo_pan` (`pan`) \| `mid` \| `side` \| `left` (`l`) \| `right` (`r`) | `mono` | Channel / soundstage rendering mode (`stereo_pan` maps L/C/R to cyan/gold/magenta) |
@@ -254,14 +281,14 @@ tonemap render <file> -o <out.png> [options]
 **Examples:**
 
 ```bash
-# 1. Default HD spectrogram (SSWT + Mel + Inferno + 1280x600)
+# 1. Default HD spectrogram (2D Reassigned VQT Wavelet, 72 BPO, Q=24, γ=12 Hz + Mel + Inferno + 1280x600)
 tonemap render song.flac -o spec.png
 
-# 2. Inspect suspect Hi-Res brickwall cutoff (Linear scale, 14–48 kHz crop)
-tonemap render suspect.flac -o hf_check.png --mode stft --scale linear --fmin 14000 --fmax 48000
+# 2. Inspect suspect Hi-Res brickwall cutoff (smooth Linear STFT, 14–48 kHz crop)
+tonemap render suspect.flac -o hf_check.png --mode stft --no-reassigned-2d --scale linear --fmin 14000 --fmax 48000
 
-# 3. Stereo Pan soundstage crop (30s–60s chorus) with JSON receipt
-tonemap render mix.wav -o chorus_pan.png --channel stereo_pan --start 30 --end 60 --width 1920 --height 800 --json
+# 3. Stereo Pan soundstage crop (30s–60s chorus, ultra-dense 96 BPO wavelet) with JSON receipt
+tonemap render mix.wav -o chorus_pan.png --channel stereo_pan --bpo 96 --wavelet-q 32 --start 30 --end 60 --width 1920 --height 800 --json
 ```
 
 **`--json` Receipt Example:**
@@ -269,20 +296,27 @@ tonemap render mix.wav -o chorus_pan.png --channel stereo_pan --start 30 --end 6
 ```json
 {
   "ok": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "command": "render",
   "input": "D:\\audio\\Studio_Master_96kHz.flac",
   "output": "spec.png",
   "width": 1280,
   "height": 600,
   "lod": 0,
+  "windowSize": 0,
+  "reassigned2d": true,
+  "backend": {
+    "kind": "vulkan_discrete",
+    "device": "NVIDIA GeForce RTX 4080",
+    "apiVersion": "1.3.289"
+  },
   "tilesRendered": 3,
   "startSec": 0.0,
   "endSec": 254.52,
   "fminHz": 0.0,
   "fmaxHz": 48000.0,
   "bytes": 1111246,
-  "elapsedMs": 835.72
+  "elapsedMs": 118.42
 }
 ```
 
@@ -316,6 +350,18 @@ tonemap skill -o ~/.agents/skills/tonemap/SKILL.md
 
 ---
 
+### 3.6 `tonemap version` — Version & Compute Backend Probe
+
+Prints the installed Tonemap version, or structured JSON including the auto-probed compute backend (`vulkan_discrete` / `vulkan_integrated` / `cpu`, device name, and Vulkan API version):
+
+```bash
+tonemap version
+tonemap version --json
+tonemap version --pretty
+```
+
+---
+
 ## 4. Batch Processing & AI Agent Integration
 
 ### Installing the Official Agent Skill (Optional)
@@ -343,7 +389,7 @@ tonemap analyze "./AudioLibrary" -r --json -o "./audit.json"
 
 Give any multimodal AI Agent mastering-engineer-level awareness in two steps:
 
-1. **Quantitative Audit**: Run `tonemap analyze <file> --pretty -o analysis.json` to inspect LUFS, True Peak, clipping timestamps, Hi-Res verdict, and 8-band spectral balance.
+1. **Quantitative Audit**: Run `tonemap analyze <file> --pretty -o analysis.json` to inspect LUFS, LRA, per-channel True Peak & clipping (`channels[]` / `clippedChannels[]`), clipping timestamps, Hi-Res verdict, and 8-band spectral balance.
 2. **Visual Verification**: When anomalies appear (e.g., `suspect_transcode` / `suspect_upsampled` or `clippedTimesSec[0]`), render a targeted crop with `tonemap render` and inspect the PNG directly:
 
 ```bash

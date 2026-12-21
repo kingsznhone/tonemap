@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { AudioMetrics, AuthenticityVerdict } from "../bridge/protocol";
-  import { i18n } from "../i18n/i18n.svelte";
+  import type { AudioMetrics, AuthenticityVerdict } from "../../bridge/protocol";
+  import { i18n } from "../../i18n/i18n.svelte";
   import SectionHeader from "./SectionHeader.svelte";
 
   interface Props {

@@ -1,16 +1,14 @@
 #include "tonemap/dsp.hpp"
-#include "dsp_internal.hpp"
+#include "dsp/dsp_internal.hpp"
 #include "vulkan/vulkan_compute.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 
 namespace tonemap::dsp {
 
 namespace {
 
-using detail::kPi;
 using detail::kTwoPi;
 
 double bessel_i0(double x) noexcept {
@@ -334,131 +332,7 @@ std::optional<RenderedTile> compute_tile(
     if (eff_cfg.reassigned_2d) {
         return detail::compute_tile_stft_reassigned(decoder, eff_cfg, info, generation_id, tile_x, is_cancelled);
     }
-
-    const uint32_t sr = std::max(1u, decoder.sample_rate());
-    const uint32_t fft_size = eff_cfg.fft_size();
-    const uint32_t bins = eff_cfg.num_bins();
-    const uint32_t win_len = eff_cfg.window_size;
-    const int64_t half_win = static_cast<int64_t>(win_len / 2);
-
-    const uint64_t col_start = static_cast<uint64_t>(tile_x) * static_cast<uint64_t>(info.tile_width);
-    if (col_start >= info.total_columns) {
-        return std::nullopt;
-    }
-    const uint32_t width = static_cast<uint32_t>(
-        std::min<uint64_t>(info.tile_width, info.total_columns - col_start));
-
-    const int64_t step_samples = std::max<int64_t>(
-        1, static_cast<int64_t>(std::llround(info.step_sec * static_cast<double>(sr))));
-
-    // Peak max-pooling sub-frames for coarse LODs (docs/dsp-and-rendering.md):
-    // When step_samples > window_size/2, sample up to 6 sub-positions per column
-    // and take bin-wise max so transients/clicks are preserved even at LOD 0 overview.
-    const double hop_min_d = std::floor(static_cast<double>(win_len) * (1.0 - static_cast<double>(cfg.overlap_ratio)));
-    const int64_t hop_min = std::max<int64_t>(8, static_cast<int64_t>(hop_min_d));
-
-    uint32_t sub_frames = 1;
-    if (step_samples > 2 * hop_min) {
-        const int64_t ratio = step_samples / std::max<int64_t>(hop_min, static_cast<int64_t>(win_len / 2));
-        sub_frames = static_cast<uint32_t>(std::clamp<int64_t>(ratio, 2, 6));
-    }
-
-    // Batch-read all PCM samples when the tile span fits comfortably in <= 16 MB;
-    // on coarse overview LODs of multi-hour recordings, use sparse per-frame reads
-    // (16-128 KB buffer instead of 650 MB+ contiguous allocation!).
-    constexpr size_t kMaxBatchPcmSamples = 4u * 1024u * 1024u;
-    const int64_t first_center = static_cast<int64_t>(col_start) * step_samples;
-    const int64_t last_center = static_cast<int64_t>(col_start + width - 1) * step_samples +
-        (sub_frames > 1 ? step_samples : 0);
-    const int64_t read_start = first_center - half_win;
-    const int64_t read_end = last_center + static_cast<int64_t>(win_len) - half_win;
-    const size_t read_count = static_cast<size_t>(std::max<int64_t>(win_len, read_end - read_start));
-    const bool sparse_read = (read_count > kMaxBatchPcmSamples);
-    if (sparse_read && step_samples > static_cast<int64_t>(sr)) {
-        sub_frames = std::min<uint32_t>(sub_frames, 2u);
-    }
-
-    if (is_cancelled && is_cancelled()) {
-        return std::nullopt;
-    }
-
-    std::vector<float> pcm;
-    if (!sparse_read) {
-        decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, pcm);
-    }
-    std::vector<float> sparse_buf;
-
-    const WindowData win = make_window(cfg.window_fn, win_len, cfg.kaiser_beta);
-    fftwf_plan plan = detail::FftPlanCache::instance().get_r2c(fft_size);
-    auto& bufs = detail::thread_fft_buffers();
-    bufs.ensure(fft_size);
-
-    const bool use_mel_tile = (info.freq_axis == FreqAxisMapping::Mel);
-    const uint32_t out_rows = use_mel_tile ? info.tile_height : bins;
-    detail::MelProjectionLut mel_lut;
-    if (use_mel_tile) {
-        mel_lut = detail::MelProjectionLut::build(out_rows, bins, static_cast<double>(sr) * 0.5);
-    }
-
-    RenderedTile tile;
-    tile.header.generation_id = generation_id;
-    tile.header.width = width;
-    tile.header.height = out_rows;
-    tile.header.start_sec = static_cast<double>(first_center) / static_cast<double>(sr);
-    tile.header.step_sec = info.step_sec;
-    tile.quantized_db.resize(static_cast<size_t>(width) * static_cast<size_t>(out_rows));
-
-    std::vector<float> col_db(bins, kDbMin);
-    std::vector<float> sub_db(bins, kDbMin);
-
-    auto eval_frame_at = [&](int64_t center, float* dst_db) {
-        const int64_t sample_pos = center - half_win;
-        if (sparse_read) {
-            decoder.read_mono(sample_pos, win_len, cfg.channel_mode, cfg.channel_index, sparse_buf);
-            detail::execute_frame_db(sparse_buf.data(), sparse_buf.size(), win, fft_size, plan, bufs, dst_db);
-        } else {
-            const size_t offset = static_cast<size_t>(std::max<int64_t>(0, sample_pos - read_start));
-            const size_t avail = offset < pcm.size() ? (pcm.size() - offset) : 0;
-            detail::execute_frame_db(pcm.data() + offset, avail, win, fft_size, plan, bufs, dst_db);
-        }
-    };
-
-    for (uint32_t x = 0; x < width; ++x) {
-        // Poll cancellation every 16 columns
-        if ((x & 15u) == 0u && is_cancelled && is_cancelled()) {
-            return std::nullopt;
-        }
-
-        const int64_t col_center = static_cast<int64_t>(col_start + x) * step_samples;
-        if (sub_frames == 1) {
-            eval_frame_at(col_center, col_db.data());
-        } else {
-            std::fill(col_db.begin(), col_db.end(), kDbMin);
-            for (uint32_t s = 0; s < sub_frames; ++s) {
-                const double frac = (static_cast<double>(s) + 0.5) / static_cast<double>(sub_frames) - 0.5;
-                const int64_t sub_center = col_center + static_cast<int64_t>(std::llround(frac * static_cast<double>(step_samples)));
-                eval_frame_at(sub_center, sub_db.data());
-                for (uint32_t k = 0; k < bins; ++k) {
-                    if (sub_db[k] > col_db[k]) {
-                        col_db[k] = sub_db[k];
-                    }
-                }
-            }
-        }
-
-        // Store row-major: y * width + x (y = 0 is 0 Hz, y = out_rows - 1 is Nyquist)
-        if (use_mel_tile) {
-            for (uint32_t y = 0; y < out_rows; ++y) {
-                tile.quantized_db[static_cast<size_t>(y) * width + x] = encode_db(mel_lut.sample_db(col_db.data(), y));
-            }
-        } else {
-            for (uint32_t y = 0; y < bins; ++y) {
-                tile.quantized_db[static_cast<size_t>(y) * width + x] = encode_db(col_db[y]);
-            }
-        }
-    }
-
-    return tile;
+    return detail::compute_tile_stft(decoder, eff_cfg, info, generation_id, tile_x, is_cancelled);
 }
 
 ComputeBackendInfo compute_backend_info() {

@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { type ComputeBackendInfo, formatFreqHz, formatTimeSec } from "../bridge/protocol";
-  import { i18n } from "../i18n/i18n.svelte";
-  import type { CrosshairReadout, RendererDiagnostics } from "../renderer/spectrogram_renderer";
+  import { type ComputeBackendInfo, formatFreqHz, formatTimeSec } from "../../bridge/protocol";
+  import { i18n } from "../../i18n/i18n.svelte";
+  import type { CrosshairReadout, RendererDiagnostics } from "../../renderer/spectrogram_renderer";
 
   interface Props {
     hasDoc: boolean;

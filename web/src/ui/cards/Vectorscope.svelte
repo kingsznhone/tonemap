@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { StereoScopeRenderer } from "../renderer/StereoScopeRenderer";
-  import { ScopeSamplingGate, scopeResponseMatches } from "../renderer/ScopeSampling";
-  import type { StereoScopeFrame } from "../bridge/protocol";
-  import { i18n } from "../i18n/i18n.svelte";
+  import type { StereoScopeFrame } from "../../bridge/protocol";
+  import { i18n } from "../../i18n/i18n.svelte";
+  import { ScopeSamplingGate, scopeResponseMatches } from "../../renderer/ScopeSampling";
+  import { StereoScopeRenderer } from "../../renderer/StereoScopeRenderer";
   import SectionHeader from "./SectionHeader.svelte";
 
   interface Props {

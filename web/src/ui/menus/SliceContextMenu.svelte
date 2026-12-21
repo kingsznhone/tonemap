@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { i18n } from "../i18n/i18n.svelte";
+  import { i18n } from "../../i18n/i18n.svelte";
   import {
     SLICE_REF_SLOPE_OPTIONS,
     SLICE_TILT_OPTIONS,
     type SliceLiveMode,
     type SliceRefSlope,
     type SliceTilt,
-  } from "../renderer/spectrogram_renderer";
+  } from "../../renderer/spectrogram_renderer";
 
   interface Props {
     hasDoc: boolean;

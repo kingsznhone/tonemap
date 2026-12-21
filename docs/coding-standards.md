@@ -1,57 +1,68 @@
 # 工程编码规范与版本路线图
 
-本文档约定 Tonemap 的代码风格、跨平台红线、测试要求及实际开发进度。
+本文档约定 Tonemap 的代码风格、模块化内聚准则、跨平台红线、静态分析与测试基线，以及版本演进路线图。
 
 ---
 
 ## 1. C++20 编码规范（`core/` 与 `host/`）
 
 - **标准与警告**：严格 C++20，MSVC `/W4`、GCC/Clang `-Wall -Wextra -Wpedantic` 保持零警告。
-- **命名约定**：命名空间全小写（`tonemap`、`tonemap::dsp`、`tonemap::host`）；类型 `PascalCase`；函数与局部变量 `snake_case`；私有成员 `snake_case_`；常量 `kPascalCase`。
+- **命名约定**：命名空间全小写（`tonemap`、`tonemap::dsp`、`tonemap::dsp::vk`、`tonemap::host`）；类型 `PascalCase`；函数与局部变量 `snake_case`；私有成员 `snake_case_`；常量 `kPascalCase`。
 - **RAII 与实时音频线程**：所有 FFmpeg 对象必须用自定义删除器 `std::unique_ptr` 管理；`miniaudio` 实时回调严禁锁、动态内存分配与 I/O。
-- **跨平台红线**：`core/` 严禁引入任何平台头文件；跨语言二进制协议一律固定宽度小端序逐字段序列化；源码统一 UTF-8（无 BOM）+ LF。
+- **跨平台红线**：`core/` 严禁引入平台特定业务依赖；跨语言二进制协议（`TMT1` / `TMT2` / `TMS1` / `TMR1`）一律固定宽度小端序逐字段序列化；源码统一 UTF-8（无 BOM）+ LF。
+- **CPU / Vulkan 零回归数值一致性**：所有新增或调整的时频变换（STFT / Multi-Res / VQT Wavelet / 2D 重分配 / 稀疏粗 LOD）必须在 `core/src/dsp/` 与 `core/src/vulkan/` 共享统一公式（如 `dsp_internal.hpp` 中的 `compute_vqt_fwhm_hz`），并通过 Catch2 与 `scripts/lab_calibration.py` 数值一致性验收（像素 MAE `0.00` u8）。
 
 ---
 
 ## 2. TypeScript / WebGL2 / Svelte 5 规范（`web/`）
 
-- **严格类型**：启用 `"strict": true` 与 `"noUncheckedIndexedAccess": true`；8 语种字典以 `en.ts` 为 `TranslationKey` 唯一事实源编译期校验。
+- **静态分析与格式化红线**：
+  - **`oxlint --deny-warnings src tests`**（`web/.oxlintrc.json` 启用 `typescript` / `unicorn` / `oxc` 插件，`correctness` 报错、`suspicious` 与 `perf` 零警告）；
+  - **`svelte-check --tsconfig ./tsconfig.json`**（基于 TypeScript 7.1.2 + `@sveltejs/ts-content-mapper`，严格模式 `"strict": true` 与 `"noUncheckedIndexedAccess": true`）；
+  - **`prettier --check`**（`web/.prettierrc.json` + `prettier-plugin-svelte`，`printWidth: 110`、双引号、尾逗号）；
+  - **Tailwind CSS v4 规范类**：统一使用 Tailwind v4 标准语法与规范工具类，不手写冗余重复内联样式。
+- **8 语种字典类型安全**：所有语言文件以 `web/src/i18n/locales/en.ts` 为 `TranslationKey` 唯一事实源，编译期强制校验零缺键、零多余键。
 - **渲染循环隔离**：`web/src/renderer/` 为纯 TypeScript 模块，严禁依赖 Svelte 组件；`requestAnimationFrame` 与 `pointermove` 热路径保持零短命对象分配（Zero-GC）。
 - **WebGL2 兼容**：着色器声明 `#version 300 es` 与 `precision highp float;`，核心路径不依赖非标准浮点纹理扩展。
 
 ---
 
-## 3. 测试与验收基线
+## 3. 模块化与职责内聚准则
 
-- **Catch2 单元测试（`ctest --test-dir build/release`，共 17 组）**：
-  1. Engine 并发异步瓦片、`generation_id` / 视口切换取消、`TMS1` 示波器采样与全曲体检；
-  2. LOD 金字塔（含 3 h / 24 h 超长音频 28 级金字塔）与稀疏粗 LOD 直算标定；
-  3. 16-bit dBFS 量化编码/解码回环精度（误差 `< 0.003 dB`）；
-  4. STFT / Multi-Res / VQT Morlet / SSWT / 2D 重分配正弦波幅值、瞬态锐化与 96 kHz 跨瓦片无缝边界校验；
-  5. Vulkan Compute 自动硬件探测（拒绝软渲染/Dozen）与 8 组模式 CPU vs GPU 数值一致性校验；
-  6. `TMT1` 与 `TMT2` 小端序二进制瓦片序列化校验。
-- **前端检查**：`cd web && npm test && npm run build`（24 项 Node 单元测试 + `tsc --noEmit && vite build` 零错误）。
+为避免巨型单文件导致编译耗时膨胀与回归风险，提交代码需遵循以下分层约束：
+- **薄入口协调器**：`web/src/App.svelte`、`web/src/ui/Inspector.svelte`、`core/src/vulkan/vulkan_compute.cpp` 与 `core/src/cli/cli_main.cpp` 仅负责状态编排、子组件组合或命令路由，不堆积重逻辑；
+- **前端按领域分层**：界面壳层放 `web/src/ui/chrome/`、检查器卡片放 `web/src/ui/cards/`、浮层与弹窗放 `web/src/ui/menus/`、2D 断面覆盖层数学与绘制独立于 `web/src/renderer/slice_overlays.ts`、帧级去重缓存封装于 `web/src/bridge/frame_cache.ts`；
+- **C++ 按算法与管线拆 TU**：CPU DSP 拆分为 `dsp.cpp` / `dsp_stft.cpp` / `dsp_multires.cpp` / `dsp_wavelet.cpp`；Vulkan 拆分为上下文管理 `vulkan_context.cpp`、STFT/MultiRes `vulkan_stft.cpp` 与 Wavelet `vulkan_wavelet.cpp`；CLI 拆分为 `cli_common` / `cli_cmd_analyze` / `cli_cmd_render` / `cli_png_render`。
 
 ---
 
-## 4. 版本路线图（Roadmap）
+## 4. 测试与验收基线
+
+- **C++ Catch2 单元测试（`ctest --test-dir build/release --output-on-failure`，共 19 项）**：
+  1. `core_tests.cpp`（15 项）：16-bit dBFS 量化回环精度、`TMT1`/`TMT2` 序列化、STFT 窗函数与相干增益标定、28 级 LOD 金字塔（含 3 h / 24 h 超长音频与稀疏粗 LOD）、Engine 并发异步瓦片与取消、Multi-Res 交界平滑、采样率自适应窗长、全频段双边界 VQT（含 96 kHz 跨倍频程 `sr_oct` 单调性）、2D 重分配三引擎标定与跨瓦片无缝边界、Vulkan 硬件自动探测与 CPU/GPU 一致性；
+  2. `stereo_scope_tests.cpp`（3 项）：`TMS1` 连续 PCM 采样与相关性/平衡计量、`TMR1` 56 字节 Header（含 `peakS`/`rmsS`）与 4 曲线标定；
+  3. `host/tests/serial_worker_tests.cpp`（1 项）：Host 串行工作线程队列与生命周期校验。
+- **前端验证（`cd web`）**：`npm run format:check`、`npm run lint`、`npm run check`、`npm test`（**29/29** Node 单元测试）与 `npm run build` 全部零警告、零错误通过。
+- **实验室声学校准套件（`python scripts/lab_calibration.py`）**：覆盖 ITU-R BS.1770-4 / EBU R128、Tech 3342 LRA、4× True Peak ISP、粉红/布朗谱斜率、Vulkan vs CPU 渲染像素一致性（`0.00` u8 MAE）、Hi-Res/伪无损鉴定及官方 EBU Tech 3341/3342 WAV 测试向量，完整 **55/55** 通过。
+
+---
+
+## 5. 版本路线图（Roadmap）
 
 ### Phase 1 — v1.0.0（已完成）
 - [x] `core`: FFmpeg 解码、FFTW3 四引擎瓦片金字塔（SSWT / Morlet Wavelet / Multi-Res / STFT）、`tonemap` CLI（`libpng` 无头 PNG 渲染 + JSON 体检）与 Catch2 单元测试
-- [x] `core`: `miniaudio` 低延迟播放、A-B 循环、四阶巴特沃斯带通独听与音量控制
+- [x] `core`: `miniaudio` 低延迟播放、A-B 循环、巴特沃斯带通独听与音量控制
 - [x] `core`: 单趟全曲体检（LUFS / Short-Term LUFS / True Peak / TT-DR / 波形 / Side 频谱 / 削波定位 / Hi-Res 无损鉴定）
-- [x] `host`: Windows 原生 WebView2 宿主（`tonemap-gui`）、内嵌前端资源、自定义协议（`tonemap://app|tile|scope/*`）、原生拖放与外部浏览器链接处理
+- [x] `host`: Windows 原生 WebView2 宿主（`tonemap-gui`）、内嵌前端资源、自定义协议、原生拖放与外部浏览器链接处理
 - [x] `web`: Svelte 5 + Tailwind v4 + WebGL2 渲染器（6 套色板、Mel/线性/对数刻度、立体声声像着色、实时相位示波器、2D 断面 Tilt+冻结、48 px 合一导览轨、谐波游标、框选测量尺 HUD、sRGB 所见即所得 PNG 导出）
-- [x] 8 语种国际化（自动感知系统语言，默认回退英语）与「关于 Tonemap」弹窗
-- [x] 统一版本控制（`VERSION` + `TONEMAP_VERSION`）、全静态单 EXE（GUI + CLI）、MSIX 双执行别名 + `install-dev-msix.ps1`、标准 Agent Skill（`skills/tonemap/SKILL.md`）与拆分式三平台 GitHub Actions CI
+- [x] 8 语种国际化与「关于 Tonemap」弹窗、统一版本控制（`VERSION` + `TONEMAP_VERSION`）、静态单 EXE / MSIX 打包与 Agent Skill
 
 ### Phase 2 — v1.1.0（已完成，当前基准 `VERSION = 1.1.0`）
-- [x] **Vulkan Compute 硬件计算核心**：`volk` 动态探测（独显 → 核显 → CPU FFTW3 兜底，拒绝软渲染与 Dozen 转译层）、`VkFFT` + 8 个内嵌 GLSL 450 着色器全引擎加速（10×–28× 提速）、零外部 DLL 依赖与状态栏实时硬件徽标
-- [x] **2D 时频重分配默认开启**：覆盖 Wavelet VQT（`±45 ms` 物理时间 Halo + LOD 8–9 `~0.24 ms` 近景深度）、STFT 与三段多分辨率（Auger–Flandrin 三窗 + 帕塞瓦尔标定 + 12% 基底融合）
-- [x] **变 Q 小波（VQT）与 Per-LOD 缩放自适应 STFT**：默认 `γ = 12 Hz` 消除低频底鼓模糊；按采样率归一化与逻辑 CSS 宽度对齐自适应窗长
-- [x] **紧凑 2048 行 Mel 瓦片与 `8×` 零填充（`262144` FFT）**：彻底绕开 GPU 纹理高度上限并保持单块 `<= 2 MB`
-- [x] **1 GB 内存 + 1 GB 显存双级缓存 & 跨瓦片无缝拼接**：`u_nextTileTex` + `texelFetch` 消除全模式水平接缝，视口切换实时中止过期在途瓦片
-- [x] **超长多小时录播支持 & 零回跳播放定位**：28 级 LOD、持久化随机 Seek + 稀疏粗 LOD 快路径、响应式 `H:MM:SS` 时间轴，以及 `seek_epoch` 预填环形缓冲消除点击播放回跳
+- [x] **Vulkan Compute 硬件计算核心与异步预热**：`volk` 动态探测（独显 → 核显 → CPU FFTW3 兜底，拒绝软渲染与 Dozen）、`VkFFT` + 8 个内嵌 GLSL 450 着色器全引擎加速、`Engine::prewarm_compute_backend()` 启动异步预热、以及 **GPU Direct-FFT 稀疏粗 LOD 0/1 快路径**（`~10–25 ms/tile`）
+- [x] **全频段双边界 VQT 与 2D 时频重分配默认开启**：4 档单调 VQT（`0/6/12/20 Hz` + `sr_oct` 跨倍频程连续包络）、`48/72/96 BPO`（默认 `72`）、$Q \in \{12, 24, 36, 48\}$，完整覆盖 Wavelet / STFT / Multi-Res 2D 重分配与 Per-LOD 自适应窗长
+- [x] **广播级计量合规（55/55 实验室校准通过）**：ITU-R BS.1770-4 Stage 2 精确 `(1, -2, 1)` 分子、5.0/5.1 环绕加权、EBU Tech 3342 LRA、4× 多相 True Peak、逐声道指标与削波声道掩码
+- [x] **立体声监听、实时表头与 2D 断面增强**：无锁声道监听路由与 `12/24/48 dB/oct` 多阶带通、`TMR1` 56 字节协议（含 Side 峰值/RMS）、`SharedFrameCache` 14 ms 帧去重、2D 断面目标参考斜率 `±3 dB` 走廊 / 静态峰值徽标 / 悬停读数
+- [x] **全面工程模块化与静态工具链升级**：C++ `dsp/`、`vulkan/`、`cli/` 编译单元拆分，前端 `ui/{chrome,cards,menus}/`、`slice_overlays.ts`、`frame_cache.ts` 分层，以及 `oxlint` v1.99 + `svelte-check` v4.8 (TS 7.1.2) + Prettier 严格流水线
 
 ### Phase 3 — v1.2+（后续规划）
 - [ ] macOS 原生 `WKWebView` 宿主与 `.app` / `.dmg` 打包

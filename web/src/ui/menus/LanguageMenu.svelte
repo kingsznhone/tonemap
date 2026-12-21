@@ -2,7 +2,7 @@
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import Globe from "@lucide/svelte/icons/globe";
   import { onMount } from "svelte";
-  import { i18n, type Locale } from "../i18n/i18n.svelte";
+  import { i18n, type Locale } from "../../i18n/i18n.svelte";
 
   interface Props {
     onSelect: () => void;

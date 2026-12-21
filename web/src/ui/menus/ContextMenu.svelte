@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { formatFreqHz, formatTimeSec, formatTimestampFull } from "../bridge/protocol";
-  import { i18n } from "../i18n/i18n.svelte";
-  import type { CrosshairReadout } from "../renderer/spectrogram_renderer";
+  import { formatFreqHz, formatTimeSec, formatTimestampFull } from "../../bridge/protocol";
+  import { i18n } from "../../i18n/i18n.svelte";
+  import type { CrosshairReadout } from "../../renderer/spectrogram_renderer";
 
   interface Props {
     hasSolo: boolean;

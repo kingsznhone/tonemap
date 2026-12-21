@@ -2,8 +2,8 @@
   import ExternalLink from "@lucide/svelte/icons/external-link";
   import Info from "@lucide/svelte/icons/info";
   import { onMount } from "svelte";
-  import tonemapIcon from "../assets/tonemap-icon.png";
-  import { i18n } from "../i18n/i18n.svelte";
+  import tonemapIcon from "../../assets/tonemap-icon.png";
+  import { i18n } from "../../i18n/i18n.svelte";
 
   const APP_VERSION = __APP_VERSION__;
   const GITHUB_URL = "https://github.com/kingsznhone/tonemap";

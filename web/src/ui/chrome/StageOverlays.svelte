@@ -1,8 +1,8 @@
 <script lang="ts">
-  import tonemapIcon from "../assets/tonemap-icon.png";
-  import { formatFreqHz, formatTimeSec } from "../bridge/protocol";
-  import { i18n } from "../i18n/i18n.svelte";
-  import type { SelectionBox } from "../renderer/spectrogram_renderer";
+  import tonemapIcon from "../../assets/tonemap-icon.png";
+  import { formatFreqHz, formatTimeSec } from "../../bridge/protocol";
+  import { i18n } from "../../i18n/i18n.svelte";
+  import type { SelectionBox } from "../../renderer/spectrogram_renderer";
 
   interface Props {
     hasDoc: boolean;

@@ -55,27 +55,38 @@
 ## Highlights
 
 - **Auto-Probed Vulkan Compute GPU Backend (with Zero-Dependency CPU Fallback)**
-  - Automatically detects hardware GPUs at runtime via dynamic `volk` loading (**Discrete GPU → Integrated GPU → CPU FFTW3 fallback**, strictly filtering out software renderers and D3D12 translation layers) with zero external `vulkan-1.dll` dependency.
-  - Powered by `VkFFT` + 8 embedded GLSL 450 compute shaders, delivering **10×–28× end-to-end speedups** on 2D Reassignment, Multi-Res STFT, and VQT Wavelet tiles, with a live hardware badge (`VK · <GPU>` / `CPU`) in the status bar.
-- **High-Precision Wavelet & STFT Engines (`T` to toggle)**
-  - **2D Reassigned Variable-Q Wavelet (VQT + 2D Reassignment, default)**: Combines ERB Variable-Q Morlet filtering (default `γ = 12 Hz` for crisp sub-100 Hz kick transients), close-zoom LOD 8–9 (`~0.24 ms`) with `±45 ms` physical-time halo, and **2D Time-Frequency Reassignment ON by default** (switchable to 1D SSWT or Smooth Morlet).
-  - Also includes **3-Band Relative Multi-Resolution STFT** (`<750 Hz: 2×`, `750 Hz–3 kHz: 1×`, `>3 kHz: ½×`) and **Classic STFT** — with **Per-LOD zoom-adaptive window sizing** & **Auger–Flandrin 2D Reassignment** ON by default, sample-rate-normalized defaults, `128–32768` window sizes, up to **`8×` zero-padding (`262144` FFT)** via compact 2048-row Mel tiles, and 5 window functions.
+  - Dynamically probes hardware GPUs at runtime via `volk` (**Discrete GPU → Integrated GPU → CPU FFTW3 fallback**, strictly filtering out software renderers such as `llvmpipe` and D3D12 translation layers) with zero external `vulkan-1.dll` dependency and **async startup prewarm**.
+  - Powered by `VkFFT` + embedded GLSL 450 compute shaders and a **Direct-FFT sparse coarse LOD 0/1 fast path**, delivering **10×–28× end-to-end speedups** on 2D Reassignment, Multi-Res STFT, and VQT Wavelet tiles, with a live hardware badge (`VK · <GPU>` / `CPU`) in the status bar.
+- **Full-Band Dual-Bounded VQT Wavelet & Symmetric 2D Reassignment (`T` to toggle)**
+  - **2D Reassigned Variable-Q Wavelet (VQT + 2D Reassignment, default)**: Full-band dual-bounded VQT with continuous per-octave `sr_oct` transitions and 4 monotonic tiers (`0` Off / `6` Mild / `12` Balanced [default] / `20` Aggressive), configurable pitch grid (`48 / 72 [default] / 96 BPO`), Q presets (`12 / 16 / 24 [default] / 32 / 48`), close-zoom LOD 8–9 (`~0.24 ms`) with `±45 ms` physical-time halo, and **2D Time-Frequency Reassignment ON by default** (switchable to 1D SSWT or Smooth Morlet).
+  - **Symmetric STFT Family**: Includes **3-Band Relative Multi-Resolution STFT** (`<750 Hz: 2×`, `750 Hz–3 kHz: 1×`, `>3 kHz: ½×`) and **Classic STFT** — with **Per-LOD zoom-adaptive windowing** & **Auger–Flandrin 2D Reassignment** ON by default in both GUI and CLI, sample-rate-normalized defaults, `128–32768` window sizes, up to **`8×` zero-padding (`262144` FFT)** via compact 2048-row Mel tiles, and 5 window functions.
 - **Zero-Latency WebGL2 GPU Tonemapping & Multi-Hour Recording Ready**
   - Map-grade smooth zooming at 60–240 fps with **1 GB RAM + 1 GB VRAM** tile LRU caches and seamless cross-tile boundary stitching; adjust `Floor`, `Ceiling`, `Gamma`, and 6 scientific colormaps with zero recomputation latency, and export WYSIWYG high-resolution PNG spectrograms.
-  - Engineered for **multi-hour recordings** (3 h – 24 h+): 28-level LOD pyramid, persistent random-access seek decoder + sparse coarse-LOD fast paths (`< 0.5 MB` RAM/tile), and responsive `H:MM:SS` time axis with collision-free ticks.
-  - Instant switching between **Mel / Linear / Log** frequency scales (`1 / 2 / 3`), piano pitch grid, and interactive **Harmonic Overtone Cursor** (`H` key for `½f` and `2f–8f`).
-- **Mastering-Grade Stereo Field, Phase & 2D Spectrum Slice**
-  - **Stereo Pan Coloring**, live **Lissajous Phase Vectorscope**, phase correlation meter, and one-click `Mix / Pan / Mid / Side / L / R` channel matrix.
-  - Live **2D Spectrum Slice** with Peak / Average / Side (`L−R`) envelopes, Tilt slope compensation (`0 / +3 / +4.5 dB/oct`), and cross-track **Freeze** comparison snapshots.
-- **Unified Overview Rail & Hi-Res / Lossless Audit**
-  - A 48 px top rail combines spectrogram minimap, Peak/RMS waveform, EBU R128 short-term LUFS (3s window), `-14 LUFS` reference line, and crimson clipping pins — scroll to zoom, and click any clip marker to jump straight to the distortion transient.
-  - Single-pass background audit computes **Integrated LUFS**, **4× Oversampled True Peak (dBTP)**, **Dynamic Range (TT-DR)**, and advisory **Hi-Res / Lossless Authenticity** (effective bit depth, measured bandwidth, brickwall cutoff, and ultrasonic peaks).
-- **Interactive Auditioning & Precision Measurement**
-  - Click anywhere to play, or `Alt+Drag` to set **A-B loops with real-time 24 dB/oct Butterworth bandpass solo** — listen to any exact frequency region in isolation.
-  - Drag selections automatically activate a precision measurement HUD showing `Δt`, frequency, BPM, and musical intervals (semitones / octaves).
+  - Engineered for **multi-hour recordings** (3 h – 24 h+): 28-level LOD pyramid, persistent random-access seek decoder, Direct-FFT coarse-LOD fast paths (`< 0.5 MB` RAM/tile), and a responsive `H:MM:SS` time ruler with collision-free ticks.
+  - Instant switching between **Mel / Linear / Log** frequency scales (`1 / 2 / 3`), piano pitch grid, and interactive **Harmonic Overtone Cursor** (`H` toggle, `Ctrl+H` 12-TET semitone snap, `Shift+H` pin for `½f` and `2f–8f`).
+- **Mastering-Grade Spatial Matrix, Bottom Meter Dock & 2D Spectrum Slice**
+  - **3-Column Spatial Channel Monitor Matrix** (`L` | `Mid` / `Mix` / `Side` | `R`) linked to real-time lock-free audio routing with `W / A / S / D / X` hotkeys (`W` Mid, `A` Left, `S` Mix, `D` Right, `X` Side), while **Stereo Pan** coloring lives cleanly in the top toolbar alongside the live **Lissajous Phase Vectorscope** and phase correlation meter.
+  - **Bottom Docked Meter & Slice Legend Row**: Aligns the **Level Meter** (col 1, follows active monitor channel, right-click `48 / 60 / 96 dB` range & peak reset) and **2D Slice legend + Freeze** (col 2) directly beneath the spectrogram & slice panes.
+  - **2D Spectrum Slice**: Live & average curves for Mid `(L+R)`, Side `(L−R)`, `L`, and `R`, **Tilt compensation** (`0 / 1.5 / 3 / 4.5 / 6 / 7.5 dB/oct`), **Target Reference Slope corridor** (`Off / -3 / -4.5 / -6 dB/oct`, `±3 dB`), direct hover crosshair with pitch/dB readout, static peak frequency badge, right-click menu, and cross-track **Freeze** comparison snapshots.
+- **Unified Overview Rail, EBU R128 LRA & Channel-Colored Clip Audit**
+  - A 48 px top rail combines spectrogram minimap, Peak/RMS waveform, EBU R128 short-term LUFS (3s window), `-14 LUFS` reference line, and **channel-colored clipping pins** (`L` cyan / `R` magenta / `L+R` white) with toggleable overview red lines — scroll to zoom, and click any clip marker to jump straight to the distortion transient.
+  - Single-pass background audit with collapsible Inspector cards computes **Integrated LUFS**, **EBU R128 Loudness Range (LRA)**, **4× Oversampled True Peak (dBTP)**, **L/R per-channel Peak & Clipping breakdown**, **Dynamic Range (TT-DR)**, and advisory **Hi-Res / Lossless Authenticity** (effective bit depth, measured bandwidth, brickwall cutoff, and ultrasonic peaks).
+- **Interactive Auditioning & Precision Navigation**
+  - Click anywhere to play, `Alt+Drag` box selection for **A-B loops with selectable `12 / 24 / 48 dB/oct` Butterworth bandpass solo**, `Ctrl+Drag` for time-only selection, `Alt+Drag` inside a selection to translate it, and double-click or context menu to **Zoom to Selection** or copy timestamp (`hh:mm:ss.fff`).
+  - Full mastering ergonomics: `%` ↔ `dB` volume toggle, `R` loop toggle, `← / →` timeline pan (`Shift+←/→` fine pan), and an automatic measurement HUD showing `Δt`, frequency, BPM, and musical intervals (semitones / octaves).
 - **8 Languages · Full Format Support · 100% Offline**
   - Built-in **English, 简体中文, 繁體中文, 日本語, 한국어, Deutsch, Français, Español** with automatic OS language detection.
   - Supports virtually all major lossless and lossy audio formats (FLAC, WAV, ALAC, APE, MP3, AAC, Opus, OGG, WV, and more) completely offline with zero telemetry.
+
+---
+
+## Laboratory Acoustic Calibration (55/55 Passed)
+
+Tonemap's DSP core is continuously verified against an automated 55-test laboratory calibration suite ([`scripts/lab_calibration.py`](./scripts/lab_calibration.py)):
+
+- **Official EBU Tech 3341 / 3342 Compliance**: **100% pass** across integrated LUFS (within `±0.05 LU`, including 5.0 & 5.1 surround at `-0.02 LU`), Loudness Range LRA (`±0.02 LU` on broadcast clips and `0.00 LU` on 5 / 10 / 15 / 20 LU reference vectors), and 8× 24-tap Kaiser-windowed True Peak ISP (`9/9` pass: `0.00 dBTP` on `seq-3341-15..18`, `+3.01 dBTP` on `seq-3341-19`, within `±0.13 dBTP` across all 9 vectors).
+- **Multi-Rate & Spectral Accuracy**: K-weighting invariance across `44.1 / 48 / 96 / 192 kHz` within `±0.04 LU`; Pink / Brown noise spectral slope error `+0.04 dB` / `0.00 dB`.
+- **GPU–CPU Bit Parity & Authenticity**: **Vulkan GPU vs CPU FFTW3 2D-VQT pixel MAE = `0.00`**; **6/6** Hi-Res & forgery authenticity verdict accuracy.
 
 ---
 
@@ -84,14 +95,17 @@
 Tonemap includes a native command-line engine sharing the exact same C++20 DSP core — giving multimodal AI agents, automated QC pipelines, and batch scripts structured acoustic sight and hearing:
 
 ```bash
+# Check version and auto-probed compute backend (Vulkan GPU vs CPU FFTW3)
+tonemap version --pretty
+
 # Fast header-only metadata probe (< 5 ms)
 tonemap info track.flac --json
 
-# Full mastering & Hi-Res audit + 8-band spectral energy + low-end M/S balance to JSON
+# Full mastering & Hi-Res audit (LUFS, LRA, L/R peaks & clips, 8-band energy, low-end M/S) to JSON
 tonemap analyze ./album -r --pretty -o report.json
 
-# Render a headless high-resolution PNG spectrogram for multimodal AI inspection
-tonemap render track.flac -o spec.png --mode reassigned --scale mel --palette inferno
+# Render a headless high-resolution PNG spectrogram (2D Reassignment ON by default)
+tonemap render track.flac -o spec.png --mode reassigned --bpo 72 --vqt-gamma 12 --scale mel --palette inferno
 
 # Print or export the bundled official Agent Skill (SKILL.md) offline
 tonemap skill
@@ -119,9 +133,9 @@ All engineering specifications, build instructions, and architecture notes live 
 | :--- | :--- |
 | [Development, Build & Packaging](./docs/development.md) | Repository layout, unified versioning (`VERSION` / `TONEMAP_VERSION`), Windows build/MSIX scripts, and CI workflows |
 | [System Architecture](./docs/architecture.md) | Three-layer C++20 / WebView2 / WebGL2 architecture, concurrency model, and RAM/VRAM LRU caches |
-| [DSP & GPU Rendering](./docs/dsp-and-rendering.md) | SSWT / Morlet / Multi-Res / STFT engines, LOD hysteresis, WebGL2 shaders, and Hi-Res authenticity algorithms |
-| [Wire & RPC Protocol](./docs/protocol.md) | JSON-RPC control plane and `tonemap://` binary tile (`TMT1` / `TMT2` / `TMS1`) specifications |
-| [CLI Guide](./docs/cli.md) | Complete `analyze` / `info` / `render` / `open` / `skill` usage, JSON schemas, and AI Agent workflows |
+| [DSP & GPU Rendering](./docs/dsp-and-rendering.md) | Vulkan Compute / CPU FFTW3, Dual-Bounded VQT, 2D Reassignment, Multi-Res STFT, WebGL2 shaders, and Hi-Res audit |
+| [Wire & RPC Protocol](./docs/protocol.md) | JSON-RPC control plane and `tonemap://` binary tile / meter (`TMT1` / `TMT2` / `TMS1` / `TMR1`) specifications |
+| [CLI Guide](./docs/cli.md) | Complete `analyze` / `info` / `render` / `open` / `skill` / `version` usage, JSON schemas, and AI Agent workflows |
 | [Coding Standards & Roadmap](./docs/coding-standards.md) | C++20 / TypeScript conventions, cross-platform boundaries, and testing baselines |
 
 ---

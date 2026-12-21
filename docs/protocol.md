@@ -9,23 +9,26 @@
 ### 1.1 消息信封与原生拖放桥
 - **请求**：`{ id: number, method: string, params?: object }`
 - **响应**：`{ id: number, ok: true, result: object }` 或 `{ id: number, ok: false, error: { code: string, message: string } }`
+- **单向通知（Fire-and-Forget）**：`{ method: string, params?: object }`（不含 `id`，不回包）
 - **事件推送**：`{ event: string, payload: object }`
 - **WebView2 原生文件拖放**：前端调用 `postMessageWithAdditionalObjects({ type: "files.drop" }, files)` 将浏览器 `File` 对象发回 Win32 Host，由 C++ 提取真实本地路径后推送 `file.dropped` 事件。
 
-### 1.2 方法清单
+### 1.2 方法清单（与 `host/src/rpc_dispatcher.cpp` 精确对齐）
 
 | Method | 参数摘要 | 返回摘要 |
 | :--- | :--- | :--- |
 | `system.computeInfo` | `{}` | `ComputeBackendInfo`（`{ kind: "vulkan_discrete" \| "vulkan_integrated" \| "cpu", deviceName: string, apiVersion: string }`） |
-| `viewport.setActiveTiles` | `{ docId, generationId, lod, minTx, maxTx, rtaLod? }`（单向通知，无 `id`） | 无返回（实时中止跨缩放跳过或滑出视口的在途瓦片） |
+| `tile.setViewport` | `{ docId, generationId, lod, minTx, maxTx, rtaLod? }`（单向通知，无 `id`） | 无返回（实时中止跨缩放跳过或滑出视口的在途瓦片） |
 | `dialog.openAudio` | `{ multiple?: boolean }` | `{ paths: string[] }` |
 | `document.open` | `{ path: string }` | `AudioDocumentMeta`（含 `docId`, `filePath`, `title`, `artist`, `album`, `durationSec`, `sampleRate`, `channels`, `bitDepth`, `bitrate`, `codec`, `streams[]`, `initialGenerationId`, `lodLevels[]`） |
 | `document.close` | `{ docId: string }` | `{ closed: boolean }` |
 | `spectrogram.configure` | `{ docId: string, config: SpectrogramConfig }` | `{ generationId: number, lodLevels: LodInfo[] }` |
-| `playback.play` | `{ docId: string, startSec?: number, loopRange?: [number, number] \| null }`（传 `null` 显式清除 A-B 循环） | `PlaybackClockAnchor` |
+| `playback.play` | `{ docId: string, startSec?: number, loopRange?: [number, number] \| null, loopEnabled?: boolean }`（传 `null` 显式清除 A-B 选区） | `PlaybackClockAnchor` |
 | `playback.pause` | `{ docId: string }` | `PlaybackClockAnchor` |
 | `playback.seek` | `{ docId: string, timeSec: number }` | `PlaybackClockAnchor` |
-| `playback.setBandpass` | `{ docId: string, enabled: boolean, lowHz: number, highHz: number }` | `{ ok: boolean }` |
+| `playback.setLoopEnabled` | `{ docId: string, enabled: boolean }` | `{ ok: boolean }` |
+| `playback.setBandpass` | `{ docId: string, enabled: boolean, lowHz: number, highHz: number, slopeDb?: 12 \| 24 \| 48 }`（默认 `24`） | `{ ok: boolean }` |
+| `playback.setChannelMode` | `{ channelMode: ChannelMode }` | `{ ok: boolean }` |
 | `playback.setVolume` | `{ gain: number }`（UI 范围 `0.0 .. 1.5`，C++ 钳位至 `0.0 .. 2.0`） | `{ ok: boolean }` |
 | `export.png` | `{ defaultName: string, base64OrBlobPath: string }` | `{ savedPath: string }` |
 
@@ -52,9 +55,9 @@ interface SpectrogramConfig {
   windowFn: WindowFunction;
   kaiserBeta?: number;                // 0.5..20.0，默认 8.6
   overlapRatio: number;               // 0.5 ~ 0.9375
-  waveletQ?: number;                  // 4.0..48.0（UI 提供 12 | 24 | 36）
-  waveletBinsPerOctave?: number;      // 12..96（UI 提供 24 | 48 | 72）
-  waveletVqtGamma?: number;           // 0..40 Hz，变 Q 低频 ERB 下限（默认 12 Hz）
+  waveletQ?: number;                  // 4.0..48.0（UI 提供 12 | 24 | 36 | 48，默认 24）
+  waveletBinsPerOctave?: number;      // 12..96（UI 提供 48 | 72 | 96，默认 72）
+  waveletVqtGamma?: number;           // 0..40 Hz，双边界 VQT 强度（UI 提供 0 | 6 | 12 | 20，默认 12）
 }
 ```
 
@@ -64,11 +67,13 @@ interface SpectrogramConfig {
 - `document.progress`: `{ docId: string, decodedRatio: number }` —— 后台全曲体检扫描进度。
 - `document.metrics`: `AudioMetrics` —— 一次性推送完整体检结果：
   - `docId: string`
-  - `integratedLufs`, `truePeakDbfs`, `drScore`, `clippedSamples`
-  - `peakSpectrumDb`, `avgSpectrumDb`, `sideSpectrumDb`（立体声 `L−R` 平均谱）
+  - `integratedLufs`, `loudnessRangeLu`（EBU Tech 3342 LRA，单位 LU）, `truePeakDbfs`, `drScore`, `clippedSamples`
+  - `channelMetrics`: `Array<{ truePeakDbfs: number, samplePeakDbfs: number, clippedSamples: number }>`（逐声道峰值与削波统计）
+  - `peakSpectrumDb`, `peakSideSpectrumDb`, `peakLeftSpectrumDb`, `peakRightSpectrumDb`
+  - `avgSpectrumDb`, `sideSpectrumDb`, `leftSpectrumDb`, `rightSpectrumDb`
   - `waveformPeak`, `waveformRms`（≤ 1200 格全曲波形）
   - `shortTermLufs`, `shortTermStepSec`（EBU R128 3 秒滑窗响度曲线）
-  - `clippedTimesSec`（按 100 ms 合并后的削波瞬态时间戳，≤ 256 个）
+  - `clippedTimesSec`（按 100 ms 合并后的削波瞬态时间戳，≤ 256 个）与平行数组 `clippedChannelMasks`（逐事件声道位掩码：`1 = L`、`2 = R`、`3 = L + R`）
   - `authenticity`: `{ verdict, isLosslessCodec, reportedBitDepth, effectiveBitDepth, unusedLsbBits, bandwidthHz, brickwallCutoffHz, brickwallDropDb, ultrasonicPeakDb }`，其中 `verdict` 取值为 `"inconclusive" | "verified_hires" | "verified_lossless" | "suspect_upsampled" | "suspect_transcode" | "suspect_padded_bits" | "lossy_native" | "low_sample_rate"`。
 - `playback.sync`: `PlaybackClockAnchor` —— 播放状态与时间校准锚点。
 
@@ -118,6 +123,38 @@ tonemap://scope/{docId}/{timeMs}
 桌面端请求完整窗口。Core API 的 `max_points` 默认 `16384`，钳位至 `[64, 16384]`，预算不足时返回窗口中心的连续片段，相关度与平衡仍由完整窗口计算。极高采样率下窗口最多 `16384` 帧。禁止跳点后直接连线，以免丢失轨迹细节。
 
 示波器使用固定增益坐标 `X = (R − L) / 2`、`Y = (L + R) / 2`（向上为正），完整覆盖满幅 PCM，超范围浮点信号在圆形显示边界裁剪。轨迹单独绘制到离屏 Canvas，以 `90 ms` 半衰期按时间衰减。暂停定位、跳转或超过 `250 ms` 的绘制间隔会清除旧轨迹，刻度网格单独重绘。
+
+### 2.4 立体声 RTA 与电平表帧流（`TMR1`）
+
+请求 URI：
+```text
+tonemap://rta/{docId}/{timeMs}
+tonemap://rta/{docId}/{timeMs}?meterOnly=1
+```
+若采样窗口为空返回 `404 Not Found`；前端由 `SharedFrameCache` 以 `14 ms` 去重窗口统一分发给 `LevelMeter` 与 2D `SlicePane`。
+
+小端序 Header（当前写入 **56 字节**，向后兼容仅读 48 字节的旧解析器）：
+
+| 偏移 | 类型 | 字段 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `0..3` | `char[4]` | `magic` | `"TMR1"` |
+| `4..7` | `uint32` | `flags` | 位掩码：`kRtaFlagStereo = 0x01`（立体声）、`kRtaFlagHasSpectrum = 0x02`（含频谱载荷）、`kRtaFlagHasSideMeter = 0x04`（Header 扩展至 56 字节，含 `peakS` / `rmsS`） |
+| `8..11` | `uint32` | `bins` | 每条频谱曲线的 Bin 数（`meterOnly=1` 时为 `0`；全谱模式 `sr ≤ 96 kHz` 为 `2049`、`sr > 96 kHz` 为 `4097`） |
+| `12..15` | `float32` | `nyquist_hz` | 奈奎斯特频率 `sr / 2` |
+| `16..19` | `float32` | `peakL` | 居中 ~25 ms 窗口左声道线性峰值 |
+| `20..23` | `float32` | `peakR` | 居中 ~25 ms 窗口右声道线性峰值 |
+| `24..27` | `float32` | `rmsL` | 左声道线性 RMS |
+| `28..31` | `float32` | `rmsR` | 右声道线性 RMS |
+| `32..35` | `float32` | `peakM` | Mid `(L + R) / 2` 线性峰值 |
+| `36..39` | `float32` | `rmsM` | Mid 线性 RMS |
+| `40..43` | `float32` | `correlation` | 归一化 L/R 互相关（`-1.0 .. +1.0`） |
+| `44..47` | `float32` | `balance` | L/R 能量平衡（`-1.0 .. +1.0`） |
+| `48..51` | `float32` | `peakS` | 仅当 `flags & 0x04` 时存在：Side `(L − R) / 2` 线性峰值 |
+| `52..55` | `float32` | `rmsS` | 仅当 `flags & 0x04` 时存在：Side 线性 RMS |
+
+Payload 格式（仅当 `flags & 0x02` 且 `bins > 0` 时紧随 Header 之后，按 `uint16` 线性量化 `[-160, +20] dBFS` 编码）：
+- **单声道**：1 条曲线 `midDb[bins]`；
+- **立体声（`flags & 0x01`）**：按顺序连续存储 4 条曲线：`midDb[bins]`、`sideDb[bins]`、`leftDb[bins]`、`rightDb[bins]`。
 
 ---
 

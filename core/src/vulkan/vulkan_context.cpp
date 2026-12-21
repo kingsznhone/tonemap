@@ -1,0 +1,765 @@
+#include "vulkan/vulkan_context.hpp"
+
+#if defined(TONEMAP_ENABLE_VULKAN)
+
+#include "dsp/dsp_internal.hpp"
+#include "vulkan/embedded_shaders.hpp"
+
+#ifdef _MSC_VER
+#pragma warning(push, 0)
+#endif
+#ifndef VKFFT_BACKEND
+#define VKFFT_BACKEND 0
+#endif
+#include <VkFFT/vkFFT.h>
+#include <glslang/Include/glslang_c_interface.h>
+#include <glslang/Public/resource_limits_c.h>
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace tonemap::dsp::vk::detail {
+
+struct CachedFftPlan {
+    VkFFTApplication app{};
+    VkBuffer bound_buf = VK_NULL_HANDLE;
+    uint64_t buf_size = 0;
+    uint64_t lru_tick = 0;
+    bool initialized = false;
+};
+
+void CachedFftPlanDeleter::operator()(CachedFftPlan* p) const noexcept {
+    delete p;
+}
+
+namespace {
+
+std::atomic<bool> g_gpu_enabled{true};
+
+std::string to_lower_ascii(const char* s) {
+    std::string out;
+    if (!s) return out;
+    while (*s) {
+        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(*s++))));
+    }
+    return out;
+}
+
+bool is_software_or_wrapper_device(const VkPhysicalDeviceProperties& props) {
+    if (props.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU &&
+        props.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
+        return true;
+    }
+    const std::string name = to_lower_ascii(props.deviceName);
+    static constexpr const char* kBlockedSubstrings[] = {
+        "microsoft direct3d12",
+        "microsoft basic render",
+        "llvmpipe",
+        "lavapipe",
+        "swiftshader",
+        "software",
+        "warp",
+        "dozen",
+    };
+    for (const char* sub : kBlockedSubstrings) {
+        if (name.find(sub) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<uint32_t> compile_glsl_compute_to_spv(const char* glsl_source) {
+    glslang_input_t input{};
+    input.language = GLSLANG_SOURCE_GLSL;
+    input.stage = GLSLANG_STAGE_COMPUTE;
+    input.client = GLSLANG_CLIENT_VULKAN;
+    input.client_version = GLSLANG_TARGET_VULKAN_1_1;
+    input.target_language = GLSLANG_TARGET_SPV;
+    input.target_language_version = GLSLANG_TARGET_SPV_1_3;
+    input.code = glsl_source;
+    input.default_version = 450;
+    input.default_profile = GLSLANG_NO_PROFILE;
+    input.force_default_version_and_profile = 0;
+    input.forward_compatible = 0;
+    input.messages = GLSLANG_MSG_DEFAULT_BIT;
+    input.resource = glslang_default_resource();
+
+    glslang_shader_t* shader = glslang_shader_create(&input);
+    if (!shader) throw std::runtime_error("glslang_shader_create failed");
+    struct ShaderGuard {
+        glslang_shader_t* s;
+        ~ShaderGuard() { if (s) glslang_shader_delete(s); }
+    } sguard{shader};
+
+    if (!glslang_shader_preprocess(shader, &input)) {
+        throw std::runtime_error("GLSL preprocess failed");
+    }
+    if (!glslang_shader_parse(shader, &input)) {
+        throw std::runtime_error("GLSL parse failed");
+    }
+
+    glslang_program_t* program = glslang_program_create();
+    if (!program) throw std::runtime_error("glslang_program_create failed");
+    struct ProgramGuard {
+        glslang_program_t* p;
+        ~ProgramGuard() { if (p) glslang_program_delete(p); }
+    } pguard{program};
+
+    glslang_program_add_shader(program, shader);
+    if (!glslang_program_link(program, GLSLANG_MSG_SPV_RULES_BIT | GLSLANG_MSG_VULKAN_RULES_BIT)) {
+        throw std::runtime_error("GLSL link failed");
+    }
+    glslang_program_SPIRV_generate(program, GLSLANG_STAGE_COMPUTE);
+    const size_t word_count = glslang_program_SPIRV_get_size(program);
+    if (word_count == 0) {
+        throw std::runtime_error("GLSL produced empty SPIR-V");
+    }
+    std::vector<uint32_t> spv(word_count);
+    glslang_program_SPIRV_get(program, spv.data());
+    return spv;
+}
+
+}  // namespace
+
+VulkanContext::VulkanContext() {
+    try {
+        init();
+    } catch (...) {
+        teardown();
+        available_ = false;
+        info_ = ComputeBackendInfo{};
+    }
+}
+
+VulkanContext::~VulkanContext() {
+    shutdown();
+}
+
+ComputeBackendInfo VulkanContext::backend_info() const {
+    if (!available_ || device_lost_.load(std::memory_order_acquire) || !g_gpu_enabled.load(std::memory_order_acquire)) {
+        return ComputeBackendInfo{};
+    }
+    return info_;
+}
+
+bool VulkanContext::ready() const noexcept {
+    return available_ && !device_lost_.load(std::memory_order_acquire) && g_gpu_enabled.load(std::memory_order_acquire);
+}
+
+void VulkanContext::set_enabled(bool enabled) noexcept {
+    g_gpu_enabled.store(enabled, std::memory_order_release);
+}
+
+bool VulkanContext::is_enabled() noexcept {
+    return g_gpu_enabled.load(std::memory_order_acquire);
+}
+
+void VulkanContext::mark_device_lost() noexcept {
+    device_lost_.store(true, std::memory_order_release);
+}
+
+void VulkanContext::prewarm() {
+    if (!ready()) return;
+    std::lock_guard<std::mutex> lock(submit_mutex_);
+    if (!ready()) return;
+    try {
+        // Pre-allocate 20 MB bufs.fft_0 once so common Wavelet fine & LOD 0 Direct-FFT plans
+        // bind to the final VkBuffer handle and never trigger cold glslang compilation on open.
+        ensure_device_buf(bufs.fft_0, 20ULL * 1024u * 1024u);
+        (void)get_r2c_plan(1024u, 512u, 0u, bufs.fft_0);
+        (void)get_r2c_plan(16384u, 256u, 0u, bufs.fft_0);
+        (void)get_r2c_plan(32768u, 128u, 0u, bufs.fft_0);
+    } catch (...) {
+        // Best-effort pre-warm; any failure is harmless and falls back cleanly on demand.
+    }
+}
+
+void VulkanContext::shutdown() noexcept {
+    std::lock_guard<std::mutex> lock(submit_mutex_);
+    teardown();
+}
+
+void VulkanContext::init() {
+    if (volkInitialize() != VK_SUCCESS) {
+        return;
+    }
+
+    VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    app.pApplicationName = "Tonemap";
+    app.applicationVersion = VK_MAKE_VERSION(1, 1, 0);
+    app.pEngineName = "TonemapDSP";
+    app.engineVersion = VK_MAKE_VERSION(1, 1, 0);
+    app.apiVersion = VK_API_VERSION_1_1;
+
+    std::vector<const char*> instance_exts;
+    VkInstanceCreateFlags inst_flags = 0;
+#ifdef __APPLE__
+    uint32_t ext_count = 0;
+    if (vkEnumerateInstanceExtensionProperties(nullptr, &ext_count, nullptr) == VK_SUCCESS && ext_count > 0) {
+        std::vector<VkExtensionProperties> exts(ext_count);
+        vkEnumerateInstanceExtensionProperties(nullptr, &ext_count, exts.data());
+        for (const auto& e : exts) {
+            if (std::strcmp(e.extensionName, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME) == 0) {
+                instance_exts.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+                inst_flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+                break;
+            }
+        }
+    }
+#endif
+
+    VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    ici.flags = inst_flags;
+    ici.pApplicationInfo = &app;
+    ici.enabledExtensionCount = static_cast<uint32_t>(instance_exts.size());
+    ici.ppEnabledExtensionNames = instance_exts.empty() ? nullptr : instance_exts.data();
+    if (vkCreateInstance(&ici, nullptr, &instance_) != VK_SUCCESS) {
+        return;
+    }
+    volkLoadInstanceOnly(instance_);
+
+    uint32_t dev_count = 0;
+    if (vkEnumeratePhysicalDevices(instance_, &dev_count, nullptr) != VK_SUCCESS || dev_count == 0) {
+        teardown();
+        return;
+    }
+    std::vector<VkPhysicalDevice> devs(dev_count);
+    TONEMAP_VK_CHECK(vkEnumeratePhysicalDevices(instance_, &dev_count, devs.data()));
+
+    // Auto-select strictly hardware GPUs: Discrete GPU > Integrated GPU; reject CPU/software/wrappers
+    VkPhysicalDevice best_dev = VK_NULL_HANDLE;
+    uint32_t best_qf = 0;
+    int best_tier = -1;  // 2 = discrete, 1 = integrated
+    uint64_t best_vram = 0;
+    VkPhysicalDeviceProperties best_props{};
+    VkPhysicalDeviceMemoryProperties best_mem{};
+
+    for (VkPhysicalDevice d : devs) {
+        VkPhysicalDeviceProperties props{};
+        vkGetPhysicalDeviceProperties(d, &props);
+        if (is_software_or_wrapper_device(props)) continue;
+        if (props.apiVersion < VK_API_VERSION_1_1) continue;
+        if (props.limits.maxStorageBufferRange < 128u * 1024u * 1024u) continue;
+        if (props.limits.maxComputeWorkGroupInvocations < 256u) continue;
+        if (props.limits.maxComputeWorkGroupCount[0] < 65535u) continue;
+
+        uint32_t qf_count = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(d, &qf_count, nullptr);
+        if (qf_count == 0) continue;
+        std::vector<VkQueueFamilyProperties> qfs(qf_count);
+        vkGetPhysicalDeviceQueueFamilyProperties(d, &qf_count, qfs.data());
+
+        int chosen_qf = -1;
+        for (uint32_t i = 0; i < qf_count; ++i) {
+            if ((qfs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) && !(qfs[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) {
+                chosen_qf = static_cast<int>(i);
+                break;
+            }
+        }
+        if (chosen_qf < 0) {
+            for (uint32_t i = 0; i < qf_count; ++i) {
+                if (qfs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) {
+                    chosen_qf = static_cast<int>(i);
+                    break;
+                }
+            }
+        }
+        if (chosen_qf < 0) continue;
+
+        VkPhysicalDeviceMemoryProperties mp{};
+        vkGetPhysicalDeviceMemoryProperties(d, &mp);
+        uint64_t dev_vram = 0;
+        for (uint32_t h = 0; h < mp.memoryHeapCount; ++h) {
+            if (mp.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
+                dev_vram = std::max(dev_vram, static_cast<uint64_t>(mp.memoryHeaps[h].size));
+            }
+        }
+
+        const int tier = (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) ? 2 : 1;
+        if (tier > best_tier || (tier == best_tier && dev_vram > best_vram)) {
+            best_tier = tier;
+            best_vram = dev_vram;
+            best_dev = d;
+            best_qf = static_cast<uint32_t>(chosen_qf);
+            best_props = props;
+            best_mem = mp;
+        }
+    }
+
+    if (best_dev == VK_NULL_HANDLE) {
+        teardown();
+        return;
+    }
+
+    phys_ = best_dev;
+    queue_family_ = best_qf;
+    dev_props_ = best_props;
+    mem_props_ = best_mem;
+
+    std::vector<const char*> dev_exts;
+#ifdef __APPLE__
+    uint32_t dext_count = 0;
+    if (vkEnumerateDeviceExtensionProperties(phys_, nullptr, &dext_count, nullptr) == VK_SUCCESS && dext_count > 0) {
+        std::vector<VkExtensionProperties> dexts(dext_count);
+        vkEnumerateDeviceExtensionProperties(phys_, nullptr, &dext_count, dexts.data());
+        for (const auto& e : dexts) {
+            if (std::strcmp(e.extensionName, "VK_KHR_portability_subset") == 0) {
+                dev_exts.push_back("VK_KHR_portability_subset");
+                break;
+            }
+        }
+    }
+#endif
+
+    const float prio = 1.0f;
+    VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+    qci.queueFamilyIndex = queue_family_;
+    qci.queueCount = 1;
+    qci.pQueuePriorities = &prio;
+
+    VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    dci.queueCreateInfoCount = 1;
+    dci.pQueueCreateInfos = &qci;
+    dci.enabledExtensionCount = static_cast<uint32_t>(dev_exts.size());
+    dci.ppEnabledExtensionNames = dev_exts.empty() ? nullptr : dev_exts.data();
+    TONEMAP_VK_CHECK(vkCreateDevice(phys_, &dci, nullptr, &device_));
+    volkLoadDevice(device_);
+    vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
+
+    VkCommandPoolCreateInfo cpci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    cpci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT | VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+    cpci.queueFamilyIndex = queue_family_;
+    TONEMAP_VK_CHECK(vkCreateCommandPool(device_, &cpci, nullptr, &cmd_pool_));
+
+    VkDescriptorPoolSize dps{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2048};
+    VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    dpci.maxSets = 256;
+    dpci.poolSizeCount = 1;
+    dpci.pPoolSizes = &dps;
+    TONEMAP_VK_CHECK(vkCreateDescriptorPool(device_, &dpci, nullptr, &desc_pool_));
+
+    VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    TONEMAP_VK_CHECK(vkCreateFence(device_, &fci, nullptr, &fence_));
+
+    if (!glslang_initialize_process()) {
+        throw std::runtime_error("glslang_initialize_process failed");
+    }
+    glslang_inited_ = true;
+
+    pipes.stft_win = create_pipe(shader_stft_window_pad_glsl(), 4, 20);
+    pipes.stft_mag = create_pipe(shader_stft_mag_mel_glsl(), 3, 36);
+    pipes.multires_blend = create_pipe(shader_multires_blend_glsl(), 6, 48);
+    pipes.reassign_2d = create_pipe(shader_stft_reassign_2d_glsl(), 6, 64);
+    pipes.mel_fin = create_pipe(shader_mel_finalize_glsl(), 5, 28);
+    pipes.decimate2 = create_pipe(shader_decimate2_glsl(), 3, 8);
+    pipes.morlet_win = create_pipe(shader_morlet_window_glsl(), 4, 16);
+    pipes.morlet_eval = create_pipe(shader_morlet_eval_glsl(), 7, 56);
+
+    // Pre-upload constant 31-tap zero-phase FIR taps + tiny 256-byte dummy buffer
+    const auto taps = tonemap::dsp::detail::make_decimate_fir_taps();
+    ensure_device_buf(bufs.fir_taps, taps.size() * sizeof(float));
+    ensure_device_buf(bufs.dummy, 256);
+    {
+        VkCommandBuffer cmd = begin_cmd();
+        upload_buf(cmd, bufs.fir_taps, taps.data(), taps.size() * sizeof(float));
+        vkCmdFillBuffer(cmd, bufs.dummy.buf, 0, bufs.dummy.size, 0u);
+        submit_wait(cmd);
+    }
+
+    info_.kind = (best_tier == 2) ? ComputeBackendKind::VulkanDiscrete : ComputeBackendKind::VulkanIntegrated;
+    info_.device_name = dev_props_.deviceName;
+    info_.api_version = std::to_string(VK_API_VERSION_MAJOR(dev_props_.apiVersion)) + "." +
+        std::to_string(VK_API_VERSION_MINOR(dev_props_.apiVersion)) + "." +
+        std::to_string(VK_API_VERSION_PATCH(dev_props_.apiVersion));
+    available_ = true;
+}
+
+void VulkanContext::teardown() noexcept {
+    if (device_ != VK_NULL_HANDLE) {
+        vkDeviceWaitIdle(device_);
+        for (auto& [_, plan] : fft_plans_) {
+            if (plan && plan->initialized) {
+                deleteVkFFT(&plan->app);
+                plan->initialized = false;
+            }
+        }
+        fft_plans_.clear();
+
+        auto destroy_p = [this](ComputePipe& p) {
+            if (p.pipe) vkDestroyPipeline(device_, p.pipe, nullptr);
+            if (p.layout) vkDestroyPipelineLayout(device_, p.layout, nullptr);
+            if (p.dsl) vkDestroyDescriptorSetLayout(device_, p.dsl, nullptr);
+            p = {};
+        };
+        destroy_p(pipes.stft_win);
+        destroy_p(pipes.stft_mag);
+        destroy_p(pipes.multires_blend);
+        destroy_p(pipes.reassign_2d);
+        destroy_p(pipes.mel_fin);
+        destroy_p(pipes.decimate2);
+        destroy_p(pipes.morlet_win);
+        destroy_p(pipes.morlet_eval);
+
+        destroy_buf(bufs.fir_taps);
+        destroy_buf(bufs.dummy);
+        destroy_buf(bufs.stg_in);
+        destroy_buf(bufs.stg_out);
+        destroy_buf(bufs.pcm);
+        destroy_buf(bufs.win);
+        destroy_buf(bufs.win_dg);
+        destroy_buf(bufs.win_tg);
+        destroy_buf(bufs.starts);
+        destroy_buf(bufs.mel_lut);
+        destroy_buf(bufs.blend_lut);
+        destroy_buf(bufs.band_w);
+        destroy_buf(bufs.inv_e);
+        destroy_buf(bufs.out_q);
+        destroy_buf(bufs.fft_0);
+        destroy_buf(bufs.fft_1);
+        destroy_buf(bufs.fft_2);
+        destroy_buf(bufs.sq);
+        destroy_buf(bufs.raw);
+        destroy_buf(bufs.tukey);
+        destroy_buf(bufs.kern_meta);
+        destroy_buf(bufs.kern_w);
+        destroy_buf(bufs.kern_dw);
+        destroy_buf(bufs.col_to_fft);
+        for (auto& ob : bufs.oct) destroy_buf(ob);
+
+        if (fence_) vkDestroyFence(device_, fence_, nullptr);
+        if (desc_pool_) vkDestroyDescriptorPool(device_, desc_pool_, nullptr);
+        if (cmd_pool_) vkDestroyCommandPool(device_, cmd_pool_, nullptr);
+        vkDestroyDevice(device_, nullptr);
+        fence_ = VK_NULL_HANDLE;
+        desc_pool_ = VK_NULL_HANDLE;
+        cmd_pool_ = VK_NULL_HANDLE;
+        device_ = VK_NULL_HANDLE;
+    }
+    if (glslang_inited_) {
+        glslang_finalize_process();
+        glslang_inited_ = false;
+    }
+    if (instance_ != VK_NULL_HANDLE) {
+        vkDestroyInstance(instance_, nullptr);
+        instance_ = VK_NULL_HANDLE;
+    }
+    available_ = false;
+}
+
+uint32_t VulkanContext::find_mem_type(
+    uint32_t bits,
+    VkMemoryPropertyFlags req,
+    VkMemoryPropertyFlags prefer) const {
+    if (prefer != 0) {
+        for (uint32_t i = 0; i < mem_props_.memoryTypeCount; ++i) {
+            if ((bits & (1u << i)) && ((mem_props_.memoryTypes[i].propertyFlags & (req | prefer)) == (req | prefer))) {
+                return i;
+            }
+        }
+    }
+    for (uint32_t i = 0; i < mem_props_.memoryTypeCount; ++i) {
+        if ((bits & (1u << i)) && ((mem_props_.memoryTypes[i].propertyFlags & req) == req)) {
+            return i;
+        }
+    }
+    throw std::runtime_error("No matching Vulkan memory type");
+}
+
+void VulkanContext::destroy_buf(GpuBuf& b) noexcept {
+    if (device_ == VK_NULL_HANDLE) return;
+    if (b.mapped && b.mem) {
+        vkUnmapMemory(device_, b.mem);
+        b.mapped = nullptr;
+    }
+    if (b.buf) vkDestroyBuffer(device_, b.buf, nullptr);
+    if (b.mem) vkFreeMemory(device_, b.mem, nullptr);
+    b = {};
+}
+
+void VulkanContext::ensure_buf(
+    GpuBuf& b,
+    VkDeviceSize need_sz,
+    VkBufferUsageFlags usage,
+    VkMemoryPropertyFlags req,
+    bool map,
+    VkMemoryPropertyFlags prefer) {
+    const VkDeviceSize aligned = std::max<VkDeviceSize>(256, (need_sz + 255u) & ~VkDeviceSize{255u});
+    if (b.buf != VK_NULL_HANDLE && b.size >= aligned) return;
+    destroy_buf(b);
+
+    const VkDeviceSize alloc_sz = (b.size == 0) ? aligned : std::max(aligned, b.size * 3 / 2);
+    VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    ci.size = alloc_sz;
+    ci.usage = usage;
+    ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    TONEMAP_VK_CHECK(vkCreateBuffer(device_, &ci, nullptr, &b.buf));
+
+    VkMemoryRequirements mr{};
+    vkGetBufferMemoryRequirements(device_, b.buf, &mr);
+
+    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    ai.allocationSize = mr.size;
+    ai.memoryTypeIndex = find_mem_type(mr.memoryTypeBits, req, prefer);
+    TONEMAP_VK_CHECK(vkAllocateMemory(device_, &ai, nullptr, &b.mem));
+    TONEMAP_VK_CHECK(vkBindBufferMemory(device_, b.buf, b.mem, 0));
+    b.size = alloc_sz;
+    if (map) {
+        TONEMAP_VK_CHECK(vkMapMemory(device_, b.mem, 0, alloc_sz, 0, &b.mapped));
+    }
+}
+
+void VulkanContext::ensure_device_buf(GpuBuf& b, VkDeviceSize sz) {
+    ensure_buf(
+        b, sz,
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+}
+
+void VulkanContext::ensure_staging_in(VkDeviceSize sz) {
+    ensure_buf(
+        bufs.stg_in, sz,
+        VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+        true);
+}
+
+void VulkanContext::ensure_staging_out(VkDeviceSize sz) {
+    ensure_buf(
+        bufs.stg_out, sz,
+        VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+        true,
+        VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+}
+
+ComputePipe VulkanContext::create_pipe(const char* glsl_source, uint32_t num_bindings, uint32_t push_bytes) {
+    const auto spv = compile_glsl_compute_to_spv(glsl_source);
+    ComputePipe cp{};
+    cp.num_bindings = num_bindings;
+
+    std::vector<VkDescriptorSetLayoutBinding> bindings(num_bindings);
+    for (uint32_t i = 0; i < num_bindings; ++i) {
+        bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    }
+    VkDescriptorSetLayoutCreateInfo dci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    dci.bindingCount = num_bindings;
+    dci.pBindings = bindings.data();
+    TONEMAP_VK_CHECK(vkCreateDescriptorSetLayout(device_, &dci, nullptr, &cp.dsl));
+
+    VkPushConstantRange pcr{VK_SHADER_STAGE_COMPUTE_BIT, 0, push_bytes};
+    VkPipelineLayoutCreateInfo plci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    plci.setLayoutCount = 1;
+    plci.pSetLayouts = &cp.dsl;
+    plci.pushConstantRangeCount = push_bytes > 0 ? 1u : 0u;
+    plci.pPushConstantRanges = push_bytes > 0 ? &pcr : nullptr;
+    TONEMAP_VK_CHECK(vkCreatePipelineLayout(device_, &plci, nullptr, &cp.layout));
+
+    VkShaderModuleCreateInfo smci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    smci.codeSize = spv.size() * sizeof(uint32_t);
+    smci.pCode = spv.data();
+    VkShaderModule sm = VK_NULL_HANDLE;
+    TONEMAP_VK_CHECK(vkCreateShaderModule(device_, &smci, nullptr, &sm));
+
+    VkComputePipelineCreateInfo pci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    pci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
+        VK_SHADER_STAGE_COMPUTE_BIT, sm, "main", nullptr};
+    pci.layout = cp.layout;
+    const VkResult pr = vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &pci, nullptr, &cp.pipe);
+    vkDestroyShaderModule(device_, sm, nullptr);
+    if (pr != VK_SUCCESS) throw VkError("vkCreateComputePipelines", pr);
+    return cp;
+}
+
+VkDescriptorSet VulkanContext::alloc_ds(const ComputePipe& cp, const std::vector<const GpuBuf*>& bufs_list) {
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    ai.descriptorPool = desc_pool_;
+    ai.descriptorSetCount = 1;
+    ai.pSetLayouts = &cp.dsl;
+    VkDescriptorSet ds = VK_NULL_HANDLE;
+    TONEMAP_VK_CHECK(vkAllocateDescriptorSets(device_, &ai, &ds));
+
+    std::vector<VkDescriptorBufferInfo> infos(bufs_list.size());
+    std::vector<VkWriteDescriptorSet> writes(bufs_list.size());
+    for (size_t i = 0; i < bufs_list.size(); ++i) {
+        const GpuBuf* b = bufs_list[i] ? bufs_list[i] : &bufs.dummy;
+        infos[i] = {b->buf, 0, b->size};
+        writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, ds,
+            static_cast<uint32_t>(i), 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &infos[i], nullptr};
+    }
+    vkUpdateDescriptorSets(device_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+    return ds;
+}
+
+VkCommandBuffer VulkanContext::begin_cmd() {
+    TONEMAP_VK_CHECK(vkResetCommandPool(device_, cmd_pool_, 0));
+    TONEMAP_VK_CHECK(vkResetDescriptorPool(device_, desc_pool_, 0));
+    VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    ai.commandPool = cmd_pool_;
+    ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    ai.commandBufferCount = 1;
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    TONEMAP_VK_CHECK(vkAllocateCommandBuffers(device_, &ai, &cmd));
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    TONEMAP_VK_CHECK(vkBeginCommandBuffer(cmd, &bi));
+    return cmd;
+}
+
+void VulkanContext::submit_wait(VkCommandBuffer cmd) {
+    TONEMAP_VK_CHECK(vkEndCommandBuffer(cmd));
+    TONEMAP_VK_CHECK(vkResetFences(device_, 1, &fence_));
+    VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    si.commandBufferCount = 1;
+    si.pCommandBuffers = &cmd;
+    TONEMAP_VK_CHECK(vkQueueSubmit(queue_, 1, &si, fence_));
+    TONEMAP_VK_CHECK(vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX));
+}
+
+void VulkanContext::barrier_compute(VkCommandBuffer cmd) noexcept {
+    VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+        VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(
+        cmd,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        0, 1, &mb, 0, nullptr, 0, nullptr);
+}
+
+void VulkanContext::upload_buf(
+    VkCommandBuffer cmd,
+    GpuBuf& dst,
+    const void* src_data,
+    size_t bytes,
+    VkDeviceSize& stg_cursor) {
+    if (bytes == 0) return;
+    const VkDeviceSize off = (stg_cursor + 15u) & ~VkDeviceSize{15u};
+    std::memcpy(static_cast<uint8_t*>(bufs.stg_in.mapped) + off, src_data, bytes);
+    VkBufferCopy cp{off, 0, bytes};
+    vkCmdCopyBuffer(cmd, bufs.stg_in.buf, dst.buf, 1, &cp);
+    stg_cursor = off + bytes;
+}
+
+void VulkanContext::upload_buf(VkCommandBuffer cmd, GpuBuf& dst, const void* src_data, size_t bytes) {
+    ensure_staging_in(bytes + 64u);
+    VkDeviceSize cur = 0;
+    upload_buf(cmd, dst, src_data, bytes, cur);
+}
+
+CachedFftPlan& VulkanContext::get_r2c_plan(
+    uint32_t fft_size,
+    uint32_t batch_count,
+    uint32_t slot,
+    const GpuBuf& buf) {
+    const PlanKey key{fft_size, batch_count, slot};
+    auto it = fft_plans_.find(key);
+    if (it != fft_plans_.end()) {
+        auto& entry = *it->second;
+        if (entry.bound_buf == buf.buf && entry.buf_size == static_cast<uint64_t>(buf.size)) {
+            entry.lru_tick = ++fft_lru_clock_;
+            return entry;
+        }
+        // Buffer was grown/reallocated: destroy old plan bound to stale VkBuffer handle
+        vkDeviceWaitIdle(device_);
+        if (entry.initialized) {
+            deleteVkFFT(&entry.app);
+            entry.initialized = false;
+        }
+        fft_plans_.erase(it);
+    }
+    if (fft_plans_.size() >= kMaxCachedFftPlans) {
+        auto oldest = fft_plans_.begin();
+        for (auto p = fft_plans_.begin(); p != fft_plans_.end(); ++p) {
+            if (p->second->lru_tick < oldest->second->lru_tick) oldest = p;
+        }
+        vkDeviceWaitIdle(device_);
+        if (oldest->second && oldest->second->initialized) {
+            deleteVkFFT(&oldest->second->app);
+            oldest->second->initialized = false;
+        }
+        fft_plans_.erase(oldest);
+    }
+
+    std::unique_ptr<CachedFftPlan, CachedFftPlanDeleter> entry(new CachedFftPlan());
+    entry->bound_buf = buf.buf;
+    entry->buf_size = static_cast<uint64_t>(buf.size);
+
+    VkFFTConfiguration cfg{};
+    cfg.FFTdim = 1;
+    cfg.size[0] = fft_size;
+    cfg.numberBatches = batch_count;
+    cfg.performR2C = 1;
+    cfg.physicalDevice = &phys_;
+    cfg.device = &device_;
+    cfg.queue = &queue_;
+    cfg.commandPool = &cmd_pool_;
+    cfg.fence = &fence_;
+    cfg.isCompilerInitialized = 1;
+    cfg.buffer = &entry->bound_buf;
+    cfg.bufferSize = &entry->buf_size;
+
+    const VkFFTResult r = initializeVkFFT(&entry->app, cfg);
+    if (r != VKFFT_SUCCESS) {
+        throw std::runtime_error("initializeVkFFT failed: " + std::to_string(static_cast<int>(r)));
+    }
+    entry->initialized = true;
+    entry->lru_tick = ++fft_lru_clock_;
+    auto& ref = *entry;
+    fft_plans_[key] = std::move(entry);
+    return ref;
+}
+
+void VulkanContext::record_r2c(VkCommandBuffer cmd, CachedFftPlan& plan) {
+    VkFFTLaunchParams lp{};
+    lp.commandBuffer = &cmd;
+    lp.buffer = &plan.bound_buf;
+    const VkFFTResult r = VkFFTAppend(&plan.app, -1, &lp);
+    if (r != VKFFT_SUCCESS) {
+        throw std::runtime_error("VkFFTAppend failed: " + std::to_string(static_cast<int>(r)));
+    }
+}
+
+void VulkanContext::readback_tile_u16(uint32_t width, uint32_t out_rows, RenderedTile& out_tile) const {
+    const uint32_t out_half_w = (width + 1u) / 2u;
+    const uint32_t stride_u16 = out_half_w * 2u;
+    out_tile.quantized_db.resize(static_cast<size_t>(width) * static_cast<size_t>(out_rows));
+    const auto* src = static_cast<const uint16_t*>(bufs.stg_out.mapped);
+    if (stride_u16 == width) {
+        std::memcpy(out_tile.quantized_db.data(), src, out_tile.quantized_db.size() * sizeof(uint16_t));
+    } else {
+        for (uint32_t y = 0; y < out_rows; ++y) {
+            std::memcpy(
+                out_tile.quantized_db.data() + static_cast<size_t>(y) * width,
+                src + static_cast<size_t>(y) * stride_u16,
+                static_cast<size_t>(width) * sizeof(uint16_t));
+        }
+    }
+}
+
+VulkanContext& get_context() {
+    static VulkanContext ctx;
+    return ctx;
+}
+
+}  // namespace tonemap::dsp::vk::detail
+
+#else
+
+namespace tonemap::dsp::vk {
+// Empty translation unit guard for CPU-only builds.
+}  // namespace tonemap::dsp::vk
+
+#endif  // defined(TONEMAP_ENABLE_VULKAN)

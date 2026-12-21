@@ -14,12 +14,27 @@
 | **Windows 绿色单文件版（GitHub Releases）** | `tonemap-<ver>-win64-cli.exe` | 零 DLL 依赖；可重命名为 `tonemap.exe` 并加入 PATH |
 | **Linux x64 Tarball（GitHub Releases）** | `tonemap` | 解压后将目录加入 `PATH` 或软链至 `/usr/local/bin/tonemap` |
 
-验证安装：
+验证安装并查看自动探测的计算后端：
 
 ```bash
 tonemap version
 # 输出示例：Tonemap 1.1.0
+
+tonemap version --pretty
 ```
+
+```json
+{
+  "version": "1.1.0",
+  "backend": {
+    "kind": "vulkan_discrete",
+    "device": "NVIDIA GeForce RTX 4080",
+    "apiVersion": "1.3.289"
+  }
+}
+```
+
+> `backend.kind` 取值为 `vulkan_discrete`、`vulkan_integrated` 或 `cpu`（FFTW3 兜底）；软渲染器（如 `llvmpipe`）会被自动过滤。
 
 ---
 
@@ -33,12 +48,12 @@ tonemap <command> [options] <arguments>
 
 | 子命令 | 用途 | 典型耗时 |
 | :--- | :--- | :--- |
-| `analyze` | 全曲母带体检：响度、真峰值、动态范围、削波定位、真假 Hi-Res/无损鉴定、8 频段谱均值/峰值、低频 Mid/Side 平衡 | ~50–500 ms / 曲 |
+| `analyze` | 全曲母带体检：响度（LUFS / EBU R128 LRA）、4× 真峰值、分声道峰值与削波、动态范围、削波时间戳与声道标注、真假 Hi-Res/无损鉴定、8 频段谱均值/峰值、低频 Mid/Side 平衡 | ~50–500 ms / 曲 |
 | `info` | 极速容器与音轨元数据探测（仅解析文件头，不解码音频） | `< 5 ms` / 曲 |
-| `render` | 无头渲染高精度频谱图 PNG（`libpng` 压缩，支持 4 引擎 / 3 纵轴 / 6 色板 / 6 声道模式 / 局部时空裁剪） | ~0.3–1.5 s / 图 |
+| `render` | 无头渲染高精度频谱图 PNG（`libpng` 压缩，支持 4 引擎 / 默认开启 2D 重分配 / 3 纵轴 / 6 色板 / 6 声道模式 / 局部时空裁剪） | ~0.3–1.5 s / 图 |
 | `open` | 在 Windows 终端拉起桌面端 `tonemap-gui`（可附带音频文件路径） | 即时 |
 | `skill` | 离线打印或导出内嵌的官方 Agent Skill（`SKILL.md`） | `< 1 ms` |
-| `version` | 输出版本号（别名 `--version` / `-V`） | `< 1 ms` |
+| `version` | 输出版本号；加 `--json` / `--pretty` 同步输出自动探测的计算后端（别名 `--version` / `-V`） | `< 1 ms` |
 | `help` | 打印完整帮助信息（别名 `--help` / `-h`） | `< 1 ms` |
 
 ### 退出码规范
@@ -94,7 +109,7 @@ tonemap info ./album -r --pretty -o inventory.json
 
 ```json
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "command": "info",
   "count": 1,
   "results": [
@@ -134,7 +149,7 @@ tonemap info ./album -r --pretty -o inventory.json
 
 ### 3.2 `tonemap analyze` — 母带体检与无损鉴定
 
-对每个文件执行单趟全曲解码与分析，输出响度、真实峰值、动态范围、削波事件时间戳、真假 Hi-Res/无损提示性结论、8 频段频谱统计及 `< 120 Hz` 立体声低频 M/S 平衡。
+对每个文件执行单趟全曲解码与分析，输出 EBU R128 响度与响度范围（LRA）、4× 过采样真实峰值、L/R 分声道峰值与削波明细、动态范围、带声道标注的削波事件时间戳、真假 Hi-Res/无损提示性结论、8 频段频谱统计及 `< 120 Hz` 立体声低频 M/S 平衡。
 
 ```text
 tonemap analyze <file|dir> [...] [options]
@@ -161,12 +176,18 @@ tonemap analyze ./masters -r --pretty -o report.json
   "meta": { "...": "与 info 相同" },
   "loudness": {
     "integratedLufs": -9.92,
+    "loudnessRangeLu": 6.45,
     "maxShortTermLufs": -7.8,
     "truePeakDbtp": 0.05,
     "drScore": 8.33,
     "clippedSamples": 19,
     "clippedEvents": 17,
-    "clippedTimesSec": [48.125, 62.41]
+    "clippedTimesSec": [48.125, 62.41],
+    "clippedChannels": ["L", "L+R"],
+    "channels": [
+      { "channel": "L", "truePeakDbtp": 0.05, "samplePeakDbfs": 0.0, "clippedSamples": 14 },
+      { "channel": "R", "truePeakDbtp": -0.12, "samplePeakDbfs": -0.15, "clippedSamples": 5 }
+    ]
   },
   "authenticity": {
     "verdict": "verified_hires",
@@ -198,7 +219,9 @@ tonemap analyze ./masters -r --pretty -o report.json
 ```
 
 > **说明：**
-> - `loudness.clippedTimesSec` 为 100 ms 聚并后的削波事件时刻（秒），单文件 JSON 中最多输出前 `32` 个时间点以防输出膨胀，总事件数见 `clippedEvents`。
+> - `loudness.loudnessRangeLu` 严格遵循 **EBU Tech 3342**（广播样片误差 `±0.02 LU`、5 / 10 / 15 / 20 LU 参考向量误差 `0.00 LU`）。
+> - `loudness.clippedTimesSec` 为 100 ms 聚并后的削波事件时刻（秒），单文件 JSON 中最多输出前 `32` 个时间点以防输出膨胀，总事件数见 `clippedEvents`；`loudness.clippedChannels` 为等长平行数组，标注每次削波所属声道（`"L"` / `"R"` / `"L+R"` / `"M"`）。
+> - `loudness.channels` 提供分声道的 `truePeakDbtp`、`samplePeakDbfs` 与 `clippedSamples`（单声道为 `"M"`，立体声为 `"L"`/`"R"`，多声道为 `"ch1"`..`"chN"`）。
 > - `spectralBands` 会自动跳过高于奈奎斯特频率的频段（例如 44.1 kHz 音频不会出现 `ultrasonic_20k_plus`）；单声道音频不含 `sideAvgDb` 与 `stereo` 字段。
 
 **`authenticity.verdict` 枚举含义：**
@@ -218,7 +241,7 @@ tonemap analyze ./masters -r --pretty -o report.json
 
 ### 3.3 `tonemap render` — 无头频谱图 PNG 渲染
 
-调用核心多级 LOD 瓦片引擎直接生成 `libpng` 压缩的 RGB24 频谱图，无需启动窗口（存在原生 Vulkan 独显/核显时自动 GPU 加速，否则无缝回退 CPU FFTW3）。
+调用核心多级 LOD 瓦片引擎直接生成 `libpng` 压缩的 RGB24 频谱图，无需启动窗口（存在原生 Vulkan 独显/核显时自动 GPU 加速——与 CPU FFTW3 实测 **像素 MAE = 0.00**——否则无缝回退 CPU，或用 `--cpu` 显式强制 CPU）。
 
 ```text
 tonemap render <file> -o <out.png> [options]
@@ -234,8 +257,12 @@ tonemap render <file> -o <out.png> [options]
 | `--zero-pad <N>` | `1` \| `2` \| `4` \| `8` | `1` | STFT / 多分辨率零填充倍率（最高 262144 点 FFT，经紧凑 2048 行 Mel 瓦片投影） |
 | `--adaptive` | 开关 | 关 | 开启 Per-LOD 缩放自适应 STFT / 多分辨率窗长 |
 | `--adaptive-bias <mode>` | `balanced` \| `transient` \| `frequency` | `balanced` | 自适应偏好（`transient` ÷2、`frequency` ×2，隐含 `--adaptive`） |
-| `--reassigned-2d` | 开关（别名 `--2d`） | 关 | 开启 2D 时频重分配（STFT / 三段多分辨率 / Wavelet 均支持） |
-| `--vqt-gamma <Hz>` | `0` – `40` | `12` | Wavelet / SSWT 变 Q（VQT）低频 ERB 带宽下限（Hz，默认 `12`，`0` 为经典恒 Q） |
+| `--reassigned-2d` | 开关（别名 `--2d`） | **开** | 开启对称 2D 时频重分配（Wavelet / STFT / 多分辨率均支持；v1.1.0 与 GUI 同步默认开启） |
+| `--no-reassigned-2d` | 开关（别名 `--smooth`） | 关 | 关闭 2D 时频重分配（回退至 1D SSWT、平滑 Morlet 或经典 STFT/多分辨率） |
+| `--bpo <N>` | `48` \| `72` \| `96`（别名 `--wavelet-bpo`） | `72` | Wavelet 音高网格密度（bins/八度） |
+| `--wavelet-q <Q>` | `4` – `96` | `24` | Wavelet Q 值（GUI 预设：`12 / 16 / 24 / 32 / 48`） |
+| `--vqt-gamma <Hz>` | `0` – `40` | `12` | 全频带双界 VQT 激进档位（`0` = 关闭/恒 Q、`6` = 温和、`12` = 均衡、`20` = 激进） |
+| `--cpu` | 开关 | 关 | 强制使用 CPU FFTW3 后端（跳过 Vulkan GPU 自动探测） |
 | `--scale <name>` | `mel` \| `linear` (`lin`) \| `log` | `mel` | 纵轴频率刻度 |
 | `--palette <name>` | `inferno` \| `magma` \| `rx_classic` (`rx`) \| `viridis` \| `sox` \| `grayscale` (`gray`) | `inferno` | 色调映射色板 |
 | `--channel <name>` | `mono` (`mono_mix`) \| `stereo_pan` (`pan`) \| `mid` \| `side` \| `left` (`l`) \| `right` (`r`) | `mono` | 声道/声像渲染模式（`stereo_pan` 采用左青/中金/右品红着色） |
@@ -254,14 +281,14 @@ tonemap render <file> -o <out.png> [options]
 **常用示例：**
 
 ```bash
-# 1. 默认高清出图（SSWT 重分配 + Mel 刻度 + Inferno 色板 + 1280x600）
+# 1. 默认高清出图（2D 重分配 VQT 小波，72 BPO，Q=24，γ=12 Hz + Mel 刻度 + Inferno 色板 + 1280x600）
 tonemap render song.flac -o spec.png
 
-# 2. 排查假 Hi-Res 砖墙切频（线性纵轴 + 聚焦 14kHz~48kHz）
-tonemap render suspect.flac -o hf_check.png --mode stft --scale linear --fmin 14000 --fmax 48000
+# 2. 排查假 Hi-Res 砖墙切频（平滑线性 STFT + 聚焦 14kHz~48kHz）
+tonemap render suspect.flac -o hf_check.png --mode stft --no-reassigned-2d --scale linear --fmin 14000 --fmax 48000
 
-# 3. 声场定位审查（立体声声像着色 + 局部 30s~60s 副歌片段）
-tonemap render mix.wav -o chorus_pan.png --channel stereo_pan --start 30 --end 60 --width 1920 --height 800 --json
+# 3. 声场定位审查（立体声声像着色 + 超密 96 BPO 小波 + 30s~60s 副歌片段）
+tonemap render mix.wav -o chorus_pan.png --channel stereo_pan --bpo 96 --wavelet-q 32 --start 30 --end 60 --width 1920 --height 800 --json
 ```
 
 **`--json` 回执示例：**
@@ -269,20 +296,27 @@ tonemap render mix.wav -o chorus_pan.png --channel stereo_pan --start 30 --end 6
 ```json
 {
   "ok": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "command": "render",
   "input": "D:\\audio\\Studio_Master_96kHz.flac",
   "output": "spec.png",
   "width": 1280,
   "height": 600,
   "lod": 0,
+  "windowSize": 0,
+  "reassigned2d": true,
+  "backend": {
+    "kind": "vulkan_discrete",
+    "device": "NVIDIA GeForce RTX 4080",
+    "apiVersion": "1.3.289"
+  },
   "tilesRendered": 3,
   "startSec": 0.0,
   "endSec": 254.52,
   "fminHz": 0.0,
   "fmaxHz": 48000.0,
   "bytes": 1111246,
-  "elapsedMs": 835.72
+  "elapsedMs": 118.42
 }
 ```
 
@@ -316,6 +350,18 @@ tonemap skill -o ~/.agents/skills/tonemap/SKILL.md
 
 ---
 
+### 3.6 `tonemap version` — 版本与计算后端探测
+
+输出当前 Tonemap 版本号；配合 `--json` / `--pretty` 同步报告自动探测的计算后端类型（`vulkan_discrete` / `vulkan_integrated` / `cpu`）、硬件设备名与 Vulkan API 版本：
+
+```bash
+tonemap version
+tonemap version --json
+tonemap version --pretty
+```
+
+---
+
 ## 4. 批处理与 AI Agent 集成建议
 
 ### 获取官方 Agent Skill（可选）
@@ -343,7 +389,7 @@ tonemap analyze "D:\AudioLibrary" -r --json -o ".\audit.json"
 
 让多模态 AI Agent 像专业母带工程师一样审曲，只需两步：
 
-1. **量化体检**：调用 `tonemap analyze <file> --pretty -o analysis.json`，读取 LUFS、True Peak、削波时间戳、无损鉴定结论及 8 频段能量分布；
+1. **量化体检**：调用 `tonemap analyze <file> --pretty -o analysis.json`，读取 LUFS、LRA、L/R 分声道真峰值与削波（`channels[]` / `clippedChannels[]`）、削波时间戳、无损鉴定结论及 8 频段能量分布；
 2. **视觉复核**：若发现可疑切频（如 `suspect_transcode` / `suspect_upsampled`）或削波点（`clippedTimesSec[0]`），针对性调用 `tonemap render` 导出局部高分辨率 PNG，交给多模态模型看图确认：
 
 ```bash

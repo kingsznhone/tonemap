@@ -1,4 +1,5 @@
-#include "cli_png_render.hpp"
+#include "cli/cli_png_render.hpp"
+#include "tonemap/dsp.hpp"
 
 #include <png.h>
 
@@ -220,6 +221,10 @@ RenderSummary render_spectrogram_png(Engine& engine, const RenderOptions& opts) 
         return summary;
     }
 
+    if (opts.force_cpu) {
+        tonemap::dsp::set_gpu_compute_enabled(false);
+    }
+
     SpectrogramConfig cfg{};
     cfg.stream_index = meta->streams.empty() ? 0 : meta->streams[0].index;
     cfg.channel_mode = opts.channel_mode;
@@ -231,9 +236,9 @@ RenderSummary render_spectrogram_png(Engine& engine, const RenderOptions& opts) 
     cfg.reassigned_2d = opts.reassigned_2d;
     cfg.window_fn = WindowFunction::Hann;
     cfg.overlap_ratio = 0.75f;
-    cfg.wavelet_q = 24.0f;
-    cfg.wavelet_bins_per_octave = 72;
-    cfg.wavelet_vqt_gamma = opts.wavelet_vqt_gamma;
+    cfg.wavelet_q = std::clamp(opts.wavelet_q, 4.0f, 96.0f);
+    cfg.wavelet_bins_per_octave = std::clamp(opts.wavelet_bins_per_octave, 48u, 96u);
+    cfg.wavelet_vqt_gamma = std::clamp(opts.wavelet_vqt_gamma, 0.0f, 40.0f);
 
     auto conf = engine.configure(meta->doc_id, cfg, &err);
     if (!conf.has_value() || conf->lod_levels.empty()) {
@@ -417,6 +422,8 @@ RenderSummary render_spectrogram_png(Engine& engine, const RenderOptions& opts) 
     summary.lod_used = chosen_lod;
     summary.window_size_used = lod_info.window_size;
     summary.tiles_rendered = static_cast<uint32_t>(tiles.size());
+    summary.reassigned_2d_used = cfg.reassigned_2d;
+    summary.backend = tonemap::dsp::compute_backend_info();
     summary.start_sec = t_start;
     summary.end_sec = t_end;
     summary.fmin_hz = f_min;

@@ -55,27 +55,38 @@
 ## 核心亮点
 
 - **自动探测 Vulkan Compute GPU 计算核心（零外部依赖 + CPU 无缝兜底）**
-  - 运行期通过 `volk` 动态探测硬件 GPU（**原生独显 → 原生核显 → CPU FFTW3 兜底**，严格剔除软渲染与 D3D12 转译层），无静态 `vulkan-1.dll` 依赖，任何电脑开箱即用；
-  - 基于 `VkFFT` 与 8 个内嵌 GLSL 450 计算着色器，2D 时频重分配、三段多分辨率 STFT 与变 Q 小波端到端提速 **10×–28×**，底部状态栏实时显示当前加速硬件徽标（`VK · <GPU>` / `CPU`）。
-- **高精度 Wavelet / STFT 双系列时频分析引擎（按 `T` 一键切换）**
-  - **2D 时频重分配变 Q 小波（VQT + 2D 重分配，默认开启）**：融合 ERB 变 Q Morlet 滤波（默认 `γ = 12 Hz` 锐化 100 Hz 以下底鼓瞬态）、`~0.24 ms` 近景 LOD 8–9 与 `±45 ms` 物理时间 Halo，将谐波与鼓点冲击同时聚焦至 1 px 级锐度（支持一键切换 1D SSWT 与平滑小波）；
-  - 同时内置 **三段相对窗长多分辨率 STFT**（`<750 Hz: 2×`、`750 Hz–3 kHz: 1×`、`>3 kHz: ½×`）与 **经典 STFT**：默认开启 **Per-LOD 缩放自适应窗长** 与 **Auger–Flandrin 2D 时频重分配**，按采样率自动归一化，支持 `128–32768` 窗长、最高 **`8×` 零填充（262144 点 FFT）** 紧凑 2048 行 Mel 瓦片与 5 种窗函数。
+  - 运行期通过 `volk` 动态探测硬件 GPU（**原生独显 → 原生核显 → CPU FFTW3 兜底**，严格剔除 `llvmpipe` 等软渲染器与 D3D12 转译层），无静态 `vulkan-1.dll` 依赖，并支持**启动异步预热**；
+  - 基于 `VkFFT`、内嵌 GLSL 450 计算着色器及 **Direct-FFT 稀疏粗 LOD 0/1 快路径**，2D 时频重分配、三段多分辨率 STFT 与变 Q 小波端到端提速 **10×–28×**，底部状态栏实时显示当前加速硬件徽标（`VK · <GPU>` / `CPU`）。
+- **全频带双界变 Q 小波（VQT）与对称 2D 时频重分配（按 `T` 一键切换）**
+  - **2D 时频重分配变 Q 小波（VQT + 2D 重分配，默认开启）**：采用每八度连续 `sr_oct` 过渡的全频带双界 VQT 与 4 档单调收敛预设（`0` 关闭 / `6` 温和 / `12` 均衡 [默认] / `20` 激进），支持音高网格 `48 / 72 [默认] / 96 BPO`、Q 值预设 `12 / 16 / 24 [默认] / 32 / 48`、`~0.24 ms` 近景 LOD 8–9 与 `±45 ms` 物理时间 Halo，**GUI 与 CLI 均默认开启 2D 时频重分配**（可切换 1D SSWT 或平滑小波）；
+  - **对称 STFT 系列**：内置 **三段相对窗长多分辨率 STFT**（`<750 Hz: 2×`、`750 Hz–3 kHz: 1×`、`>3 kHz: ½×`）与 **经典 STFT**——同样默认开启 **Per-LOD 缩放自适应窗长** 与 **Auger–Flandrin 2D 时频重分配**，按采样率自动归一化，支持 `128–32768` 窗长、最高 **`8×` 零填充（262144 点 FFT）** 紧凑 2048 行 Mel 瓦片与 5 种窗函数。
 - **WebGL2 GPU 实时色调映射 & 超长多小时录播原生支持**
   - 60–240 fps 地图级无级缩放，配备 **1 GB 内存 + 1 GB 显存** 双级瓦片 LRU 缓存与跨瓦片水平无缝拼接；拖动 `Floor` / `Ceiling` / `Gamma` 或切换 6 套科学色板零重算延迟，所见即所得导出高清 PNG；
-  - 专为 **3–24 小时超长音频** 优化：28 级 LOD 金字塔、独立持久化随机 Seek 解码器与粗 LOD 稀疏直算快路径（单块内存 `< 0.5 MB`），配套响应式 `H:MM:SS` 防重叠时间轴；
-  - 一键切换 **Mel / 线性 / 对数** 频率刻度（`1 / 2 / 3`），支持钢琴音高网格与 **谐波泛音游标**（按 `H` 键实时显示 `½f` 与 `2f–8f`）。
-- **母带级声场、相位与 2D 频谱断面**
-  - **立体声声像着色（Stereo Pan）**、**实时李萨如相位示波器** + 相关性计量，支持 `混音 / 声像 / Mid / Side / L / R` 一键切换；
-  - **2D 实时频谱断面图** 支持峰值/均值/Side 包络、Tilt 斜率补偿（`0 / +3 / +4.5 dB/oct`）及 **跨曲冻结快照对比（Freeze）**。
-- **全曲合一导览轨 & 真假无损体检**
-  - 顶部 48 px 导览轨集 **频谱缩略图 + Peak/RMS 波形 + EBU R128 短期 LUFS + `-14 LUFS` 参考线 + 削波红钉** 于一体，滚轮流畅缩放，点击红钉一键飞跃放大定位失真瞬间；
-  - 后台单趟输出 **积分响度（LUFS）**、**4× 真实峰值（dBTP）**、**动态范围（TT-DR）** 及 **Hi-Res / 无损提示性鉴定**（有效位深、实测带宽、砖墙切频与超声峰值）。
-- **听觉联动与精密测量**
-  - 点击即播、`Alt+Drag` 框选 **A-B 循环与实时 24 dB/oct 带通频段独听**，想听哪段频率就只听哪段；
-  - 框选同时呼出精密测量尺 HUD，实时换算时间差、频率、BPM 与音程（半音 / 八度）。
+  - 专为 **3–24 小时超长音频** 优化：28 级 LOD 金字塔、独立持久化随机 Seek 解码器、Direct-FFT 粗 LOD 快路径（单块内存 `< 0.5 MB`），配套响应式 `H:MM:SS` 防重叠时间标尺；
+  - 一键切换 **Mel / 线性 / 对数** 频率刻度（`1 / 2 / 3`），支持钢琴音高网格与 **谐波泛音游标**（`H` 开关、`Ctrl+H` 十二平均律半音吸附、`Shift+H` 图钉锁定 `½f` 与 `2f–8f`）。
+- **母带级空间声道矩阵、底部电平停靠栏与 2D 频谱断面**
+  - **三列空间声道监听矩阵**（`L` | `Mid` / `Mix` / `Side` | `R`）直连实时无锁音频路由，配套 `W / A / S / D / X` 快捷键（`W` Mid、`A` Left、`S` Mix、`D` Right、`X` Side）；**立体声声像着色（Stereo Pan）** 独立置于顶部工具栏，联动实时 **李萨如相位示波器** 与相位相关性计量；
+  - **底部停靠栏（电平表 + 断面图例）**：与主频谱及断面面板严格列对齐，左列 **实时电平表** 自动跟随当前监听声道（右键切换 `48 / 60 / 96 dB` 量程与重置峰值），右列提供 **2D 断面图例与跨曲 Freeze 冻结对比**；
+  - **2D 实时频谱断面图**：同屏显示 Mid `(L+R)` / Side `(L−R)` / `L` / `R` 实时与均值曲线，支持 **Tilt 斜率补偿**（`0 / 1.5 / 3 / 4.5 / 6 / 7.5 dB/oct`）、**目标参考斜率走廊**（`关 / -3 / -4.5 / -6 dB/oct`，`±3 dB` 容差带）、直接悬停十字准星与音高/dB 读数、静态主峰频率徽章及右键菜单。
+- **全曲合一导览轨、EBU R128 LRA 与分声道削波体检**
+  - 顶部 48 px 导览轨集 **频谱缩略图 + Peak/RMS 波形 + EBU R128 短期 LUFS + `-14 LUFS` 参考线 + 分声道着色削波钉**（`L` 青色 / `R` 品红 / `L+R` 白色，支持一键显隐总览红线）于一体，滚轮流畅缩放，点击红钉一键定位失真瞬间；
+  - 后台单趟分析配合可折叠 Inspector 卡片，输出 **积分响度（LUFS）**、**EBU R128 响度范围（LRA）**、**4× 真实峰值（dBTP）**、**L/R 分声道峰值与削波明细**、**动态范围（TT-DR）** 及 **Hi-Res / 无损提示性鉴定**（有效位深、实测带宽、砖墙切频与超声峰值）。
+- **听觉联动与精密操控**
+  - 点击即播，`Alt+Drag` 框选 **A-B 循环与实时带通独听**（可选 `12 / 24 / 48 dB/oct` 巴特沃斯滚降斜率），`Ctrl+Drag` 仅框选时间区间，`Alt+Drag` 选区内直接平移选区，双击或右键菜单 **缩放至选区** / 复制时间戳（`hh:mm:ss.fff`）；
+  - 完整母带操作手感：`%` ↔ `dB` 音量显示切换、`R` 循环开关、`← / →` 时间轴平移（`Shift+←/→` 微调），框选自动呼出精密测量尺 HUD（实时换算 `Δt`、频率、BPM 与半音/八度音程）。
 - **8 种语言 · 全格式 · 100% 本地离线**
   - 内置 **简体中文 / 繁體中文 / English / 日本語 / 한국어 / Deutsch / Français / Español**，启动自动跟随系统语言；
   - 原生支持 FLAC、WAV、ALAC、APE、MP3、AAC、Opus、OGG、WV 等几乎全部主流音频格式，零数据上传。
+
+---
+
+## 实验室声学校准（55/55 全项通过）
+
+Tonemap 核心 DSP 经由 55 项自动化实验室校准测试套件（[`scripts/lab_calibration.py`](./scripts/lab_calibration.py)）持续验证：
+
+- **官方 EBU Tech 3341 / 3342 合规**：积分响度 LUFS **100% 通过**（全项误差 `±0.05 LU` 内，含 5.0 与 5.1 环绕声 `-0.02 LU`）；响度范围 LRA 广播样片误差 `±0.02 LU`、5 / 10 / 15 / 20 LU 标准向量误差 `0.00 LU`；8× 24 抽头 Kaiser 窗真实峰值 ISP `9/9` 全过（`seq-3341-15..18` 全部 `0.00 dBTP`、`seq-3341-19` `+3.01 dBTP`，全部 9 项落在 `±0.13 dBTP` 内）。
+- **跨采样率与频谱斜率精度**：`44.1 / 48 / 96 / 192 kHz` K 加权跨采样率一致性 `±0.04 LU`；粉红 / 布朗噪声频谱斜率误差 `+0.04 dB` / `0.00 dB`。
+- **GPU–CPU 像素级一致与鉴伪精度**：**Vulkan GPU vs CPU FFTW3 2D-VQT 像素 MAE = `0.00`**；真假 Hi-Res 与伪造无损鉴伪判定 **6/6** 全中。
 
 ---
 
@@ -84,14 +95,17 @@
 除了桌面 GUI，Tonemap 还内置与核心 DSP 引擎同源的 `tonemap` 命令行工具，让多模态 AI 助手、自动化质检流水线与批量脚本真正“听懂并看懂”本地音频：
 
 ```bash
+# 查看版本号及自动探测的计算后端（Vulkan GPU 或 CPU FFTW3）
+tonemap version --pretty
+
 # 极速探测音频元数据（< 5 ms）
 tonemap info track.flac --json
 
-# 全曲母带体检 + 无损鉴伪 + 8 频段能量 + 低频 M/S 平衡，直接输出 JSON 文件
+# 全曲母带体检（LUFS / LRA / L&R 分声道峰值削波 / 无损鉴伪 / 8 频段 / 低频 M/S）输出 JSON
 tonemap analyze ./album -r --pretty -o report.json
 
-# 无头渲染高分辨率频谱 PNG，直接交给视觉大模型审图诊断
-tonemap render track.flac -o spec.png --mode reassigned --scale mel --palette inferno
+# 无头渲染高分辨率频谱 PNG（默认开启 2D 时频重分配）
+tonemap render track.flac -o spec.png --mode reassigned --bpo 72 --vqt-gamma 12 --scale mel --palette inferno
 
 # 离线打印或导出官方 Agent Skill（SKILL.md），零门槛接入任意 AI 助手
 tonemap skill
@@ -119,9 +133,9 @@ tonemap skill -o ~/.agents/skills/tonemap/SKILL.md
 | :--- | :--- |
 | [开发、构建与打包指南](./docs/development.md) | 目录结构、统一版本号（`VERSION` / `TONEMAP_VERSION`）、Windows 本地构建打包与 CI 工作流 |
 | [系统架构设计](./docs/architecture.md) | C++20 / WebView2 / WebGL2 三层架构、并发线程模型与内存/显存 LRU 管理 |
-| [DSP 与 GPU 渲染算法](./docs/dsp-and-rendering.md) | 四大时频变换（SSWT / Morlet / Multi-Res / STFT）、LOD 迟滞、着色器与无损鉴定算法 |
-| [通信协议规范](./docs/protocol.md) | 控制面 JSON-RPC 与 `tonemap://` 二进制瓦片（`TMT1` / `TMT2` / `TMS1`）协议 |
-| [CLI 使用指南](./docs/cli.zh-CN.md) | `analyze` / `info` / `render` / `open` / `skill` 完整用法、JSON Schema 与 AI Agent 集成 |
+| [DSP 与 GPU 渲染算法](./docs/dsp-and-rendering.md) | Vulkan Compute / CPU FFTW3、全频带双界 VQT、2D 重分配、多分辨率 STFT、WebGL2 着色器与无损鉴定 |
+| [通信协议规范](./docs/protocol.md) | 控制面 JSON-RPC 与 `tonemap://` 二进制瓦片 / 实时表头（`TMT1` / `TMT2` / `TMS1` / `TMR1`）协议 |
+| [CLI 使用指南](./docs/cli.zh-CN.md) | `analyze` / `info` / `render` / `open` / `skill` / `version` 完整用法、JSON Schema 与 AI Agent 集成 |
 | [编码规范与路线图](./docs/coding-standards.md) | C++20 / TypeScript 规范、跨平台边界与测试基线 |
 
 ---

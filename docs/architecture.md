@@ -1,58 +1,82 @@
 # Tonemap 系统架构设计
 
-本文档记录 **Tonemap** 实际落地的三层跨平台架构、线程模型、资源 LRU 生命周期、统一版本控制与打包分发方案。
+本文档记录 **Tonemap**（v1.1.0 模块化架构）实际落地的三层跨平台架构、模块目录布局、线程模型、资源 LRU 生命周期、统一版本控制与打包分发方案。
 
 ---
 
 ## 1. 设计原则
 
 1. **双语言栈克制原则**：全项目仅使用 **C++20**（计算与宿主）和 **TypeScript / WebGL2 / Svelte 5**（渲染与界面），零 Electron 运行时体积包袱。
-2. **数据面与控制面彻底分离**：DSP 引擎仅产出 16-bit 原始 dBFS（`TMT1`）或带声像分量的（`TMT2`）二进制瓦片，以及示波器采样包（`TMS1`）；色调映射、频率轴重采样、十字准星、泛音标尺、测量尺 HUD 全部在前端零 IPC 完成。
-3. **地图式按需计算（Tile Pyramid LOD）**：时间轴按 2× 分级构建瓦片金字塔，并引入施密特触发迟滞（Hysteresis）彻底消除边界 LOD 抖动。
-4. **Core 层零平台依赖**：`core/` 不含任何 OS 头文件，可独立编译为 `tonemap_core` 静态库、`tonemap` CLI 与 `tonemap_core_tests`（Windows / macOS / Linux 全平台通过）。
+2. **数据面与控制面彻底分离**：DSP 引擎产出 16-bit 原始 dBFS（`TMT1`）或带声像分量的（`TMT2`）二进制瓦片，以及相位示波器采样包（`TMS1`）与立体声 RTA / 电平表帧（`TMR1`）；色调映射、频率轴重采样、十字准星、泛音标尺、参考斜率走廊与测量尺 HUD 全部在前端零 IPC 完成。
+3. **地图式按需计算（Tile Pyramid LOD）**：时间轴按 2× 分级构建最多 28 级瓦片金字塔，并引入施密特触发迟滞（Hysteresis）彻底消除边界 LOD 抖动。
+4. **Core 层零平台依赖与高内聚拆分**：`core/` 不含任何 OS 头文件（仅 Windows 可选线程优先级调优宏），按 DSP / Vulkan / CLI / 播放 / 体检拆分为独立编译单元，可独立编译为 `tonemap_core` 静态库、`tonemap` CLI 与 `tonemap_core_tests`（Windows / macOS / Linux 全平台通过）。
 
 ---
 
-## 2. 三层架构与职责边界
+## 2. 三层架构与模块化目录布局
 
 ```text
 +-----------------------------------------------------------------------+
-| Layer 3: web/ (TypeScript + WebGL2 + Svelte 5 + Tailwind CSS v4)      |
+| Layer 3: web/ (TypeScript 7 + WebGL2 + Svelte 5 + Tailwind CSS v4)    |
+| - web/src/bridge/:                                                    |
+|   client.ts · protocol.ts · prefs.ts · frame_cache.ts (SharedFrameCache)
 | - web/src/renderer/: 纯 TS 渲染内核（零框架依赖，rAF 零 GC 热路径）    |
-|   SpectrogramRenderer · WebGLLayer · TileManager · OverlayLayer ·       |
-|   SliceLayer · OverviewStripLayer · Viewport · InputController        |
-| - web/src/ui/: 响应式组件（Toolbar · Inspector · SlicePane ·            |
-|   Vectorscope · AudioHealthCard · AboutDialog · LanguageMenu 等）       |
+|   spectrogram_renderer.ts · webgl_layer.ts · tile_manager.ts ·        |
+|   overlay_layer.ts · slice_layer.ts · slice_overlays.ts ·             |
+|   waveform_strip.ts · axis_drawing.ts · input_controller.ts ·         |
+|   viewport.ts · StereoScopeRenderer.ts · ScopeSampling.ts ·           |
+|   colormaps.ts · shaders.ts · png_export.ts · synthetic_demo.ts       |
+| - web/src/ui/: 薄协调器 + 按职责分目录组件                             |
+|   Inspector.svelte · shortcuts.ts                                     |
+|   chrome/: Toolbar · OverviewDock · BottomDock · LevelMeter ·         |
+|            SlicePane · StageOverlays · StatusBar                      |
+|   cards/:  SectionHeader · AudioInfoCard · ChannelMonitorCard ·       |
+|            Vectorscope · AudioHealthCard · PlaybackCard ·             |
+|            ToneMappingCard · StftConfigCard · ShortcutsCard           |
+|   menus/:  ContextMenu · SliceContextMenu · LanguageMenu · AboutDialog|
 | - web/src/i18n/: 8 语种模块化本地化（自动匹配系统语言，默认回退英语）   |
 +-------------------------------^-----------------------+---------------+
-  tonemap://app|tile|scope/*    | (TMT1/TMT2/TMS1)      | JSON-RPC
+  tonemap://app|tile|scope|rta/*| (TMT1/TMT2/TMS1/TMR1) | JSON-RPC
 +-------------------------------+-----------------------v---------------+
 | Layer 2: host/ (C++20 桌面宿主 `tonemap-gui` + 内嵌 web/dist 资源)      |
-| - Win32 + Edge WebView2 (已实现): HiDPI 居中、深色标题栏、强制 sRGB     |
-| - 拦截 tonemap://app|tile|scope/* 自定义协议、原生拖放与外部链接跳转    |
+| - host/src/: main.cpp · platform_host.hpp · rpc_dispatcher.hpp/.cpp · |
+|              serial_worker.hpp · embedded_assets.hpp ·                |
+|              win32_webview_host.cpp                                   |
+| - Win32 + Edge WebView2: HiDPI 居中、深色标题栏、强制 sRGB、          |
+|   常驻串行工作线程处理 scope/rta deferral、原生拖放与外部链接跳转       |
 | - macOS (WKWebView) / Linux (WebKitGTK) 宿主接口预留于 platform_host  |
 +-------------------------------^-----------------------+---------------+
                                 | C++ 进程内直接调用     |
 +-------------------------------+-----------------------v---------------+
 | Layer 1: core/ (`tonemap_core` 静态库 + `tonemap` CLI + `libpng`)     |
-| - AudioDecoder: FFmpeg 顺序+独立持久 Seek 解码、稀疏直读与 PCM LRU    |
-| - Engine / dsp: Vulkan Compute (volk+VkFFT+8 GLSL) -> CPU FFTW3 兜底  |
-|   四引擎 28 级瓦片金字塔（2D 重分配 / SSWT / VQT / MultiRes / STFT）  |
-| - compute_audio_metrics: 单趟 LUFS/TP/DR/波形/短期LUFS/Side/削波/无损 |
-| - PlaybackEngine: miniaudio 低延迟播放、Epoch 预填防回跳、带通独听    |
+| - core/src/: engine.cpp · audio_decoder.cpp · audio_metrics.cpp ·     |
+|              playback_engine.cpp                                      |
+| - core/src/dsp/: dsp_internal.hpp · dsp.cpp · dsp_stft.cpp ·          |
+|                  dsp_multires.cpp · dsp_wavelet.cpp                   |
+| - core/src/vulkan/: vulkan_compute.hpp/.cpp · vulkan_context.hpp/.cpp |
+|                     vulkan_stft.cpp · vulkan_wavelet.cpp ·            |
+|                     embedded_shaders.hpp · shaders/*.comp (8 GLSL 450)|
+| - core/src/cli/: cli_main.cpp · cli_common.hpp/.cpp ·                 |
+|                  cli_cmd_analyze.cpp · cli_cmd_render.cpp ·           |
+|                  cli_png_render.hpp/.cpp · cli_embedded_skill.hpp     |
 +-----------------------------------------------------------------------+
 ```
 
 ---
 
-## 3. 并发与线程模型
+## 3. 核心数据流与线程模型
 
-- **Host / UI 主线程**：仅处理 Win32 消息循环、WebView2 回调与异步结果派发，不执行重计算。
-- **Core 工作线程池 + Vulkan Compute 调度器**：
-  - 线程池大小钳位在 `[2, 6]`（半数逻辑核），并行完成 PCM 解码、取消检查与 LUT 准备，再进入受 `submit_mutex_` 串行保护的 Vulkan Compute 提交阶段（单块瓦片仅需 `0.8–5 ms`，支持 `viewport.setActiveTiles` 实时中止跨缩放跳过的过期瓦片）；
-  - `VulkanComputeEngine` 启动时通过 `volk` 懒加载动态探测硬件 GPU（**原生独显 → 原生核显 → CPU FFTW3 兜底**，严格拒绝软渲染/Dozen 转译层），遇到 `VK_ERROR_DEVICE_LOST`、显存不足或超长音频 `> 4M` 样本稀疏粗概览瓦片时自动无缝回退 CPU；
-  - `AudioDecoder` 维护独立的持久化随机 Seek 上下文（`seek_mutex_`），不与低优先级后台全曲体检线程（`decode_mutex_`）互相阻塞。
-- **Audio 实时回调线程（`miniaudio`）**：通过带单调 `seek_epoch` 标记的无锁 SPSC 环形缓冲区读取解码线程预填的 PCM；`play()` / `seek()` 先等待首批 `2048` 帧预填就绪再启播并返回时钟锚点，彻底消除冷跳转时的指针回跳与旧帧串音；音量增益与四阶巴特沃斯（24 dB/oct）带通滤波均在实时回调线程无锁完成。
+- **Host / UI 主线程**：仅处理 Win32 消息循环、WebView2 回调与异步结果派发，不执行重计算；`tonemap://scope/*` 与 `tonemap://rta/*` 经 `SerialWorker` 在独立工作线程执行 PCM 读取与 FFT/电平计算，再通过 WebView2 Deferral 回到界面线程完成响应。
+- **前端 `SharedFrameCache`（`web/src/bridge/frame_cache.ts`）**：以 `14 ms` 去重窗口（`DEFAULT_FRAME_DEDUP_MS = 14`）合并同一 `(docId, round(timeSec * 1000))` 帧的 `TMR1` 请求（供 `LevelMeter` 与 `SlicePane` 复用，并支持从全谱响应复用至 `meterOnly` 场景）与 `TMS1` 请求（供 `Vectorscope` 使用），并共享在途 Promise，避免同帧重复 IPC。
+- **Core 工作线程池 + Vulkan Compute 自动探测与异步预热**：
+  - 线程池大小钳位在 `[2, 6]`（半数逻辑核），采用 LIFO 调度优先响应最新在屏瓦片，并在 Windows 上设为 `THREAD_PRIORITY_BELOW_NORMAL` 防止重计算抢占 DWM / WebView2 合成；
+  - 启动阶段由 `Engine::prewarm_compute_backend()` 通过 `std::call_once` 派生后台线程执行 `dsp::vk::prewarm()`，异步完成 `volk` 硬件探测（**原生独显 → 原生核显 → CPU FFTW3 兜底**，严格过滤 `CPU`/`VIRTUAL_GPU` 及 Dozen/WARP/llvmpipe/SwiftShader 软渲染层）、8 个内嵌 GLSL 450 着色器 SPIR-V 编译与基础缓冲区预热，零阻塞首屏启动；
+  - 并行完成 PCM 解码、取消检查（含 `tile.setViewport` 单向视口通知实时中止跨缩放跳过的过期瓦片）与 LUT 准备，再进入受 `submit_mutex_` 串行保护的 Vulkan Compute 提交阶段；遇到 `VK_ERROR_DEVICE_LOST` 或显存异常时自动无缝回退至 CPU FFTW3；
+  - `AudioDecoder` 对常规尺寸音频（≤ `512 MB` PCM）共享单趟顺序解码避免冷加载二次解码；对多小时超长音频（`> 512 MB`）通过独立持久化随机 Seek 上下文（`seek_mutex_`）直读，不与后台体检线程（`decode_mutex_`）互相阻塞。
+- **Audio 实时回调线程（`miniaudio`）与切曲隔离**：
+  - 通过带单调 `seek_epoch` 标记的无锁 SPSC 环形缓冲区（`32768` 帧）读取解码线程预填的 PCM；`play()` / `seek()` 先等待首批 `2048` 帧预填就绪再启播并返回时钟锚点，消除冷跳转回跳与旧帧串音；
+  - 实时回调线程无锁完成声道监听路由（`MonoMix` / `StereoPan` 原样立体声、`Left`、`Right`、`Mid`、`Side`）、增益缩放，以及多级串联双二阶巴特沃斯带通滤波（支持 **`12 / 24 / 48 dB/oct`**，分别对应 1 / 2 / 4 级 HP + LP 级联）；
+  - 切换或关闭文档时，前端异步触发 `document.close`（零阻塞主线程）并立即执行 `frameCache.clear()`，后端 `PlaybackEngine::stop_if_document` 与 `doc_changed` 自动重置带通开关、A-B 选区、循环区间、播放头位置与 EOF 标记，保证曲目间会话状态彻底隔离。
 
 ---
 

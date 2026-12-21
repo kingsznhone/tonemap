@@ -5,11 +5,16 @@ find_path(MINIAUDIO_INCLUDE_DIRS "miniaudio.h" REQUIRED)
 add_library(tonemap_core STATIC
     src/audio_decoder.cpp
     src/audio_metrics.cpp
-    src/dsp.cpp
-    src/dsp_transforms.cpp
+    src/dsp/dsp.cpp
+    src/dsp/dsp_stft.cpp
+    src/dsp/dsp_multires.cpp
+    src/dsp/dsp_wavelet.cpp
     src/engine.cpp
     src/playback_engine.cpp
     src/vulkan/vulkan_compute.cpp
+    src/vulkan/vulkan_context.cpp
+    src/vulkan/vulkan_stft.cpp
+    src/vulkan/vulkan_wavelet.cpp
 )
 
 if(TONEMAP_ENABLE_VULKAN)
@@ -45,7 +50,6 @@ if(TONEMAP_ENABLE_VULKAN)
 
     target_sources(tonemap_core PRIVATE "${EMBEDDED_VK_SHADERS_CPP}")
     target_compile_definitions(tonemap_core PRIVATE TONEMAP_ENABLE_VULKAN=1)
-    target_include_directories(tonemap_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_include_directories(tonemap_core SYSTEM PRIVATE
         "${VKFFT_INCLUDE_DIR}"
         "${GLSLANG_C_INCLUDE_DIR}"
@@ -67,6 +71,8 @@ target_compile_definitions(tonemap_core
 target_include_directories(tonemap_core
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
 target_include_directories(tonemap_core
     SYSTEM PRIVATE
@@ -111,8 +117,11 @@ if(TONEMAP_BUILD_CLI)
     )
 
     add_executable(tonemap
-        src/cli_main.cpp
-        src/cli_png_render.cpp
+        src/cli/cli_main.cpp
+        src/cli/cli_common.cpp
+        src/cli/cli_cmd_analyze.cpp
+        src/cli/cli_cmd_render.cpp
+        src/cli/cli_png_render.cpp
         "${EMBEDDED_SKILL_CPP}"
     )
     target_include_directories(tonemap

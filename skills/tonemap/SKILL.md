@@ -14,8 +14,10 @@ Use the `tonemap` CLI to extract structured audio metrics and render spectrogram
 ## 1. Check Availability
 
 ```bash
-tonemap version
+tonemap version [--json|--pretty]
 ```
+
+(`--json` also reports the auto-probed compute backend: Vulkan discrete/integrated GPU vs CPU FFTW3.)
 
 If `tonemap` is not found in `PATH`, tell the user to install Tonemap (Microsoft Store MSIX auto-registers `tonemap`, or download the standalone CLI from GitHub Releases).
 
@@ -37,7 +39,7 @@ tonemap analyze <file|dir> [...] [--json|--pretty] [-o <out.json>] [-r]
 
 Returns per-file JSON with:
 - `meta`: path, title, artist, album, codec, sampleRate, channels, bitDepth, bitrate, durationSec, streams
-- `loudness`: integratedLufs, maxShortTermLufs, truePeakDbtp, drScore, clippedSamples, clippedEvents, clippedTimesSec (up to 32 coalesced timestamps)
+- `loudness`: integratedLufs, loudnessRangeLu (EBU R128 LRA), maxShortTermLufs, truePeakDbtp, drScore, clippedSamples, clippedEvents, clippedTimesSec (up to 32 coalesced timestamps), clippedChannels (`L` | `R` | `L+R` | `M` parallel to `clippedTimesSec`), channels (per-channel `channel`, `truePeakDbtp`, `samplePeakDbfs`, `clippedSamples`)
 - `authenticity`: advisory `verdict` (`verified_hires` | `verified_lossless` | `suspect_upsampled` | `suspect_transcode` | `suspect_padded_bits` | `lossy_native` | `low_sample_rate` | `inconclusive`), `isLosslessCodec`, `effectiveBitDepth` / `reportedBitDepth`, `unusedLsbBits`, `bandwidthHz`, `brickwallCutoffHz`, `brickwallDropDb`, `ultrasonicPeakDb`
 - `spectralBands`: up to 8 bands (`sub_20_60` through `ultrasonic_20k_plus`, omitting bands above Nyquist) with `avgDb`, `peakDb`, and `sideAvgDb` (omitted on mono tracks)
 - `stereo` (stereo tracks): `lowEndAvgDb`, `lowEndSideAvgDb`, `lowEndSideMinusMidDb` (`20–120 Hz`)
@@ -52,8 +54,11 @@ Key options (all optional except `-o`):
 - `--mode`: `reassigned` (default) | `wavelet` | `multires` | `stft`
 - `--window-size <N>`: `128–32768` (default: auto ~85 ms by sample rate); `--zero-pad`: `1 | 2 | 4 | 8` (up to 262144 FFT)
 - `--adaptive` / `--adaptive-bias <balanced|transient|frequency>`: Per-LOD zoom-adaptive STFT / Multi-Res windowing
-- `--reassigned-2d` (alias `--2d`): enable 2D time-frequency reassignment (STFT / Multi-Res / Wavelet)
-- `--vqt-gamma <Hz>`: `0–40` (default `12`; ERB low-end transient floor for Wavelet / SSWT, `0` = pure Constant-Q)
+- `--reassigned-2d` (alias `--2d`) / `--no-reassigned-2d` (alias `--smooth`): toggle 2D time-frequency reassignment (default: **on**, aligned with GUI v1.1.0)
+- `--bpo <48|72|96>`: Wavelet pitch grid density in bins/octave (default `72`)
+- `--wavelet-q <Q>`: Wavelet Q factor `4–96` (default `24`; GUI presets `12 / 16 / 24 / 32 / 48`)
+- `--vqt-gamma <Hz>`: `0–40` (default `12`; Full-Band Dual-Bounded VQT aggressiveness: `0` = Constant-Q, `6` = Mild, `12` = Balanced, `20` = Aggressive)
+- `--cpu`: force CPU FFTW3 backend (skip Vulkan GPU auto-probe)
 - `--scale`: `mel` (default) | `linear` | `log`
 - `--palette`: `inferno` (default) | `magma` | `rx_classic` | `viridis` | `sox` | `grayscale`
 - `--channel`: `mono` (default) | `stereo_pan` | `mid` | `side` | `left` | `right`

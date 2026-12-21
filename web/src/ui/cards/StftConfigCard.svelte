@@ -8,8 +8,8 @@
     type WindowFunction,
     clampZeroPadForWindow,
     formatWindowDurationMs,
-  } from "../bridge/protocol";
-  import { i18n } from "../i18n/i18n.svelte";
+  } from "../../bridge/protocol";
+  import { i18n } from "../../i18n/i18n.svelte";
   import SectionHeader from "./SectionHeader.svelte";
 
   interface Props {

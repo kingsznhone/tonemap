@@ -6,10 +6,10 @@
   import Repeat from "@lucide/svelte/icons/repeat";
   import ZoomIn from "@lucide/svelte/icons/zoom-in";
   import ZoomOut from "@lucide/svelte/icons/zoom-out";
-  import type { AudioDocumentMeta, FrequencyScale } from "../bridge/protocol";
-  import { i18n } from "../i18n/i18n.svelte";
-  import AboutDialog from "./AboutDialog.svelte";
-  import LanguageMenu from "./LanguageMenu.svelte";
+  import type { AudioDocumentMeta, FrequencyScale } from "../../bridge/protocol";
+  import { i18n } from "../../i18n/i18n.svelte";
+  import AboutDialog from "../menus/AboutDialog.svelte";
+  import LanguageMenu from "../menus/LanguageMenu.svelte";
 
   interface Props {
     doc: AudioDocumentMeta | null;

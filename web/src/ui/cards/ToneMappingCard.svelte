@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { ColormapId } from "../bridge/protocol";
-  import { i18n } from "../i18n/i18n.svelte";
-  import { COLORMAPS, COLORMAP_LIST } from "../renderer/colormaps";
+  import type { ColormapId } from "../../bridge/protocol";
+  import { i18n } from "../../i18n/i18n.svelte";
+  import { COLORMAPS, COLORMAP_LIST } from "../../renderer/colormaps";
   import SectionHeader from "./SectionHeader.svelte";
 
   interface Props {
