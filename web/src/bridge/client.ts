@@ -6,7 +6,9 @@ import {
   type ParsedTile,
   type PlaybackClockAnchor,
   type SpectrogramConfig,
+  type StereoRtaFrame,
   type StereoScopeFrame,
+  parseRtaBuffer,
   parseScopeBuffer,
   parseTileBuffer,
 } from "./protocol";
@@ -245,5 +247,20 @@ export class TonemapClient {
     if (!resp.ok) return null;
     const buf = await resp.arrayBuffer();
     return parseScopeBuffer(buf);
+  }
+
+  async fetchStereoRta(
+    docId: string,
+    timeSec: number,
+    meterOnly = false,
+    signal?: AbortSignal,
+  ): Promise<StereoRtaFrame | null> {
+    if (!this.isNativeHost) return null;
+    const ms = Math.max(0, Math.round(timeSec * 1000));
+    const url = `tonemap://rta/${encodeURIComponent(docId)}/${ms}${meterOnly ? "?meterOnly=1" : ""}`;
+    const resp = await fetch(url, signal ? { signal } : undefined);
+    if (!resp.ok) return null;
+    const buf = await resp.arrayBuffer();
+    return parseRtaBuffer(buf);
   }
 }

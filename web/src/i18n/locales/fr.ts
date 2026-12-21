@@ -67,6 +67,7 @@ export const FR_DICT: Record<TranslationKey, string> = {
 
   "slice.title": "Coupe 2D",
   "slice.live": "Direct",
+  "slice.live.single": "Simple",
   "slice.peak": "Crête",
   "slice.avg": "Moy.",
   "slice.side": "Side",

@@ -208,6 +208,90 @@ export interface StereoScopeFrame {
   samples: Float32Array; // interleaved [L0, R0, L1, R1, ...]
 }
 
+export interface StereoRtaFrame {
+  isStereo: boolean;
+  hasSpectrum: boolean;
+  bins: number;
+  nyquistHz: number;
+  peakL: number;
+  peakR: number;
+  rmsL: number;
+  rmsR: number;
+  peakM: number;
+  rmsM: number;
+  correlation: number;
+  balance: number;
+  midDb?: Float32Array;
+  sideDb?: Float32Array;
+  leftDb?: Float32Array;
+  rightDb?: Float32Array;
+}
+
+export function parseRtaBuffer(buffer: ArrayBuffer): StereoRtaFrame | null {
+  if (buffer.byteLength < 48) return null;
+  const view = new DataView(buffer);
+  const magic = String.fromCharCode(
+    view.getUint8(0),
+    view.getUint8(1),
+    view.getUint8(2),
+    view.getUint8(3),
+  );
+  if (magic !== "TMR1") return null;
+
+  const flags = view.getUint32(4, true);
+  const isStereo = (flags & 0x01) !== 0;
+  const hasSpectrum = (flags & 0x02) !== 0;
+  const bins = view.getUint32(8, true);
+  const nyquistHz = view.getFloat32(12, true);
+  const peakL = view.getFloat32(16, true);
+  const peakR = view.getFloat32(20, true);
+  const rmsL = view.getFloat32(24, true);
+  const rmsR = view.getFloat32(28, true);
+  const peakM = view.getFloat32(32, true);
+  const rmsM = view.getFloat32(36, true);
+  const correlation = view.getFloat32(40, true);
+  const balance = view.getFloat32(44, true);
+
+  const out: StereoRtaFrame = {
+    isStereo,
+    hasSpectrum,
+    bins,
+    nyquistHz,
+    peakL,
+    peakR,
+    rmsL,
+    rmsR,
+    peakM,
+    rmsM,
+    correlation,
+    balance,
+  };
+
+  if (hasSpectrum && bins > 0) {
+    const curveCount = isStereo ? 4 : 1;
+    const expected = 48 + curveCount * bins * 2;
+    if (buffer.byteLength < expected) return null;
+
+    const decodeCurve = (curveIdx: number): Float32Array => {
+      const arr = new Float32Array(bins);
+      const base = 48 + curveIdx * bins * 2;
+      for (let i = 0; i < bins; i++) {
+        arr[i] = decodeQuantizedDb(view.getUint16(base + i * 2, true));
+      }
+      return arr;
+    };
+
+    out.midDb = decodeCurve(0);
+    if (isStereo) {
+      out.sideDb = decodeCurve(1);
+      out.leftDb = decodeCurve(2);
+      out.rightDb = decodeCurve(3);
+    }
+  }
+
+  return out;
+}
+
 export function parseScopeBuffer(buffer: ArrayBuffer): StereoScopeFrame | null {
   if (buffer.byteLength < 16) return null;
   const view = new DataView(buffer);

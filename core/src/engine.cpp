@@ -583,6 +583,152 @@ std::vector<uint8_t> Engine::sample_stereo_scope(
     return out;
 }
 
+std::vector<uint8_t> Engine::sample_stereo_rta(
+    const std::string& doc_id,
+    double time_sec,
+    bool meter_only) {
+    auto doc = impl_->find_doc(doc_id);
+    if (!doc || doc->closed.load(std::memory_order_acquire)) return {};
+
+    const uint32_t sr = std::max(1u, doc->decoder->sample_rate());
+    const bool is_stereo = doc->decoder->channels() >= 2u;
+    const uint32_t meter_frames = std::clamp(sr / 40u, 64u, 16384u);
+    const uint32_t rta_window = (sr > 96000u) ? 8192u : 4096u;
+    const uint32_t read_frames = meter_only ? meter_frames : std::max(rta_window, meter_frames);
+
+    const int64_t center = static_cast<int64_t>(std::llround(std::max(0.0, time_sec) * static_cast<double>(sr)));
+    const int64_t raw_start = center - static_cast<int64_t>(read_frames / 2u);
+    const size_t lead_pad = (raw_start < 0) ? static_cast<size_t>(-raw_start) : 0u;
+    const int64_t fetch_start = std::max<int64_t>(0, raw_start);
+    const size_t fetch_count = (lead_pad < read_frames) ? (static_cast<size_t>(read_frames) - lead_pad) : 0u;
+    if (fetch_count == 0u) return {};
+
+    std::vector<float> interleaved(static_cast<size_t>(read_frames) * 2u, 0.0f);
+    const size_t read = doc->decoder->read_stereo_interleaved(
+        fetch_start,
+        fetch_count,
+        interleaved.data() + lead_pad * 2u);
+    if (read == 0u) return {};
+
+    // Measure L/R/Mid Peak + RMS + Correlation + Balance on the centered ~25 ms slice
+    const size_t meter_offset = (static_cast<size_t>(read_frames) - static_cast<size_t>(meter_frames)) / 2u;
+    const size_t valid_end = lead_pad + read;
+    const size_t m_beg = std::max(meter_offset, lead_pad);
+    const size_t m_end = std::min(meter_offset + static_cast<size_t>(meter_frames), valid_end);
+    const size_t m_count = (m_end > m_beg) ? (m_end - m_beg) : 0u;
+
+    float peak_l = 0.0f;
+    float peak_r = 0.0f;
+    float peak_m = 0.0f;
+    double sum_ll = 0.0;
+    double sum_rr = 0.0;
+    double sum_mm = 0.0;
+    double sum_lr = 0.0;
+    for (size_t i = m_beg; i < m_end; ++i) {
+        const float l = interleaved[i * 2u];
+        const float r = interleaved[i * 2u + 1u];
+        const float m = is_stereo ? (0.5f * (l + r)) : l;
+        const float al = std::abs(l);
+        const float ar = std::abs(r);
+        const float am = std::abs(m);
+        if (al > peak_l) peak_l = al;
+        if (ar > peak_r) peak_r = ar;
+        if (am > peak_m) peak_m = am;
+        const double dl = static_cast<double>(l);
+        const double dr = static_cast<double>(r);
+        const double dm = static_cast<double>(m);
+        sum_ll += dl * dl;
+        sum_rr += dr * dr;
+        sum_mm += dm * dm;
+        sum_lr += dl * dr;
+    }
+
+    const double inv_m = (m_count > 0u) ? (1.0 / static_cast<double>(m_count)) : 0.0;
+    const float rms_l = static_cast<float>(std::sqrt(sum_ll * inv_m));
+    const float rms_r = static_cast<float>(std::sqrt(sum_rr * inv_m));
+    const float rms_m = static_cast<float>(std::sqrt(sum_mm * inv_m));
+    const double denom = std::sqrt(sum_ll * sum_rr);
+    const float correlation = (denom > 1e-12)
+        ? static_cast<float>(std::clamp(sum_lr / denom, -1.0, 1.0))
+        : 0.0f;
+    const double energy_sum = sum_ll + sum_rr;
+    const float balance = (energy_sum > 1e-12)
+        ? static_cast<float>(std::clamp((sum_rr - sum_ll) / energy_sum, -1.0, 1.0))
+        : 0.0f;
+
+    uint32_t flags = is_stereo ? kRtaFlagStereo : 0u;
+    uint32_t bins = 0u;
+    std::vector<float> mid_spec;
+    std::vector<float> side_spec;
+    std::vector<float> left_spec;
+    std::vector<float> right_spec;
+
+    if (!meter_only) {
+        flags |= kRtaFlagHasSpectrum;
+        SpectrogramConfig rta_cfg{};
+        rta_cfg.window_size = rta_window;
+        rta_cfg.zero_pad_factor = 1;
+        rta_cfg.window_fn = WindowFunction::Hann;
+        bins = rta_cfg.num_bins();
+
+        const size_t rta_offset = (static_cast<size_t>(read_frames) - static_cast<size_t>(rta_window)) / 2u;
+        std::vector<float> mid_buf(rta_window, 0.0f);
+        if (is_stereo) {
+            std::vector<float> side_buf(rta_window, 0.0f);
+            std::vector<float> left_buf(rta_window, 0.0f);
+            std::vector<float> right_buf(rta_window, 0.0f);
+            for (uint32_t i = 0; i < rta_window; ++i) {
+                const float l = interleaved[(rta_offset + i) * 2u];
+                const float r = interleaved[(rta_offset + i) * 2u + 1u];
+                left_buf[i] = l;
+                right_buf[i] = r;
+                mid_buf[i] = 0.5f * (l + r);
+                side_buf[i] = 0.5f * (l - r);
+            }
+            mid_spec = dsp::compute_spectrum_db(mid_buf.data(), rta_window, rta_cfg);
+            side_spec = dsp::compute_spectrum_db(side_buf.data(), rta_window, rta_cfg);
+            left_spec = dsp::compute_spectrum_db(left_buf.data(), rta_window, rta_cfg);
+            right_spec = dsp::compute_spectrum_db(right_buf.data(), rta_window, rta_cfg);
+        } else {
+            for (uint32_t i = 0; i < rta_window; ++i) {
+                mid_buf[i] = interleaved[(rta_offset + i) * 2u];
+            }
+            mid_spec = dsp::compute_spectrum_db(mid_buf.data(), rta_window, rta_cfg);
+        }
+    }
+
+    const size_t curve_count = meter_only ? 0u : (is_stereo ? 4u : 1u);
+    std::vector<uint8_t> out;
+    out.reserve(48u + curve_count * static_cast<size_t>(bins) * 2u);
+    out.insert(out.end(), kRtaMagic.begin(), kRtaMagic.end());
+    append_le_u32(out, flags);
+    append_le_u32(out, bins);
+    append_le_f32(out, 0.5f * static_cast<float>(sr));
+    append_le_f32(out, peak_l);
+    append_le_f32(out, peak_r);
+    append_le_f32(out, rms_l);
+    append_le_f32(out, rms_r);
+    append_le_f32(out, peak_m);
+    append_le_f32(out, rms_m);
+    append_le_f32(out, correlation);
+    append_le_f32(out, balance);
+
+    auto append_curve = [&](const std::vector<float>& spec) {
+        for (uint32_t k = 0; k < bins; ++k) {
+            append_le_u16(out, encode_db(k < spec.size() ? spec[k] : kDbMin));
+        }
+    };
+    if (!meter_only && bins > 0u) {
+        append_curve(mid_spec);
+        if (is_stereo) {
+            append_curve(side_spec);
+            append_curve(left_spec);
+            append_curve(right_spec);
+        }
+    }
+    return out;
+}
+
 ComputeBackendInfo Engine::compute_backend_info() const {
     return dsp::compute_backend_info();
 }

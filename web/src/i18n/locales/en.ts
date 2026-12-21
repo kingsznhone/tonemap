@@ -65,6 +65,7 @@ export const EN_DICT = {
 
   "slice.title": "2D Slice",
   "slice.live": "Live",
+  "slice.live.single": "Single",
   "slice.peak": "Peak",
   "slice.avg": "Avg",
   "slice.side": "Side",

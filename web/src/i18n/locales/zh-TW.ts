@@ -67,6 +67,7 @@ export const ZH_TW_DICT: Record<TranslationKey, string> = {
 
   "slice.title": "2D 斷面",
   "slice.live": "即時",
+  "slice.live.single": "單線",
   "slice.peak": "峰值",
   "slice.avg": "均值",
   "slice.side": "Side",

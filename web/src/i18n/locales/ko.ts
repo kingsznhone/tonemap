@@ -67,6 +67,7 @@ export const KO_DICT: Record<TranslationKey, string> = {
 
   "slice.title": "2D 단면",
   "slice.live": "실시간",
+  "slice.live.single": "단일",
   "slice.peak": "피크",
   "slice.avg": "평균",
   "slice.side": "Side",

@@ -103,6 +103,15 @@ public:
         double time_sec,
         uint32_t max_points = 16384);
 
+    /// Samples a lightweight real-time stereo RTA + level-meter snapshot centered at `time_sec`
+    /// in a TMR1 binary payload: 48-byte header (L/R/Mid Peak+RMS, correlation, balance) plus
+    /// optional 16-bit quantized Hann FFT spectra (Mid, Side, Left, Right for stereo; Mono for 1ch).
+    /// When `meter_only` is true, skips FFTs and returns only the 48-byte meter header.
+    [[nodiscard]] std::vector<uint8_t> sample_stereo_rta(
+        const std::string& doc_id,
+        double time_sec,
+        bool meter_only = false);
+
     /// Returns the active compute backend (Vulkan Discrete / Vulkan Integrated / CPU FFTW3).
     [[nodiscard]] ComputeBackendInfo compute_backend_info() const;
 

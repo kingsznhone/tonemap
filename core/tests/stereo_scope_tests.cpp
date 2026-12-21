@@ -137,3 +137,54 @@ TEST_CASE("Stereo scope metering matches known stereo signals", "[scope]") {
         REQUIRE(engine.close_document(meta->doc_id));
     }
 }
+
+TEST_CASE("Stereo RTA TMR1 returns calibrated L/R/M/S spectra and meter-only header", "[rta]") {
+    ScopeFixture fixture(48000, "left");
+    tonemap::Engine engine;
+    const auto meta = engine.open_document(fixture.utf8_path(), nullptr, false);
+    REQUIRE(meta.has_value());
+
+    // 1. Meter-only payload is exactly 48 bytes with zero FFT bins.
+    const auto meter = engine.sample_stereo_rta(meta->doc_id, 0.05, true);
+    REQUIRE(meter.size() == 48u);
+    REQUIRE(std::memcmp(meter.data(), "TMR1", 4) == 0);
+    REQUIRE(field<uint32_t>(meter, 4) == tonemap::kRtaFlagStereo);
+    REQUIRE(field<uint32_t>(meter, 8) == 0u);
+    REQUIRE(field<float>(meter, 12) == Catch::Approx(24000.0f).margin(0.1f));
+    REQUIRE(field<float>(meter, 16) == Catch::Approx(0.9f).margin(0.02f));   // peakL
+    REQUIRE(field<float>(meter, 20) == Catch::Approx(0.0f).margin(0.001f));  // peakR
+    REQUIRE(field<float>(meter, 24) == Catch::Approx(0.9f / std::sqrt(2.0f)).margin(0.03f));  // rmsL
+    REQUIRE(field<float>(meter, 28) == Catch::Approx(0.0f).margin(0.001f));  // rmsR
+    REQUIRE(field<float>(meter, 32) == Catch::Approx(0.45f).margin(0.02f));  // peakM = 0.5*(L+0)
+
+    // 2. Full stereo RTA returns 4 curves (Mid, Side, Left, Right) x 2049 uint16 bins.
+    const auto rta = engine.sample_stereo_rta(meta->doc_id, 0.05, false);
+    const uint32_t bins = 2049u;
+    REQUIRE(rta.size() == 48u + 4u * bins * 2u);
+    REQUIRE(std::memcmp(rta.data(), "TMR1", 4) == 0);
+    REQUIRE(field<uint32_t>(rta, 4) == (tonemap::kRtaFlagStereo | tonemap::kRtaFlagHasSpectrum));
+    REQUIRE(field<uint32_t>(rta, 8) == bins);
+
+    // 1000 Hz at 48 kHz / 4096-pt FFT -> bin ~85
+    const uint32_t target_bin = static_cast<uint32_t>(std::lround(1000.0 * 4096.0 / 48000.0));
+    auto curve_peak_db = [&](uint32_t curve_idx) -> float {
+        float best = -200.0f;
+        for (uint32_t b = target_bin - 2u; b <= target_bin + 2u; ++b) {
+            const size_t off = 48u + (static_cast<size_t>(curve_idx) * bins + b) * 2u;
+            const uint16_t q = field<uint16_t>(rta, off);
+            best = std::max(best, tonemap::decode_db(q));
+        }
+        return best;
+    };
+
+    const float mid_db = curve_peak_db(0);
+    const float side_db = curve_peak_db(1);
+    const float left_db = curve_peak_db(2);
+    const float right_db = curve_peak_db(3);
+    REQUIRE(left_db == Catch::Approx(20.0f * std::log10(0.9f)).margin(1.2f));
+    REQUIRE(mid_db == Catch::Approx(left_db - 6.02f).margin(0.8f));
+    REQUIRE(side_db == Catch::Approx(left_db - 6.02f).margin(0.8f));
+    REQUIRE(right_db < -90.0f);
+
+    REQUIRE(engine.close_document(meta->doc_id));
+}

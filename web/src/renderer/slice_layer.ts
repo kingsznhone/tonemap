@@ -1,10 +1,11 @@
-import type { AudioMetrics } from "../bridge/protocol";
+import type { AudioMetrics, ChannelMode, StereoRtaFrame } from "../bridge/protocol";
 import type { PlotRect } from "./axis_drawing";
 import type { TileAxisMeta, TileManager } from "./tile_manager";
 import type { Viewport } from "./viewport";
 
 export const SLICE_TILT_OPTIONS = [0, 1.5, 3, 4.5, 6, 7.5] as const;
 export type SliceTilt = (typeof SLICE_TILT_OPTIONS)[number];
+export type SliceLiveMode = "single" | "lr" | "ms";
 
 export interface SliceCurveVisibility {
   peak: boolean;
@@ -16,6 +17,7 @@ export interface SliceCurveVisibility {
 
 interface FrozenSlice {
   data: Float32Array;
+  secondary?: Float32Array;
   axisMeta?: TileAxisMeta;
   nyquistHz: number;
 }
@@ -34,9 +36,14 @@ export class SliceLayer {
   private readonly bgCtx: CanvasRenderingContext2D;
 
   private readonly rawBuf = new Float32Array(65536);
+  private readonly rawBufB = new Float32Array(65536);
   private readonly smoothBuf = new Float32Array(65536);
+  private readonly smoothBufB = new Float32Array(65536);
   private smoothBins = 0;
+  private smoothBinsB = 0;
+  private lastLiveMode: SliceLiveMode = "single";
   private lastLiveBins = 0;
+  private lastLiveHasSecondary = false;
   private lastLiveAxisMeta: TileAxisMeta | undefined = undefined;
   private lastNyquistHz = 24000;
   private frozen: FrozenSlice | null = null;
@@ -71,7 +78,9 @@ export class SliceLayer {
 
   resetSmoothing(): void {
     this.smoothBins = 0;
+    this.smoothBinsB = 0;
     this.lastLiveBins = 0;
+    this.lastLiveHasSecondary = false;
   }
 
   setTilt(tilt: SliceTilt): void {
@@ -95,8 +104,15 @@ export class SliceLayer {
       const src = this.smoothBins === this.lastLiveBins ? this.smoothBuf : this.rawBuf;
       const copy = new Float32Array(this.lastLiveBins);
       copy.set(src.subarray(0, this.lastLiveBins));
+      let secondary: Float32Array | undefined;
+      if (this.lastLiveHasSecondary) {
+        const srcB = this.smoothBinsB === this.lastLiveBins ? this.smoothBufB : this.rawBufB;
+        secondary = new Float32Array(this.lastLiveBins);
+        secondary.set(srcB.subarray(0, this.lastLiveBins));
+      }
       this.frozen = {
         data: copy,
+        secondary,
         axisMeta: this.lastLiveAxisMeta ? { ...this.lastLiveAxisMeta } : undefined,
         nyquistHz: this.lastNyquistHz,
       };
@@ -130,6 +146,9 @@ export class SliceLayer {
     floorDb: number,
     ceilingDb: number,
     curves: SliceCurveVisibility,
+    liveMode: SliceLiveMode,
+    channelMode: ChannelMode,
+    rtaFrame: StereoRtaFrame | null,
     hasDoc: boolean,
     isPlaying: boolean,
     hovering: boolean,
@@ -165,54 +184,194 @@ export class SliceLayer {
     ctx.rect(padX, plot.y, innerW, plot.h);
     ctx.clip();
 
-    const sampledMeta: TileAxisMeta = {
-      freqAxis: "linear",
-      freqMinHz: 0,
-      freqMaxHz: viewport.nyquistHz,
-    };
-    const bins = tileManager.sampleColumnSlice(sampleTimeSec, this.rawBuf, sampledMeta);
-    if (bins > 1) {
-      let curveData = this.rawBuf;
+    if (liveMode !== this.lastLiveMode) {
+      this.lastLiveMode = liveMode;
+      this.smoothBins = 0;
+      this.smoothBinsB = 0;
+    }
+
+    const applySmoothing = (
+      src: Float32Array,
+      dst: Float32Array,
+      bins: number,
+      prevBins: number,
+    ): { data: Float32Array; nextBins: number } => {
       if (isPlaying && !hovering) {
         const alphaAttack = 1.0 - Math.exp(-dtSec / 0.014);
         const alphaRelease = 1.0 - Math.exp(-dtSec / 0.085);
-        if (this.smoothBins !== bins) {
-          this.smoothBuf.set(this.rawBuf.subarray(0, bins));
-          this.smoothBins = bins;
+        if (prevBins !== bins) {
+          dst.set(src.subarray(0, bins));
         } else {
           for (let i = 0; i < bins; i++) {
-            const target = this.rawBuf[i]!;
-            const prev = this.smoothBuf[i]!;
+            const target = src[i]!;
+            const prev = dst[i]!;
             const alpha = target >= prev ? alphaAttack : alphaRelease;
-            this.smoothBuf[i] = prev + (target - prev) * alpha;
+            dst[i] = prev + (target - prev) * alpha;
           }
         }
-        curveData = this.smoothBuf;
-      } else {
-        this.smoothBins = 0;
+        return { data: dst, nextBins: bins };
       }
+      return { data: src, nextBins: 0 };
+    };
 
-      const axisMeta: TileAxisMeta =
-        sampledMeta.freqMaxHz > 0
-          ? sampledMeta
-          : tileManager.getTileAxisMeta(viewport.nyquistHz);
+    const useLiveRta = Boolean(rtaFrame && rtaFrame.hasSpectrum && rtaFrame.bins > 1 && rtaFrame.midDb);
+    if (useLiveRta && rtaFrame && rtaFrame.midDb) {
+      const bins = Math.min(rtaFrame.bins, this.rawBuf.length);
+      const nyq = Math.max(1, rtaFrame.nyquistHz || viewport.nyquistHz);
+      const axisMeta: TileAxisMeta = {
+        freqAxis: "linear",
+        freqMinHz: 0,
+        freqMaxHz: nyq,
+      };
       this.lastLiveBins = bins;
       this.lastLiveAxisMeta = axisMeta;
-      this.lastNyquistHz = viewport.nyquistHz;
-      this.traceCurve(
-        ctx,
-        curveData,
-        viewport,
-        plot,
-        floorDb,
-        dbToX,
-        "#f8fafc",
-        1.4,
-        true,
-        bins,
-        axisMeta,
-        viewport.nyquistHz,
-      );
+      this.lastNyquistHz = nyq;
+
+      if (liveMode === "lr" && rtaFrame.isStereo && rtaFrame.leftDb && rtaFrame.rightDb) {
+        this.rawBuf.set(rtaFrame.leftDb.subarray(0, bins));
+        this.rawBufB.set(rtaFrame.rightDb.subarray(0, bins));
+        this.lastLiveHasSecondary = true;
+        const smA = applySmoothing(this.rawBuf, this.smoothBuf, bins, this.smoothBins);
+        const smB = applySmoothing(this.rawBufB, this.smoothBufB, bins, this.smoothBinsB);
+        this.smoothBins = smA.nextBins;
+        this.smoothBinsB = smB.nextBins;
+
+        this.traceCurve(
+          ctx,
+          smB.data,
+          viewport,
+          plot,
+          floorDb,
+          dbToX,
+          "#f87171",
+          1.4,
+          true,
+          bins,
+          axisMeta,
+          nyq,
+          "rgba(248, 113, 113, 0.07)",
+        );
+        this.traceCurve(
+          ctx,
+          smA.data,
+          viewport,
+          plot,
+          floorDb,
+          dbToX,
+          "#34d399",
+          1.45,
+          true,
+          bins,
+          axisMeta,
+          nyq,
+          "rgba(52, 211, 153, 0.07)",
+        );
+      } else if (liveMode === "ms" && rtaFrame.isStereo && rtaFrame.sideDb) {
+        this.rawBuf.set(rtaFrame.midDb.subarray(0, bins));
+        this.rawBufB.set(rtaFrame.sideDb.subarray(0, bins));
+        this.lastLiveHasSecondary = true;
+        const smA = applySmoothing(this.rawBuf, this.smoothBuf, bins, this.smoothBins);
+        const smB = applySmoothing(this.rawBufB, this.smoothBufB, bins, this.smoothBinsB);
+        this.smoothBins = smA.nextBins;
+        this.smoothBinsB = smB.nextBins;
+
+        this.traceCurve(
+          ctx,
+          smB.data,
+          viewport,
+          plot,
+          floorDb,
+          dbToX,
+          "#f472b6",
+          1.35,
+          true,
+          bins,
+          axisMeta,
+          nyq,
+          "rgba(244, 114, 182, 0.07)",
+        );
+        this.traceCurve(
+          ctx,
+          smA.data,
+          viewport,
+          plot,
+          floorDb,
+          dbToX,
+          "#38bdf8",
+          1.45,
+          true,
+          bins,
+          axisMeta,
+          nyq,
+          "rgba(56, 189, 248, 0.08)",
+        );
+      } else {
+        const singleSrc =
+          channelMode === "left" && rtaFrame.leftDb
+            ? rtaFrame.leftDb
+            : channelMode === "right" && rtaFrame.rightDb
+              ? rtaFrame.rightDb
+              : channelMode === "side" && rtaFrame.sideDb
+                ? rtaFrame.sideDb
+                : rtaFrame.midDb;
+        this.rawBuf.set(singleSrc.subarray(0, bins));
+        this.lastLiveHasSecondary = false;
+        const smA = applySmoothing(this.rawBuf, this.smoothBuf, bins, this.smoothBins);
+        this.smoothBins = smA.nextBins;
+        this.smoothBinsB = 0;
+
+        this.traceCurve(
+          ctx,
+          smA.data,
+          viewport,
+          plot,
+          floorDb,
+          dbToX,
+          "#f8fafc",
+          1.4,
+          true,
+          bins,
+          axisMeta,
+          nyq,
+          "rgba(248, 250, 252, 0.08)",
+        );
+      }
+    } else {
+      const sampledMeta: TileAxisMeta = {
+        freqAxis: "linear",
+        freqMinHz: 0,
+        freqMaxHz: viewport.nyquistHz,
+      };
+      const bins = tileManager.sampleColumnSlice(sampleTimeSec, this.rawBuf, sampledMeta);
+      if (bins > 1) {
+        const smA = applySmoothing(this.rawBuf, this.smoothBuf, bins, this.smoothBins);
+        this.smoothBins = smA.nextBins;
+        this.smoothBinsB = 0;
+        this.lastLiveHasSecondary = false;
+
+        const axisMeta: TileAxisMeta =
+          sampledMeta.freqMaxHz > 0
+            ? sampledMeta
+            : tileManager.getTileAxisMeta(viewport.nyquistHz);
+        this.lastLiveBins = bins;
+        this.lastLiveAxisMeta = axisMeta;
+        this.lastNyquistHz = viewport.nyquistHz;
+        this.traceCurve(
+          ctx,
+          smA.data,
+          viewport,
+          plot,
+          floorDb,
+          dbToX,
+          "#f8fafc",
+          1.4,
+          true,
+          bins,
+          axisMeta,
+          viewport.nyquistHz,
+          "rgba(248, 250, 252, 0.08)",
+        );
+      }
     }
 
     if (hovering) {
@@ -372,6 +531,22 @@ export class SliceLayer {
         this.frozen.axisMeta,
         this.frozen.nyquistHz,
       );
+      if (this.frozen.secondary && this.frozen.secondary.length > 1) {
+        this.traceCurve(
+          ctx,
+          this.frozen.secondary,
+          viewport,
+          plot,
+          floorDb,
+          dbToX,
+          "rgba(232, 121, 249, 0.78)",
+          1.25,
+          false,
+          this.frozen.secondary.length,
+          this.frozen.axisMeta,
+          this.frozen.nyquistHz,
+        );
+      }
       ctx.setLineDash([]);
     }
     ctx.restore();
@@ -406,6 +581,7 @@ export class SliceLayer {
     explicitLen?: number,
     axisMeta?: TileAxisMeta,
     sourceNyquistHz?: number,
+    fillColor = "rgba(248, 250, 252, 0.08)",
   ): void {
     const len = explicitLen ?? data.length;
     if (len < 2) return;
@@ -467,7 +643,7 @@ export class SliceLayer {
       ctx.lineTo(dbToX(floorDb), plot.y + plot.h);
       ctx.lineTo(dbToX(floorDb), plot.y);
       ctx.closePath();
-      ctx.fillStyle = "rgba(248, 250, 252, 0.08)";
+      ctx.fillStyle = fillColor;
       ctx.fill();
     }
   }

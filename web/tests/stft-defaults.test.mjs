@@ -3,9 +3,11 @@ import test from "node:test";
 import {
   clampZeroPadForWindow,
   defaultStftWindowSize,
+  encodeQuantizedDb,
   formatTimeSec,
   formatTimestampFull,
   formatWindowDurationMs,
+  parseRtaBuffer,
 } from "../src/bridge/protocol.ts";
 
 test("defaultStftWindowSize scales by sample rate tiers (~85 ms physical window)", () => {
@@ -55,4 +57,54 @@ test("formatTimestampFull always formats as hh:mm:ss.fff", () => {
   assert.equal(formatTimestampFull(74.952), "00:01:14.952");
   assert.equal(formatTimestampFull(3661.25), "01:01:01.250");
   assert.equal(formatTimestampFull(36000.009), "10:00:00.009");
+});
+
+test("parseRtaBuffer decodes TMR1 meter-only and full stereo 4-curve payloads", () => {
+  // 1. Meter-only 48-byte header
+  const meterBuf = new ArrayBuffer(48);
+  const mv = new DataView(meterBuf);
+  mv.setUint8(0, 0x54); mv.setUint8(1, 0x4d); mv.setUint8(2, 0x52); mv.setUint8(3, 0x31); // TMR1
+  mv.setUint32(4, 0x01, true); // stereo, no spectrum
+  mv.setUint32(8, 0, true);
+  mv.setFloat32(12, 24000, true);
+  mv.setFloat32(16, 0.8, true); // peakL
+  mv.setFloat32(20, 0.4, true); // peakR
+  mv.setFloat32(24, 0.5, true); // rmsL
+  mv.setFloat32(28, 0.2, true); // rmsR
+  mv.setFloat32(32, 0.6, true); // peakM
+  mv.setFloat32(36, 0.35, true); // rmsM
+  mv.setFloat32(40, 0.75, true); // correlation
+  mv.setFloat32(44, -0.5, true); // balance
+
+  const meter = parseRtaBuffer(meterBuf);
+  assert.ok(meter);
+  assert.equal(meter.isStereo, true);
+  assert.equal(meter.hasSpectrum, false);
+  assert.equal(meter.bins, 0);
+  assert.ok(Math.abs(meter.peakL - 0.8) < 1e-5);
+  assert.ok(Math.abs(meter.peakR - 0.4) < 1e-5);
+  assert.equal(meter.midDb, undefined);
+
+  // 2. Full stereo 4-curve payload (4 bins per curve)
+  const bins = 4;
+  const fullBuf = new ArrayBuffer(48 + 4 * bins * 2);
+  new Uint8Array(fullBuf, 0, 48).set(new Uint8Array(meterBuf));
+  const fv = new DataView(fullBuf);
+  fv.setUint32(4, 0x03, true); // stereo + hasSpectrum
+  fv.setUint32(8, bins, true);
+  const expectedDbs = [-12, -24, -6, -48];
+  for (let c = 0; c < 4; c++) {
+    const q = encodeQuantizedDb(expectedDbs[c]);
+    for (let b = 0; b < bins; b++) {
+      fv.setUint16(48 + (c * bins + b) * 2, q, true);
+    }
+  }
+  const full = parseRtaBuffer(fullBuf);
+  assert.ok(full);
+  assert.equal(full.hasSpectrum, true);
+  assert.equal(full.bins, bins);
+  assert.ok(Math.abs(full.midDb[0] - -12) < 0.02);
+  assert.ok(Math.abs(full.sideDb[0] - -24) < 0.02);
+  assert.ok(Math.abs(full.leftDb[0] - -6) < 0.02);
+  assert.ok(Math.abs(full.rightDb[0] - -48) < 0.02);
 });

@@ -1,23 +1,30 @@
 import {
   type AudioDocumentMeta,
   type AudioMetrics,
+  type ChannelMode,
   type ColormapId,
   type FrequencyScale,
   type PlaybackClockAnchor,
+  type StereoRtaFrame,
   formatPitchNote,
 } from "../bridge/protocol";
 import { type PlotRect, renderMinimapBitmap } from "./axis_drawing";
 import { InputController } from "./input_controller";
 import { OverlayLayer } from "./overlay_layer";
 import { blobToDataUrl, compositeCanvasToSrgbPngBlob } from "./png_export";
-import { SLICE_TILT_OPTIONS, SliceLayer, type SliceTilt } from "./slice_layer";
+import { SLICE_TILT_OPTIONS, SliceLayer, type SliceLiveMode, type SliceTilt } from "./slice_layer";
 import { type TileFetcher, TileManager } from "./tile_manager";
 import { MARGIN_LEFT, MARGIN_TOP, Viewport } from "./viewport";
 import { type OverviewMode, OverviewStripLayer } from "./waveform_strip";
 import { WebGLLayer } from "./webgl_layer";
 
 export { SLICE_TILT_OPTIONS };
-export type { OverviewMode, SliceTilt };
+export type { OverviewMode, SliceLiveMode, SliceTilt };
+export type RtaFetcher = (
+  docId: string,
+  timeSec: number,
+  signal?: AbortSignal,
+) => Promise<StereoRtaFrame | null>;
 
 export interface ToneMapParams {
   floorDb: number;
@@ -33,6 +40,8 @@ export interface ToneMapParams {
   showSliceSide: boolean;
   showSliceLeft: boolean;
   showSliceRight: boolean;
+  sliceLiveMode: SliceLiveMode;
+  channelMode: ChannelMode;
   stereoPanMode: boolean;
   showHarmonics: boolean;
   sliceTilt: SliceTilt;
@@ -104,6 +113,14 @@ export class SpectrogramRenderer {
 
   private doc: AudioDocumentMeta | null = null;
   private metrics: AudioMetrics | null = null;
+  private rtaFetcher: RtaFetcher | null = null;
+  private rtaFrame: StereoRtaFrame | null = null;
+  private rtaDocId: string | null = null;
+  private rtaLastReqMs = 0;
+  private rtaLastReqTimeMs = -1;
+  private rtaInflight = false;
+  private rtaPendingTimeSec: number | null = null;
+  private rtaReqSeq = 0;
   private params: ToneMapParams = {
     floorDb: -110,
     ceilingDb: 0,
@@ -118,6 +135,8 @@ export class SpectrogramRenderer {
     showSliceSide: true,
     showSliceLeft: false,
     showSliceRight: false,
+    sliceLiveMode: "single",
+    channelMode: "mono_mix",
     stereoPanMode: false,
     showHarmonics: false,
     sliceTilt: 0,
@@ -402,9 +421,23 @@ export class SpectrogramRenderer {
     this.invalidateViewport();
   }
 
+  setRtaFetcher(fetcher: RtaFetcher | null): void {
+    this.rtaFetcher = fetcher;
+    this.rtaLastReqTimeMs = -1;
+    this.rtaPendingTimeSec = null;
+    if (!fetcher) this.rtaFrame = null;
+    this.dirty = true;
+  }
+
   setDocument(meta: AudioDocumentMeta): void {
     this.doc = meta;
     this.metrics = null;
+    this.rtaFrame = null;
+    this.rtaDocId = null;
+    this.rtaLastReqTimeMs = -1;
+    this.rtaPendingTimeSec = null;
+    this.rtaInflight = false;
+    this.rtaReqSeq++;
     this.viewport.setBounds(meta.durationSec, meta.sampleRate);
     this.anchor = null;
     this.playheadSec = 0;
@@ -592,6 +625,18 @@ export class SpectrogramRenderer {
         this.dirty = true;
       }
 
+      if (
+        this.rtaPendingTimeSec !== null &&
+        !this.rtaInflight &&
+        now - this.rtaLastReqMs >= 15 &&
+        this.sliceVisible &&
+        this.doc
+      ) {
+        const nextT = this.rtaPendingTimeSec;
+        this.rtaPendingTimeSec = null;
+        this.scheduleRtaFetch(nextT, now);
+      }
+
       if (this.dirty) {
         this.dirty = false;
         this.renderFrame(now);
@@ -671,6 +716,9 @@ export class SpectrogramRenderer {
     );
 
     const sampleT = this.crosshair.active ? this.crosshair.timeSec : this.playheadSec;
+    if (this.sliceVisible && hasDoc && this.rtaFetcher) {
+      this.scheduleRtaFetch(sampleT, now);
+    }
     if (this.sliceVisible) this.slice?.render(
       plot,
       this.dpr,
@@ -686,6 +734,9 @@ export class SpectrogramRenderer {
         left: this.params.showEnvelope && this.params.showSliceLeft,
         right: this.params.showEnvelope && this.params.showSliceRight,
       },
+      this.params.sliceLiveMode,
+      this.params.channelMode,
+      this.rtaDocId === this.doc?.docId ? this.rtaFrame : null,
       hasDoc,
       this.anchor?.playing ?? false,
       this.crosshair.active,
@@ -695,6 +746,52 @@ export class SpectrogramRenderer {
     );
 
     this.drawOverview(plot, hasDoc, sampleT);
+  }
+
+  private scheduleRtaFetch(timeSec: number, nowMs: number): void {
+    const doc = this.doc;
+    const fetcher = this.rtaFetcher;
+    if (!doc || !fetcher) return;
+
+    const timeMs = Math.max(0, Math.round(timeSec * 1000));
+    if (this.rtaDocId === doc.docId && timeMs === this.rtaLastReqTimeMs) {
+      return;
+    }
+
+    if (this.rtaInflight || nowMs - this.rtaLastReqMs < 15) {
+      this.rtaPendingTimeSec = timeSec;
+      return;
+    }
+
+    this.rtaInflight = true;
+    this.rtaLastReqMs = nowMs;
+    this.rtaLastReqTimeMs = timeMs;
+    this.rtaPendingTimeSec = null;
+    const reqDocId = doc.docId;
+    const seq = this.rtaReqSeq;
+
+    void fetcher(reqDocId, timeSec)
+      .then((frame) => {
+        if (seq !== this.rtaReqSeq || this.doc?.docId !== reqDocId) return;
+        if (frame && frame.hasSpectrum) {
+          this.rtaFrame = frame;
+          this.rtaDocId = reqDocId;
+          this.dirty = true;
+        }
+      })
+      .catch(() => {
+        if (seq === this.rtaReqSeq && this.rtaLastReqTimeMs === timeMs) {
+          this.rtaLastReqTimeMs = -1;
+        }
+      })
+      .finally(() => {
+        this.rtaInflight = false;
+        if (this.rtaPendingTimeSec !== null && this.sliceVisible && this.doc?.docId === reqDocId) {
+          const nextT = this.rtaPendingTimeSec;
+          this.rtaPendingTimeSec = null;
+          this.scheduleRtaFetch(nextT, performance.now());
+        }
+      });
   }
 
   private drawOverview(plot: PlotRect, hasDoc: boolean, sampleT: number): void {

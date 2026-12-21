@@ -1,11 +1,13 @@
 <script lang="ts">
   import { i18n } from "../i18n/i18n.svelte";
-  import { SLICE_TILT_OPTIONS, type SliceTilt } from "../renderer/spectrogram_renderer";
+  import { SLICE_TILT_OPTIONS, type SliceLiveMode, type SliceTilt } from "../renderer/spectrogram_renderer";
 
   interface Props {
     hasDoc: boolean;
+    isStereo: boolean;
     hasSide: boolean;
     hasLR: boolean;
+    liveMode: SliceLiveMode;
     showEnvelope: boolean;
     showPeak: boolean;
     showAvg: boolean;
@@ -14,6 +16,7 @@
     showRight: boolean;
     tilt: SliceTilt;
     frozen: boolean;
+    onSetLiveMode: (mode: SliceLiveMode) => void;
     onToggleEnvelope: () => void;
     onTogglePeak: () => void;
     onToggleAvg: () => void;
@@ -26,8 +29,10 @@
 
   let {
     hasDoc,
+    isStereo,
     hasSide,
     hasLR,
+    liveMode,
     showEnvelope,
     showPeak,
     showAvg,
@@ -36,6 +41,7 @@
     showRight,
     tilt,
     frozen,
+    onSetLiveMode,
     onToggleEnvelope,
     onTogglePeak,
     onToggleAvg,
@@ -52,8 +58,8 @@
   export function openAt(clientX: number, clientY: number): void {
     if (!menuEl || !anchorEl) return;
 
-    const menuW = 210;
-    const menuH = 360;
+    const menuW = 216;
+    const menuH = 405;
     const left = Math.max(8, Math.min(clientX, window.innerWidth - menuW - 8));
     const top = Math.max(8, Math.min(clientY, window.innerHeight - menuH - 8));
 
@@ -98,6 +104,52 @@
   class="ctx-menu p-1.5 min-w-52 rounded-lg border border-slate-400/35 bg-surface/96 text-slate-100 shadow-2xl"
 >
   <div role="menu" tabindex="-1" aria-label={i18n.t("slice.title")}>
+    {#if isStereo}
+      <div class="grid grid-cols-3 gap-1 px-1.5 py-1">
+        <button
+          type="button"
+          role="menuitemradio"
+          aria-checked={liveMode === "single"}
+          class={`py-1 px-1.5 rounded border text-[11px] font-medium cursor-pointer transition-colors ${
+            liveMode === "single"
+              ? "border-slate-200/70 bg-slate-200/15 text-slate-50"
+              : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+          }`}
+          onclick={() => onSetLiveMode("single")}
+        >
+          {i18n.t("slice.live.single")}
+        </button>
+        <button
+          type="button"
+          role="menuitemradio"
+          aria-checked={liveMode === "lr"}
+          class={`py-1 px-1.5 rounded border text-[11px] font-mono cursor-pointer transition-colors ${
+            liveMode === "lr"
+              ? "border-emerald-400/70 bg-emerald-500/20 text-emerald-100"
+              : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+          }`}
+          onclick={() => onSetLiveMode("lr")}
+        >
+          L / R
+        </button>
+        <button
+          type="button"
+          role="menuitemradio"
+          aria-checked={liveMode === "ms"}
+          class={`py-1 px-1.5 rounded border text-[11px] font-mono cursor-pointer transition-colors ${
+            liveMode === "ms"
+              ? "border-sky-400/70 bg-sky-500/20 text-sky-100"
+              : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+          }`}
+          onclick={() => onSetLiveMode("ms")}
+        >
+          M / S
+        </button>
+      </div>
+
+      <div role="separator" class={sepCls}></div>
+    {/if}
+
     <button
       type="button"
       role="menuitemcheckbox"

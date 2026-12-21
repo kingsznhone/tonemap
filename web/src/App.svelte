@@ -9,6 +9,7 @@
     type FrequencyScale,
     type LodInfo,
     type SpectrogramConfig,
+    type StereoRtaFrame,
     type StereoScopeFrame,
     clampZeroPadForWindow,
     defaultStftWindowSize,
@@ -23,6 +24,7 @@
     type RendererDiagnostics,
     SLICE_TILT_OPTIONS,
     type SelectionBox,
+    type SliceLiveMode,
     type SliceTilt,
     SpectrogramRenderer,
   } from "./renderer/spectrogram_renderer";
@@ -74,6 +76,7 @@
   let showSliceSide = $state(true);
   let showSliceLeft = $state(false);
   let showSliceRight = $state(false);
+  let sliceLiveMode = $state<SliceLiveMode>("single");
   let showOverview = $state(true);
   let overviewMode = $state<OverviewMode>("all");
   let sliceTilt = $state<SliceTilt>(0);
@@ -124,7 +127,36 @@
 
   let configDebounceTimer = 0;
 
-  // Deduplicate identical per-frame TMS1 scope fetches shared by LevelMeter & Vectorscope
+  // Deduplicate identical per-frame TMR1 RTA/meter fetches shared by LevelMeter & 2D Slice
+  let rtaCacheKey = "";
+  let rtaCacheMs = 0;
+  let rtaCacheHasSpectrum = false;
+  let rtaCachePromise: Promise<StereoRtaFrame | null> | null = null;
+  function fetchRtaShared(
+    id: string,
+    tSec: number,
+    meterOnly = false,
+    signal?: AbortSignal,
+  ): Promise<StereoRtaFrame | null> {
+    const key = `${id}:${Math.round(tSec * 1000)}`;
+    const now = performance.now();
+    if (
+      rtaCachePromise &&
+      rtaCacheKey === key &&
+      now - rtaCacheMs < 14 &&
+      (meterOnly || rtaCacheHasSpectrum)
+    ) {
+      return rtaCachePromise;
+    }
+    const req = client.fetchStereoRta(id, tSec, meterOnly, signal);
+    rtaCacheKey = key;
+    rtaCacheMs = now;
+    rtaCacheHasSpectrum = !meterOnly;
+    rtaCachePromise = req;
+    return req;
+  }
+
+  // Deduplicate identical per-frame TMS1 scope fetches (Vectorscope)
   let scopeCacheKey = "";
   let scopeCacheMs = 0;
   let scopeCachePromise: Promise<StereoScopeFrame | null> | null = null;
@@ -414,6 +446,11 @@
     syncSliceCurves();
   }
 
+  function setSliceLiveMode(mode: SliceLiveMode): void {
+    sliceLiveMode = mode;
+    renderer?.updateParams({ sliceLiveMode: mode });
+  }
+
   function setSliceTilt(tilt: SliceTilt): void {
     sliceTilt = tilt;
     renderer?.updateParams({ sliceTilt });
@@ -519,7 +556,10 @@
     }
     stft = merged;
     if (patch.channelMode !== undefined) {
-      renderer?.updateParams({ stereoPanMode: stft.channelMode === "stereo_pan" });
+      renderer?.updateParams({
+        channelMode: stft.channelMode,
+        stereoPanMode: stft.channelMode === "stereo_pan",
+      });
     }
     // Auto-switch from Linear to Log when entering Wavelet / Synchrosqueezed mode
     if (
@@ -608,6 +648,9 @@
       },
     );
     renderer.setOverviewCanvas(showOverview ? (overviewCanvas ?? null) : null);
+    renderer.setRtaFetcher((id, tSec, signal) =>
+      isDemoMode ? Promise.resolve(null) : fetchRtaShared(id, tSec, false, signal),
+    );
 
     if (client.isNativeHost) {
       void client.getComputeInfo().then((info) => {
@@ -865,9 +908,10 @@
           channels={activeDoc?.channels ?? 2}
           {playing}
           getSampleTime={() => renderer?.getPlayheadTime() ?? 0}
-          fetchScope={(id, t) => fetchScopeShared(id, t)}
+          fetchRta={(id, t, sig) => fetchRtaShared(id, t, !showSlice, sig)}
         />
         {#if showSlice}
+          {@const isStereoDoc = (activeDoc?.channels ?? 0) >= 2}
           {@const hasSide = Boolean(metrics?.sideSpectrumDb && metrics.sideSpectrumDb.length > 1)}
           {@const hasLR = Boolean(
             metrics?.leftSpectrumDb &&
@@ -886,7 +930,19 @@
             }}
           >
             <span class="inline-flex items-center gap-1.5 shrink-0">
-              <span class="w-1.5 h-1.5 rounded-full bg-slate-50 inline-block" title={i18n.t("slice.live")}></span>
+              {#if isStereoDoc && sliceLiveMode === "lr"}
+                <span class="inline-flex items-center gap-0.5" title="L / R">
+                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span>
+                  <span class="w-1.5 h-1.5 rounded-full bg-red-400 inline-block"></span>
+                </span>
+              {:else if isStereoDoc && sliceLiveMode === "ms"}
+                <span class="inline-flex items-center gap-0.5" title="M / S">
+                  <span class="w-1.5 h-1.5 rounded-full bg-sky-400 inline-block"></span>
+                  <span class="w-1.5 h-1.5 rounded-full bg-pink-400 inline-block"></span>
+                </span>
+              {:else}
+                <span class="w-1.5 h-1.5 rounded-full bg-slate-50 inline-block" title={i18n.t("slice.live")}></span>
+              {/if}
               <span
                 class={`w-1.5 h-1.5 rounded-full bg-amber-500 inline-block transition-opacity ${showEnvelope && showSlicePeak ? "" : "opacity-25"}`}
                 title={i18n.t("slice.peak")}
@@ -974,6 +1030,7 @@
   <SliceContextMenu
     bind:this={sliceContextMenu}
     hasDoc={Boolean(activeDoc)}
+    isStereo={(activeDoc?.channels ?? 0) >= 2}
     hasSide={Boolean(metrics?.sideSpectrumDb && metrics.sideSpectrumDb.length > 1)}
     hasLR={Boolean(
       metrics?.leftSpectrumDb &&
@@ -981,6 +1038,7 @@
         metrics?.rightSpectrumDb &&
         metrics.rightSpectrumDb.length > 1,
     )}
+    liveMode={sliceLiveMode}
     {showEnvelope}
     showPeak={showSlicePeak}
     showAvg={showSliceAvg}
@@ -989,6 +1047,7 @@
     showRight={showSliceRight}
     tilt={sliceTilt}
     frozen={sliceFrozen}
+    onSetLiveMode={setSliceLiveMode}
     onToggleEnvelope={toggleSliceEnvelope}
     onTogglePeak={toggleSlicePeak}
     onToggleAvg={toggleSliceAvg}

@@ -165,6 +165,12 @@ struct ParsedScopeUri {
     double time_sec = 0.0;
 };
 
+struct ParsedRtaUri {
+    std::string doc_id;
+    double time_sec = 0.0;
+    bool meter_only = false;
+};
+
 std::optional<ParsedScopeUri> parse_scope_uri(const std::string& uri) {
     constexpr std::string_view kPrefix = "tonemap://scope/";
     if (uri.rfind(kPrefix, 0) != 0) return std::nullopt;
@@ -177,6 +183,30 @@ std::optional<ParsedScopeUri> parse_scope_uri(const std::string& uri) {
         ParsedScopeUri out;
         out.doc_id = rest.substr(0, slash);
         out.time_sec = std::stod(rest.substr(slash + 1)) * 0.001;
+        return out;
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+std::optional<ParsedRtaUri> parse_rta_uri(const std::string& uri) {
+    constexpr std::string_view kPrefix = "tonemap://rta/";
+    if (uri.rfind(kPrefix, 0) != 0) return std::nullopt;
+    std::string rest = uri.substr(kPrefix.size());
+    bool meter_only = false;
+    const size_t qpos = rest.find('?');
+    if (qpos != std::string::npos) {
+        const std::string query = rest.substr(qpos + 1);
+        meter_only = (query.find("meterOnly=1") != std::string::npos);
+        rest.resize(qpos);
+    }
+    const size_t slash = rest.find('/');
+    if (slash == std::string::npos || slash == 0 || slash + 1 >= rest.size()) return std::nullopt;
+    try {
+        ParsedRtaUri out;
+        out.doc_id = rest.substr(0, slash);
+        out.time_sec = std::stod(rest.substr(slash + 1)) * 0.001;
+        out.meter_only = meter_only;
         return out;
     } catch (...) {
         return std::nullopt;
@@ -295,6 +325,29 @@ struct AppState {
             std::vector<uint8_t> payload;
             try {
                 payload = engine->sample_stereo_scope(parsed.doc_id, parsed.time_sec);
+            } catch (...) {
+                // Still complete the deferred request on the UI thread.
+            }
+            post_ui([this, payload = std::move(payload), request = std::move(request),
+                     deferral = std::move(deferral)]() {
+                complete_scope_request(payload, request.get());
+                deferral->Complete();
+            });
+        });
+    }
+
+    void handle_rta_request(
+        const ParsedRtaUri& parsed,
+        ICoreWebView2WebResourceRequestedEventArgs* args) {
+        if (!env || !engine) return;
+        wil::com_ptr<ICoreWebView2Deferral> deferral;
+        if (FAILED(args->GetDeferral(&deferral))) return;
+        wil::com_ptr<ICoreWebView2WebResourceRequestedEventArgs> request = args;
+        if (!scope_worker) scope_worker = std::make_unique<SerialWorker>();
+        scope_worker->enqueue([this, parsed, request = std::move(request), deferral = std::move(deferral)]() mutable {
+            std::vector<uint8_t> payload;
+            try {
+                payload = engine->sample_stereo_rta(parsed.doc_id, parsed.time_sec, parsed.meter_only);
             } catch (...) {
                 // Still complete the deferred request on the UI thread.
             }
@@ -706,6 +759,8 @@ int run_native_host(Engine& engine, const HostOptions& options) {
                                         const std::string uri = wide_to_utf8(uri_w.get());
                                         if (auto parsed = parse_tile_uri(uri)) {
                                             raw_state->handle_tile_request(*parsed, args);
+                                        } else if (auto rta = parse_rta_uri(uri)) {
+                                            raw_state->handle_rta_request(*rta, args);
                                         } else if (auto scope = parse_scope_uri(uri)) {
                                             raw_state->handle_scope_request(*scope, args);
                                         } else if (uri.rfind("tonemap://app/", 0) == 0) {

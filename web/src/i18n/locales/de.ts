@@ -67,6 +67,7 @@ export const DE_DICT: Record<TranslationKey, string> = {
 
   "slice.title": "2D-Schnitt",
   "slice.live": "Live",
+  "slice.live.single": "Einzel",
   "slice.peak": "Peak",
   "slice.avg": "Schnitt",
   "slice.side": "Side",

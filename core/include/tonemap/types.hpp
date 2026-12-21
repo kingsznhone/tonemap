@@ -22,6 +22,9 @@ inline constexpr uint32_t kCompactMelTileRows = 2048;    // >= 8192 FFT projects
 inline constexpr std::array<char, 4> kTileMagic = {'T', 'M', 'T', '1'};
 inline constexpr std::array<char, 4> kTileMagicStereo = {'T', 'M', 'T', '2'};
 inline constexpr std::array<char, 4> kScopeMagic = {'T', 'M', 'S', '1'};
+inline constexpr std::array<char, 4> kRtaMagic = {'T', 'M', 'R', '1'};
+inline constexpr uint32_t kRtaFlagStereo = 0x01u;
+inline constexpr uint32_t kRtaFlagHasSpectrum = 0x02u;
 
 enum class TransformMode : uint8_t {
     Stft = 0,
@@ -325,6 +328,11 @@ struct TileHeader {
     cfg.wavelet_bins_per_octave = std::clamp(cfg.wavelet_bins_per_octave, 12u, 96u);
     cfg.wavelet_vqt_gamma = std::clamp(cfg.wavelet_vqt_gamma, 0.0f, 40.0f);
     return cfg;
+}
+
+inline void append_le_u16(std::vector<uint8_t>& out, uint16_t v) {
+    out.push_back(static_cast<uint8_t>(v & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
 }
 
 inline void append_le_u32(std::vector<uint8_t>& out, uint32_t v) {

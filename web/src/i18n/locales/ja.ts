@@ -67,6 +67,7 @@ export const JA_DICT: Record<TranslationKey, string> = {
 
   "slice.title": "2D 断面",
   "slice.live": "リアルタイム",
+  "slice.live.single": "単線",
   "slice.peak": "ピーク",
   "slice.avg": "平均",
   "slice.side": "Side",

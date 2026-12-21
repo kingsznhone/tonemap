@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { StereoScopeFrame } from "../bridge/protocol";
+  import type { StereoRtaFrame } from "../bridge/protocol";
   import { ScopeSamplingGate, scopeResponseMatches } from "../renderer/ScopeSampling";
 
   interface Props {
@@ -8,10 +8,10 @@
     channels: number;
     playing: boolean;
     getSampleTime: () => number;
-    fetchScope: (docId: string, timeSec: number, signal?: AbortSignal) => Promise<StereoScopeFrame | null>;
+    fetchRta: (docId: string, timeSec: number, signal?: AbortSignal) => Promise<StereoRtaFrame | null>;
   }
 
-  let { docId, channels, playing, getSampleTime, fetchScope }: Props = $props();
+  let { docId, channels, playing, getSampleTime, fetchRta }: Props = $props();
 
   const isMono = $derived(channels === 1);
 
@@ -60,34 +60,22 @@
     holdTimer[1] = 0;
   }
 
-  function measureFrame(frame: StereoScopeFrame): void {
-    const samples = frame.samples;
-    const n = frame.count;
-    if (n <= 0 || samples.length < n * 2) return;
-
-    let peakL = 0;
-    let peakR = 0;
-    let sumSqL = 0;
-    let sumSqR = 0;
-    for (let i = 0; i < n; i++) {
-      const l = samples[i * 2]!;
-      const r = samples[i * 2 + 1]!;
-      const al = Math.abs(l);
-      const ar = Math.abs(r);
-      if (al > peakL) peakL = al;
-      if (ar > peakR) peakR = ar;
-      sumSqL += l * l;
-      sumSqR += r * r;
+  function measureFrame(frame: StereoRtaFrame): void {
+    if (isMono || !frame.isStereo) {
+      targetPeak[0] = linToDb(frame.peakM);
+      targetRms[0] = linToDb(frame.rmsM);
+      targetPeak[1] = targetPeak[0];
+      targetRms[1] = targetRms[0];
+    } else {
+      targetPeak[0] = linToDb(frame.peakL);
+      targetRms[0] = linToDb(frame.rmsL);
+      targetPeak[1] = linToDb(frame.peakR);
+      targetRms[1] = linToDb(frame.rmsR);
     }
-    const rmsL = Math.sqrt(sumSqL / n);
-    const rmsR = Math.sqrt(sumSqR / n);
 
-    targetPeak[0] = linToDb(peakL);
-    targetRms[0] = linToDb(rmsL);
-    targetPeak[1] = isMono ? targetPeak[0] : linToDb(peakR);
-    targetRms[1] = isMono ? targetRms[0] : linToDb(rmsR);
-
-    const maxPeak = isMono ? targetPeak[0]! : Math.max(targetPeak[0]!, targetPeak[1]!);
+    const maxPeak = isMono || !frame.isStereo
+      ? targetPeak[0]!
+      : Math.max(targetPeak[0]!, targetPeak[1]!);
     if (maxPeak >= -0.05) clipped = true;
     readoutDb = maxPeak > MIN_DB ? maxPeak : null;
   }
@@ -242,7 +230,7 @@
           inflight = true;
           const reqDoc = docId;
           const requestedMs = performance.now();
-          void fetchScope(reqDoc, tSec)
+          void fetchRta(reqDoc, tSec)
             .then((frame) => {
               inflight = false;
               if (disposed || reqDoc !== docId || !playing) return;

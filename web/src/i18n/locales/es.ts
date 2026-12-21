@@ -67,6 +67,7 @@ export const ES_DICT: Record<TranslationKey, string> = {
 
   "slice.title": "Corte 2D",
   "slice.live": "Vivo",
+  "slice.live.single": "Simple",
   "slice.peak": "Pico",
   "slice.avg": "Prom.",
   "slice.side": "Side",
