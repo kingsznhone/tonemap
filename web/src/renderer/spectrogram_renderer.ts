@@ -457,6 +457,7 @@ export class SpectrogramRenderer {
   }
 
   setDocument(meta: AudioDocumentMeta): void {
+    this.input.cancelActiveDrag();
     this.doc = meta;
     this.metrics = null;
     this.rtaFrame = null;
@@ -471,6 +472,11 @@ export class SpectrogramRenderer {
     this.activeSelection = null;
     this.loopRange = null;
     this.bandpassRange = null;
+    this.pinnedHarmonicHz = null;
+    this.pointerPlotX = -1;
+    this.pointerPlotY = -1;
+    this.crosshair.active = false;
+    this.slice?.clearSliceHover();
     this.slice?.resetSmoothing();
     this.tileManager.setDocument(meta.docId, meta.initialGenerationId, meta.lodLevels);
     this.invalidateAll();

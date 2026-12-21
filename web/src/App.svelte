@@ -311,13 +311,36 @@
     queueMicrotask(() => renderer?.resize());
   });
 
+  let openReqSeq = 0;
+
   async function openPath(filePath: string): Promise<void> {
     if (!filePath) return;
+    const reqSeq = ++openReqSeq;
+    ++playbackReqSeq;
+    window.clearTimeout(configDebounceTimer);
     isDemoMode = false;
     liveMessage = i18n.t("status.opening", { name: filePath.split(/[\\/]/).pop() ?? filePath });
     try {
-      if (activeDoc) void client.closeDocument(activeDoc.docId).catch(() => {});
+      const prevDoc = activeDoc;
+      if (prevDoc) {
+        activeDoc = null;
+        playing = false;
+        soloBox = null;
+        pinnedHarmonicHz = null;
+        clipIdx = -1;
+        void client.closeDocument(prevDoc.docId).catch(() => {});
+      }
+      rtaCacheKey = "";
+      rtaCachePromise = null;
+      scopeCacheKey = "";
+      scopeCachePromise = null;
+
       const meta = await client.openDocument(filePath);
+      if (reqSeq !== openReqSeq) {
+        void client.closeDocument(meta.docId).catch(() => {});
+        return;
+      }
+
       const nextWindowSize = windowSizeCustomized ? stft.windowSize : defaultStftWindowSize(meta.sampleRate);
       const nextChannelMode =
         meta.channels <= 1 && stft.channelMode !== "mono_mix" ? "mono_mix" : stft.channelMode;
@@ -333,6 +356,10 @@
         stereoPanMode: stft.channelMode === "stereo_pan",
       });
       const configured = await client.configureSpectrogram(meta.docId, stft);
+      if (reqSeq !== openReqSeq) {
+        void client.closeDocument(meta.docId).catch(() => {});
+        return;
+      }
       meta.initialGenerationId = configured.generationId;
       meta.lodLevels = configured.lodLevels;
 
@@ -342,28 +369,44 @@
       decodeProgress = 0;
       playing = false;
       soloBox = null;
+      pinnedHarmonicHz = null;
       clipIdx = -1;
       renderer?.setDocument(meta);
       renderer?.setLoopEnabled(loopEnabled);
       if (client.isNativeHost) {
+        void client.setBandpass(meta.docId, false, 20, 20000, bandpassSlopeDb).catch(() => {});
         void client.setLoopEnabled(meta.docId, loopEnabled).catch(() => {});
         void client.setChannelMode(stft.channelMode).catch(() => {});
         void client.setVolume(volumePct / 100).catch(() => {});
       }
       liveMessage = i18n.t("status.loaded", { name: meta.filePath.split(/[\\/]/).pop() ?? meta.filePath });
     } catch (err) {
-      liveMessage = i18n.t("status.openFailed", { msg: err instanceof Error ? err.message : String(err) });
+      if (reqSeq === openReqSeq) {
+        liveMessage = i18n.t("status.openFailed", { msg: err instanceof Error ? err.message : String(err) });
+      }
     }
   }
 
   function loadDemoSignal(): void {
+    ++openReqSeq;
+    ++playbackReqSeq;
+    window.clearTimeout(configDebounceTimer);
+    if (activeDoc && !isDemoMode && client.isNativeHost) {
+      void client.closeDocument(activeDoc.docId).catch(() => {});
+    }
+    rtaCacheKey = "";
+    rtaCachePromise = null;
+    scopeCacheKey = "";
+    scopeCachePromise = null;
     isDemoMode = true;
     const demoMeta = createDemoDocumentMeta();
     activeDoc = demoMeta;
     currentLodLevels = demoMeta.lodLevels;
     metrics = null;
     decodeProgress = null;
+    playing = false;
     soloBox = null;
+    pinnedHarmonicHz = null;
     clipIdx = -1;
     renderer?.setDocument(demoMeta);
     liveMessage = i18n.t("status.demoLoaded");

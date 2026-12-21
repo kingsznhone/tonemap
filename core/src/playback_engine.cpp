@@ -293,6 +293,16 @@ struct PlaybackEngine::Impl {
         }
     }
 
+    void reset_session_state_locked() {
+        bp_enabled.store(false, std::memory_order_relaxed);
+        bp_version.fetch_add(1, std::memory_order_release);
+        has_selection.store(false, std::memory_order_release);
+        loop_start_sample.store(0, std::memory_order_release);
+        loop_end_sample.store(0, std::memory_order_release);
+        played_sample_pos.store(0, std::memory_order_release);
+        reached_eof.store(false, std::memory_order_release);
+    }
+
     void stop_device_locked() {
         playing.store(false, std::memory_order_release);
         feeder_stop.store(true, std::memory_order_release);
@@ -551,6 +561,14 @@ PlaybackClockAnchor PlaybackEngine::play(
         return impl_->make_anchor_nolock(doc_id, sr);
     }
 
+    if (doc_changed) {
+        impl_->bp_enabled.store(false, std::memory_order_relaxed);
+        impl_->bp_version.fetch_add(1, std::memory_order_release);
+        impl_->has_selection.store(false, std::memory_order_release);
+        impl_->loop_start_sample.store(0, std::memory_order_release);
+        impl_->loop_end_sample.store(0, std::memory_order_release);
+    }
+
     if (selection_range.has_value() && selection_range->second > selection_range->first + 0.01) {
         impl_->loop_start_sample.store(
             std::max<int64_t>(0, static_cast<int64_t>(std::llround(selection_range->first * static_cast<double>(sr)))),
@@ -560,8 +578,6 @@ PlaybackClockAnchor PlaybackEngine::play(
             std::memory_order_release);
         impl_->has_selection.store(true, std::memory_order_release);
     } else if (selection_range.has_value()) {
-        impl_->has_selection.store(false, std::memory_order_release);
-    } else if (doc_changed) {
         impl_->has_selection.store(false, std::memory_order_release);
     }
 
@@ -643,6 +659,7 @@ void PlaybackEngine::stop_if_document(const std::string& doc_id) {
     std::lock_guard<std::mutex> lock(impl_->ctrl_mutex);
     if (impl_->active_doc_id == doc_id) {
         impl_->stop_device_locked();
+        impl_->reset_session_state_locked();
         impl_->active_doc_id.clear();
         impl_->decoder.reset();
     }
@@ -651,6 +668,7 @@ void PlaybackEngine::stop_if_document(const std::string& doc_id) {
 void PlaybackEngine::stop() {
     std::lock_guard<std::mutex> lock(impl_->ctrl_mutex);
     impl_->stop_device_locked();
+    impl_->reset_session_state_locked();
     impl_->active_doc_id.clear();
     impl_->decoder.reset();
 }
