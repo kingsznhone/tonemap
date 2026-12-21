@@ -213,6 +213,18 @@ std::optional<std::string> RpcDispatcher::handle_message(const std::string& json
     const json id = req["id"];
 
     try {
+        if (method == "system.computeInfo") {
+            const auto info = engine_.compute_backend_info();
+            const char* kind_str = "cpu";
+            if (info.kind == ComputeBackendKind::VulkanDiscrete) kind_str = "vulkan_discrete";
+            else if (info.kind == ComputeBackendKind::VulkanIntegrated) kind_str = "vulkan_integrated";
+            return make_ok(id, {
+                {"kind", kind_str},
+                {"deviceName", info.device_name},
+                {"apiVersion", info.api_version},
+            }).dump();
+        }
+
         if (method == "dialog.openAudio") {
             const bool multiple = params.value("multiple", false);
             std::vector<std::string> paths;

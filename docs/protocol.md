@@ -16,6 +16,8 @@
 
 | Method | 参数摘要 | 返回摘要 |
 | :--- | :--- | :--- |
+| `system.computeInfo` | `{}` | `ComputeBackendInfo`（`{ kind: "vulkan_discrete" \| "vulkan_integrated" \| "cpu", deviceName: string, apiVersion: string }`） |
+| `viewport.setActiveTiles` | `{ docId, generationId, lod, minTx, maxTx, rtaLod? }`（单向通知，无 `id`） | 无返回（实时中止跨缩放跳过或滑出视口的在途瓦片） |
 | `dialog.openAudio` | `{ multiple?: boolean }` | `{ paths: string[] }` |
 | `document.open` | `{ path: string }` | `AudioDocumentMeta`（含 `docId`, `filePath`, `title`, `artist`, `album`, `durationSec`, `sampleRate`, `channels`, `bitDepth`, `bitrate`, `codec`, `streams[]`, `initialGenerationId`, `lodLevels[]`） |
 | `document.close` | `{ docId: string }` | `{ closed: boolean }` |
@@ -27,12 +29,13 @@
 | `playback.setVolume` | `{ gain: number }`（UI 范围 `0.0 .. 1.5`，C++ 钳位至 `0.0 .. 2.0`） | `{ ok: boolean }` |
 | `export.png` | `{ defaultName: string, base64OrBlobPath: string }` | `{ savedPath: string }` |
 
-> 注：`StreamInfo` 包含 `index, codec, sampleRate, channels, bitDepth, bitrate, language, title`；`LodInfo` 包含 `lod, tileWidth, tileHeight, numTiles, totalColumns, stepSec, freqAxis ("linear" | "log"), freqMinHz, freqMaxHz`；`PlaybackClockAnchor` 包含 `docId, playing, audioTimeSec, hostMonoMs, playbackRate`。
+> 注：`StreamInfo` 包含 `index, codec, sampleRate, channels, bitDepth, bitrate, language, title`；`LodInfo` 包含 `lod, tileWidth, tileHeight, numTiles, totalColumns, stepSec, windowSize, freqAxis ("linear" | "log" | "mel"), freqMinHz, freqMaxHz`；`PlaybackClockAnchor` 包含 `docId, playing, audioTimeSec, hostMonoMs, playbackRate`。
 
 ### 1.3 `SpectrogramConfig` 结构
 
 ```typescript
 type TransformMode = "stft" | "multires" | "wavelet" | "reassigned";
+type AdaptiveBias = "balanced" | "transient" | "frequency";
 type WindowFunction = "hann" | "hamming" | "blackman_harris" | "kaiser" | "flat_top";
 type ChannelMode = "mono_mix" | "left" | "right" | "mid" | "side" | "channel_index" | "stereo_pan";
 
@@ -40,14 +43,18 @@ interface SpectrogramConfig {
   streamIndex: number;
   channelMode: ChannelMode;
   channelIndex?: number;
-  transformMode: TransformMode;       // GUI / CLI 默认 "reassigned" (SSWT)；C++ Core 默认回退 "stft"
-  windowSize: number;                 // Core 钳位 256..16384（UI 暴露 512..16384）
-  zeroPadFactor: 1 | 2 | 4;
+  transformMode: TransformMode;       // GUI / CLI 默认 "reassigned"；C++ Core 默认回退 "stft"
+  windowSize: number;                 // 128..32768（按采样率归一化默认约 85 ms）
+  zeroPadFactor: 1 | 2 | 4 | 8;       // 线性总 FFT 上限 262144（>= 8192 自动输出 2048 行紧凑 Mel 瓦片）
+  adaptiveWindow?: boolean;           // Per-LOD 缩放自适应 STFT / Multi-Res 窗长（GUI 默认 true）
+  adaptiveBias?: AdaptiveBias;        // "balanced" | "transient" | "frequency"
+  reassigned2d?: boolean;             // 2D 时频重分配（GUI 默认 true；STFT / Multi-Res / Wavelet 全支持）
   windowFn: WindowFunction;
   kaiserBeta?: number;                // 0.5..20.0，默认 8.6
   overlapRatio: number;               // 0.5 ~ 0.9375
   waveletQ?: number;                  // 4.0..48.0（UI 提供 12 | 24 | 36）
   waveletBinsPerOctave?: number;      // 12..96（UI 提供 24 | 48 | 72）
+  waveletVqtGamma?: number;           // 0..40 Hz，变 Q 低频 ERB 下限（默认 12 Hz）
 }
 ```
 
@@ -87,7 +94,7 @@ HTTP 状态约定：`200 OK` 返回瓦片载荷；文档或索引无效返回 `4
 | `0..3` | `char[4]` | `magic` | `"TMT1"`（单声道 16-bit dBFS）或 `"TMT2"`（立体声声像 RGBA8） |
 | `4..7` | `uint32` | `generation_id` | 当前配置代际编号 |
 | `8..11` | `uint32` | `width` | 时间列数（常规 `512`） |
-| `12..15` | `uint32` | `height` | 频率 Bin 数（线性 Hz 或对数 Hz，由 `LodInfo.freqAxis` 指定） |
+| `12..15` | `uint32` | `height` | 频率 Bin 数（线性 Hz / 对数 Hz / 紧凑 2048 行 Mel，由 `LodInfo.freqAxis` 指定） |
 | `16..23` | `float64` | `start_sec` | 首列中心时间戳（秒） |
 | `24..31` | `float64` | `step_sec` | 列间步进（秒） |
 
@@ -116,4 +123,4 @@ tonemap://scope/{docId}/{timeMs}
 
 ## 3. 播放时钟外推同步
 
-后端仅在状态变更及播放期间定期（约每 `500 ms`）推送 `PlaybackClockAnchor`；前端在 `requestAnimationFrame` 中按 `performance.now()` 本地单调时钟平滑外推播放头位置，漂移 `< 15 ms` 时不做突变，超过 `15 ms` 做半步缓动收敛（`> 150 ms` 直接对齐）。
+后端为每次跳转递增无锁 `seek_epoch` 并等待首批 `2048` 帧（~42 ms）预填进环形缓冲后再启播并返回 `PlaybackClockAnchor`；播放期间每 `500 ms` 定期推送校准锚点。前端按 `hostMonoMs` 单调性丢弃迟到的旧 `playback.sync`，并在 `requestAnimationFrame` 中按 `performance.now()` 本地单调时钟平滑外推播放头位置（漂移 `< 15 ms` 半步缓动收敛，避免冷跳转回跳与抖动）。

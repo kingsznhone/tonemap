@@ -167,6 +167,14 @@ export interface AudioMetrics {
   authenticity?: AudioAuthenticity;
 }
 
+export type ComputeBackendKind = "cpu" | "vulkan_discrete" | "vulkan_integrated";
+
+export interface ComputeBackendInfo {
+  kind: ComputeBackendKind;
+  deviceName: string;
+  apiVersion: string;
+}
+
 export interface PlaybackClockAnchor {
   docId: string;
   playing: boolean;

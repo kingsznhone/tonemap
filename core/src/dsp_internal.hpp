@@ -284,6 +284,60 @@ struct MelProjectionLut {
     }
 };
 
+struct ReassignWindowSet {
+    WindowData base;
+    std::vector<float> deriv;
+    std::vector<float> ramp;
+    double inv_enbw = 1.0;  // Parseval normalization: (sum g)^2 / (fft_size * sum g^2)
+};
+
+[[nodiscard]] ReassignWindowSet make_reassign_windows(
+    WindowFunction fn,
+    uint32_t win_len,
+    uint32_t fft_size,
+    float kaiser_beta);
+
+[[nodiscard]] inline float smoothstep_log(double f, double f0, double f1) noexcept {
+    if (f <= f0) return 0.0f;
+    if (f >= f1) return 1.0f;
+    const double u = std::log(f / f0) / std::log(f1 / f0);
+    return static_cast<float>(0.5 - 0.5 * std::cos(kPi * u));
+}
+
+[[nodiscard]] inline std::vector<float> make_tukey_window_shared(uint32_t n, double alpha = 0.25) {
+    std::vector<float> w(n, 1.0f);
+    if (n < 4u) return w;
+    const double edge = 0.5 * alpha * static_cast<double>(n - 1u);
+    for (uint32_t i = 0; i < n; ++i) {
+        const double d = static_cast<double>(i);
+        const double last = static_cast<double>(n - 1u);
+        if (d < edge) {
+            w[i] = static_cast<float>(0.5 * (1.0 - std::cos(kPi * d / edge)));
+        } else if (d > last - edge) {
+            w[i] = static_cast<float>(0.5 * (1.0 - std::cos(kPi * (last - d) / edge)));
+        }
+    }
+    return w;
+}
+
+[[nodiscard]] inline std::array<float, 31> make_decimate_fir_taps() noexcept {
+    std::array<float, 31> h{};
+    constexpr int M = 15;
+    constexpr double fc = 0.225;
+    double sum = 0.0;
+    for (int i = 0; i < 31; ++i) {
+        const int n = i - M;
+        const double sinc = (n == 0) ? (2.0 * fc) : (std::sin(kTwoPi * fc * n) / (kPi * n));
+        const double ph = kTwoPi * static_cast<double>(i) / 30.0;
+        const double bh = 0.35875 - 0.48829 * std::cos(ph)
+            + 0.14128 * std::cos(2.0 * ph) - 0.01168 * std::cos(3.0 * ph);
+        h[static_cast<size_t>(i)] = static_cast<float>(sinc * bh);
+        sum += sinc * bh;
+    }
+    for (float& v : h) v = static_cast<float>(v / sum);
+    return h;
+}
+
 [[nodiscard]] std::optional<RenderedTile> compute_tile_stft_reassigned(
     AudioDecoder& decoder,
     const SpectrogramConfig& cfg,

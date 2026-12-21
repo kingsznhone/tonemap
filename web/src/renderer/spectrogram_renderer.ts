@@ -202,6 +202,11 @@ export class SpectrogramRenderer {
       },
       onSeekClick: (tSec) => {
         this.playheadSec = tSec;
+        // Hold playhead cleanly at clicked position while native seek/prime finishes
+        if (this.anchor) {
+          this.anchor = { ...this.anchor, audioTimeSec: tSec, playing: false };
+          this.localAnchorMs = performance.now();
+        }
         this.callbacks.onSeekClick?.(tSec);
         this.dirty = true;
       },
@@ -416,6 +421,10 @@ export class SpectrogramRenderer {
 
   setPlaybackAnchor(anchor: PlaybackClockAnchor): void {
     if (!this.doc || anchor.docId !== this.doc.docId) return;
+    // Ignore stale async playback.sync events generated before a newer play()/seek() RPC anchor
+    if (this.anchor && anchor.hostMonoMs > 0 && this.anchor.hostMonoMs > 0 && anchor.hostMonoMs < this.anchor.hostMonoMs) {
+      return;
+    }
     const now = performance.now();
     if (this.anchor?.playing && anchor.playing) {
       const extrapolated = this.getExtrapolatedPlayhead(now);

@@ -1,5 +1,6 @@
 #include "tonemap/dsp.hpp"
 #include "dsp_internal.hpp"
+#include "vulkan/vulkan_compute.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -306,6 +307,19 @@ std::optional<RenderedTile> compute_tile(
         eff_cfg = sanitize_config(eff_cfg);
     }
 
+    // Try auto-probed Vulkan Compute backend (Discrete GPU -> Integrated GPU), falling back to CPU FFTW3
+    {
+        RenderedTile vk_tile;
+        const auto vk_res = vk::try_compute_tile(
+            decoder, eff_cfg, info, generation_id, tile_x, is_cancelled, vk_tile);
+        if (vk_res == vk::DispatchResult::Rendered) {
+            return vk_tile;
+        }
+        if (vk_res == vk::DispatchResult::Cancelled) {
+            return std::nullopt;
+        }
+    }
+
     if (eff_cfg.transform_mode == TransformMode::MultiRes) {
         return detail::compute_tile_multires(decoder, eff_cfg, info, generation_id, tile_x, is_cancelled);
     }
@@ -445,6 +459,18 @@ std::optional<RenderedTile> compute_tile(
     }
 
     return tile;
+}
+
+ComputeBackendInfo compute_backend_info() {
+    return vk::backend_info();
+}
+
+void set_gpu_compute_enabled(bool enabled) noexcept {
+    vk::set_enabled(enabled);
+}
+
+bool is_gpu_compute_enabled() noexcept {
+    return vk::is_enabled();
 }
 
 }  // namespace tonemap::dsp

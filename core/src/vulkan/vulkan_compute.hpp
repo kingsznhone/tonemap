@@ -1,0 +1,37 @@
+#pragma once
+
+#include "tonemap/audio_decoder.hpp"
+#include "tonemap/dsp.hpp"
+#include "tonemap/types.hpp"
+
+#include <cstdint>
+#include <functional>
+
+namespace tonemap::dsp::vk {
+
+enum class DispatchResult : uint8_t {
+    Rendered = 0,
+    Cancelled = 1,
+    FallbackCpu = 2,
+};
+
+/// Returns the auto-probed compute backend info (Vulkan Discrete -> Vulkan Integrated -> CPU FFTW3).
+[[nodiscard]] ComputeBackendInfo backend_info();
+
+/// Enables or disables GPU acceleration at runtime (default: true).
+void set_enabled(bool enabled) noexcept;
+[[nodiscard]] bool is_enabled() noexcept;
+
+/// Attempts to compute a single spectrogram tile on the Vulkan Compute backend.
+/// Returns Rendered on success, Cancelled if `is_cancelled()` triggered, or FallbackCpu if
+/// Vulkan is disabled/unavailable, the tile requires multi-hour sparse reading, or a GPU error occurs.
+[[nodiscard]] DispatchResult try_compute_tile(
+    AudioDecoder& decoder,
+    const SpectrogramConfig& eff_cfg,
+    const LodInfo& info,
+    uint32_t generation_id,
+    uint32_t tile_x,
+    const std::function<bool()>& is_cancelled,
+    RenderedTile& out_tile);
+
+}  // namespace tonemap::dsp::vk

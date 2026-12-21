@@ -2,7 +2,7 @@
 
 [English](./cli.md) &nbsp;|&nbsp; **简体中文**
 
-`tonemap` 是 Tonemap 的原生命令行工具（C++20 + FFmpeg + FFTW3 + libpng），与桌面端共享同一套 DSP 与母带分析内核，专为**批处理脚本、CI 质检、无头频谱出图以及 AI Agent 自动化音频分析**设计。
+`tonemap` 是 Tonemap 的原生命令行工具（C++20 + FFmpeg + Vulkan Compute / FFTW3 + libpng），与桌面端共享同一套 DSP 与母带分析内核，专为**批处理脚本、CI 质检、无头频谱出图以及 AI Agent 自动化音频分析**设计。
 
 ---
 
@@ -18,7 +18,7 @@
 
 ```bash
 tonemap version
-# 输出示例：Tonemap 1.0.0
+# 输出示例：Tonemap 1.1.0
 ```
 
 ---
@@ -218,7 +218,7 @@ tonemap analyze ./masters -r --pretty -o report.json
 
 ### 3.3 `tonemap render` — 无头频谱图 PNG 渲染
 
-调用核心多级 LOD 瓦片引擎直接生成 `libpng` 压缩的 RGB24 频谱图，无需启动窗口或 GPU 上下文。
+调用核心多级 LOD 瓦片引擎直接生成 `libpng` 压缩的 RGB24 频谱图，无需启动窗口（存在原生 Vulkan 独显/核显时自动 GPU 加速，否则无缝回退 CPU FFTW3）。
 
 ```text
 tonemap render <file> -o <out.png> [options]
@@ -231,7 +231,7 @@ tonemap render <file> -o <out.png> [options]
 | `-o, --output <png>` | 文件路径 | **必填** | 输出 PNG 路径（自动创建父目录） |
 | `--mode <name>` | `reassigned` (`sswt`) \| `wavelet` \| `multires` \| `stft` | `reassigned` | 时频变换引擎 |
 | `--window-size <N>` | `128` – `32768` 的 2 的幂（别名 `--fft-size`） | 按采样率自动归一化（约 85 ms） | STFT / 三段多分辨率的名义窗长 |
-| `--zero-pad <N>` | `1` \| `2` \| `4` | `1` | STFT / 多分辨率零填充倍率（线性总 FFT 上限 32768） |
+| `--zero-pad <N>` | `1` \| `2` \| `4` \| `8` | `1` | STFT / 多分辨率零填充倍率（最高 262144 点 FFT，经紧凑 2048 行 Mel 瓦片投影） |
 | `--adaptive` | 开关 | 关 | 开启 Per-LOD 缩放自适应 STFT / 多分辨率窗长 |
 | `--adaptive-bias <mode>` | `balanced` \| `transient` \| `frequency` | `balanced` | 自适应偏好（`transient` ÷2、`frequency` ×2，隐含 `--adaptive`） |
 | `--reassigned-2d` | 开关（别名 `--2d`） | 关 | 开启 2D 时频重分配（STFT / 三段多分辨率 / Wavelet 均支持） |

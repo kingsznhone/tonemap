@@ -9,7 +9,55 @@ add_library(tonemap_core STATIC
     src/dsp_transforms.cpp
     src/engine.cpp
     src/playback_engine.cpp
+    src/vulkan/vulkan_compute.cpp
 )
+
+if(TONEMAP_ENABLE_VULKAN)
+    find_package(VulkanHeaders CONFIG REQUIRED)
+    find_package(volk CONFIG REQUIRED)
+    find_package(glslang CONFIG REQUIRED)
+    find_path(VKFFT_INCLUDE_DIR "VkFFT/vkFFT.h" REQUIRED)
+    find_path(GLSLANG_C_INCLUDE_DIR "glslang_c_interface.h" PATH_SUFFIXES glslang/Include REQUIRED)
+
+    set(VK_SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/vulkan/shaders")
+    set(EMBEDDED_VK_SHADERS_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/embedded_vk_shaders.cpp")
+    set(VK_SHADER_FILES
+        "${VK_SHADER_DIR}/stft_window_pad.comp"
+        "${VK_SHADER_DIR}/stft_mag_mel.comp"
+        "${VK_SHADER_DIR}/multires_blend.comp"
+        "${VK_SHADER_DIR}/stft_reassign_2d.comp"
+        "${VK_SHADER_DIR}/mel_finalize.comp"
+        "${VK_SHADER_DIR}/decimate2.comp"
+        "${VK_SHADER_DIR}/morlet_window.comp"
+        "${VK_SHADER_DIR}/morlet_eval.comp"
+    )
+    add_custom_command(
+        OUTPUT "${EMBEDDED_VK_SHADERS_CPP}"
+        COMMAND ${CMAKE_COMMAND}
+            "-DSHADER_DIR=${VK_SHADER_DIR}"
+            "-DOUTPUT_CPP=${EMBEDDED_VK_SHADERS_CPP}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_shaders.cmake"
+        DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_shaders.cmake"
+            ${VK_SHADER_FILES}
+        COMMENT "Embedding Vulkan GLSL 450 compute shaders into tonemap_core"
+    )
+
+    target_sources(tonemap_core PRIVATE "${EMBEDDED_VK_SHADERS_CPP}")
+    target_compile_definitions(tonemap_core PRIVATE TONEMAP_ENABLE_VULKAN=1)
+    target_include_directories(tonemap_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_include_directories(tonemap_core SYSTEM PRIVATE
+        "${VKFFT_INCLUDE_DIR}"
+        "${GLSLANG_C_INCLUDE_DIR}"
+    )
+    target_link_libraries(tonemap_core PRIVATE
+        Vulkan::Headers
+        volk::volk
+        glslang::glslang
+        glslang::glslang-default-resource-limits
+        glslang::SPIRV
+    )
+endif()
 
 target_compile_definitions(tonemap_core
     PUBLIC

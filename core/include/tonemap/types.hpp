@@ -60,6 +60,18 @@ enum class ChannelMode : uint8_t {
     StereoPan = 6,
 };
 
+enum class ComputeBackendKind : uint8_t {
+    Cpu = 0,
+    VulkanDiscrete = 1,
+    VulkanIntegrated = 2,
+};
+
+struct ComputeBackendInfo {
+    ComputeBackendKind kind = ComputeBackendKind::Cpu;
+    std::string device_name = "CPU (FFTW3)";
+    std::string api_version;
+};
+
 struct SpectrogramConfig {
     uint32_t stream_index = 0;
     ChannelMode channel_mode = ChannelMode::MonoMix;

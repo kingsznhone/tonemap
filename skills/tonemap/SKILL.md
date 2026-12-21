@@ -50,6 +50,10 @@ tonemap render <file> -o <out.png> [options]
 
 Key options (all optional except `-o`):
 - `--mode`: `reassigned` (default) | `wavelet` | `multires` | `stft`
+- `--window-size <N>`: `128–32768` (default: auto ~85 ms by sample rate); `--zero-pad`: `1 | 2 | 4 | 8` (up to 262144 FFT)
+- `--adaptive` / `--adaptive-bias <balanced|transient|frequency>`: Per-LOD zoom-adaptive STFT / Multi-Res windowing
+- `--reassigned-2d` (alias `--2d`): enable 2D time-frequency reassignment (STFT / Multi-Res / Wavelet)
+- `--vqt-gamma <Hz>`: `0–40` (default `12`; ERB low-end transient floor for Wavelet / SSWT, `0` = pure Constant-Q)
 - `--scale`: `mel` (default) | `linear` | `log`
 - `--palette`: `inferno` (default) | `magma` | `rx_classic` | `viridis` | `sox` | `grayscale`
 - `--channel`: `mono` (default) | `stereo_pan` | `mid` | `side` | `left` | `right`

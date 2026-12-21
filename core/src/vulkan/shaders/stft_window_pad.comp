@@ -1,0 +1,33 @@
+#version 450
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(push_constant) uniform Params {
+    uint numFfts;
+    uint winLen;
+    uint fftSize;
+    uint pcmLen;
+    uint centerBase;
+} pc;
+
+layout(std430, binding = 0) readonly buffer PcmBuf { float pcm[]; };
+layout(std430, binding = 1) readonly buffer WinBuf { float win[]; };
+layout(std430, binding = 2) readonly buffer StartBuf { int starts[]; };
+layout(std430, binding = 3) writeonly buffer OutBuf { float outFft[]; };
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    uint total = pc.numFfts * pc.fftSize;
+    if (idx >= total) return;
+
+    uint f = idx / pc.fftSize;
+    uint i = idx - f * pc.fftSize;
+    uint outIdx = f * (pc.fftSize + 2u) + i;
+    if (i >= pc.winLen) {
+        outFft[outIdx] = 0.0;
+        return;
+    }
+
+    int sampleIdx = starts[pc.centerBase + f] + int(i);
+    float s = (sampleIdx >= 0 && uint(sampleIdx) < pc.pcmLen) ? pcm[sampleIdx] : 0.0;
+    outFft[outIdx] = s * win[i];
+}

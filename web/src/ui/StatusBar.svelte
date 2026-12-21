@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatFreqHz, formatTimeSec } from "../bridge/protocol";
+  import { type ComputeBackendInfo, formatFreqHz, formatTimeSec } from "../bridge/protocol";
   import { i18n } from "../i18n/i18n.svelte";
   import type { CrosshairReadout, RendererDiagnostics } from "../renderer/spectrogram_renderer";
 
@@ -8,9 +8,36 @@
     crosshair: CrosshairReadout;
     liveMessage: string;
     diag: RendererDiagnostics;
+    computeBackend?: ComputeBackendInfo | null;
   }
 
-  let { hasDoc, crosshair, liveMessage, diag }: Props = $props();
+  let { hasDoc, crosshair, liveMessage, diag, computeBackend = null }: Props = $props();
+
+  const backendBadge = $derived.by(() => {
+    if (!computeBackend) return null;
+    if (computeBackend.kind === "cpu") {
+      return {
+        short: "CPU",
+        title: computeBackend.deviceName || "CPU (FFTW3)",
+        cls: "text-slate-400 border-slate-500/30 bg-slate-500/10",
+      };
+    }
+    const clean = computeBackend.deviceName
+      .replace(/^NVIDIA\s+GeForce\s+/i, "")
+      .replace(/^AMD\s+Radeon(\(TM\))?\s+/i, "Radeon ")
+      .replace(/^Intel(\(R\))?\s+/i, "Intel ")
+      .replace(/\s+Laptop\s+GPU$/i, "")
+      .trim();
+    const shortName = clean.length > 22 ? `${clean.slice(0, 21)}…` : clean;
+    const isDiscrete = computeBackend.kind === "vulkan_discrete";
+    return {
+      short: `VK · ${shortName}`,
+      title: `Vulkan ${computeBackend.apiVersion} — ${computeBackend.deviceName} (${isDiscrete ? "Discrete GPU" : "Integrated GPU"})`,
+      cls: isDiscrete
+        ? "text-emerald-300 border-emerald-400/35 bg-emerald-500/10"
+        : "text-sky-300 border-sky-400/35 bg-sky-500/10",
+    };
+  });
 
   const cursorText = $derived.by(() => {
     if (!crosshair.active) {
@@ -27,6 +54,13 @@
     <p role="status" class="m-0 text-amber-200 truncate">{liveMessage}</p>
   </div>
   <div class="flex items-center gap-2 shrink-0 font-mono">
+    {#if backendBadge}
+      <span
+        class={`px-1.5 py-0.5 rounded border text-[11px] leading-none ${backendBadge.cls}`}
+        title={backendBadge.title}
+      >{backendBadge.short}</span>
+      <span class="opacity-35">|</span>
+    {/if}
     <span>LOD {diag.targetLod}{diag.inflightCount > 0 ? ` (${diag.inflightCount}…)` : ""}</span>
     <span class="opacity-35">|</span>
     <span>{diag.vramMb.toFixed(1)} MB ({diag.cachedTiles})</span>

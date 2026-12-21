@@ -1,6 +1,7 @@
 import {
   type AudioDocumentMeta,
   type AudioMetrics,
+  type ComputeBackendInfo,
   type LodInfo,
   type ParsedTile,
   type PlaybackClockAnchor,
@@ -139,6 +140,10 @@ export class TonemapClient {
     if (list.length === 0) return false;
     this.webview.postMessageWithAdditionalObjects({ type: "files.drop" }, list);
     return true;
+  }
+
+  getComputeInfo(): Promise<ComputeBackendInfo> {
+    return this.call("system.computeInfo");
   }
 
   openAudioDialog(multiple = false): Promise<{ paths: string[] }> {

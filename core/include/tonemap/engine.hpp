@@ -103,6 +103,9 @@ public:
         double time_sec,
         uint32_t max_points = 16384);
 
+    /// Returns the active compute backend (Vulkan Discrete / Vulkan Integrated / CPU FFTW3).
+    [[nodiscard]] ComputeBackendInfo compute_backend_info() const;
+
     // Playback control (delegated to miniaudio PlaybackEngine)
     [[nodiscard]] PlaybackClockAnchor playback_play(
         const std::string& doc_id,

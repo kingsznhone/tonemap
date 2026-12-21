@@ -74,12 +74,7 @@ void run_centered_r2c_complex(
     }
 }
 
-struct ReassignWindowSet {
-    WindowData base;
-    std::vector<float> deriv;
-    std::vector<float> ramp;
-    double inv_enbw = 1.0;  // Parseval normalization: (sum g)^2 / (fft_size * sum g^2)
-};
+}  // namespace
 
 ReassignWindowSet make_reassign_windows(
     WindowFunction fn,
@@ -142,6 +137,8 @@ ReassignWindowSet make_reassign_windows(
     ws.inv_enbw = 1.0 / std::max(enbw_total, 1.0);
     return ws;
 }
+
+namespace {
 
 inline void scatter_bilinear_2d(
     std::vector<float>& grid,
@@ -223,13 +220,6 @@ inline float sample_band_interp(const std::vector<float>& band_db, float pos) no
     const size_t i1 = std::min(i0 + 1, band_db.size() - 1);
     const float frac = clamped - static_cast<float>(i0);
     return band_db[i0] + (band_db[i1] - band_db[i0]) * frac;
-}
-
-inline float smoothstep_log(double f, double f0, double f1) noexcept {
-    if (f <= f0) return 0.0f;
-    if (f >= f1) return 1.0f;
-    const double u = std::log(f / f0) / std::log(f1 / f0);
-    return static_cast<float>(0.5 - 0.5 * std::cos(kPi * u));
 }
 
 /// 31-tap zero-phase Blackman-Harris windowed sinc low-pass FIR (fc = 0.225 * fs).

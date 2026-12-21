@@ -18,11 +18,11 @@ tonemap/
 ├── VERSION                    # 统一版本号唯一事实源（可由环境变量 TONEMAP_VERSION 覆盖）
 ├── CMakeLists.txt             # 顶层 CMake 构建入口（解析 VERSION / TONEMAP_VERSION）
 ├── CMakePresets.json          # Ninja + vcpkg 构建预设（debug / release，全静态链接）
-├── vcpkg.json                 # C++ 第三方依赖清单（FFmpeg / FFTW3 / libpng / miniaudio / nlohmann-json / Catch2 / WebView2 / WIL）
+├── vcpkg.json                 # C++ 第三方依赖清单（FFmpeg / FFTW3 / Vulkan-Headers / volk / glslang / VkFFT / libpng / miniaudio / nlohmann-json / Catch2 / WebView2 / WIL）
 ├── cmake/ci-triplets/         # Release-only vcpkg triplet 覆盖配置
 ├── LICENSE                    # GNU General Public License v3.0 (GPLv3)
 ├── .github/workflows/         # test.yml 与 release.yml 拆分的手动 / Release 三平台矩阵
-├── core/                      # 纯 C++20 引擎库、tonemap CLI 与 Catch2 单元测试
+├── core/                      # 纯 C++20 引擎库（含 src/vulkan/ 计算核心与内嵌 GLSL 450 着色器）、tonemap CLI 与 Catch2 单元测试
 ├── host/                      # 原生桌面宿主（Win32 WebView2 + 内嵌前端资源 + .rc 版本信息）
 ├── packaging/msix/            # MSIX 清单模板与多 DPI 商店资产生成器
 ├── scripts/
@@ -51,7 +51,7 @@ tonemap/
 
 ## 3. 本地开发、测试与打包（Windows）
 
-前置依赖：Visual Studio 2022（MSVC C++20）、CMake、Ninja、vcpkg、Node.js 22+、Windows SDK（`makepri.exe` / `makeappx.exe`，打包 MSIX 时使用）。
+前置依赖：Visual Studio 2022+（MSVC C++20）、CMake、Ninja、vcpkg、Node.js 22+、Windows SDK（`makepri.exe` / `makeappx.exe`，打包 MSIX 时使用）。**无需预先安装 LunarG Vulkan SDK**：`vulkan-headers`、`volk`、`glslang`、`vkfft` 均由 vcpkg 自动拉取静态构建，运行期动态探测 `vulkan-1.dll`（可通过 `-DTONEMAP_ENABLE_VULKAN=OFF` 在构建期关闭）。
 
 ```powershell
 # 1. 安装 C++ 静态依赖（首次执行，或更新 vcpkg.json 后）

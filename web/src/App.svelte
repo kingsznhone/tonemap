@@ -5,6 +5,7 @@
     type AudioDocumentMeta,
     type AudioMetrics,
     type ColormapId,
+    type ComputeBackendInfo,
     type FrequencyScale,
     type LodInfo,
     type SpectrogramConfig,
@@ -49,6 +50,7 @@
   let decodeProgress = $state<number | null>(null);
   let playing = $state(false);
   let isDemoMode = $state(false);
+  let computeBackend = $state<ComputeBackendInfo | null>(null);
   let soloBox = $state<SelectionBox | null>(null);
   let dragDepth = $state(0);
   let liveMessage = $state("");
@@ -78,7 +80,7 @@
     zeroPadFactor: 1,
     adaptiveWindow: true,
     adaptiveBias: "balanced",
-    reassigned2d: false,
+    reassigned2d: true,
     windowFn: "hann",
     kaiserBeta: 8.6,
     overlapRatio: 0.75,
@@ -254,13 +256,21 @@
     }
   }
 
+  let playbackReqSeq = 0;
+
   function playOrSeek(timeSec?: number): void {
     if (!activeDoc || isDemoMode) return;
+    const seq = ++playbackReqSeq;
     const loopRange: [number, number] | null = soloBox ? [soloBox.t0, soloBox.t1] : null;
     if (timeSec !== undefined && playing) {
-      void client.seek(activeDoc.docId, timeSec).then((a) => renderer?.setPlaybackAnchor(a));
+      void client.seek(activeDoc.docId, timeSec).then((a) => {
+        if (seq !== playbackReqSeq) return;
+        playing = a.playing;
+        renderer?.setPlaybackAnchor(a);
+      });
     } else {
       void client.play(activeDoc.docId, timeSec, loopRange).then((a) => {
+        if (seq !== playbackReqSeq) return;
         playing = a.playing;
         renderer?.setPlaybackAnchor(a);
       });
@@ -270,7 +280,9 @@
   async function togglePlayback(): Promise<void> {
     if (!activeDoc || isDemoMode) return;
     if (playing) {
+      const seq = ++playbackReqSeq;
       const a = await client.pause(activeDoc.docId);
+      if (seq !== playbackReqSeq) return;
       playing = a.playing;
       renderer?.setPlaybackAnchor(a);
     } else {
@@ -488,6 +500,12 @@
     );
     renderer.setOverviewCanvas(showOverview ? (overviewCanvas ?? null) : null);
 
+    if (client.isNativeHost) {
+      void client.getComputeInfo().then((info) => {
+        computeBackend = info;
+      }).catch(() => {});
+    }
+
       const unsubs = [
       client.on("file.dropped", ({ paths }) => {
         if (paths[0]) void openPath(paths[0]);
@@ -545,7 +563,11 @@
       onSetTransformMode: (mode) =>
         handleStftChange({
           transformMode: mode,
-          ...(mode === "wavelet" || mode === "reassigned" ? { reassigned2d: false } : {}),
+          ...(mode === "wavelet"
+            ? { reassigned2d: false }
+            : mode === "reassigned"
+              ? { reassigned2d: true }
+              : {}),
         }),
       onToggleHarmonics: () => {
         showHarmonics = !showHarmonics;
@@ -753,5 +775,5 @@
     {/if}
   </div>
 
-  <StatusBar hasDoc={Boolean(activeDoc)} {crosshair} {liveMessage} {diag} />
+  <StatusBar hasDoc={Boolean(activeDoc)} {crosshair} {liveMessage} {diag} {computeBackend} />
 </div>

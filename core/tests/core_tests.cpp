@@ -1369,3 +1369,92 @@ TEST_CASE("Multi-hour audio LOD pyramid, persistent seek, and sparse coarse-LOD 
         std::filesystem::remove(tmp, ec);
     }
 }
+
+TEST_CASE("Vulkan Compute backend auto-probes hardware GPU (never software) and matches CPU FFTW3 calibration", "[dsp][vulkan]") {
+    const auto info = tonemap::dsp::compute_backend_info();
+    REQUIRE(!info.device_name.empty());
+
+    // Never select CPU/software/Dozen wrapper devices when Vulkan is reported active
+    if (info.kind != tonemap::ComputeBackendKind::Cpu) {
+        std::string lower = info.device_name;
+        for (char& ch : lower) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        REQUIRE(lower.find("microsoft direct3d12") == std::string::npos);
+        REQUIRE(lower.find("microsoft basic render") == std::string::npos);
+        REQUIRE(lower.find("llvmpipe") == std::string::npos);
+        REQUIRE(lower.find("swiftshader") == std::string::npos);
+    }
+
+    // Verify CPU vs GPU parity across ALL 7 interactive modes (including odd last-tile width!)
+    const auto tmp = std::filesystem::temp_directory_path() / "tonemap_vk_parity_1khz.wav";
+    write_test_wav_16bit(tmp, 48000, 1.37, 1000.0);  // non-round duration creates odd-width last tile
+    const auto u8 = tmp.u8string();
+    const std::string path_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+
+    tonemap::AudioDecoder dec;
+    std::string err;
+    REQUIRE(dec.open(path_utf8, &err));
+
+    struct ParityCase {
+        tonemap::TransformMode mode;
+        uint32_t win;
+        uint32_t zp;
+        bool r2d;
+    };
+    const ParityCase cases[] = {
+        {tonemap::TransformMode::Stft, 2048, 1, false},
+        {tonemap::TransformMode::Stft, 4096, 2, false},   // Mel 2048
+        {tonemap::TransformMode::Stft, 2048, 1, true},
+        {tonemap::TransformMode::MultiRes, 2048, 1, false},
+        {tonemap::TransformMode::MultiRes, 2048, 1, true},
+        {tonemap::TransformMode::Wavelet, 2048, 1, false},
+        {tonemap::TransformMode::Reassigned, 2048, 1, false},
+        {tonemap::TransformMode::Reassigned, 2048, 1, true},
+    };
+
+    for (const auto& cs : cases) {
+        tonemap::SpectrogramConfig cfg{};
+        cfg.transform_mode = cs.mode;
+        cfg.window_size = cs.win;
+        cfg.zero_pad_factor = cs.zp;
+        cfg.reassigned_2d = cs.r2d;
+        cfg.overlap_ratio = 0.75f;
+        cfg.wavelet_q = 24.0f;
+        cfg.wavelet_bins_per_octave = 48;
+        cfg.wavelet_vqt_gamma = 12.0f;
+
+        const auto lods = tonemap::dsp::build_lod_pyramid(dec.total_samples(), dec.sample_rate(), cfg);
+        REQUIRE(!lods.empty());
+        const uint32_t fine_lod = static_cast<uint32_t>(lods.size() - 1u);
+        const uint32_t last_tx = lods[fine_lod].num_tiles - 1u;
+
+        // Render with GPU enabled (if available) and with CPU forced, then compare peak dB & row!
+        tonemap::dsp::set_gpu_compute_enabled(true);
+        auto gpu_tile = tonemap::dsp::compute_tile(dec, cfg, lods, 1u, fine_lod, last_tx);
+        tonemap::dsp::set_gpu_compute_enabled(false);
+        auto cpu_tile = tonemap::dsp::compute_tile(dec, cfg, lods, 1u, fine_lod, last_tx);
+        tonemap::dsp::set_gpu_compute_enabled(true);
+
+        REQUIRE(gpu_tile.has_value());
+        REQUIRE(cpu_tile.has_value());
+        REQUIRE(gpu_tile->header.width == cpu_tile->header.width);
+        REQUIRE(gpu_tile->header.height == cpu_tile->header.height);
+        REQUIRE(gpu_tile->quantized_db.size() == cpu_tile->quantized_db.size());
+
+        const uint32_t w = cpu_tile->header.width;
+        const uint32_t h = cpu_tile->header.height;
+        const uint32_t mid_x = w / 2u;
+        uint32_t cpu_best_y = 0, gpu_best_y = 0;
+        float cpu_best_db = -160.0f, gpu_best_db = -160.0f;
+        for (uint32_t y = 0; y < h; ++y) {
+            const float cdb = tonemap::decode_db(cpu_tile->quantized_db[static_cast<size_t>(y) * w + mid_x]);
+            const float gdb = tonemap::decode_db(gpu_tile->quantized_db[static_cast<size_t>(y) * w + mid_x]);
+            if (cdb > cpu_best_db) { cpu_best_db = cdb; cpu_best_y = y; }
+            if (gdb > gpu_best_db) { gpu_best_db = gdb; gpu_best_y = y; }
+        }
+        REQUIRE(std::abs(static_cast<int>(gpu_best_y) - static_cast<int>(cpu_best_y)) <= 1);
+        REQUIRE(gpu_best_db == Catch::Approx(cpu_best_db).margin(0.35f));
+    }
+
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}

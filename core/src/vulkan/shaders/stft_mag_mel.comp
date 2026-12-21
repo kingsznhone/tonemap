@@ -1,0 +1,78 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(push_constant) uniform Params {
+    uint width;
+    uint colBase;
+    uint batchCols;
+    uint subFrames;
+    uint srcBins;
+    uint outRows;
+    uint useMel;
+    float invGc;
+    float invGcTwo;
+} pc;
+
+struct MelRowSpan {
+    uint k0;
+    uint k1;
+    float frac;
+    uint pool;
+};
+
+layout(std430, binding = 0) readonly buffer SpecBuf { vec2 spec[]; };
+layout(std430, binding = 1) readonly buffer MelLutBuf { MelRowSpan spans[]; };
+layout(std430, binding = 2) writeonly buffer OutTileBuf { uint outQ[]; };
+
+float binDb(uint base, uint k) {
+    vec2 c = spec[base + k];
+    float sc = (k == 0u || k + 1u == pc.srcBins) ? pc.invGc : pc.invGcTwo;
+    float amp = max(length(c) * sc, 1e-8);
+    return 20.0 * log(amp) * 0.4342944819032518;
+}
+
+float colRowDb(uint localCol, uint y) {
+    float best = -160.0;
+    for (uint s = 0u; s < pc.subFrames; ++s) {
+        uint base = (localCol * pc.subFrames + s) * pc.srcBins;
+        float v;
+        if (pc.useMel == 0u) {
+            v = binDb(base, y);
+        } else {
+            MelRowSpan sp = spans[y];
+            if (sp.pool == 0u) {
+                v = mix(binDb(base, sp.k0), binDb(base, sp.k1), sp.frac);
+            } else {
+                v = binDb(base, sp.k0);
+                for (uint k = sp.k0 + 1u; k <= sp.k1; ++k) {
+                    v = max(v, binDb(base, k));
+                }
+            }
+        }
+        best = max(best, v);
+    }
+    return best;
+}
+
+uint encodeDb(float db) {
+    float norm = clamp((db + 160.0) / 180.0, 0.0, 1.0);
+    return uint(round(norm * 65535.0));
+}
+
+void main() {
+    uint gx = gl_GlobalInvocationID.x;
+    uint y = gl_GlobalInvocationID.y;
+    uint batchHalfW = (pc.batchCols + 1u) / 2u;
+    if (gx >= batchHalfW || y >= pc.outRows) return;
+
+    uint lx0 = gx * 2u;
+    uint lx1 = min(lx0 + 1u, pc.batchCols - 1u);
+    float db0 = colRowDb(lx0, y);
+    float db1 = colRowDb(lx1, y);
+
+    uint q0 = encodeDb(db0);
+    uint q1 = encodeDb(db1);
+    uint outHalfW = (pc.width + 1u) / 2u;
+    uint outGx = (pc.colBase / 2u) + gx;
+    outQ[y * outHalfW + outGx] = (q0 & 0xFFFFu) | ((q1 & 0xFFFFu) << 16u);
+}

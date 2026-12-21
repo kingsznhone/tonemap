@@ -10,7 +10,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/kingsznhone/tonemap/releases"><img src="https://img.shields.io/badge/version-v1.0.1-f59e0b?style=flat-square" alt="Version v1.0.1" /></a>
+    <a href="https://github.com/kingsznhone/tonemap/releases"><img src="https://img.shields.io/badge/version-v1.1.0-f59e0b?style=flat-square" alt="Version v1.1.0" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-10b981?style=flat-square" alt="License GPLv3" /></a>
     <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0284c7?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11" />
     <img src="https://img.shields.io/badge/Linux-x64%20CLI-475569?style=flat-square&logo=linux&logoColor=white" alt="Linux x64 CLI" />
@@ -27,7 +27,7 @@
 
 > [!TIP]
 > **Free & Open Source · Support Ongoing Development**
-> Tonemap is 100% free and open source under **GPLv3** — standalone ~20 MB portable builds are always available on [GitHub Releases](https://github.com/kingsznhone/tonemap/releases).
+> Tonemap is 100% free and open source under **GPLv3** — standalone ~23 MB portable builds are always available on [GitHub Releases](https://github.com/kingsznhone/tonemap/releases).
 > If Tonemap helps your audio workflow, consider supporting continued development by purchasing it on the [**Microsoft Store**](https://apps.microsoft.com/detail/9NBNGCPGL5B7), which also includes **automatic updates** and **out-of-the-box global `tonemap` CLI registration**.
 
 ---
@@ -54,11 +54,15 @@
 
 ## Highlights
 
+- **Auto-Probed Vulkan Compute GPU Backend (with Zero-Dependency CPU Fallback)**
+  - Automatically detects hardware GPUs at runtime via dynamic `volk` loading (**Discrete GPU → Integrated GPU → CPU FFTW3 fallback**, strictly filtering out software renderers and D3D12 translation layers) with zero external `vulkan-1.dll` dependency.
+  - Powered by `VkFFT` + 8 embedded GLSL 450 compute shaders, delivering **10×–28× end-to-end speedups** on 2D Reassignment, Multi-Res STFT, and VQT Wavelet tiles, with a live hardware badge (`VK · <GPU>` / `CPU`) in the status bar.
 - **Four High-Precision Time-Frequency Engines (`Ctrl+1..4`)**
-  - **Synchrosqueezed Variable-Q Wavelet (SSWT + VQT, default)**: Combines ERB Variable-Q Morlet filtering (default `γ = 12 Hz` for crisp sub-100 Hz kick transients without low-end smearing) with instantaneous-frequency ridge squeezing and optional **2D Time-Frequency Reassignment**.
-  - Also includes **Variable-Q / Constant-Q Complex Morlet Wavelet**, **3-Band Relative Multi-Resolution STFT** (`<750 Hz: 2×`, `750 Hz–3 kHz: 1×`, `>3 kHz: ½×`), and **Classic STFT** (Per-LOD zoom-adaptive window sizing, optional **Auger–Flandrin 2D Reassignment**, sample-rate-normalized defaults, `128–32768` window sizes, up to `4×` zero-padding, 5 window functions).
-- **Zero-Latency WebGL2 GPU Tonemapping**
-  - Map-grade smooth zooming at 60–240 fps; adjust `Floor`, `Ceiling`, `Gamma`, and 6 scientific colormaps with zero recomputation latency, and export WYSIWYG high-resolution PNG spectrograms.
+  - **2D Reassigned Variable-Q Wavelet (VQT + 2D Reassignment, default)**: Combines ERB Variable-Q Morlet filtering (default `γ = 12 Hz` for crisp sub-100 Hz kick transients), close-zoom LOD 8–9 (`~0.24 ms`) with `±45 ms` physical-time halo, and **2D Time-Frequency Reassignment ON by default** (switchable to 1D SSWT or Smooth Morlet).
+  - Also includes **3-Band Relative Multi-Resolution STFT** (`<750 Hz: 2×`, `750 Hz–3 kHz: 1×`, `>3 kHz: ½×`) and **Classic STFT** — with **Per-LOD zoom-adaptive window sizing** & **Auger–Flandrin 2D Reassignment** ON by default, sample-rate-normalized defaults, `128–32768` window sizes, up to **`8×` zero-padding (`262144` FFT)** via compact 2048-row Mel tiles, and 5 window functions.
+- **Zero-Latency WebGL2 GPU Tonemapping & Multi-Hour Recording Ready**
+  - Map-grade smooth zooming at 60–240 fps with **1 GB RAM + 1 GB VRAM** tile LRU caches and seamless cross-tile boundary stitching; adjust `Floor`, `Ceiling`, `Gamma`, and 6 scientific colormaps with zero recomputation latency, and export WYSIWYG high-resolution PNG spectrograms.
+  - Engineered for **multi-hour recordings** (3 h – 24 h+): 28-level LOD pyramid, persistent random-access seek decoder + sparse coarse-LOD fast paths (`< 0.5 MB` RAM/tile), and responsive `H:MM:SS` time axis with collision-free ticks.
   - Instant switching between **Mel / Linear / Log** frequency scales (`1 / 2 / 3`), piano pitch grid, and interactive **Harmonic Overtone Cursor** (`H` key for `½f` and `2f–8f`).
 - **Mastering-Grade Stereo Field, Phase & 2D Spectrum Slice**
   - **Stereo Pan Coloring**, live **Lissajous Phase Vectorscope**, phase correlation meter, and one-click `Mix / Pan / Mid / Side / L / R` channel matrix.
@@ -103,7 +107,7 @@ See the full command reference and JSON schemas in [**CLI Guide**](./docs/cli.md
 | Channel | Included | Highlights |
 | :--- | :--- | :--- |
 | [**Microsoft Store**](https://apps.microsoft.com/detail/9NBNGCPGL5B7) *(Recommended)* | Windows Desktop GUI + `tonemap` CLI | **Supports ongoing development**, automatic Store updates, and auto-registers `tonemap` & `tonemap-gui` in user `PATH` |
-| [**GitHub Releases**](https://github.com/kingsznhone/tonemap/releases) | Windows Portable EXEs (GUI & CLI) · Linux x64 CLI Tarball | **100% free**, ~20 MB standalone single-file binaries with zero external DLL dependencies |
+| [**GitHub Releases**](https://github.com/kingsznhone/tonemap/releases) | Windows Portable EXEs (GUI & CLI) · Linux x64 CLI Tarball | **100% free**, ~23 MB standalone single-file binaries with zero external DLL dependencies |
 
 ---
 
@@ -126,4 +130,4 @@ All engineering specifications, build instructions, and architecture notes live 
 
 Released under the **GNU General Public License v3.0 (GPLv3)** — see [LICENSE](./LICENSE).
 
-Built with gratitude on top of [FFmpeg](https://ffmpeg.org/), [FFTW3](https://www.fftw.org/), [miniaudio](https://miniaud.io/), [libpng](http://www.libpng.org/), [Svelte 5](https://svelte.dev/), and [Tailwind CSS](https://tailwindcss.com/).
+Built with gratitude on top of [FFmpeg](https://ffmpeg.org/), [FFTW3](https://www.fftw.org/), [VkFFT](https://github.com/DTolm/VkFFT), [volk](https://github.com/zeux/volk), [glslang](https://github.com/KhronosGroup/glslang), [miniaudio](https://miniaud.io/), [libpng](http://www.libpng.org/), [Svelte 5](https://svelte.dev/), and [Tailwind CSS](https://tailwindcss.com/).

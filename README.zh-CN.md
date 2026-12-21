@@ -10,7 +10,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/kingsznhone/tonemap/releases"><img src="https://img.shields.io/badge/version-v1.0.1-f59e0b?style=flat-square" alt="Version v1.0.1" /></a>
+    <a href="https://github.com/kingsznhone/tonemap/releases"><img src="https://img.shields.io/badge/version-v1.1.0-f59e0b?style=flat-square" alt="Version v1.1.0" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-10b981?style=flat-square" alt="License GPLv3" /></a>
     <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0284c7?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11" />
     <img src="https://img.shields.io/badge/Linux-x64%20CLI-475569?style=flat-square&logo=linux&logoColor=white" alt="Linux x64 CLI" />
@@ -27,7 +27,7 @@
 
 > [!TIP]
 > **开源免费 · 欢迎支持持续开发**
-> Tonemap 基于 **GPLv3** 协议永久开源免费，你可以随时在 [GitHub Releases](https://github.com/kingsznhone/tonemap/releases) 免费下载完整功能的 20 MB 单文件绿色便携版。
+> Tonemap 基于 **GPLv3** 协议永久开源免费，你可以随时在 [GitHub Releases](https://github.com/kingsznhone/tonemap/releases) 免费下载完整功能的 ~23 MB 单文件绿色便携版。
 > 如果 Tonemap 帮到了你的工作或发烧体验，欢迎力所能及地在 [**Microsoft Store**](https://apps.microsoft.com/detail/9NBNGCPGL5B7) 购买一份支持项目持续迭代——同时享有**商店自动更新**与**开箱即用的 `tonemap` 全局命令行集成**。
 
 ---
@@ -54,11 +54,15 @@
 
 ## 核心亮点
 
+- **自动探测 Vulkan Compute GPU 计算核心（零外部依赖 + CPU 无缝兜底）**
+  - 运行期通过 `volk` 动态探测硬件 GPU（**原生独显 → 原生核显 → CPU FFTW3 兜底**，严格剔除软渲染与 D3D12 转译层），无静态 `vulkan-1.dll` 依赖，任何电脑开箱即用；
+  - 基于 `VkFFT` 与 8 个内嵌 GLSL 450 计算着色器，2D 时频重分配、三段多分辨率 STFT 与变 Q 小波端到端提速 **10×–28×**，底部状态栏实时显示当前加速硬件徽标（`VK · <GPU>` / `CPU`）。
 - **四大高精度时频分析引擎（`Ctrl+1..4`）**
-  - **同步压缩变 Q 小波（SSWT + VQT，默认）**：结合 ERB 变 Q Morlet 滤波（默认 `γ = 12 Hz`，显著消除 100 Hz 以下底鼓横向拖糊）与瞬时频率脊线压缩，并支持可选 **2D 时频重分配**；
-  - 同时内置 **变 Q / 恒 Q 复 Morlet 小波**、**三段相对窗长多分辨率 STFT**（`<750 Hz: 2×`、`750 Hz–3 kHz: 1×`、`>3 kHz: ½×`）与 **经典 STFT**（支持 Per-LOD 缩放自适应窗长、可选 **Auger–Flandrin 2D 时频重分配**、按采样率自动归一化、`128–32768` 窗长、最高 `4×` 零填充、5 种窗函数）。
-- **WebGL2 GPU 实时色调映射（0 延迟交互）**
-  - 60–240 fps 地图级无级缩放，拖动 `Floor` / `Ceiling` / `Gamma` 或切换 6 套科学色板零重算延迟，所见即所得导出高清 PNG；
+  - **2D 时频重分配变 Q 小波（VQT + 2D 重分配，默认开启）**：融合 ERB 变 Q Morlet 滤波（默认 `γ = 12 Hz` 锐化 100 Hz 以下底鼓瞬态）、`~0.24 ms` 近景 LOD 8–9 与 `±45 ms` 物理时间 Halo，将谐波与鼓点冲击同时聚焦至 1 px 级锐度（支持一键切换 1D SSWT 与平滑小波）；
+  - 同时内置 **三段相对窗长多分辨率 STFT**（`<750 Hz: 2×`、`750 Hz–3 kHz: 1×`、`>3 kHz: ½×`）与 **经典 STFT**：默认开启 **Per-LOD 缩放自适应窗长** 与 **Auger–Flandrin 2D 时频重分配**，按采样率自动归一化，支持 `128–32768` 窗长、最高 **`8×` 零填充（262144 点 FFT）** 紧凑 2048 行 Mel 瓦片与 5 种窗函数。
+- **WebGL2 GPU 实时色调映射 & 超长多小时录播原生支持**
+  - 60–240 fps 地图级无级缩放，配备 **1 GB 内存 + 1 GB 显存** 双级瓦片 LRU 缓存与跨瓦片水平无缝拼接；拖动 `Floor` / `Ceiling` / `Gamma` 或切换 6 套科学色板零重算延迟，所见即所得导出高清 PNG；
+  - 专为 **3–24 小时超长音频** 优化：28 级 LOD 金字塔、独立持久化随机 Seek 解码器与粗 LOD 稀疏直算快路径（单块内存 `< 0.5 MB`），配套响应式 `H:MM:SS` 防重叠时间轴；
   - 一键切换 **Mel / 线性 / 对数** 频率刻度（`1 / 2 / 3`），支持钢琴音高网格与 **谐波泛音游标**（按 `H` 键实时显示 `½f` 与 `2f–8f`）。
 - **母带级声场、相位与 2D 频谱断面**
   - **立体声声像着色（Stereo Pan）**、**实时李萨如相位示波器** + 相关性计量，支持 `混音 / 声像 / Mid / Side / L / R` 一键切换；
@@ -103,7 +107,7 @@ tonemap skill -o ~/.agents/skills/tonemap/SKILL.md
 | 渠道 | 包含内容 | 特点 |
 | :--- | :--- | :--- |
 | [**Microsoft Store**](https://apps.microsoft.com/detail/9NBNGCPGL5B7)（推荐） | Windows 桌面 GUI + `tonemap` CLI | **付费支持持续开发**、商店自动更新、安装即自动注册 `tonemap` 与 `tonemap-gui` 到系统 PATH |
-| [**GitHub Releases**](https://github.com/kingsznhone/tonemap/releases) | Windows 单文件绿色版（GUI / CLI）· Linux x64 CLI 压缩包 | **完全免费**、单文件约 20 MB、零外部 DLL 依赖，解压即用 |
+| [**GitHub Releases**](https://github.com/kingsznhone/tonemap/releases) | Windows 单文件绿色版（GUI / CLI）· Linux x64 CLI 压缩包 | **完全免费**、单文件约 23 MB、零外部 DLL 依赖，解压即用 |
 
 ---
 
@@ -126,4 +130,4 @@ tonemap skill -o ~/.agents/skills/tonemap/SKILL.md
 
 本项目基于 **GNU General Public License v3.0 (GPLv3)** 开源发布，详见 [LICENSE](./LICENSE)。
 
-特别致谢 [FFmpeg](https://ffmpeg.org/)、[FFTW3](https://www.fftw.org/)、[miniaudio](https://miniaud.io/)、[libpng](http://www.libpng.org/)、[Svelte 5](https://svelte.dev/) 与 [Tailwind CSS](https://tailwindcss.com/) 等优秀开源项目。
+特别致谢 [FFmpeg](https://ffmpeg.org/)、[FFTW3](https://www.fftw.org/)、[VkFFT](https://github.com/DTolm/VkFFT)、[volk](https://github.com/zeux/volk)、[glslang](https://github.com/KhronosGroup/glslang)、[miniaudio](https://miniaud.io/)、[libpng](http://www.libpng.org/)、[Svelte 5](https://svelte.dev/) 与 [Tailwind CSS](https://tailwindcss.com/) 等优秀开源项目。

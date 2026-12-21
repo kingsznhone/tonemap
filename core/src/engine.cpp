@@ -577,6 +577,10 @@ std::vector<uint8_t> Engine::sample_stereo_scope(
     return out;
 }
 
+ComputeBackendInfo Engine::compute_backend_info() const {
+    return dsp::compute_backend_info();
+}
+
 PlaybackClockAnchor Engine::playback_play(
     const std::string& doc_id,
     std::optional<double> start_sec,

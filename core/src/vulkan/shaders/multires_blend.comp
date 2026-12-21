@@ -1,0 +1,125 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(push_constant) uniform Params {
+    uint width;
+    uint colBase;
+    uint batchCols;
+    uint subFrames;
+    uint outRows;
+    uint useMel;
+    uint bins0;
+    uint bins1;
+    uint bins2;
+    float invGc0;
+    float invGc1;
+    float invGc2;
+} pc;
+
+struct MelRowSpan {
+    uint k0;
+    uint k1;
+    float frac;
+    uint pool;
+};
+
+struct BlendRow {
+    uint b0;
+    uint b1;
+    float t;
+    float pos0;
+    float pos1;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+};
+
+layout(std430, binding = 0) readonly buffer Spec0Buf { vec2 spec0[]; };
+layout(std430, binding = 1) readonly buffer Spec1Buf { vec2 spec1[]; };
+layout(std430, binding = 2) readonly buffer Spec2Buf { vec2 spec2[]; };
+layout(std430, binding = 3) readonly buffer MelLutBuf { MelRowSpan spans[]; }; // 3 * outRows
+layout(std430, binding = 4) readonly buffer BlendBuf { BlendRow blend[]; };
+layout(std430, binding = 5) writeonly buffer OutTileBuf { uint outQ[]; };
+
+float binDbBand(uint band, uint fIdx, uint k) {
+    vec2 c;
+    uint bins;
+    float invGc;
+    if (band == 0u) {
+        bins = pc.bins0;
+        invGc = pc.invGc0;
+        c = spec0[fIdx * bins + k];
+    } else if (band == 1u) {
+        bins = pc.bins1;
+        invGc = pc.invGc1;
+        c = spec1[fIdx * bins + k];
+    } else {
+        bins = pc.bins2;
+        invGc = pc.invGc2;
+        c = spec2[fIdx * bins + k];
+    }
+    float sc = (k == 0u || k + 1u == bins) ? invGc : (2.0 * invGc);
+    float amp = max(length(c) * sc, 1e-8);
+    return 20.0 * log(amp) * 0.4342944819032518;
+}
+
+float sampleLinearBand(uint band, uint fIdx, float pos) {
+    uint bins = (band == 0u) ? pc.bins0 : ((band == 1u) ? pc.bins1 : pc.bins2);
+    float p = clamp(pos, 0.0, float(bins - 1u));
+    uint k0 = uint(floor(p));
+    uint k1 = min(k0 + 1u, bins - 1u);
+    float frac = p - float(k0);
+    return mix(binDbBand(band, fIdx, k0), binDbBand(band, fIdx, k1), frac);
+}
+
+float sampleMelBand(uint band, uint fIdx, uint y) {
+    MelRowSpan sp = spans[band * pc.outRows + y];
+    if (sp.pool == 0u) {
+        return mix(binDbBand(band, fIdx, sp.k0), binDbBand(band, fIdx, sp.k1), sp.frac);
+    }
+    float best = binDbBand(band, fIdx, sp.k0);
+    for (uint k = sp.k0 + 1u; k <= sp.k1; ++k) {
+        best = max(best, binDbBand(band, fIdx, k));
+    }
+    return best;
+}
+
+float colRowDb(uint localCol, uint y) {
+    BlendRow bl = blend[y];
+    float best = -160.0;
+    for (uint s = 0u; s < pc.subFrames; ++s) {
+        uint fIdx = localCol * pc.subFrames + s;
+        float v0, v1;
+        if (pc.useMel != 0u) {
+            v0 = sampleMelBand(bl.b0, fIdx, y);
+            v1 = (bl.b0 == bl.b1) ? v0 : sampleMelBand(bl.b1, fIdx, y);
+        } else {
+            v0 = sampleLinearBand(bl.b0, fIdx, bl.pos0);
+            v1 = (bl.b0 == bl.b1) ? v0 : sampleLinearBand(bl.b1, fIdx, bl.pos1);
+        }
+        float v = (bl.b0 == bl.b1) ? v0 : mix(v0, v1, bl.t);
+        best = max(best, v);
+    }
+    return best;
+}
+
+uint encodeDb(float db) {
+    float norm = clamp((db + 160.0) / 180.0, 0.0, 1.0);
+    return uint(round(norm * 65535.0));
+}
+
+void main() {
+    uint gx = gl_GlobalInvocationID.x;
+    uint y = gl_GlobalInvocationID.y;
+    uint batchHalfW = (pc.batchCols + 1u) / 2u;
+    if (gx >= batchHalfW || y >= pc.outRows) return;
+
+    uint lx0 = gx * 2u;
+    uint lx1 = min(lx0 + 1u, pc.batchCols - 1u);
+    uint q0 = encodeDb(colRowDb(lx0, y));
+    uint q1 = encodeDb(colRowDb(lx1, y));
+
+    uint outHalfW = (pc.width + 1u) / 2u;
+    uint outGx = (pc.colBase / 2u) + gx;
+    outQ[y * outHalfW + outGx] = (q0 & 0xFFFFu) | ((q1 & 0xFFFFu) << 16u);
+}

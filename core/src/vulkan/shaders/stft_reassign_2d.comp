@@ -1,0 +1,117 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(push_constant) uniform Params {
+    uint width;
+    uint numCols;     // columns in this chunk
+    int  colStartRel; // rel_x of chunk column 0
+    uint srcBins;     // this band's bins
+    uint outBins;     // unified linear bins
+    uint kBegin;
+    uint kEnd;
+    float powScaleEdge;
+    float powScaleInt;
+    float dkFactor;
+    float invStepSamples;
+    float invEnbw;
+    float maxDk;
+    float maxDx;
+    float yScale;     // out_bin = (k + dk) * yScale
+    uint  useBandW;   // 1 if bandWeights buffer active (MultiRes)
+} pc;
+
+layout(std430, binding = 0) readonly buffer VgBuf { vec2 vg[]; };
+layout(std430, binding = 1) readonly buffer VdgBuf { vec2 vdg[]; };
+layout(std430, binding = 2) readonly buffer VtgBuf { vec2 vtg[]; };
+layout(std430, binding = 3) readonly buffer BandWBuf { float bandW[]; };
+layout(std430, binding = 4) coherent buffer SqBuf { uint sqBits[]; };
+layout(std430, binding = 5) coherent buffer RawBuf { uint rawBits[]; };
+
+void atomicAddSq(uint idx, float val) {
+    if (val <= 0.0) return;
+    uint oldBits = sqBits[idx];
+    while (true) {
+        uint newBits = floatBitsToUint(uintBitsToFloat(oldBits) + val);
+        uint prev = atomicCompSwap(sqBits[idx], oldBits, newBits);
+        if (prev == oldBits) break;
+        oldBits = prev;
+    }
+}
+
+void atomicAddRaw(uint idx, float val) {
+    if (val <= 0.0) return;
+    uint oldBits = rawBits[idx];
+    while (true) {
+        uint newBits = floatBitsToUint(uintBitsToFloat(oldBits) + val);
+        uint prev = atomicCompSwap(rawBits[idx], oldBits, newBits);
+        if (prev == oldBits) break;
+        oldBits = prev;
+    }
+}
+
+void main() {
+    uint col = gl_GlobalInvocationID.x;
+    uint k = pc.kBegin + gl_GlobalInvocationID.y;
+    if (col >= pc.numCols || k >= pc.kEnd) return;
+
+    float bw = (pc.useBandW != 0u) ? bandW[k] : 1.0;
+    if (bw <= 1e-5) return;
+
+    uint idx = col * pc.srcBins + k;
+    vec2 g = vg[idx];
+    float mag2 = dot(g, g);
+    float pScale = (k == 0u || k + 1u == pc.srcBins) ? pc.powScaleEdge : pc.powScaleInt;
+    float pRaw = mag2 * pScale;
+
+    int relX = pc.colStartRel + int(col);
+    if (relX >= 0 && uint(relX) < pc.width) {
+        if (pc.useBandW == 0u) {
+            uint ry = min(k, pc.outBins - 1u);
+            rawBits[uint(relX) * pc.outBins + ry] = floatBitsToUint(pRaw);
+        } else {
+            uint ry0 = min(uint(floor(float(k) * pc.yScale)), pc.outBins - 1u);
+            uint ry1 = min(uint(floor((float(k) + 1.0) * pc.yScale)), pc.outBins);
+            if (ry1 <= ry0) ry1 = min(ry0 + 1u, pc.outBins);
+            float rawVal = pRaw * bw;
+            for (uint ry = ry0; ry < ry1; ++ry) {
+                atomicAddRaw(uint(relX) * pc.outBins + ry, rawVal);
+            }
+        }
+    }
+
+    if (pRaw <= 1e-14) return;
+
+    vec2 dg = vdg[idx];
+    vec2 tg = vtg[idx];
+    float invMag2 = 1.0 / mag2;
+    float dk = clamp(pc.dkFactor * (dg.x * g.y - dg.y * g.x) * invMag2, -pc.maxDk, pc.maxDk);
+    float dt = (tg.x * g.x + tg.y * g.y) * invMag2;
+    float dx = clamp(dt * pc.invStepSamples, -pc.maxDx, pc.maxDx);
+
+    float tx = float(relX) + dx;
+    float ty = clamp((float(k) + dk) * pc.yScale, 0.0, float(pc.outBins - 1u));
+
+    int x0 = int(floor(tx));
+    int x1 = x0 + 1;
+    float fx = tx - float(x0);
+    float wx0 = 1.0 - fx;
+    float wx1 = fx;
+
+    uint y0 = uint(floor(ty));
+    uint y1 = min(y0 + 1u, pc.outBins - 1u);
+    float fy = ty - float(y0);
+    float wy0 = 1.0 - fy;
+    float wy1 = fy;
+
+    float e = pRaw * pc.invEnbw * bw;
+    if (x0 >= 0 && uint(x0) < pc.width) {
+        uint b0 = uint(x0) * pc.outBins;
+        atomicAddSq(b0 + y0, e * wx0 * wy0);
+        atomicAddSq(b0 + y1, e * wx0 * wy1);
+    }
+    if (x1 >= 0 && uint(x1) < pc.width) {
+        uint b1 = uint(x1) * pc.outBins;
+        atomicAddSq(b1 + y0, e * wx1 * wy0);
+        atomicAddSq(b1 + y1, e * wx1 * wy1);
+    }
+}

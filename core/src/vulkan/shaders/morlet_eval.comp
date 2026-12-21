@@ -1,0 +1,139 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(push_constant) uniform Params {
+    uint width;       // virtual width (= tile_width * sub_frames for Smooth/SSWT, = tile_width for 2D)
+    uint rows;
+    uint numCols;     // width + 2*o_halo
+    int  oHalo;
+    uint numKernels;
+    uint specBins;    // nOct / 2 + 1
+    uint mode;        // 0 = smooth, 1 = sswt 1d, 2 = 2d reassign
+    float powScale;
+    float invNOct;
+    float fMin;
+    float fMax;
+    float invLogRatio;
+    float srOct;
+    float decimInvStep;
+} pc;
+
+struct KernMeta {
+    uint row;
+    uint mLo;
+    uint mHi;
+    uint wOffset;
+    float maxRowShift;
+    float maxColShift;
+    uint pad0;
+    uint pad1;
+};
+
+layout(std430, binding = 0) readonly buffer SpecBuf { vec2 spec[]; };
+layout(std430, binding = 1) readonly buffer ColToFftBuf { uint colToFft[]; };
+layout(std430, binding = 2) readonly buffer KernMetaBuf { KernMeta kernels[]; };
+layout(std430, binding = 3) readonly buffer KernWBuf { float weights[]; };
+layout(std430, binding = 4) readonly buffer KernDWBuf { float dweights[]; };
+layout(std430, binding = 5) coherent buffer SqBuf { uint sqBits[]; };
+layout(std430, binding = 6) writeonly buffer RawBuf { float rawPow[]; };
+
+void atomicAddSq(uint idx, float val) {
+    if (val <= 0.0) return;
+    uint oldBits = sqBits[idx];
+    while (true) {
+        uint newBits = floatBitsToUint(uintBitsToFloat(oldBits) + val);
+        uint prev = atomicCompSwap(sqBits[idx], oldBits, newBits);
+        if (prev == oldBits) break;
+        oldBits = prev;
+    }
+}
+
+void main() {
+    uint col = gl_GlobalInvocationID.x;
+    uint ki = gl_GlobalInvocationID.y;
+    if (col >= pc.numCols || ki >= pc.numKernels) return;
+
+    KernMeta km = kernels[ki];
+    uint fftIdx = colToFft[col];
+    uint sBase = fftIdx * pc.specBins;
+    uint len = km.mHi - km.mLo + 1u;
+
+    float re = 0.0, im = 0.0;
+    float reF = 0.0, imF = 0.0;
+    float reDg = 0.0, imDg = 0.0;
+
+    for (uint i = 0u; i < len; ++i) {
+        uint m = km.mLo + i;
+        vec2 b = spec[sBase + m];
+        float w = weights[km.wOffset + i];
+        float xr = b.x * w;
+        float xi = b.y * w;
+        re += xr;
+        im += xi;
+        if (pc.mode >= 1u) {
+            float mf = float(m);
+            reF += xr * mf;
+            imF += xi * mf;
+        }
+        if (pc.mode == 2u) {
+            float dw = dweights[km.wOffset + i];
+            reDg += b.x * dw;
+            imDg += b.y * dw;
+        }
+    }
+
+    float mag2 = re * re + im * im;
+    float pRaw = mag2 * pc.powScale;
+
+    int relX = int(col) - pc.oHalo;
+    if (relX >= 0 && uint(relX) < pc.width) {
+        rawPow[uint(relX) * pc.rows + km.row] = pRaw;
+    }
+    if (pc.mode == 0u || pRaw <= 1e-14) return;
+
+    float invMag2 = 1.0 / mag2;
+    float uHat = (reF * re + imF * im) * pc.invNOct * invMag2;
+    float fHat = uHat * pc.srOct;
+
+    float targetRow = float(km.row);
+    if (fHat >= pc.fMin * 0.9 && fHat <= pc.fMax * 1.1) {
+        float mapped = log(max(fHat, pc.fMin) / pc.fMin) * pc.invLogRatio * float(pc.rows - 1u);
+        float delta = clamp(mapped - float(km.row), -km.maxRowShift, km.maxRowShift);
+        targetRow = clamp(float(km.row) + delta, 0.0, float(pc.rows - 1u));
+    }
+
+    uint y0 = uint(floor(targetRow));
+    uint y1 = min(y0 + 1u, pc.rows - 1u);
+    float fy = targetRow - float(y0);
+    float wy0 = 1.0 - fy;
+    float wy1 = fy;
+
+    if (pc.mode == 1u) {
+        if (relX >= 0 && uint(relX) < pc.width) {
+            uint b0 = uint(relX) * pc.rows;
+            atomicAddSq(b0 + y0, pRaw * wy0);
+            atomicAddSq(b0 + y1, pRaw * wy1);
+        }
+        return;
+    }
+
+    float tauOct = (imDg * re - reDg * im) * invMag2 * 0.15915494309189535;
+    float dx = clamp(tauOct * pc.decimInvStep, -km.maxColShift, km.maxColShift);
+    float tx = float(relX) + dx;
+    int x0 = int(floor(tx));
+    int x1 = x0 + 1;
+    float fx = tx - float(x0);
+    float wx0 = 1.0 - fx;
+    float wx1 = fx;
+
+    if (x0 >= 0 && uint(x0) < pc.width) {
+        uint b0 = uint(x0) * pc.rows;
+        atomicAddSq(b0 + y0, pRaw * wx0 * wy0);
+        atomicAddSq(b0 + y1, pRaw * wx0 * wy1);
+    }
+    if (x1 >= 0 && uint(x1) < pc.width) {
+        uint b1 = uint(x1) * pc.rows;
+        atomicAddSq(b1 + y0, pRaw * wx1 * wy0);
+        atomicAddSq(b1 + y1, pRaw * wx1 * wy1);
+    }
+}

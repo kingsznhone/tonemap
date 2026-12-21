@@ -40,7 +40,9 @@ struct RenderedTile {
 
 /// Renders a single tile `(lod, tile_x)` from `decoder`.
 /// Dispatches across STFT, Multi-Resolution STFT, and Morlet Wavelet (CWT) per `config.transform_mode`.
-/// Checks `is_cancelled()` every 16 columns and returns std::nullopt if cancelled.
+/// Uses the auto-detected Vulkan Compute backend (Discrete -> Integrated GPU) when available,
+/// falling back seamlessly to CPU (FFTW3).
+/// Checks `is_cancelled()` periodically and returns std::nullopt if cancelled.
 [[nodiscard]] std::optional<RenderedTile> compute_tile(
     AudioDecoder& decoder,
     const SpectrogramConfig& config,
@@ -49,5 +51,13 @@ struct RenderedTile {
     uint32_t lod,
     uint32_t tile_x,
     const std::function<bool()>& is_cancelled = {});
+
+/// Returns information about the active compute backend (auto-probed once:
+/// native Vulkan Discrete GPU -> native Vulkan Integrated GPU -> CPU FFTW3, rejecting software drivers).
+[[nodiscard]] ComputeBackendInfo compute_backend_info();
+
+/// Enables or disables Vulkan Compute acceleration (true = auto-probe GPU, false = force CPU FFTW3).
+void set_gpu_compute_enabled(bool enabled) noexcept;
+[[nodiscard]] bool is_gpu_compute_enabled() noexcept;
 
 }  // namespace tonemap::dsp

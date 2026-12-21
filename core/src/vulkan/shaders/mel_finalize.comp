@@ -1,0 +1,71 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(push_constant) uniform Params {
+    uint width;
+    uint subFrames;
+    uint srcBins;
+    uint outRows;
+    uint useMel;
+    float wSq;
+    float wRaw;
+} pc;
+
+struct MelRowSpan {
+    uint k0;
+    uint k1;
+    float frac;
+    uint pool;
+};
+
+layout(std430, binding = 0) readonly buffer SqBuf { float sqPow[]; };
+layout(std430, binding = 1) readonly buffer RawBuf { float rawPow[]; };
+layout(std430, binding = 2) readonly buffer MelLutBuf { MelRowSpan spans[]; };
+layout(std430, binding = 3) readonly buffer InvEnergyBuf { float invE[]; };
+layout(std430, binding = 4) writeonly buffer OutTileBuf { uint outQ[]; };
+
+float blendedPow(uint base, uint k, float invRowE) {
+    return pc.wSq * (sqPow[base + k] * invRowE) + pc.wRaw * rawPow[base + k];
+}
+
+float colRowPow(uint x, uint y) {
+    float best = 0.0;
+    for (uint s = 0u; s < pc.subFrames; ++s) {
+        uint base = (x * pc.subFrames + s) * pc.srcBins;
+        float p;
+        if (pc.useMel == 0u) {
+            p = blendedPow(base, y, invE[y]);
+        } else {
+            MelRowSpan sp = spans[y];
+            if (sp.pool == 0u) {
+                p = mix(blendedPow(base, sp.k0, 1.0), blendedPow(base, sp.k1, 1.0), sp.frac);
+            } else {
+                p = blendedPow(base, sp.k0, 1.0);
+                for (uint k = sp.k0 + 1u; k <= sp.k1; ++k) {
+                    p = max(p, blendedPow(base, k, 1.0));
+                }
+            }
+        }
+        best = max(best, p);
+    }
+    return best;
+}
+
+uint powToQ(float p) {
+    float db = 10.0 * log(max(p, 1e-16)) * 0.4342944819032518;
+    float norm = clamp((db + 160.0) / 180.0, 0.0, 1.0);
+    return uint(round(norm * 65535.0));
+}
+
+void main() {
+    uint gx = gl_GlobalInvocationID.x;
+    uint y = gl_GlobalInvocationID.y;
+    uint halfW = (pc.width + 1u) / 2u;
+    if (gx >= halfW || y >= pc.outRows) return;
+
+    uint x0 = gx * 2u;
+    uint x1 = min(x0 + 1u, pc.width - 1u);
+    uint q0 = powToQ(colRowPow(x0, y));
+    uint q1 = powToQ(colRowPow(x1, y));
+    outQ[y * halfW + gx] = (q0 & 0xFFFFu) | ((q1 & 0xFFFFu) << 16u);
+}

@@ -2,7 +2,7 @@
 
 **English** &nbsp;|&nbsp; [简体中文](./cli.zh-CN.md)
 
-`tonemap` is Tonemap's native command-line acoustic engine (C++20 + FFmpeg + FFTW3 + libpng), sharing the exact same DSP and mastering core as the desktop application. It is designed for **batch scripts, CI audio quality checks, headless spectrogram rendering, and AI Agent automation**.
+`tonemap` is Tonemap's native command-line acoustic engine (C++20 + FFmpeg + Vulkan Compute / FFTW3 + libpng), sharing the exact same DSP and mastering core as the desktop application. It is designed for **batch scripts, CI audio quality checks, headless spectrogram rendering, and AI Agent automation**.
 
 ---
 
@@ -18,7 +18,7 @@ Verify installation:
 
 ```bash
 tonemap version
-# Example output: Tonemap 1.0.0
+# Example output: Tonemap 1.1.0
 ```
 
 ---
@@ -218,7 +218,7 @@ tonemap analyze ./masters -r --pretty -o report.json
 
 ### 3.3 `tonemap render` — Headless Spectrogram PNG Renderer
 
-Renders `libpng`-compressed RGB24 spectrogram images directly from the multi-LOD tile engine with no GUI window or GPU context required.
+Renders `libpng`-compressed RGB24 spectrogram images directly from the multi-LOD tile engine with no GUI window required (automatically accelerates on hardware Vulkan Discrete/Integrated GPUs when present, with seamless CPU FFTW3 fallback).
 
 ```text
 tonemap render <file> -o <out.png> [options]
@@ -231,7 +231,7 @@ tonemap render <file> -o <out.png> [options]
 | `-o, --output <png>` | File path | **Required** | Output PNG path (auto-creates parent dirs) |
 | `--mode <name>` | `reassigned` (`sswt`) \| `wavelet` \| `multires` \| `stft` | `reassigned` | Time-frequency transform engine |
 | `--window-size <N>` | Power of two `128` – `32768` (alias `--fft-size`) | Auto (~85 ms by sample rate) | Nominal STFT / 3-band Multi-Res window size |
-| `--zero-pad <N>` | `1` \| `2` \| `4` | `1` | STFT / Multi-Res zero-padding factor (capped at 32768 linear FFT) |
+| `--zero-pad <N>` | `1` \| `2` \| `4` \| `8` | `1` | STFT / Multi-Res zero-padding factor (up to 262144 FFT via compact 2048-row Mel tiles) |
 | `--adaptive` | Flag | Off | Enable Per-LOD zoom-adaptive STFT / Multi-Res window sizing |
 | `--adaptive-bias <mode>` | `balanced` \| `transient` \| `frequency` | `balanced` | Adaptive priority (`transient`: ÷2, `frequency`: ×2; implies `--adaptive`) |
 | `--reassigned-2d` | Flag (alias `--2d`) | Off | Enable 2D time-frequency reassignment (STFT / Multi-Res / Wavelet) |

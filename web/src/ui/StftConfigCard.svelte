@@ -26,9 +26,9 @@
   type WaveletSharpenMode = "smooth" | "sswt" | "2d";
 
   // Remember each family's independent sub-options when switching between Wavelet and STFT
-  let preferWaveletSharpen = $state<WaveletSharpenMode>("sswt");
+  let preferWaveletSharpen = $state<WaveletSharpenMode>("2d");
   let preferMultiRes = $state(true);
-  let preferStftReassign2d = $state(false);
+  let preferStftReassign2d = $state(true);
 
   const isWaveletFamily = $derived(stft.transformMode === "wavelet" || stft.transformMode === "reassigned");
   const isReassigned2d = $derived(stft.reassigned2d ?? false);
