@@ -26,7 +26,12 @@ body,
   overflow: hidden;
   background: var(--color-canvas);
   color: #e6eaf2;
-  font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family:
+    "Segoe UI",
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
   font-size: 14px;
   user-select: none;
 }
@@ -103,7 +108,10 @@ body,
 @supports (position-area: block-end) {
   [popover].lang-popover:has(> [focusgroup~="menu"]) {
     position-area: block-end span-inline-start;
-    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline;
     inset: auto;
     margin: 4px 0 0 0;
   }

@@ -1458,3 +1458,84 @@ TEST_CASE("Vulkan Compute backend auto-probes hardware GPU (never software) and 
     std::error_code ec;
     std::filesystem::remove(tmp, ec);
 }
+
+TEST_CASE("Full-band dual-bounded VQT monotonically sharpens 96 kHz high-frequency harmonics via per-octave sr_oct", "[dsp]") {
+    // Two close high-frequency harmonics (10.00 kHz and 10.35 kHz, 350 Hz apart) at 96 kHz.
+    // Under pure CQT (Q=24, gamma=0), FWHM = 417 Hz > 350 Hz so the two tones smear together.
+    // Increasing VQT aggressiveness (0 -> 6 -> 12 -> 20) must monotonically deepen the valley
+    // between the two peaks, proving both monotonic high-end capping and per-octave sr_oct scaling.
+    const auto tmp = std::filesystem::temp_directory_path() / "tonemap_vqt_96k_dual_10k.wav";
+    constexpr uint32_t sr = 96000;
+    constexpr uint32_t num_samples = sr / 2;  // 0.5 s
+    constexpr uint16_t channels = 2;
+    constexpr uint16_t bps = 16;
+    const uint32_t data_bytes = num_samples * channels * (bps / 8);
+    {
+        std::ofstream ofs(tmp, std::ios::binary);
+        auto wu16 = [&ofs](uint16_t v) { ofs.write(reinterpret_cast<const char*>(&v), 2); };
+        auto wu32 = [&ofs](uint32_t v) { ofs.write(reinterpret_cast<const char*>(&v), 4); };
+        ofs.write("RIFF", 4); wu32(36 + data_bytes);
+        ofs.write("WAVEfmt ", 8); wu32(16); wu16(1); wu16(channels);
+        wu32(sr); wu32(sr * channels * (bps / 8)); wu16(channels * (bps / 8)); wu16(bps);
+        ofs.write("data", 4); wu32(data_bytes);
+        for (uint32_t i = 0; i < num_samples; ++i) {
+            const double t = static_cast<double>(i) / static_cast<double>(sr);
+            const double val = 0.35 * std::sin(kTwoPi * 10000.0 * t) + 0.35 * std::sin(kTwoPi * 10350.0 * t);
+            const int16_t s = static_cast<int16_t>(std::lround(val * 32767.0));
+            ofs.write(reinterpret_cast<const char*>(&s), 2);
+            ofs.write(reinterpret_cast<const char*>(&s), 2);
+        }
+    }
+
+    const auto u8 = tmp.u8string();
+    const std::string path_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+    tonemap::Engine engine;
+    auto meta = engine.open_document(path_utf8, nullptr, false);
+    REQUIRE(meta.has_value());
+
+    auto measure_valley_depth_db = [&](float gamma_hz) -> float {
+        tonemap::SpectrogramConfig cfg{};
+        cfg.transform_mode = tonemap::TransformMode::Wavelet;
+        cfg.wavelet_q = 24.0f;
+        cfg.wavelet_bins_per_octave = 72;
+        cfg.wavelet_vqt_gamma = gamma_hz;
+        auto conf = engine.configure(meta->doc_id, cfg);
+        REQUIRE(conf.has_value());
+        const uint32_t lod = static_cast<uint32_t>(conf->lod_levels.size() - 1u);
+        const auto& info = conf->lod_levels[lod];
+        auto tile = engine.render_tile(meta->doc_id, conf->generation_id, lod, info.num_tiles / 2u);
+        REQUIRE(tile.status == tonemap::TileStatus::Ok);
+        uint32_t w = 0, h = 0;
+        std::memcpy(&w, tile.payload.data() + 8, 4);
+        std::memcpy(&h, tile.payload.data() + 12, 4);
+        const uint32_t mid_x = w / 2u;
+
+        auto row_for = [&](double hz) -> uint32_t {
+            const double r = std::log(hz / info.freq_min_hz) / std::log(info.freq_max_hz / info.freq_min_hz) * (h - 1u);
+            return static_cast<uint32_t>(std::clamp<int>(static_cast<int>(std::lround(r)), 0, static_cast<int>(h - 1u)));
+        };
+        auto db_at = [&](uint32_t y) -> float {
+            uint16_t q = 0;
+            std::memcpy(&q, tile.payload.data() + 32 + (static_cast<size_t>(y) * w + mid_x) * 2, 2);
+            return tonemap::decode_db(q);
+        };
+        const uint32_t y1 = row_for(10000.0);
+        const uint32_t y2 = row_for(10350.0);
+        const uint32_t ymid = row_for(10173.5);
+        const float peak_avg = 0.5f * (db_at(y1) + db_at(y2));
+        return peak_avg - db_at(ymid);
+    };
+
+    const float d0 = measure_valley_depth_db(0.0f);
+    const float d6 = measure_valley_depth_db(6.0f);
+    const float d12 = measure_valley_depth_db(12.0f);
+    const float d20 = measure_valley_depth_db(20.0f);
+    INFO("10k/10.35k valley depths (dB): g0=" << d0 << " g6=" << d6 << " g12=" << d12 << " g20=" << d20);
+    REQUIRE(d6 > d0 + 3.0f);
+    REQUIRE(d12 > d6 + 2.0f);
+    REQUIRE(d20 > d12 + 2.0f);
+
+    REQUIRE(engine.close_document(meta->doc_id));
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}

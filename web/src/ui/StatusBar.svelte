@@ -48,7 +48,9 @@
   });
 </script>
 
-<footer class="flex items-center justify-between px-3.5 text-[12.5px] bg-surface border-t border-slate-400/15 text-slate-400">
+<footer
+  class="flex items-center justify-between px-3.5 text-[12.5px] bg-surface border-t border-slate-400/15 text-slate-400"
+>
   <div class="flex items-center gap-3 min-w-0">
     <span class="font-mono whitespace-nowrap">{cursorText}</span>
     <p role="status" class="m-0 text-amber-200 truncate">{liveMessage}</p>
@@ -58,7 +60,9 @@
       <span
         class={`px-1.5 py-0.5 rounded border text-[11px] leading-none ${backendBadge.cls}`}
         title={backendBadge.title}
-      >{backendBadge.short}</span>
+      >
+        {backendBadge.short}
+      </span>
       <span class="opacity-35">|</span>
     {/if}
     <span>LOD {diag.targetLod}{diag.inflightCount > 0 ? ` (${diag.inflightCount}…)` : ""}</span>

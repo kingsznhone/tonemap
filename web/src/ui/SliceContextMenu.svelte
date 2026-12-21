@@ -173,8 +173,11 @@
       onclick={onTogglePeak}
     >
       <span class="inline-flex items-center gap-2">
-        <span class={`w-2 h-2 rounded-full bg-amber-500 ${showEnvelope && showPeak ? "" : "opacity-30"}`}></span>
-        <span class={showEnvelope && showPeak ? "text-slate-100" : "text-slate-400"}>{i18n.t("slice.peak")}</span>
+        <span class={`w-2 h-2 rounded-full bg-amber-500 ${showEnvelope && showPeak ? "" : "opacity-30"}`}
+        ></span>
+        <span class={showEnvelope && showPeak ? "text-slate-100" : "text-slate-400"}>
+          {i18n.t("slice.peak")}
+        </span>
       </span>
       <span class={`font-mono text-[11px] ${showEnvelope && showPeak ? "text-amber-300" : "text-slate-500"}`}>
         {showEnvelope && showPeak ? "✓" : ""}
@@ -189,12 +192,15 @@
       onclick={onToggleAvg}
     >
       <span class="inline-flex items-center gap-2">
-        <span class={`w-2 h-2 rounded-full bg-emerald-400 ${showEnvelope && showAvg ? "" : "opacity-30"}`}></span>
+        <span class={`w-2 h-2 rounded-full bg-emerald-400 ${showEnvelope && showAvg ? "" : "opacity-30"}`}
+        ></span>
         <span class={showEnvelope && showAvg ? "text-slate-100" : "text-slate-400"}>
           {hasSide ? "Mid (L+R)" : i18n.t("slice.avg")}
         </span>
       </span>
-      <span class={`font-mono text-[11px] ${showEnvelope && showAvg ? "text-emerald-300" : "text-slate-500"}`}>
+      <span
+        class={`font-mono text-[11px] ${showEnvelope && showAvg ? "text-emerald-300" : "text-slate-500"}`}
+      >
         {showEnvelope && showAvg ? "✓" : ""}
       </span>
     </button>
@@ -208,8 +214,11 @@
         onclick={onToggleSide}
       >
         <span class="inline-flex items-center gap-2">
-          <span class={`w-2 h-2 rounded-full bg-red-400 ${showEnvelope && showSide ? "" : "opacity-30"}`}></span>
-          <span class={showEnvelope && showSide ? "text-slate-100" : "text-slate-400"}>{i18n.t("slice.side")} (L−R)</span>
+          <span class={`w-2 h-2 rounded-full bg-red-400 ${showEnvelope && showSide ? "" : "opacity-30"}`}
+          ></span>
+          <span class={showEnvelope && showSide ? "text-slate-100" : "text-slate-400"}>
+            {i18n.t("slice.side")} (L−R)
+          </span>
         </span>
         <span class={`font-mono text-[11px] ${showEnvelope && showSide ? "text-red-300" : "text-slate-500"}`}>
           {showEnvelope && showSide ? "✓" : ""}
@@ -226,8 +235,11 @@
         onclick={onToggleLeft}
       >
         <span class="inline-flex items-center gap-2">
-          <span class={`w-2 h-2 rounded-full bg-sky-400 ${showEnvelope && showLeft ? "" : "opacity-30"}`}></span>
-          <span class={showEnvelope && showLeft ? "text-slate-100" : "text-slate-400"}>{i18n.t("slice.left")}</span>
+          <span class={`w-2 h-2 rounded-full bg-sky-400 ${showEnvelope && showLeft ? "" : "opacity-30"}`}
+          ></span>
+          <span class={showEnvelope && showLeft ? "text-slate-100" : "text-slate-400"}>
+            {i18n.t("slice.left")}
+          </span>
         </span>
         <span class={`font-mono text-[11px] ${showEnvelope && showLeft ? "text-sky-300" : "text-slate-500"}`}>
           {showEnvelope && showLeft ? "✓" : ""}
@@ -242,10 +254,15 @@
         onclick={onToggleRight}
       >
         <span class="inline-flex items-center gap-2">
-          <span class={`w-2 h-2 rounded-full bg-pink-400 ${showEnvelope && showRight ? "" : "opacity-30"}`}></span>
-          <span class={showEnvelope && showRight ? "text-slate-100" : "text-slate-400"}>{i18n.t("slice.right")}</span>
+          <span class={`w-2 h-2 rounded-full bg-pink-400 ${showEnvelope && showRight ? "" : "opacity-30"}`}
+          ></span>
+          <span class={showEnvelope && showRight ? "text-slate-100" : "text-slate-400"}>
+            {i18n.t("slice.right")}
+          </span>
         </span>
-        <span class={`font-mono text-[11px] ${showEnvelope && showRight ? "text-pink-300" : "text-slate-500"}`}>
+        <span
+          class={`font-mono text-[11px] ${showEnvelope && showRight ? "text-pink-300" : "text-slate-500"}`}
+        >
           {showEnvelope && showRight ? "✓" : ""}
         </span>
       </button>

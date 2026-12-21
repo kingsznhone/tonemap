@@ -11,14 +11,7 @@ import type { OverviewMode, SliceLiveMode, SliceTilt } from "../renderer/spectro
 const PREFS_KEY = "tonemap.prefs.v1";
 
 export type PanelSectionId =
-  | "audioInfo"
-  | "channel"
-  | "vectorscope"
-  | "health"
-  | "playback"
-  | "tonemap"
-  | "engine"
-  | "controls";
+  "audioInfo" | "channel" | "vectorscope" | "health" | "playback" | "tonemap" | "engine" | "controls";
 
 export type CollapsedPanels = Record<PanelSectionId, boolean>;
 
@@ -105,11 +98,18 @@ export const DEFAULT_PREFS: PersistedPrefs = {
   zeroPadFactor: 1,
   overlapRatio: 0.75,
   waveletQ: 24,
-  waveletBinsPerOctave: 48,
+  waveletBinsPerOctave: 72,
   waveletVqtGamma: 12,
 };
 
-const VALID_COLORMAPS = new Set<ColormapId>(["inferno", "magma", "rx_classic", "viridis", "sox", "grayscale"]);
+const VALID_COLORMAPS = new Set<ColormapId>([
+  "inferno",
+  "magma",
+  "rx_classic",
+  "viridis",
+  "sox",
+  "grayscale",
+]);
 const VALID_SCALES = new Set<FrequencyScale>(["linear", "log", "mel"]);
 const VALID_OVERVIEW = new Set<OverviewMode>(["all", "wave", "lufs", "spec"]);
 const VALID_LIVE_MODE = new Set<SliceLiveMode>(["single", "lr", "ms"]);
@@ -138,9 +138,10 @@ export function parsePrefsJson(raw: string | null): PersistedPrefs {
     // Preserve Stereo Pan across sessions, but always reset isolated L/R/Mid/Side channels back to MonoMix
     const channelMode: ChannelMode = p["channelMode"] === "stereo_pan" ? "stereo_pan" : "mono_mix";
 
-    const rawCollapsed = (p["collapsedPanels"] && typeof p["collapsedPanels"] === "object")
-      ? (p["collapsedPanels"] as Record<string, unknown>)
-      : {};
+    const rawCollapsed =
+      p["collapsedPanels"] && typeof p["collapsedPanels"] === "object"
+        ? (p["collapsedPanels"] as Record<string, unknown>)
+        : {};
     const collapsedPanels: CollapsedPanels = {
       audioInfo: bool(rawCollapsed["audioInfo"], false),
       channel: bool(rawCollapsed["channel"], false),
@@ -152,16 +153,28 @@ export function parsePrefsJson(raw: string | null): PersistedPrefs {
       controls: bool(rawCollapsed["controls"], false),
     };
 
+    const transformMode = VALID_TRANSFORM.has(p["transformMode"] as TransformMode)
+      ? (p["transformMode"] as TransformMode)
+      : DEFAULT_PREFS.transformMode;
+    const reassigned2d =
+      transformMode === "reassigned" ? true : bool(p["reassigned2d"], DEFAULT_PREFS.reassigned2d);
+
     return {
-      colormap: VALID_COLORMAPS.has(p["colormap"] as ColormapId) ? (p["colormap"] as ColormapId) : DEFAULT_PREFS.colormap,
+      colormap: VALID_COLORMAPS.has(p["colormap"] as ColormapId)
+        ? (p["colormap"] as ColormapId)
+        : DEFAULT_PREFS.colormap,
       floorDb,
       ceilingDb,
       gamma: num(p["gamma"], DEFAULT_PREFS.gamma, 0.3, 3.0),
-      freqScale: VALID_SCALES.has(p["freqScale"] as FrequencyScale) ? (p["freqScale"] as FrequencyScale) : DEFAULT_PREFS.freqScale,
+      freqScale: VALID_SCALES.has(p["freqScale"] as FrequencyScale)
+        ? (p["freqScale"] as FrequencyScale)
+        : DEFAULT_PREFS.freqScale,
       showGrid: bool(p["showGrid"], DEFAULT_PREFS.showGrid),
       showHarmonics: bool(p["showHarmonics"], DEFAULT_PREFS.showHarmonics),
       showOverview: bool(p["showOverview"], DEFAULT_PREFS.showOverview),
-      overviewMode: VALID_OVERVIEW.has(p["overviewMode"] as OverviewMode) ? (p["overviewMode"] as OverviewMode) : DEFAULT_PREFS.overviewMode,
+      overviewMode: VALID_OVERVIEW.has(p["overviewMode"] as OverviewMode)
+        ? (p["overviewMode"] as OverviewMode)
+        : DEFAULT_PREFS.overviewMode,
       showOverviewClips: bool(p["showOverviewClips"], DEFAULT_PREFS.showOverviewClips),
       showSlice: bool(p["showSlice"], DEFAULT_PREFS.showSlice),
       showInspector: bool(p["showInspector"], DEFAULT_PREFS.showInspector),
@@ -172,21 +185,33 @@ export function parsePrefsJson(raw: string | null): PersistedPrefs {
       showSliceSide: bool(p["showSliceSide"], DEFAULT_PREFS.showSliceSide),
       showSliceLeft: bool(p["showSliceLeft"], DEFAULT_PREFS.showSliceLeft),
       showSliceRight: bool(p["showSliceRight"], DEFAULT_PREFS.showSliceRight),
-      sliceLiveMode: VALID_LIVE_MODE.has(p["sliceLiveMode"] as SliceLiveMode) ? (p["sliceLiveMode"] as SliceLiveMode) : DEFAULT_PREFS.sliceLiveMode,
-      sliceTilt: VALID_TILT.has(p["sliceTilt"] as number) ? (p["sliceTilt"] as SliceTilt) : DEFAULT_PREFS.sliceTilt,
+      sliceLiveMode: VALID_LIVE_MODE.has(p["sliceLiveMode"] as SliceLiveMode)
+        ? (p["sliceLiveMode"] as SliceLiveMode)
+        : DEFAULT_PREFS.sliceLiveMode,
+      sliceTilt: VALID_TILT.has(p["sliceTilt"] as number)
+        ? (p["sliceTilt"] as SliceTilt)
+        : DEFAULT_PREFS.sliceTilt,
       volumePct: Math.round(num(p["volumePct"], DEFAULT_PREFS.volumePct, 0, 150)),
       loopEnabled: bool(p["loopEnabled"], DEFAULT_PREFS.loopEnabled),
       channelMode,
-      transformMode: VALID_TRANSFORM.has(p["transformMode"] as TransformMode) ? (p["transformMode"] as TransformMode) : DEFAULT_PREFS.transformMode,
+      transformMode,
       adaptiveWindow: bool(p["adaptiveWindow"], DEFAULT_PREFS.adaptiveWindow),
-      adaptiveBias: VALID_BIAS.has(p["adaptiveBias"] as AdaptiveBias) ? (p["adaptiveBias"] as AdaptiveBias) : DEFAULT_PREFS.adaptiveBias,
-      reassigned2d: bool(p["reassigned2d"], DEFAULT_PREFS.reassigned2d),
-      windowFn: VALID_WIN_FN.has(p["windowFn"] as WindowFunction) ? (p["windowFn"] as WindowFunction) : DEFAULT_PREFS.windowFn,
+      adaptiveBias: VALID_BIAS.has(p["adaptiveBias"] as AdaptiveBias)
+        ? (p["adaptiveBias"] as AdaptiveBias)
+        : DEFAULT_PREFS.adaptiveBias,
+      reassigned2d,
+      windowFn: VALID_WIN_FN.has(p["windowFn"] as WindowFunction)
+        ? (p["windowFn"] as WindowFunction)
+        : DEFAULT_PREFS.windowFn,
       kaiserBeta: num(p["kaiserBeta"], DEFAULT_PREFS.kaiserBeta, 0.5, 20.0),
-      zeroPadFactor: VALID_ZPAD.has(p["zeroPadFactor"] as 1 | 2 | 4 | 8) ? (p["zeroPadFactor"] as 1 | 2 | 4 | 8) : DEFAULT_PREFS.zeroPadFactor,
+      zeroPadFactor: VALID_ZPAD.has(p["zeroPadFactor"] as 1 | 2 | 4 | 8)
+        ? (p["zeroPadFactor"] as 1 | 2 | 4 | 8)
+        : DEFAULT_PREFS.zeroPadFactor,
       overlapRatio: num(p["overlapRatio"], DEFAULT_PREFS.overlapRatio, 0.5, 0.9375),
       waveletQ: num(p["waveletQ"], DEFAULT_PREFS.waveletQ, 4, 48),
-      waveletBinsPerOctave: Math.round(num(p["waveletBinsPerOctave"], DEFAULT_PREFS.waveletBinsPerOctave, 12, 96)),
+      waveletBinsPerOctave: Math.round(
+        num(p["waveletBinsPerOctave"], DEFAULT_PREFS.waveletBinsPerOctave, 48, 96),
+      ),
       waveletVqtGamma: num(p["waveletVqtGamma"], DEFAULT_PREFS.waveletVqtGamma, 0, 40),
     };
   } catch {

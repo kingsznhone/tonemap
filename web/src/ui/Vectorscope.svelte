@@ -76,14 +76,23 @@
           .then((frame) => {
             inflight = false;
             if (disposed || reqDoc !== docId) return;
-            if (!scopeResponseMatches(tSec, getSampleTime(), (performance.now() - requestedMs) / 1000,
-                                      requestedPlaying && playing)) {
+            if (
+              !scopeResponseMatches(
+                tSec,
+                getSampleTime(),
+                (performance.now() - requestedMs) / 1000,
+                requestedPlaying && playing,
+              )
+            ) {
               sampling.invalidate();
               return;
             }
             if (frame) {
               const alpha = playing ? 0.25 : 0.65;
-              smoothCorr = correlation === null ? frame.correlation : smoothCorr + (frame.correlation - smoothCorr) * alpha;
+              smoothCorr =
+                correlation === null
+                  ? frame.correlation
+                  : smoothCorr + (frame.correlation - smoothCorr) * alpha;
               smoothBal = balance + (frame.balance - smoothBal) * alpha;
               correlation = smoothCorr;
               balance = smoothBal;
@@ -129,15 +138,13 @@
   });
 
   const corrBarColor = $derived(
-    (correlation ?? 0) < -0.2
-      ? "bg-rose-500"
-      : (correlation ?? 0) < 0.2
-        ? "bg-amber-400"
-        : "bg-emerald-400",
+    (correlation ?? 0) < -0.2 ? "bg-rose-500" : (correlation ?? 0) < 0.2 ? "bg-amber-400" : "bg-emerald-400",
   );
 </script>
 
-<section class={`border-b border-slate-400/15 flex flex-col gap-2 ${collapsed ? "pb-2.5 mb-2.5" : "pb-3.5 mb-3.5"}`}>
+<section
+  class={`border-b border-slate-400/15 flex flex-col gap-2 ${collapsed ? "pb-2.5 mb-2.5" : "pb-3.5 mb-3.5"}`}
+>
   <SectionHeader title={i18n.t("scope.title")} {collapsed} onToggle={onToggleCollapse}>
     {#snippet badge()}
       <span class={`text-[12px] font-mono font-semibold ${corrColor}`}>
@@ -147,8 +154,11 @@
   </SectionHeader>
 
   <div class={collapsed ? "hidden" : "flex flex-col gap-2"}>
-    <div class="w-full aspect-square max-h-[184px] mx-auto rounded-lg overflow-hidden border border-slate-400/15 bg-[#0b0e15]">
-      <canvas bind:this={canvasEl} class="block w-full h-full" aria-label="Stereo Lissajous vectorscope"></canvas>
+    <div
+      class="w-full aspect-square max-h-46 mx-auto rounded-lg overflow-hidden border border-slate-400/15 bg-[#0b0e15]"
+    >
+      <canvas bind:this={canvasEl} class="block w-full h-full" aria-label="Stereo Lissajous vectorscope"
+      ></canvas>
     </div>
 
     <!-- Phase correlation bar (-1 .. 0 .. +1) -->

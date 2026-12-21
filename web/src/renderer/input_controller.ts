@@ -27,14 +27,8 @@ export class InputController {
   private readonly host: InputHost;
 
   private dragMode:
-    | "none"
-    | "pan"
-    | "pan_time"
-    | "pan_freq"
-    | "box_zoom"
-    | "loop_band"
-    | "time_select"
-    | "move_selection" = "none";
+    "none" | "pan" | "pan_time" | "pan_freq" | "box_zoom" | "loop_band" | "time_select" | "move_selection" =
+    "none";
   private dragStartX = 0;
   private dragStartY = 0;
   private dragCurX = 0;
@@ -269,40 +263,46 @@ export class InputController {
 
         if (this.dragMoved) {
           if (this.dragMode === "pan") {
-            this.host.getViewport().panFromOrigin(
-              this.origTStart,
-              this.origTEnd,
-              this.origFMin,
-              this.origFMax,
-              dx,
-              dy,
-              plot.w,
-              plot.h,
-            );
+            this.host
+              .getViewport()
+              .panFromOrigin(
+                this.origTStart,
+                this.origTEnd,
+                this.origFMin,
+                this.origFMax,
+                dx,
+                dy,
+                plot.w,
+                plot.h,
+              );
             this.host.onViewportChanged();
           } else if (this.dragMode === "pan_time") {
-            this.host.getViewport().panFromOrigin(
-              this.origTStart,
-              this.origTEnd,
-              this.origFMin,
-              this.origFMax,
-              dx,
-              0,
-              plot.w,
-              plot.h,
-            );
+            this.host
+              .getViewport()
+              .panFromOrigin(
+                this.origTStart,
+                this.origTEnd,
+                this.origFMin,
+                this.origFMax,
+                dx,
+                0,
+                plot.w,
+                plot.h,
+              );
             this.host.onViewportChanged();
           } else if (this.dragMode === "pan_freq") {
-            this.host.getViewport().panFromOrigin(
-              this.origTStart,
-              this.origTEnd,
-              this.origFMin,
-              this.origFMax,
-              0,
-              dy,
-              plot.w,
-              plot.h,
-            );
+            this.host
+              .getViewport()
+              .panFromOrigin(
+                this.origTStart,
+                this.origTEnd,
+                this.origFMin,
+                this.origFMax,
+                0,
+                dy,
+                plot.w,
+                plot.h,
+              );
             this.host.onViewportChanged();
           } else if (this.dragMode === "move_selection") {
             const vp = this.host.getViewport();
@@ -326,7 +326,12 @@ export class InputController {
       if (ev.button === 2 && this.host.hasDocument()) {
         const rect = el.getBoundingClientRect();
         const plot = this.host.getPlotRect();
-        this.host.onRightClick(ev.clientX, ev.clientY, ev.clientX - rect.left - plot.x, ev.clientY - rect.top - plot.y);
+        this.host.onRightClick(
+          ev.clientX,
+          ev.clientY,
+          ev.clientX - rect.left - plot.x,
+          ev.clientY - rect.top - plot.y,
+        );
         return;
       }
 
@@ -343,7 +348,12 @@ export class InputController {
       this.syncDragVisual();
       if (el.hasPointerCapture(ev.pointerId)) el.releasePointerCapture(ev.pointerId);
       const rect = el.getBoundingClientRect();
-      this.updateCursor(ev.clientX - rect.left - plot.x, ev.clientY - rect.top - plot.y, plot, ev.altKey || ev.ctrlKey || ev.metaKey);
+      this.updateCursor(
+        ev.clientX - rect.left - plot.x,
+        ev.clientY - rect.top - plot.y,
+        plot,
+        ev.altKey || ev.ctrlKey || ev.metaKey,
+      );
 
       if (!moved && mode === "pan") {
         this.host.onSeekClick(vp.plotXToTime(this.dragStartX, plot.w));

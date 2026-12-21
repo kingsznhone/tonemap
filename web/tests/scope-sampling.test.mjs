@@ -5,7 +5,7 @@ import { ScopeSamplingGate, scopeResponseMatches } from "../src/renderer/ScopeSa
 test("stationary hover during playback requests once instead of every display frame", () => {
   const gate = new ScopeSamplingGate();
   let requests = 0;
-  for (let i = 0; i < 240; i++) requests += Number(gate.shouldRequest("a", 12, true, true, i * 1000 / 240));
+  for (let i = 0; i < 240; i++) requests += Number(gate.shouldRequest("a", 12, true, true, (i * 1000) / 240));
   assert.equal(requests, 1);
   assert.equal(gate.shouldRequest("a", 13, true, true, 1000), true);
 });
@@ -25,7 +25,8 @@ test("hidden scope skips work and refreshes on visibility, document or playback 
 test("scope request frequency is bounded on high-refresh displays", () => {
   const gate = new ScopeSamplingGate();
   let requests = 0;
-  for (let i = 0; i < 240; i++) requests += Number(gate.shouldRequest("a", i / 240, true, true, i * 1000 / 240));
+  for (let i = 0; i < 240; i++)
+    requests += Number(gate.shouldRequest("a", i / 240, true, true, (i * 1000) / 240));
   assert.equal(requests, 60);
 });
 

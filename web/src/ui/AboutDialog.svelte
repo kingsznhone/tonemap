@@ -68,7 +68,7 @@
 <button
   bind:this={triggerEl}
   type="button"
-  {...({ command: "show-modal", commandfor: "about-dialog" } as Record<string, string>)}
+  {...{ command: "show-modal", commandfor: "about-dialog" } as Record<string, string>}
   class="inline-flex items-center justify-center min-w-8 min-h-8 px-2 rounded-md border border-slate-400/20 bg-transparent text-slate-300 cursor-pointer select-none hover:bg-hover hover:text-slate-100 focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-1 motion-safe:transition-colors"
   aria-label={i18n.t("btn.about.aria")}
   title={i18n.t("btn.about.tip")}
@@ -80,7 +80,7 @@
 <dialog
   bind:this={dialogEl}
   id="about-dialog"
-  {...({ closedby: "any" } as Record<string, string>)}
+  {...{ closedby: "any" } as Record<string, string>}
   aria-labelledby="about-title"
   class="m-auto w-[min(92vw,440px)] p-0 rounded-xl border border-slate-400/25 bg-[#121621] text-slate-100 shadow-2xl overflow-hidden"
 >
@@ -98,7 +98,9 @@
       <div class="min-w-0">
         <div class="flex items-center gap-2">
           <h1 id="about-title" class="m-0 text-lg font-bold tracking-tight text-slate-50">Tonemap</h1>
-          <span class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-200 font-mono text-[11px] font-semibold">
+          <span
+            class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-200 font-mono text-[11px] font-semibold"
+          >
             v{APP_VERSION}
           </span>
         </div>
@@ -108,17 +110,29 @@
 
     <!-- Capability Pills -->
     <div class="grid grid-cols-2 gap-1.5 mb-4 text-[11.5px] font-mono text-slate-300">
-      <div class="px-2.5 py-1.5 rounded-md bg-[#0b0e15] border border-slate-400/15 truncate">C++20 · FFmpeg · FFTW3</div>
-      <div class="px-2.5 py-1.5 rounded-md bg-[#0b0e15] border border-slate-400/15 truncate">WebGL2 · 60–240 fps</div>
-      <div class="px-2.5 py-1.5 rounded-md bg-[#0b0e15] border border-slate-400/15 truncate">SSWT · Morlet · STFT</div>
-      <div class="px-2.5 py-1.5 rounded-md bg-[#0b0e15] border border-slate-400/15 truncate">EBU R128 · Hi-Res Check</div>
+      <div class="px-2.5 py-1.5 rounded-md bg-[#0b0e15] border border-slate-400/15 truncate">
+        C++20 · FFmpeg · FFTW3
+      </div>
+      <div class="px-2.5 py-1.5 rounded-md bg-[#0b0e15] border border-slate-400/15 truncate">
+        WebGL2 · 60–240 fps
+      </div>
+      <div class="px-2.5 py-1.5 rounded-md bg-[#0b0e15] border border-slate-400/15 truncate">
+        SSWT · Morlet · STFT
+      </div>
+      <div class="px-2.5 py-1.5 rounded-md bg-[#0b0e15] border border-slate-400/15 truncate">
+        EBU R128 · Hi-Res Check
+      </div>
     </div>
 
     <!-- License -->
     <div class="p-3 rounded-lg bg-[#0b0e15] border border-slate-400/15 mb-3.5">
       <div class="flex items-center justify-between gap-2 mb-1">
-        <span class="text-xs font-bold uppercase tracking-wider text-slate-400">{i18n.t("about.license")}</span>
-        <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 font-mono text-[11px] font-semibold">
+        <span class="text-xs font-bold uppercase tracking-wider text-slate-400">
+          {i18n.t("about.license")}
+        </span>
+        <span
+          class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 font-mono text-[11px] font-semibold"
+        >
           GPLv3
         </span>
       </div>
@@ -127,7 +141,9 @@
 
     <!-- Open Source Credits -->
     <div class="mb-4">
-      <div class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">{i18n.t("about.credits")}</div>
+      <div class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
+        {i18n.t("about.credits")}
+      </div>
       <ul class="list-none m-0 p-0 grid gap-1 text-[12px]">
         {#each CREDITS as item (item.name)}
           <li class="flex items-baseline justify-between gap-2 px-2.5 py-1 rounded bg-[#0d111a]/80">
@@ -149,7 +165,9 @@
           class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-400/20 bg-elevated text-slate-300 text-[12px] font-medium no-underline hover:bg-hover hover:text-white hover:border-slate-400/40 focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-1 transition-colors"
         >
           <svg viewBox="0 0 16 16" class="w-3.5 h-3.5 fill-current shrink-0" aria-hidden="true">
-            <path d="M8 0C3.58 0 0 3.58 0 8a8 8 0 0 0 5.47 7.59c.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+            <path
+              d="M8 0C3.58 0 0 3.58 0 8a8 8 0 0 0 5.47 7.59c.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z"
+            />
           </svg>
           <span>GitHub</span>
           <ExternalLink size={11} class="opacity-65 shrink-0" aria-hidden="true" />

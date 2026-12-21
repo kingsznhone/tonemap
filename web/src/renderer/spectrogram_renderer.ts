@@ -314,11 +314,17 @@ export class SpectrogramRenderer {
         this.tileManager.clearPlayheadPrefetch();
         this.slice.resetSmoothing();
       }
-      this.slice.resize(Math.max(1, Math.round(sr.width * this.dpr)), Math.max(1, Math.round(sr.height * this.dpr)));
+      this.slice.resize(
+        Math.max(1, Math.round(sr.width * this.dpr)),
+        Math.max(1, Math.round(sr.height * this.dpr)),
+      );
     }
     if (this.overviewCanvas && this.overviewStrip) {
       const or = this.overviewCanvas.getBoundingClientRect();
-      this.overviewStrip.resize(Math.max(1, Math.round(or.width * this.dpr)), Math.max(1, Math.round(or.height * this.dpr)));
+      this.overviewStrip.resize(
+        Math.max(1, Math.round(or.width * this.dpr)),
+        Math.max(1, Math.round(or.height * this.dpr)),
+      );
     }
     this.invalidateAll();
   }
@@ -333,7 +339,10 @@ export class SpectrogramRenderer {
     this.overviewStrip = canvas ? new OverviewStripLayer(canvas) : null;
     if (canvas && this.overviewStrip) {
       const or = canvas.getBoundingClientRect();
-      this.overviewStrip.resize(Math.max(1, Math.round(or.width * this.dpr)), Math.max(1, Math.round(or.height * this.dpr)));
+      this.overviewStrip.resize(
+        Math.max(1, Math.round(or.width * this.dpr)),
+        Math.max(1, Math.round(or.height * this.dpr)),
+      );
       this.overviewWheelHandler = (ev: WheelEvent) => {
         if (!this.doc) return;
         ev.preventDefault();
@@ -480,7 +489,12 @@ export class SpectrogramRenderer {
   setPlaybackAnchor(anchor: PlaybackClockAnchor): void {
     if (!this.doc || anchor.docId !== this.doc.docId) return;
     // Ignore stale async playback.sync events generated before a newer play()/seek() RPC anchor
-    if (this.anchor && anchor.hostMonoMs > 0 && this.anchor.hostMonoMs > 0 && anchor.hostMonoMs < this.anchor.hostMonoMs) {
+    if (
+      this.anchor &&
+      anchor.hostMonoMs > 0 &&
+      this.anchor.hostMonoMs > 0 &&
+      anchor.hostMonoMs < this.anchor.hostMonoMs
+    ) {
       return;
     }
     const now = performance.now();
@@ -757,31 +771,32 @@ export class SpectrogramRenderer {
     if (this.sliceVisible && hasDoc && this.rtaFetcher) {
       this.scheduleRtaFetch(sampleT, now);
     }
-    if (this.sliceVisible) this.slice?.render(
-      plot,
-      this.dpr,
-      this.viewport,
-      this.tileManager,
-      this.metrics,
-      this.params.floorDb,
-      this.params.ceilingDb,
-      {
-        peak: this.params.showEnvelope && this.params.showSlicePeak,
-        avg: this.params.showEnvelope && this.params.showSliceAvg,
-        side: this.params.showEnvelope && this.params.showSliceSide,
-        left: this.params.showEnvelope && this.params.showSliceLeft,
-        right: this.params.showEnvelope && this.params.showSliceRight,
-      },
-      this.params.sliceLiveMode,
-      this.params.channelMode,
-      this.rtaDocId === this.doc?.docId ? this.rtaFrame : null,
-      hasDoc,
-      this.anchor?.playing ?? false,
-      this.crosshair.active,
-      sampleT,
-      this.pointerPlotY,
-      dtSec,
-    );
+    if (this.sliceVisible)
+      this.slice?.render(
+        plot,
+        this.dpr,
+        this.viewport,
+        this.tileManager,
+        this.metrics,
+        this.params.floorDb,
+        this.params.ceilingDb,
+        {
+          peak: this.params.showEnvelope && this.params.showSlicePeak,
+          avg: this.params.showEnvelope && this.params.showSliceAvg,
+          side: this.params.showEnvelope && this.params.showSliceSide,
+          left: this.params.showEnvelope && this.params.showSliceLeft,
+          right: this.params.showEnvelope && this.params.showSliceRight,
+        },
+        this.params.sliceLiveMode,
+        this.params.channelMode,
+        this.rtaDocId === this.doc?.docId ? this.rtaFrame : null,
+        hasDoc,
+        this.anchor?.playing ?? false,
+        this.crosshair.active,
+        sampleT,
+        this.pointerPlotY,
+        dtSec,
+      );
 
     this.drawOverview(plot, hasDoc, sampleT);
   }

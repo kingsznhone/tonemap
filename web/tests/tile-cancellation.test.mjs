@@ -4,14 +4,21 @@ import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 
 // Node requires extensions for runtime imports. Keep the production bundler import intact.
-const source = (await readFile(new URL("../src/renderer/tile_manager.ts", import.meta.url), "utf8"))
-  .replace('"../bridge/protocol"', JSON.stringify(new URL("../src/bridge/protocol.ts", import.meta.url).href));
-const { TileManager } = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(source)).toString("base64")}`);
+const source = (await readFile(new URL("../src/renderer/tile_manager.ts", import.meta.url), "utf8")).replace(
+  '"../bridge/protocol"',
+  JSON.stringify(new URL("../src/bridge/protocol.ts", import.meta.url).href),
+);
+const { TileManager } = await import(
+  `data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(source)).toString("base64")}`
+);
 
 test("a late aborted tile cannot remove its replacement request or upload obsolete data", async () => {
   const requests = [];
-  const manager = new TileManager({ MAX_TEXTURE_SIZE: 1, getParameter: () => 16384 },
-    (...args) => new Promise((resolve, reject) => requests.push({ args, resolve, reject })), () => {});
+  const manager = new TileManager(
+    { MAX_TEXTURE_SIZE: 1, getParameter: () => 16384 },
+    (...args) => new Promise((resolve, reject) => requests.push({ args, resolve, reject })),
+    () => {},
+  );
   let uploads = 0;
   manager.uploadTile = () => uploads++;
   manager.setDocument("a", 1, []);
@@ -30,8 +37,11 @@ test("a late aborted tile cannot remove its replacement request or upload obsole
 
 test("a late tile rejection cannot cancel the replacement request tracking", async () => {
   const requests = [];
-  const manager = new TileManager({ MAX_TEXTURE_SIZE: 1, getParameter: () => 16384 },
-    () => new Promise((resolve, reject) => requests.push({ resolve, reject })), () => {});
+  const manager = new TileManager(
+    { MAX_TEXTURE_SIZE: 1, getParameter: () => 16384 },
+    () => new Promise((resolve, reject) => requests.push({ resolve, reject })),
+    () => {},
+  );
   manager.setDocument("a", 1, []);
   manager.enqueueFetch(1, 0, "key");
   manager.abortAllInflight();
@@ -46,34 +56,134 @@ test("a late tile rejection cannot cancel the replacement request tracking", asy
 });
 
 test("getPlayheadRtaLod keeps spectral resolution in Per-LOD adaptive STFT mode", () => {
-  const manager = new TileManager({ MAX_TEXTURE_SIZE: 1, getParameter: () => 16384 }, async () => null, () => {});
+  const manager = new TileManager(
+    { MAX_TEXTURE_SIZE: 1, getParameter: () => 16384 },
+    async () => null,
+    () => {},
+  );
   // Adaptive STFT pyramid: LOD 0 = 8192 down to LOD 5 = 512
   manager.setDocument("doc-adaptive", 1, [
-    { lod: 0, tileWidth: 512, tileHeight: 4097, numTiles: 2, totalColumns: 1000, stepSec: 0.1, windowSize: 8192 },
-    { lod: 1, tileWidth: 512, tileHeight: 2049, numTiles: 4, totalColumns: 2000, stepSec: 0.05, windowSize: 4096 },
-    { lod: 2, tileWidth: 512, tileHeight: 1025, numTiles: 8, totalColumns: 4000, stepSec: 0.025, windowSize: 2048 },
-    { lod: 3, tileWidth: 512, tileHeight: 513, numTiles: 16, totalColumns: 8000, stepSec: 0.0125, windowSize: 1024 },
-    { lod: 4, tileWidth: 512, tileHeight: 257, numTiles: 32, totalColumns: 16000, stepSec: 0.00625, windowSize: 512 },
+    {
+      lod: 0,
+      tileWidth: 512,
+      tileHeight: 4097,
+      numTiles: 2,
+      totalColumns: 1000,
+      stepSec: 0.1,
+      windowSize: 8192,
+    },
+    {
+      lod: 1,
+      tileWidth: 512,
+      tileHeight: 2049,
+      numTiles: 4,
+      totalColumns: 2000,
+      stepSec: 0.05,
+      windowSize: 4096,
+    },
+    {
+      lod: 2,
+      tileWidth: 512,
+      tileHeight: 1025,
+      numTiles: 8,
+      totalColumns: 4000,
+      stepSec: 0.025,
+      windowSize: 2048,
+    },
+    {
+      lod: 3,
+      tileWidth: 512,
+      tileHeight: 513,
+      numTiles: 16,
+      totalColumns: 8000,
+      stepSec: 0.0125,
+      windowSize: 1024,
+    },
+    {
+      lod: 4,
+      tileWidth: 512,
+      tileHeight: 257,
+      numTiles: 32,
+      totalColumns: 16000,
+      stepSec: 0.00625,
+      windowSize: 512,
+    },
   ]);
   assert.equal(manager.getPlayheadRtaLod(), 2);
 
   // Fixed-window STFT pyramid: keeps finest LOD_max
   manager.setDocument("doc-fixed", 2, [
-    { lod: 0, tileWidth: 512, tileHeight: 2049, numTiles: 2, totalColumns: 1000, stepSec: 0.1, windowSize: 4096 },
-    { lod: 1, tileWidth: 512, tileHeight: 2049, numTiles: 4, totalColumns: 2000, stepSec: 0.05, windowSize: 4096 },
+    {
+      lod: 0,
+      tileWidth: 512,
+      tileHeight: 2049,
+      numTiles: 2,
+      totalColumns: 1000,
+      stepSec: 0.1,
+      windowSize: 4096,
+    },
+    {
+      lod: 1,
+      tileWidth: 512,
+      tileHeight: 2049,
+      numTiles: 4,
+      totalColumns: 2000,
+      stepSec: 0.05,
+      windowSize: 4096,
+    },
   ]);
   assert.equal(manager.getPlayheadRtaLod(), 1);
 });
 
 test("adaptive STFT LOD selection aligns to CSS width so HiDPI scaling does not prematurely shrink windows", () => {
   const lods = [
-    { lod: 0, tileWidth: 512, tileHeight: 4097, numTiles: 2, totalColumns: 1000, stepSec: 0.04, windowSize: 8192 },
-    { lod: 1, tileWidth: 512, tileHeight: 2049, numTiles: 4, totalColumns: 2000, stepSec: 0.01, windowSize: 4096 },
-    { lod: 2, tileWidth: 512, tileHeight: 1025, numTiles: 8, totalColumns: 4000, stepSec: 0.002, windowSize: 2048 },
-    { lod: 3, tileWidth: 512, tileHeight: 513, numTiles: 16, totalColumns: 8000, stepSec: 0.0005, windowSize: 1024 },
+    {
+      lod: 0,
+      tileWidth: 512,
+      tileHeight: 4097,
+      numTiles: 2,
+      totalColumns: 1000,
+      stepSec: 0.04,
+      windowSize: 8192,
+    },
+    {
+      lod: 1,
+      tileWidth: 512,
+      tileHeight: 2049,
+      numTiles: 4,
+      totalColumns: 2000,
+      stepSec: 0.01,
+      windowSize: 4096,
+    },
+    {
+      lod: 2,
+      tileWidth: 512,
+      tileHeight: 1025,
+      numTiles: 8,
+      totalColumns: 4000,
+      stepSec: 0.002,
+      windowSize: 2048,
+    },
+    {
+      lod: 3,
+      tileWidth: 512,
+      tileHeight: 513,
+      numTiles: 16,
+      totalColumns: 8000,
+      stepSec: 0.0005,
+      windowSize: 1024,
+    },
   ];
-  const m100 = new TileManager({ MAX_TEXTURE_SIZE: 1, getParameter: () => 16384 }, async () => null, () => {});
-  const m200 = new TileManager({ MAX_TEXTURE_SIZE: 1, getParameter: () => 16384 }, async () => null, () => {});
+  const m100 = new TileManager(
+    { MAX_TEXTURE_SIZE: 1, getParameter: () => 16384 },
+    async () => null,
+    () => {},
+  );
+  const m200 = new TileManager(
+    { MAX_TEXTURE_SIZE: 1, getParameter: () => 16384 },
+    async () => null,
+    () => {},
+  );
   m100.setDocument("a", 1, lods);
   m200.setDocument("a", 1, lods);
 
@@ -110,7 +220,11 @@ test("TileManager caps concurrent fetches and drops scrolled-off pending tiles b
 });
 
 test("getNextTile and sampleColumnSlice interpolate seamlessly across adjacent tile boundaries", () => {
-  const manager = new TileManager({ MAX_TEXTURE_SIZE: 1, getParameter: () => 16384 }, async () => null, () => {});
+  const manager = new TileManager(
+    { MAX_TEXTURE_SIZE: 1, getParameter: () => 16384 },
+    async () => null,
+    () => {},
+  );
   manager.setDocument("doc-stitch", 1, [
     { lod: 0, tileWidth: 4, tileHeight: 2, numTiles: 2, totalColumns: 8, stepSec: 0.5 },
   ]);
@@ -135,8 +249,14 @@ test("getNextTile and sampleColumnSlice interpolate seamlessly across adjacent t
     texture: {},
     // Row 0: cols [-60, -60, -60, -40], Row 1: cols [-80, -80, -80, -20]
     quantizedDb: new Uint16Array([
-      enc(-60), enc(-60), enc(-60), enc(-40),
-      enc(-80), enc(-80), enc(-80), enc(-20),
+      enc(-60),
+      enc(-60),
+      enc(-60),
+      enc(-40),
+      enc(-80),
+      enc(-80),
+      enc(-80),
+      enc(-20),
     ]),
     byteSize: 16,
     lastUsedFrame: 1,
@@ -150,8 +270,14 @@ test("getNextTile and sampleColumnSlice interpolate seamlessly across adjacent t
     texture: {},
     // Row 0 col 0 = -20, Row 1 col 0 = -60
     quantizedDb: new Uint16Array([
-      enc(-20), enc(-20), enc(-20), enc(-20),
-      enc(-60), enc(-60), enc(-60), enc(-60),
+      enc(-20),
+      enc(-20),
+      enc(-20),
+      enc(-20),
+      enc(-60),
+      enc(-60),
+      enc(-60),
+      enc(-60),
     ]),
   };
   manager.cache.set(t0.key, t0);

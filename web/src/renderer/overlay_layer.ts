@@ -102,9 +102,7 @@ export class OverlayLayer {
         showPianoNotes,
         (hz, h) => viewport.freqToPlotY(hz, h),
       );
-      drawTimeAxis(ctx, plot, viewport.tStart, viewport.tEnd, showGrid, (t, w) =>
-        viewport.timeToPlotX(t, w),
-      );
+      drawTimeAxis(ctx, plot, viewport.tStart, viewport.tEnd, showGrid, (t, w) => viewport.timeToPlotX(t, w));
     }
     ctx.restore();
   }
@@ -272,7 +270,8 @@ export class OverlayLayer {
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       const padX = 10;
-      const boxW = Math.max(ctx.measureText(line1).width, line2 ? ctx.measureText(line2).width : 0) + padX * 2;
+      const boxW =
+        Math.max(ctx.measureText(line1).width, line2 ? ctx.measureText(line2).width : 0) + padX * 2;
       const boxH = line2 ? 40 : 24;
       const anchorX = plot.x + drag.curX;
       const anchorY = plot.y + drag.curY;

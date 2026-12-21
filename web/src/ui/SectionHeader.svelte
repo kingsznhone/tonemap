@@ -26,9 +26,17 @@
       aria-hidden="true"
       class={`shrink-0 text-slate-500 group-hover:text-slate-300 transition-transform duration-150 ${collapsed ? "-rotate-90" : ""}`}
     >
-      <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+      <path
+        d="M4 6l4 4 4-4"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
     </svg>
-    <span class="text-xs font-bold uppercase tracking-wider text-slate-400 group-hover:text-slate-200 truncate">
+    <span
+      class="text-xs font-bold uppercase tracking-wider text-slate-400 group-hover:text-slate-200 truncate"
+    >
       {title}
     </span>
   </span>

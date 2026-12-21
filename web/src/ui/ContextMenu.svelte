@@ -98,7 +98,7 @@
   ontoggle={onToggle}
 >
   <div
-    {...({ focusgroup: "menu nomemory" } as Record<string, string>)}
+    {...{ focusgroup: "menu nomemory" } as Record<string, string>}
     role="menu"
     tabindex="-1"
     aria-label={i18n.t("ctx.ariaLabel")}
@@ -150,7 +150,7 @@
       <button
         type="button"
         role="menuitem"
-        class={`${itemCls} !text-sky-300`}
+        class={`${itemCls} text-sky-300!`}
         onclick={() => {
           close();
           onExitSolo();
@@ -164,16 +164,40 @@
       <div role="separator" class="my-1 mx-1.5 border-t border-slate-400/15"></div>
     {/if}
 
-    <button type="button" role="menuitem" class={itemCls} onclick={() => { close(); onExportPng(); }}>
+    <button
+      type="button"
+      role="menuitem"
+      class={itemCls}
+      onclick={() => {
+        close();
+        onExportPng();
+      }}
+    >
       {i18n.t("ctx.exportPng")}
     </button>
-    <button type="button" role="menuitem" class={itemCls} onclick={() => { close(); onCopyImage(); }}>
+    <button
+      type="button"
+      role="menuitem"
+      class={itemCls}
+      onclick={() => {
+        close();
+        onCopyImage();
+      }}
+    >
       {i18n.t("ctx.copyImage")}
     </button>
 
     <div role="separator" class="my-1 mx-1.5 border-t border-slate-400/15"></div>
 
-    <button type="button" role="menuitem" class={itemCls} onclick={() => { close(); onFitView(); }}>
+    <button
+      type="button"
+      role="menuitem"
+      class={itemCls}
+      onclick={() => {
+        close();
+        onFitView();
+      }}
+    >
       {i18n.t("ctx.fitView")}
     </button>
   </div>

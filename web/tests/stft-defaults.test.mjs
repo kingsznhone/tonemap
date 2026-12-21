@@ -65,7 +65,10 @@ test("parseRtaBuffer decodes TMR1 meter-only and full stereo 4-curve payloads", 
   // 1. Meter-only 48-byte header
   const meterBuf = new ArrayBuffer(48);
   const mv = new DataView(meterBuf);
-  mv.setUint8(0, 0x54); mv.setUint8(1, 0x4d); mv.setUint8(2, 0x52); mv.setUint8(3, 0x31); // TMR1
+  mv.setUint8(0, 0x54);
+  mv.setUint8(1, 0x4d);
+  mv.setUint8(2, 0x52);
+  mv.setUint8(3, 0x31); // TMR1
   mv.setUint32(4, 0x01, true); // stereo, no spectrum
   mv.setUint32(8, 0, true);
   mv.setFloat32(12, 24000, true);
@@ -144,22 +147,35 @@ test("parsePrefsJson validates bounds, preserves stereo_pan, and resets isolated
   assert.equal(isolated.ceilingDb, -24);
 });
 
-test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, and toggle transform on T", () => {
+test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle transform on T, and route WASDX channels", () => {
   let loops = 0;
   let transforms = 0;
   let freqZooms = 0;
+  let exports = 0;
+  const channels = [];
   const noop = () => {};
   const handler = createShortcutHandler({
     onEscape: () => false,
     onTogglePlay: noop,
-    onToggleLoop: () => { loops++; },
+    onToggleLoop: () => {
+      loops++;
+    },
     onOpen: noop,
-    onExport: noop,
+    onExport: () => {
+      exports++;
+    },
     onSetScale: noop,
-    onToggleTransformFamily: () => { transforms++; },
+    onToggleTransformFamily: () => {
+      transforms++;
+    },
+    onSelectChannelMonitor: (m) => {
+      channels.push(m);
+    },
     onToggleHarmonics: noop,
     onZoomTime: noop,
-    onZoomFreq: () => { freqZooms++; },
+    onZoomFreq: () => {
+      freqZooms++;
+    },
     onResetZoom: noop,
   });
 
@@ -179,7 +195,9 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, and toggle t
     shiftKey: true,
     key: "_",
     code: "Minus",
-    preventDefault: () => { prevented = true; },
+    preventDefault: () => {
+      prevented = true;
+    },
   });
   assert.equal(prevented, true);
   assert.equal(freqZooms, 1);
@@ -193,7 +211,9 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, and toggle t
     shiftKey: false,
     key: "r",
     code: "KeyR",
-    preventDefault: () => { prevented = true; },
+    preventDefault: () => {
+      prevented = true;
+    },
   });
   assert.equal(prevented, true);
   assert.equal(loops, 1);
@@ -207,8 +227,52 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, and toggle t
     shiftKey: false,
     key: "t",
     code: "KeyT",
-    preventDefault: () => { prevented = true; },
+    preventDefault: () => {
+      prevented = true;
+    },
   });
   assert.equal(prevented, true);
   assert.equal(transforms, 1);
+
+  for (const [code, key] of [
+    ["KeyW", "Process"], // Works even when IME is active
+    ["KeyA", "a"],
+    ["KeyS", "s"],
+    ["KeyD", "d"],
+    ["KeyX", "x"],
+  ]) {
+    prevented = false;
+    handler({
+      target: null,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      key,
+      code,
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    assert.equal(prevented, true);
+  }
+  assert.deepEqual(channels, ["mid", "left", "mono_mix", "right", "side"]);
+
+  // Ctrl+S must still trigger export, never channel switch
+  prevented = false;
+  handler({
+    target: null,
+    ctrlKey: true,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    key: "s",
+    code: "KeyS",
+    preventDefault: () => {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, true);
+  assert.equal(exports, 1);
+  assert.equal(channels.length, 5);
 });

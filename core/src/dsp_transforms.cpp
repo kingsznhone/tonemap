@@ -1122,7 +1122,8 @@ std::optional<RenderedTile> compute_tile_morlet(
     // Standard FWHM quality factor: Q = f0 / FWHM => sigma_f = f0 / (2 * sqrt(2 * ln 2) * Q)
     // Choose n_oct so +/- 4.2*tau fits well inside the 75% flat Tukey plateau (+/- 0.375 * n_oct).
     constexpr double kFwhmFactor = 2.3548200450309493;  // 2 * sqrt(2 * ln(2))
-    const uint32_t n_oct = (q > 28.0) ? 2048u : ((q > 14.0) ? 1024u : 512u);
+    const double gamma_hz = std::max(0.0, static_cast<double>(cfg.wavelet_vqt_gamma));
+    const uint32_t n_oct = detail::choose_vqt_octave_fft(q, gamma_hz, sr);
     const uint32_t half_n = n_oct / 2u;
 
     // Determine how many octave decimation stages we need so f_min sits cleanly in [0.16, 0.35] * sr_oct
@@ -1165,8 +1166,7 @@ std::optional<RenderedTile> compute_tile_morlet(
     const double inv_rows_m1 = (rows > 1u) ? (1.0 / static_cast<double>(rows - 1u)) : 0.0;
     const double bins_per_oct = (rows > 1u) ? (static_cast<double>(rows - 1u) / std::log2(f_max / f_min)) : 48.0;
 
-    // Variable-Q Transform (VQT): FWHM_f(f) = f / Q + gamma_hz (gamma_hz == 0 -> classic Constant-Q).
-    const double gamma_hz = std::max(0.0, static_cast<double>(cfg.wavelet_vqt_gamma));
+    // Full-band Variable-Q Transform (VQT): low-end floor gamma_hz + high-end harmonic cap (gamma_hz == 0 -> classic CQT).
     const double max_shift_cap = std::max(3.0, 0.85 * bins_per_oct);
     const double max_col_cap = std::min(
         kMaxMorletShiftSec / std::max(info.step_sec, 1e-9),
@@ -1179,7 +1179,19 @@ std::optional<RenderedTile> compute_tile_morlet(
 
     for (uint32_t row = 0; row < rows; ++row) {
         const double f_hz = f_min * std::exp(log_ratio * static_cast<double>(row) * inv_rows_m1);
-        const double fwhm_hz = f_hz / q + gamma_hz;
+        const double sigma_ideal = detail::compute_vqt_fwhm_ideal_hz(f_hz, q, gamma_hz) / kFwhmFactor;
+
+        uint32_t chosen_oct = 0;
+        for (uint32_t o = 1; o < num_octaves; ++o) {
+            const double sr_oct_cand = static_cast<double>(sr) / static_cast<double>(1u << o);
+            if (f_hz <= 0.35 * sr_oct_cand && (f_hz + 3.5 * sigma_ideal) <= 0.45 * sr_oct_cand) {
+                chosen_oct = o;
+            } else {
+                break;
+            }
+        }
+        const double sr_oct = static_cast<double>(sr) / static_cast<double>(1u << chosen_oct);
+        const double fwhm_hz = detail::compute_vqt_fwhm_hz(f_hz, q, gamma_hz, sr, sr_oct, n_oct);
         const double sigma_hz = fwhm_hz / kFwhmFactor;
         row_freq_hz[row] = f_hz;
         row_sigma_hz[row] = sigma_hz;
@@ -1194,16 +1206,6 @@ std::optional<RenderedTile> compute_tile_morlet(
             col_shift_cap = std::clamp(2.4 * sigma_t_sec / std::max(info.step_sec, 1e-9), 0.5, std::max(1.0, max_col_cap));
         }
 
-        uint32_t chosen_oct = 0;
-        for (uint32_t o = 1; o < num_octaves; ++o) {
-            const double sr_oct = static_cast<double>(sr) / static_cast<double>(1u << o);
-            if (f_hz <= 0.35 * sr_oct && (f_hz + 3.5 * sigma_hz) <= 0.45 * sr_oct) {
-                chosen_oct = o;
-            } else {
-                break;
-            }
-        }
-
         if (enable_2d) {
             const int64_t h_row = std::clamp<int64_t>(
                 static_cast<int64_t>(std::ceil(col_shift_cap)), 1, kMaxMorletHaloCols);
@@ -1211,7 +1213,6 @@ std::optional<RenderedTile> compute_tile_morlet(
             if (h_row > global_halo) global_halo = h_row;
         }
 
-        const double sr_oct = static_cast<double>(sr) / static_cast<double>(1u << chosen_oct);
         const double u = f_hz / sr_oct;
         const double sigma = std::max(sigma_hz / sr_oct, 0.75 / static_cast<double>(n_oct));
 

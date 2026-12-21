@@ -1,5 +1,7 @@
 import type { FrequencyScale } from "../bridge/protocol";
 
+export type ChannelMonitorTarget = "mono_mix" | "left" | "right" | "mid" | "side";
+
 interface ShortcutHandlers {
   onEscape: () => boolean;
   onTogglePlay: () => void;
@@ -9,6 +11,7 @@ interface ShortcutHandlers {
   onSetScale: (scale: FrequencyScale) => void;
   onToggleTransformFamily: () => void;
   onToggleHarmonics: () => void;
+  onSelectChannelMonitor?: (mode: ChannelMonitorTarget) => void;
   onZoomTime: (factor: number) => void;
   onZoomFreq: (factor: number) => void;
   onResetZoom: () => void;
@@ -28,13 +31,17 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
     const ctrl = ev.ctrlKey || ev.metaKey;
 
     const blurToolbarButton = () => {
-      if (document.activeElement instanceof HTMLButtonElement && document.activeElement.closest('[role="toolbar"]')) {
+      if (
+        document.activeElement instanceof HTMLButtonElement &&
+        document.activeElement.closest('[role="toolbar"]')
+      ) {
         document.activeElement.blur();
       }
     };
 
     const isPlusKey = ev.code === "Equal" || ev.code === "NumpadAdd" || ev.key === "+" || ev.key === "=";
-    const isMinusKey = ev.code === "Minus" || ev.code === "NumpadSubtract" || ev.key === "-" || ev.key === "_";
+    const isMinusKey =
+      ev.code === "Minus" || ev.code === "NumpadSubtract" || ev.key === "-" || ev.key === "_";
     const isZeroKey = ev.code === "Digit0" || ev.code === "Numpad0" || ev.key === "0";
 
     if (ev.key === "Escape" && h.onEscape()) {
@@ -80,6 +87,26 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       ev.preventDefault();
       blurToolbarButton();
       h.onToggleLoop();
+    } else if (noMod && !ev.shiftKey && h.onSelectChannelMonitor && ev.code === "KeyW") {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onSelectChannelMonitor("mid");
+    } else if (noMod && !ev.shiftKey && h.onSelectChannelMonitor && ev.code === "KeyA") {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onSelectChannelMonitor("left");
+    } else if (noMod && !ev.shiftKey && h.onSelectChannelMonitor && ev.code === "KeyS") {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onSelectChannelMonitor("mono_mix");
+    } else if (noMod && !ev.shiftKey && h.onSelectChannelMonitor && ev.code === "KeyD") {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onSelectChannelMonitor("right");
+    } else if (noMod && !ev.shiftKey && h.onSelectChannelMonitor && ev.code === "KeyX") {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onSelectChannelMonitor("side");
     } else if (noMod && isZeroKey) {
       blurToolbarButton();
       h.onResetZoom();

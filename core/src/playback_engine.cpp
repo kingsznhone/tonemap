@@ -116,6 +116,7 @@ struct PlaybackEngine::Impl {
     std::atomic<uint64_t> seek_epoch{1};
     std::atomic<int64_t> played_sample_pos{0};
     std::atomic<float> volume{1.0f};
+    std::atomic<uint8_t> channel_mode{static_cast<uint8_t>(ChannelMode::MonoMix)};
     std::atomic<bool> reached_eof{false};
 
     // Bandpass solo filter parameters (atomic snapshot)
@@ -200,6 +201,7 @@ struct PlaybackEngine::Impl {
         }
 
         const float gain = self->volume.load(std::memory_order_relaxed);
+        const auto ch_mode = static_cast<ChannelMode>(self->channel_mode.load(std::memory_order_relaxed));
         const bool bp = self->audio_bp_active;
         int64_t last_pos = self->played_sample_pos.load(std::memory_order_relaxed);
         bool advanced = false;
@@ -217,8 +219,36 @@ struct PlaybackEngine::Impl {
                 l = self->lp2.process(0, self->lp1.process(0, self->hp2.process(0, self->hp1.process(0, l))));
                 ri = self->lp2.process(1, self->lp1.process(1, self->hp2.process(1, self->hp1.process(1, ri))));
             }
-            out[produced * 2 + 0] = l * gain;
-            out[produced * 2 + 1] = ri * gain;
+            float out_l = l;
+            float out_r = ri;
+            switch (ch_mode) {
+                case ChannelMode::Left:
+                    out_l = l;
+                    out_r = l;
+                    break;
+                case ChannelMode::Right:
+                    out_l = ri;
+                    out_r = ri;
+                    break;
+                case ChannelMode::Mid: {
+                    const float m = 0.5f * (l + ri);
+                    out_l = m;
+                    out_r = m;
+                    break;
+                }
+                case ChannelMode::Side: {
+                    const float s = 0.5f * (l - ri);
+                    out_l = s;
+                    out_r = s;
+                    break;
+                }
+                case ChannelMode::MonoMix:
+                case ChannelMode::StereoPan:
+                default:
+                    break;
+            }
+            out[produced * 2 + 0] = out_l * gain;
+            out[produced * 2 + 1] = out_r * gain;
             last_pos = slot.sample_pos;
             advanced = true;
             ++r;
@@ -615,6 +645,10 @@ bool PlaybackEngine::set_bandpass(const std::string& /*doc_id*/, bool enabled, d
     impl_->bp_high_hz.store(hi, std::memory_order_relaxed);
     impl_->bp_version.fetch_add(1, std::memory_order_release);
     return true;
+}
+
+void PlaybackEngine::set_channel_mode(ChannelMode mode) {
+    impl_->channel_mode.store(static_cast<uint8_t>(mode), std::memory_order_release);
 }
 
 void PlaybackEngine::set_volume(float gain) {

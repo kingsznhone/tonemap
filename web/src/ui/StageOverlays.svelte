@@ -14,15 +14,8 @@
     onExitSolo: () => void;
   }
 
-  let {
-    hasDoc,
-    isNativeHost,
-    isDraggingFile,
-    soloBox,
-    onOpenDialog,
-    onLoadDemo,
-    onExitSolo,
-  }: Props = $props();
+  let { hasDoc, isNativeHost, isDraggingFile, soloBox, onOpenDialog, onLoadDemo, onExitSolo }: Props =
+    $props();
 
   const soloBannerLabel = $derived(
     soloBox
@@ -43,7 +36,9 @@
 
 {#if !hasDoc}
   <div class="absolute inset-0 grid place-items-center pointer-events-none">
-    <div class="pointer-events-auto text-center max-w-lg px-9 py-8 rounded-xl bg-surface/92 border border-dashed border-slate-400/35">
+    <div
+      class="pointer-events-auto text-center max-w-lg px-9 py-8 rounded-xl bg-surface/92 border border-dashed border-slate-400/35"
+    >
       <img
         src={tonemapIcon}
         alt=""
@@ -77,7 +72,9 @@
 {/if}
 
 {#if isDraggingFile}
-  <div class="absolute inset-2.5 grid place-items-center bg-canvas/80 border-2 border-dashed border-amber-500 rounded-xl z-20 pointer-events-none">
+  <div
+    class="absolute inset-2.5 grid place-items-center bg-canvas/80 border-2 border-dashed border-amber-500 rounded-xl z-20 pointer-events-none"
+  >
     <div class="px-6 py-3.5 rounded-lg bg-amber-500/15 text-amber-200 font-semibold text-base">
       {i18n.t("drop.release")}
     </div>
@@ -85,7 +82,9 @@
 {/if}
 
 {#if soloBox}
-  <div class="absolute top-6 left-1/2 -translate-x-1/2 z-15 inline-flex items-center gap-2.5 py-1.5 pl-3.5 pr-2.5 rounded-full bg-[#0b0f18]/92 border border-sky-400/65 shadow-xl text-sky-100 text-[13px] whitespace-nowrap">
+  <div
+    class="absolute top-6 left-1/2 -translate-x-1/2 z-15 inline-flex items-center gap-2.5 py-1.5 pl-3.5 pr-2.5 rounded-full bg-[#0b0f18]/92 border border-sky-400/65 shadow-xl text-sky-100 text-[13px] whitespace-nowrap"
+  >
     <span class="w-2 h-2 rounded-full bg-sky-400 shadow-[0_0_8px_#38bdf8]" aria-hidden="true"></span>
     <span class="font-mono">{soloBannerLabel}</span>
     <button

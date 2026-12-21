@@ -13,7 +13,9 @@ function resolveAppVersion(): string {
   } catch {
     // fall through to package.json
   }
-  const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, "package.json"), "utf-8")) as { version?: string };
+  const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, "package.json"), "utf-8")) as {
+    version?: string;
+  };
   return (pkg.version ?? "0.1.0").replace(/^[vV]/, "");
 }
 

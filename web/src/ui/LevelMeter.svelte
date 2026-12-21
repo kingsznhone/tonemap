@@ -24,12 +24,12 @@
   let clipped = $state(false);
 
   // Meter ballistics state (L = ch 0, R = ch 1)
-  const targetPeak = [MIN_DB, MIN_DB];
-  const targetRms = [MIN_DB, MIN_DB];
-  const dispPeak = [MIN_DB, MIN_DB];
-  const dispRms = [MIN_DB, MIN_DB];
-  const holdPeak = [MIN_DB, MIN_DB];
-  const holdTimer = [0, 0];
+  const targetPeak: [number, number] = [MIN_DB, MIN_DB];
+  const targetRms: [number, number] = [MIN_DB, MIN_DB];
+  const dispPeak: [number, number] = [MIN_DB, MIN_DB];
+  const dispRms: [number, number] = [MIN_DB, MIN_DB];
+  const holdPeak: [number, number] = [MIN_DB, MIN_DB];
+  const holdTimer: [number, number] = [0, 0];
 
   function linToDb(v: number): number {
     return v > 1e-6 ? Math.min(MAX_DB, 20 * Math.log10(v)) : MIN_DB - 10;
@@ -73,9 +73,7 @@
       targetRms[1] = linToDb(frame.rmsR);
     }
 
-    const maxPeak = isMono || !frame.isStereo
-      ? targetPeak[0]!
-      : Math.max(targetPeak[0]!, targetPeak[1]!);
+    const maxPeak = isMono || !frame.isStereo ? targetPeak[0]! : Math.max(targetPeak[0]!, targetPeak[1]!);
     if (maxPeak >= -0.05) clipped = true;
     readoutDb = maxPeak > MIN_DB ? maxPeak : null;
   }
@@ -137,7 +135,7 @@
       const grad = ctx.createLinearGradient(x, 0, x + w, 0);
       grad.addColorStop(0.0, "#059669");
       grad.addColorStop(0.68, "#10b981");
-      grad.addColorStop(0.80, "#f59e0b");
+      grad.addColorStop(0.8, "#f59e0b");
       grad.addColorStop(0.94, "#fbbf24");
       grad.addColorStop(0.96, "#f43f5e");
       grad.addColorStop(1.0, "#fb7185");
@@ -235,12 +233,7 @@
               inflight = false;
               if (disposed || reqDoc !== docId || !playing) return;
               if (
-                !scopeResponseMatches(
-                  tSec,
-                  getSampleTime(),
-                  (performance.now() - requestedMs) / 1000,
-                  true,
-                )
+                !scopeResponseMatches(tSec, getSampleTime(), (performance.now() - requestedMs) / 1000, true)
               ) {
                 sampling.invalidate();
                 return;
@@ -315,7 +308,7 @@
 >
   <div
     class={`flex flex-col justify-center shrink-0 w-3.5 text-[10px] font-mono font-semibold text-slate-400 leading-none ${
-      isMono ? "pb-3" : "gap-[5px] pb-3"
+      isMono ? "pb-3" : "gap-1.25 pb-3"
     }`}
   >
     {#if isMono}
@@ -333,7 +326,7 @@
     onclick={clearClipAndHold}
   ></canvas>
 
-  <div class="flex items-center justify-end gap-1.5 shrink-0 w-[96px]">
+  <div class="flex items-center justify-end gap-1.5 shrink-0 w-24">
     <span class="font-mono text-[11px] tabular-nums text-slate-300">{readoutText}</span>
     <button
       type="button"

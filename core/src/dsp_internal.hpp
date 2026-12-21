@@ -18,6 +18,60 @@ constexpr double kPi = 3.141592653589793238462643383279502884;
 constexpr double kTwoPi = 2.0 * kPi;
 constexpr float kMinLinearAmp = 1e-8f;  // -160 dBFS
 
+/// Ideal high-frequency harmonic bandwidth ceiling for full-band VQT.
+/// Monotonically tightens both ends toward STFT as gamma_hz increases:
+///   gamma = 6  (Mild):       low floor 6 Hz,  high cap ~352 Hz @ Q=24
+///   gamma = 12 (Balanced):   low floor 12 Hz, high cap ~220 Hz @ Q=24
+///   gamma = 20 (Aggressive): low floor 20 Hz, high cap ~147 Hz @ Q=24
+inline double compute_vqt_bw_ideal_hz(double q, double gamma_hz) noexcept {
+    const double g = std::clamp(gamma_hz, 4.0, 32.0);
+    const double aggr_scale = 16.0 / (g + 4.0);
+    return 220.0 * (24.0 / std::clamp(q, 12.0, 48.0)) * aggr_scale;
+}
+
+/// Choose octave FFT size so +/- 4.2*tau fits cleanly inside the 75% flat Tukey plateau
+/// (+/- 0.375 * n_oct) across all octaves, including full-band VQT high-frequency capping.
+inline uint32_t choose_vqt_octave_fft(double q, double gamma_hz, uint32_t sample_rate) noexcept {
+    uint32_t n_oct = (q > 28.0) ? 2048u : ((q > 14.0) ? 1024u : 512u);
+    if (gamma_hz > 0.0) {
+        const double bw_ideal = compute_vqt_bw_ideal_hz(q, gamma_hz);
+        const double needed = 4.0 * static_cast<double>(std::min(sample_rate, 96000u)) / std::max(bw_ideal, 40.0);
+        while (n_oct < 2048u && static_cast<double>(n_oct) < needed) {
+            n_oct <<= 1u;
+        }
+    }
+    return n_oct;
+}
+
+/// Ideal (unclamped) full-band VQT FWHM used before octave selection.
+inline double compute_vqt_fwhm_ideal_hz(double f_hz, double q, double gamma_hz) noexcept {
+    const double raw = f_hz / q + gamma_hz;
+    if (gamma_hz <= 0.0) return raw;
+    const double bw_ideal = compute_vqt_bw_ideal_hz(q, gamma_hz);
+    return (raw * bw_ideal) / (raw + bw_ideal);
+}
+
+/// Full-band Variable-Q Transform (VQT) bandwidth curve with per-octave Tukey safety floor:
+/// - gamma_hz == 0: classic Constant-Q (FWHM = f / Q)
+/// - gamma_hz > 0: smooth dual-bounded VQT across the entire spectrum:
+///     * low frequencies  -> floor near gamma_hz (sharpens sub-bass/kick transients)
+///     * mid frequencies  -> f / Q (musical constant-Q pitch resolution)
+///     * high frequencies -> harmonically capped at bw_max (smooth STFT-like high harmonics,
+///                           eliminating multi-harmonic beating "cheese" holes with zero seams)
+///   Uses a continuous envelope sr_safe = min(sample_rate, max(sr_oct, f_hz / 0.165)) so every
+///   octave respects its own decimated sample rate sr_oct without introducing any step jump at
+///   octave boundaries.
+inline double compute_vqt_fwhm_hz(double f_hz, double q, double gamma_hz,
+                                  uint32_t sample_rate, double sr_oct, uint32_t n_oct) noexcept {
+    const double raw = f_hz / q + gamma_hz;
+    if (gamma_hz <= 0.0) return raw;
+    const double bw_ideal = compute_vqt_bw_ideal_hz(q, gamma_hz);
+    const double sr_safe = std::min(static_cast<double>(sample_rate), std::max(sr_oct, f_hz / 0.165));
+    const double bw_safe_floor = 3.8 * sr_safe / static_cast<double>(std::max(n_oct, 512u));
+    const double bw_max = std::max(bw_ideal, bw_safe_floor);
+    return (raw * bw_max) / (raw + bw_max);
+}
+
 /// Single process-wide FFTW3 single-precision R2C plan cache keyed by fft_size.
 /// fftwf_plan_* must be serialized; fftwf_execute_dft_r2c with per-thread buffers is thread-safe.
 class FftPlanCache {

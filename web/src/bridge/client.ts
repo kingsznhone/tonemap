@@ -1,6 +1,7 @@
 import {
   type AudioDocumentMeta,
   type AudioMetrics,
+  type ChannelMode,
   type ComputeBackendInfo,
   type LodInfo,
   type ParsedTile,
@@ -49,10 +50,7 @@ interface ConfigureResponse {
 
 export class TonemapClient {
   private nextId = 1;
-  private readonly pending = new Map<
-    number,
-    { resolve: (v: unknown) => void; reject: (e: Error) => void }
-  >();
+  private readonly pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private readonly listeners = new Map<string, Set<EventHandler<unknown>>>();
   private readonly webview: WebView2Bridge | null;
 
@@ -67,10 +65,10 @@ export class TonemapClient {
     return this.webview !== null;
   }
 
-  on<T>(event: "file.dropped", handler: EventHandler<{ paths: string[] }>): () => void;
-  on<T>(event: "document.progress", handler: EventHandler<{ docId: string; decodedRatio: number }>): () => void;
-  on<T>(event: "document.metrics", handler: EventHandler<AudioMetrics>): () => void;
-  on<T>(event: "playback.sync", handler: EventHandler<PlaybackClockAnchor>): () => void;
+  on(event: "file.dropped", handler: EventHandler<{ paths: string[] }>): () => void;
+  on(event: "document.progress", handler: EventHandler<{ docId: string; decodedRatio: number }>): () => void;
+  on(event: "document.metrics", handler: EventHandler<AudioMetrics>): () => void;
+  on(event: "playback.sync", handler: EventHandler<PlaybackClockAnchor>): () => void;
   on<T>(event: string, handler: EventHandler<T>): () => void {
     let set = this.listeners.get(event);
     if (!set) {
@@ -205,13 +203,12 @@ export class TonemapClient {
     return this.call("playback.setLoopEnabled", { docId, enabled });
   }
 
-  setBandpass(
-    docId: string,
-    enabled: boolean,
-    lowHz: number,
-    highHz: number,
-  ): Promise<{ ok: boolean }> {
+  setBandpass(docId: string, enabled: boolean, lowHz: number, highHz: number): Promise<{ ok: boolean }> {
     return this.call("playback.setBandpass", { docId, enabled, lowHz, highHz });
+  }
+
+  setChannelMode(channelMode: ChannelMode): Promise<{ ok: boolean }> {
+    return this.call("playback.setChannelMode", { channelMode });
   }
 
   setVolume(gain: number): Promise<{ ok: boolean }> {

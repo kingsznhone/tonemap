@@ -267,7 +267,7 @@ std::optional<std::string> RpcDispatcher::handle_message(const std::string& json
             cfg.kaiser_beta = cfg_json.value("kaiserBeta", 8.6f);
             cfg.overlap_ratio = cfg_json.value("overlapRatio", 0.75f);
             cfg.wavelet_q = cfg_json.value("waveletQ", 24.0f);
-            cfg.wavelet_bins_per_octave = cfg_json.value("waveletBinsPerOctave", 48u);
+            cfg.wavelet_bins_per_octave = cfg_json.value("waveletBinsPerOctave", 72u);
             cfg.wavelet_vqt_gamma = cfg_json.value("waveletVqtGamma", 12.0f);
 
             std::string err;
@@ -331,6 +331,12 @@ std::optional<std::string> RpcDispatcher::handle_message(const std::string& json
             const double high_hz = params.value("highHz", 20000.0);
             const bool ok = engine_.playback_set_bandpass(doc_id, enabled, low_hz, high_hz);
             return make_ok(id, {{"ok", ok}}).dump();
+        }
+
+        if (method == "playback.setChannelMode") {
+            const ChannelMode mode = parse_channel_mode(params.value("channelMode", "mono_mix"));
+            engine_.playback_set_channel_mode(mode);
+            return make_ok(id, {{"ok", true}}).dump();
         }
 
         if (method == "playback.setVolume") {

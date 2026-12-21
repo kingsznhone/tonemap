@@ -155,7 +155,7 @@
   type="button"
   aria-haspopup="menu"
   aria-expanded={open}
-  {...({ commandfor: "lang-menu", command: "toggle-popover" } as Record<string, string>)}
+  {...{ commandfor: "lang-menu", command: "toggle-popover" } as Record<string, string>}
   class={`inline-flex items-center justify-center gap-1.5 min-h-8 px-2.5 rounded-md border text-[12.5px] font-medium whitespace-nowrap cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-1 motion-safe:transition-colors ${
     open
       ? "border-amber-500/70 bg-amber-500/15 text-amber-100"
@@ -175,7 +175,11 @@
   class="lang-popover min-w-42 p-1.5 rounded-lg border border-slate-400/25 bg-[#121621] shadow-2xl text-slate-100"
 >
   <!-- Nested focusgroup inside popover (Chromium drops focusgroup keyboard nav if placed on popover directly) -->
-  <div bind:this={groupEl} {...({ focusgroup: "menu nomemory" } as Record<string, string>)} aria-labelledby="lang-trigger">
+  <div
+    bind:this={groupEl}
+    {...{ focusgroup: "menu nomemory" } as Record<string, string>}
+    aria-labelledby="lang-trigger"
+  >
     <div role="group" aria-label={i18n.t("lang.menuLabel")} class="flex flex-col gap-0.5">
       {#each i18n.options as opt (opt.id)}
         <button

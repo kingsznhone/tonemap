@@ -30,7 +30,12 @@ export class StereoScopeRenderer {
     const h = Math.max(80, rect.height);
     const pw = Math.round(w * dpr);
     const ph = Math.round(h * dpr);
-    if (this.canvas.width !== pw || this.canvas.height !== ph || this.trace.width !== pw || this.trace.height !== ph) {
+    if (
+      this.canvas.width !== pw ||
+      this.canvas.height !== ph ||
+      this.trace.width !== pw ||
+      this.trace.height !== ph
+    ) {
       this.canvas.width = this.trace.width = this.backdrop.width = pw;
       this.canvas.height = this.trace.height = this.backdrop.height = ph;
       this.backdropDirty = true;

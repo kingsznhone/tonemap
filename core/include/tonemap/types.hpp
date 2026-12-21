@@ -89,7 +89,7 @@ struct SpectrogramConfig {
     float kaiser_beta = 8.6f;
     float overlap_ratio = 0.75f;
     float wavelet_q = 24.0f;
-    uint32_t wavelet_bins_per_octave = 48;
+    uint32_t wavelet_bins_per_octave = 72;
     float wavelet_vqt_gamma = 12.0f;  // VQT ERB bandwidth floor in Hz (0 = pure Constant-Q)
 
     [[nodiscard]] uint32_t fft_size() const noexcept {

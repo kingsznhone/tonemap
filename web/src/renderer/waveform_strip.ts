@@ -97,17 +97,47 @@ export class OverviewStripLayer {
   ): void {
     this.lastShowClips = showClips;
     const previous = this.backgroundState;
-    if (!previous || previous.metrics !== metrics || previous.spec !== specCacheCanvas ||
-        previous.mode !== mode || previous.hasDoc !== hasDoc || previous.duration !== viewport.durationSec ||
-        previous.start !== viewport.tStart || previous.end !== viewport.tEnd ||
-        previous.loopStart !== loopRange?.[0] || previous.loopEnd !== loopRange?.[1] ||
-        previous.showClips !== showClips ||
-        previous.plotX !== plot.x || previous.plotW !== plot.w || previous.dpr !== dpr) {
-      this.rebuildBackground(plot, dpr, viewport, metrics, specCacheCanvas, mode, hasDoc, loopRange, showClips);
+    if (
+      !previous ||
+      previous.metrics !== metrics ||
+      previous.spec !== specCacheCanvas ||
+      previous.mode !== mode ||
+      previous.hasDoc !== hasDoc ||
+      previous.duration !== viewport.durationSec ||
+      previous.start !== viewport.tStart ||
+      previous.end !== viewport.tEnd ||
+      previous.loopStart !== loopRange?.[0] ||
+      previous.loopEnd !== loopRange?.[1] ||
+      previous.showClips !== showClips ||
+      previous.plotX !== plot.x ||
+      previous.plotW !== plot.w ||
+      previous.dpr !== dpr
+    ) {
+      this.rebuildBackground(
+        plot,
+        dpr,
+        viewport,
+        metrics,
+        specCacheCanvas,
+        mode,
+        hasDoc,
+        loopRange,
+        showClips,
+      );
       this.backgroundState = {
-        metrics, spec: specCacheCanvas, mode, hasDoc, duration: viewport.durationSec,
-        start: viewport.tStart, end: viewport.tEnd, loopStart: loopRange?.[0], loopEnd: loopRange?.[1],
-        showClips, plotX: plot.x, plotW: plot.w, dpr,
+        metrics,
+        spec: specCacheCanvas,
+        mode,
+        hasDoc,
+        duration: viewport.durationSec,
+        start: viewport.tStart,
+        end: viewport.tEnd,
+        loopStart: loopRange?.[0],
+        loopEnd: loopRange?.[1],
+        showClips,
+        plotX: plot.x,
+        plotW: plot.w,
+        dpr,
       };
     }
     const ctx = this.ctx;
@@ -324,7 +354,7 @@ export class OverviewStripLayer {
       ctx.fillRect(lx0, 1, Math.max(2, lx1 - lx0), ch - 2);
     }
 
-    // 5. Clipped transient pins (channel-coded for stereo: L = cyan, R = pink, L+R / Mono = crimson)
+    // 5. Clipped transient pins (stereo: L = cyan, R = pink, L+R = white; mono: crimson)
     const clips = showClips ? metrics?.clippedTimesSec : undefined;
     if (clips && clips.length > 0) {
       const masks = metrics?.clippedChannelMasks;
@@ -339,6 +369,9 @@ export class OverviewStripLayer {
         } else if (isStereo && mask === 2) {
           ctx.strokeStyle = "rgba(244, 114, 182, 0.95)";
           ctx.fillStyle = "#f472b6";
+        } else if (isStereo) {
+          ctx.strokeStyle = "rgba(248, 250, 252, 0.92)";
+          ctx.fillStyle = "#f8fafc";
         } else {
           ctx.strokeStyle = "rgba(244, 63, 94, 0.92)";
           ctx.fillStyle = "#f43f5e";

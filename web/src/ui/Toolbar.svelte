@@ -111,13 +111,15 @@
 
   const btnBase =
     "inline-flex items-center justify-center gap-1.5 min-w-8 min-h-8 px-3 rounded-md border text-[13px] font-medium whitespace-nowrap cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-1 motion-safe:transition-colors";
-  const btnDefault =
-    `${btnBase} border-slate-400/15 bg-elevated text-slate-100 hover:not-aria-disabled:bg-hover hover:not-aria-disabled:border-slate-400/35 aria-pressed:bg-amber-500/20 aria-pressed:border-amber-500 aria-pressed:text-amber-100 aria-disabled:opacity-40 aria-disabled:cursor-not-allowed`;
-  const btnPrimary =
-    `${btnBase} border-amber-500/55 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30 hover:border-amber-400`;
+  const btnDefault = `${btnBase} border-slate-400/15 bg-elevated text-slate-100 hover:not-aria-disabled:bg-hover hover:not-aria-disabled:border-slate-400/35 aria-pressed:bg-amber-500/20 aria-pressed:border-amber-500 aria-pressed:text-amber-100 aria-disabled:opacity-40 aria-disabled:cursor-not-allowed`;
+  const btnPrimary = `${btnBase} border-amber-500/55 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30 hover:border-amber-400`;
   const sepClass = "inline-block h-5 w-0 border-l border-slate-400/30 mx-1 shrink-0";
 
-  const scales: { id: FrequencyScale; labelKey: "scale.linear" | "scale.log" | "scale.mel"; tipKey: "scale.linear.tip" | "scale.log.tip" | "scale.mel.tip" }[] = [
+  const scales: {
+    id: FrequencyScale;
+    labelKey: "scale.linear" | "scale.log" | "scale.mel";
+    tipKey: "scale.linear.tip" | "scale.log.tip" | "scale.mel.tip";
+  }[] = [
     { id: "mel", labelKey: "scale.mel", tipKey: "scale.mel.tip" },
     { id: "linear", labelKey: "scale.linear", tipKey: "scale.linear.tip" },
     { id: "log", labelKey: "scale.log", tipKey: "scale.log.tip" },
@@ -127,14 +129,20 @@
 <header class="flex items-center gap-2.5 px-3 bg-surface border-b border-slate-400/15 min-w-0">
   <div
     bind:this={toolbarEl}
-    class="flex items-center gap-1.5 flex-1 min-w-0 py-1.5 px-1 overflow-x-auto [scrollbar-width:none]"
+    class="flex items-center gap-1.5 flex-1 min-w-0 py-1.5 px-1 overflow-x-auto scrollbar-none"
     role="toolbar"
-    {...({ focusgroup: "toolbar wrap" } as Record<string, string>)}
+    {...{ focusgroup: "toolbar wrap" } as Record<string, string>}
     aria-label={i18n.t("toolbar.ariaLabel")}
     aria-controls="spectrogram-overlay"
   >
     <div role="group" class="inline-flex items-center gap-1" aria-label={i18n.t("toolbar.group.file")}>
-      <button type="button" class={btnPrimary} aria-label={i18n.t("btn.open")} title={i18n.t("btn.open.tip")} onclick={onOpen}>
+      <button
+        type="button"
+        class={btnPrimary}
+        aria-label={i18n.t("btn.open")}
+        title={i18n.t("btn.open.tip")}
+        onclick={onOpen}
+      >
         <FolderOpen size={15} aria-hidden="true" />
         <span class="hidden lg:inline">{i18n.t("btn.open")}</span>
       </button>
@@ -171,7 +179,7 @@
       </button>
       <button
         type="button"
-        class={`${btnDefault} ${loopEnabled ? "!border-sky-400/70 !bg-sky-400/15 !text-sky-200" : ""}`}
+        class={`${btnDefault} ${loopEnabled ? "border-sky-400/70! bg-sky-400/15! text-sky-200!" : ""}`}
         aria-pressed={loopEnabled}
         aria-label={i18n.t("btn.loop.aria")}
         title={i18n.t("btn.loop.tip")}
@@ -234,7 +242,7 @@
     <div role="group" class="inline-flex items-center gap-1" aria-label={i18n.t("toolbar.group.overlays")}>
       <button
         type="button"
-        class={`${btnDefault} ${stereoPanMode ? "!border-cyan-400/75 !bg-cyan-400/15 !text-cyan-100" : ""}`}
+        class={`${btnDefault} ${stereoPanMode ? "border-cyan-400/75! bg-cyan-400/15! text-cyan-100!" : ""}`}
         aria-pressed={stereoPanMode}
         title={i18n.t("btn.stereoPan.tip")}
         onclick={onToggleStereoPan}
@@ -250,16 +258,40 @@
       >
         {i18n.t("btn.harmonics")}
       </button>
-      <button type="button" class={btnDefault} aria-pressed={showGrid} title={i18n.t("btn.grid.tip")} onclick={onToggleGrid}>
+      <button
+        type="button"
+        class={btnDefault}
+        aria-pressed={showGrid}
+        title={i18n.t("btn.grid.tip")}
+        onclick={onToggleGrid}
+      >
         {i18n.t("btn.grid")}
       </button>
-      <button type="button" class={btnDefault} aria-pressed={showWaveStrip} title={i18n.t("btn.wave.tip")} onclick={onToggleWaveStrip}>
+      <button
+        type="button"
+        class={btnDefault}
+        aria-pressed={showWaveStrip}
+        title={i18n.t("btn.wave.tip")}
+        onclick={onToggleWaveStrip}
+      >
         {i18n.t("btn.wave")}
       </button>
-      <button type="button" class={btnDefault} aria-pressed={showSlice} title={i18n.t("btn.slice.tip")} onclick={onToggleSlice}>
+      <button
+        type="button"
+        class={btnDefault}
+        aria-pressed={showSlice}
+        title={i18n.t("btn.slice.tip")}
+        onclick={onToggleSlice}
+      >
         {i18n.t("btn.slice")}
       </button>
-      <button type="button" class={btnDefault} aria-pressed={showInspector} title={i18n.t("btn.panel.tip")} onclick={onToggleInspector}>
+      <button
+        type="button"
+        class={btnDefault}
+        aria-pressed={showInspector}
+        title={i18n.t("btn.panel.tip")}
+        onclick={onToggleInspector}
+      >
         {i18n.t("btn.panel")}
       </button>
     </div>

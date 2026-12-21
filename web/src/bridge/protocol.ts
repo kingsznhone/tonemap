@@ -43,31 +43,13 @@ export type TransformMode = "stft" | "multires" | "wavelet" | "reassigned";
 export type AdaptiveBias = "balanced" | "transient" | "frequency";
 export type TileFreqAxis = "linear" | "log" | "mel";
 
-export type WindowFunction =
-  | "hann"
-  | "hamming"
-  | "blackman_harris"
-  | "kaiser"
-  | "flat_top";
+export type WindowFunction = "hann" | "hamming" | "blackman_harris" | "kaiser" | "flat_top";
 
-export type ChannelMode =
-  | "mono_mix"
-  | "left"
-  | "right"
-  | "mid"
-  | "side"
-  | "channel_index"
-  | "stereo_pan";
+export type ChannelMode = "mono_mix" | "left" | "right" | "mid" | "side" | "channel_index" | "stereo_pan";
 
 export type FrequencyScale = "linear" | "log" | "mel";
 
-export type ColormapId =
-  | "inferno"
-  | "magma"
-  | "rx_classic"
-  | "viridis"
-  | "sox"
-  | "grayscale";
+export type ColormapId = "inferno" | "magma" | "rx_classic" | "viridis" | "sox" | "grayscale";
 
 export interface SpectrogramConfig {
   streamIndex: number;
@@ -216,7 +198,7 @@ export interface ParsedTile {
 export interface StereoScopeFrame {
   count: number;
   correlation: number; // -1 (out-of-phase) .. +1 (mono/in-phase)
-  balance: number;     // -1 (hard Left) .. +1 (hard Right)
+  balance: number; // -1 (hard Left) .. +1 (hard Right)
   samples: Float32Array; // interleaved [L0, R0, L1, R1, ...]
 }
 
@@ -242,12 +224,7 @@ export interface StereoRtaFrame {
 export function parseRtaBuffer(buffer: ArrayBuffer): StereoRtaFrame | null {
   if (buffer.byteLength < 48) return null;
   const view = new DataView(buffer);
-  const magic = String.fromCharCode(
-    view.getUint8(0),
-    view.getUint8(1),
-    view.getUint8(2),
-    view.getUint8(3),
-  );
+  const magic = String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3));
   if (magic !== "TMR1") return null;
 
   const flags = view.getUint32(4, true);
@@ -307,12 +284,7 @@ export function parseRtaBuffer(buffer: ArrayBuffer): StereoRtaFrame | null {
 export function parseScopeBuffer(buffer: ArrayBuffer): StereoScopeFrame | null {
   if (buffer.byteLength < 16) return null;
   const view = new DataView(buffer);
-  const magic = String.fromCharCode(
-    view.getUint8(0),
-    view.getUint8(1),
-    view.getUint8(2),
-    view.getUint8(3),
-  );
+  const magic = String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3));
   if (magic !== "TMS1") return null;
   const count = view.getUint32(4, true);
   const correlation = view.getFloat32(8, true);
@@ -332,12 +304,7 @@ export function parseTileBuffer(buffer: ArrayBuffer): ParsedTile {
   }
 
   const view = new DataView(buffer);
-  const magic = String.fromCharCode(
-    view.getUint8(0),
-    view.getUint8(1),
-    view.getUint8(2),
-    view.getUint8(3),
-  );
+  const magic = String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3));
   if (magic !== "TMT1" && magic !== "TMT2") {
     throw new Error(`Invalid tile magic: ${magic}`);
   }

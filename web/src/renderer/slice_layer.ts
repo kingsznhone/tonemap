@@ -358,9 +358,7 @@ export class SliceLayer {
         this.lastLiveHasSecondary = false;
 
         const axisMeta: TileAxisMeta =
-          sampledMeta.freqMaxHz > 0
-            ? sampledMeta
-            : tileManager.getTileAxisMeta(viewport.nyquistHz);
+          sampledMeta.freqMaxHz > 0 ? sampledMeta : tileManager.getTileAxisMeta(viewport.nyquistHz);
         this.lastLiveBins = bins;
         this.lastLiveAxisMeta = axisMeta;
         this.lastNyquistHz = viewport.nyquistHz;
@@ -660,7 +658,10 @@ export class SliceLayer {
         }
       } else if (isMelTile) {
         if (hz >= 0 && hz <= tHi * 1.02) {
-          const norm = Math.min(1, Math.max(0, (2595.0 * Math.log10(1.0 + Math.max(0, hz) / 700.0)) / melMax));
+          const norm = Math.min(
+            1,
+            Math.max(0, (2595.0 * Math.log10(1.0 + Math.max(0, hz) / 700.0)) / melMax),
+          );
           const binF = norm * (len - 1);
           const b0 = Math.floor(binF);
           const b1 = Math.min(len - 1, b0 + 1);

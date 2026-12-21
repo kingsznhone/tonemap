@@ -40,6 +40,7 @@ public:
 
     bool set_loop_enabled(const std::string& doc_id, bool enabled);
     bool set_bandpass(const std::string& doc_id, bool enabled, double low_hz, double high_hz);
+    void set_channel_mode(ChannelMode mode);
     void set_volume(float gain);
 
 private:

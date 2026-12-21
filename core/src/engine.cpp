@@ -368,6 +368,7 @@ std::optional<ConfigureResult> Engine::configure(
     doc->view_generation.store(0u, std::memory_order_release);
     doc->view_lod.store(-1, std::memory_order_release);
     doc->view_rta_lod.store(-1, std::memory_order_release);
+    impl_->playback.set_channel_mode(cfg.channel_mode);
 
     ConfigureResult res{};
     res.generation_id = new_gen;
@@ -765,6 +766,10 @@ bool Engine::playback_set_loop_enabled(const std::string& doc_id, bool enabled) 
 
 bool Engine::playback_set_bandpass(const std::string& doc_id, bool enabled, double low_hz, double high_hz) {
     return impl_->playback.set_bandpass(doc_id, enabled, low_hz, high_hz);
+}
+
+void Engine::playback_set_channel_mode(ChannelMode mode) {
+    impl_->playback.set_channel_mode(mode);
 }
 
 void Engine::playback_set_volume(float gain) {

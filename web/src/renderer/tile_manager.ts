@@ -1,9 +1,4 @@
-import {
-  type LodInfo,
-  type ParsedTile,
-  type TileFreqAxis,
-  decodeQuantizedDb,
-} from "../bridge/protocol";
+import { type LodInfo, type ParsedTile, type TileFreqAxis, decodeQuantizedDb } from "../bridge/protocol";
 
 export interface TileAxisMeta {
   freqAxis: TileFreqAxis;
@@ -147,7 +142,12 @@ export class TileManager {
    * For Per-LOD adaptive STFT pyramids, uses logical CSS width so HiDPI scaling (150%/200%)
    * never triggers premature window shrinking relative to 100% DPI displays.
    */
-  private chooseLod(tStart: number, tEnd: number, viewportWidthPx: number, cssViewportWidthPx?: number): number {
+  private chooseLod(
+    tStart: number,
+    tEnd: number,
+    viewportWidthPx: number,
+    cssViewportWidthPx?: number,
+  ): number {
     const count = this.lodLevels.length;
     if (count === 0) return 0;
     const span = Math.max(1e-6, tEnd - tStart);
@@ -338,7 +338,14 @@ export class TileManager {
       const sig = `${this.docId}:${this.generationId}:${targetLod}:${notifyMinTx}:${notifyMaxTx}:${rtaLod}`;
       if (sig !== this.lastViewportSig) {
         this.lastViewportSig = sig;
-        this.onViewportTilesChanged(this.docId, this.generationId, targetLod, notifyMinTx, notifyMaxTx, rtaLod);
+        this.onViewportTilesChanged(
+          this.docId,
+          this.generationId,
+          targetLod,
+          notifyMinTx,
+          notifyMaxTx,
+          rtaLod,
+        );
       }
     }
 
@@ -435,10 +442,7 @@ export class TileManager {
     if (!tile || !tile.stereoPan) return null;
     const bin = this.computeSampleBin(tile, hz, nyquist);
     if (bin === null) return null;
-    const col = Math.min(
-      tile.width - 1,
-      Math.max(0, Math.round((timeSec - tile.startSec) / tile.stepSec)),
-    );
+    const col = Math.min(tile.width - 1, Math.max(0, Math.round((timeSec - tile.startSec) / tile.stepSec)));
     const raw = tile.stereoPan[bin * tile.width + col];
     return raw !== undefined ? (raw / 255.0) * 2.0 - 1.0 : null;
   }
@@ -450,10 +454,7 @@ export class TileManager {
     if (!tile) return null;
     const bin = this.computeSampleBin(tile, hz, nyquist);
     if (bin === null) return -160;
-    const col = Math.min(
-      tile.width - 1,
-      Math.max(0, Math.round((timeSec - tile.startSec) / tile.stepSec)),
-    );
+    const col = Math.min(tile.width - 1, Math.max(0, Math.round((timeSec - tile.startSec) / tile.stepSec)));
     const q = tile.quantizedDb[bin * tile.width + col];
     return q !== undefined ? decodeQuantizedDb(q) : null;
   }
@@ -571,9 +572,18 @@ export class TileManager {
       .then((parsed) => {
         if (this.inflight.get(key) !== ctrl) return;
         this.inflight.delete(key);
-        const stillRelevant = lod === 0 || this.visibleKeys.size === 0 || this.visibleKeys.has(key) || this.playheadKeys.has(key);
-        if (!ctrl.signal.aborted && stillRelevant && parsed && this.docId === docId && this.generationId === gen &&
-            parsed.generationId === gen && parsed.width > 0 && parsed.height > 0) {
+        const stillRelevant =
+          lod === 0 || this.visibleKeys.size === 0 || this.visibleKeys.has(key) || this.playheadKeys.has(key);
+        if (
+          !ctrl.signal.aborted &&
+          stillRelevant &&
+          parsed &&
+          this.docId === docId &&
+          this.generationId === gen &&
+          parsed.generationId === gen &&
+          parsed.width > 0 &&
+          parsed.height > 0
+        ) {
           this.uploadTile(key, docId, gen, lod, tileX, parsed);
           this.onTileReady(lod);
         }

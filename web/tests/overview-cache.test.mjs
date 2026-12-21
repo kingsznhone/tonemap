@@ -5,7 +5,8 @@ import { OverviewStripLayer } from "../src/renderer/waveform_strip.ts";
 function setup() {
   const context = () => new Proxy({}, { get: (target, key) => target[key] ?? (() => {}) });
   const canvas = {
-    width: 0, height: 0,
+    width: 0,
+    height: 0,
     getContext: () => context(),
     ownerDocument: { createElement: () => ({ width: 0, height: 0, getContext: () => context() }) },
     getBoundingClientRect: () => ({ left: 0 }),
@@ -14,11 +15,19 @@ function setup() {
   layer.resize(1200, 48);
   const plot = { x: 64, y: 16, w: 1080, h: 500 };
   const viewport = { durationSec: 300, tStart: 0, tEnd: 300 };
-  const metrics = { waveformPeak: [0.2, 0.8], waveformRms: [0.1, 0.5], shortTermLufs: [-16, -12], clippedTimesSec: [30] };
+  const metrics = {
+    waveformPeak: [0.2, 0.8],
+    waveformRms: [0.1, 0.5],
+    shortTermLufs: [-16, -12],
+    clippedTimesSec: [30],
+  };
   const spec = {};
   const rebuild = layer.rebuildBackground.bind(layer);
   let rebuilds = 0;
-  layer.rebuildBackground = (...args) => { rebuilds++; rebuild(...args); };
+  layer.rebuildBackground = (...args) => {
+    rebuilds++;
+    rebuild(...args);
+  };
   const render = (time = 10, mode = "all", loop = null, data = metrics) =>
     layer.render(plot, 1, viewport, data, spec, mode, true, time, loop, true, time + 2, time);
   return { layer, plot, viewport, render, metrics, count: () => rebuilds };
@@ -50,6 +59,12 @@ test("overview background updates for modes, loops, zoom, metrics, minimap and r
 
 test("overview clip hit testing still uses original timestamps", () => {
   const { layer, plot, viewport, metrics } = setup();
-  assert.deepEqual(layer.hitTest(plot.x + plot.w / 10, plot, viewport, metrics), { timeSec: 30, isClip: true });
-  assert.deepEqual(layer.hitTest(plot.x + plot.w / 2, plot, viewport, metrics), { timeSec: 150, isClip: false });
+  assert.deepEqual(layer.hitTest(plot.x + plot.w / 10, plot, viewport, metrics), {
+    timeSec: 30,
+    isClip: true,
+  });
+  assert.deepEqual(layer.hitTest(plot.x + plot.w / 2, plot, viewport, metrics), {
+    timeSec: 150,
+    isClip: false,
+  });
 });

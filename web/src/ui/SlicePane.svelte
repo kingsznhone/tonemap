@@ -6,12 +6,7 @@
     canvasEl?: HTMLCanvasElement;
   }
 
-  let {
-    visible,
-    onContextMenu,
-    paneEl = $bindable(),
-    canvasEl = $bindable(),
-  }: Props = $props();
+  let { visible, onContextMenu, paneEl = $bindable(), canvasEl = $bindable() }: Props = $props();
 
   function handleContextMenu(ev: MouseEvent): void {
     ev.preventDefault();

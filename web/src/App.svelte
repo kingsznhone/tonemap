@@ -108,32 +108,36 @@
     waveletVqtGamma: initialPrefs.waveletVqtGamma,
   });
   let windowSizeCustomized = false;
-  let lastWaveletSub: { transformMode: "wavelet" | "reassigned"; reassigned2d: boolean } = {
-    transformMode: "reassigned",
-    reassigned2d: true,
-  };
-  let lastStftSub: { transformMode: "stft" | "multires"; reassigned2d: boolean } = {
-    transformMode: "multires",
-    reassigned2d: true,
-  };
+  let preferStereoPan = $state(initialPrefs.channelMode === "stereo_pan");
+  let lastStftBase: "stft" | "multires" = initialPrefs.transformMode === "stft" ? "stft" : "multires";
 
   $effect(() => {
-    if (stft.transformMode === "wavelet" || stft.transformMode === "reassigned") {
-      lastWaveletSub = {
-        transformMode: stft.transformMode,
-        reassigned2d: Boolean(stft.reassigned2d),
-      };
-    } else {
-      lastStftSub = {
-        transformMode: stft.transformMode,
-        reassigned2d: Boolean(stft.reassigned2d),
-      };
+    if (stft.transformMode === "stft" || stft.transformMode === "multires") {
+      lastStftBase = stft.transformMode;
     }
   });
 
   function toggleTransformFamily(): void {
     const isWavelet = stft.transformMode === "wavelet" || stft.transformMode === "reassigned";
-    handleStftChange(isWavelet ? lastStftSub : lastWaveletSub);
+    const sharpen2d = Boolean(stft.reassigned2d);
+    if (isWavelet) {
+      handleStftChange({ transformMode: lastStftBase, reassigned2d: sharpen2d });
+    } else {
+      handleStftChange({
+        transformMode: sharpen2d ? "reassigned" : "wavelet",
+        reassigned2d: sharpen2d,
+      });
+    }
+  }
+
+  function selectChannelMonitor(target: "mono_mix" | "left" | "right" | "mid" | "side"): void {
+    const isMono = Boolean(activeDoc && activeDoc.channels <= 1);
+    if (isMono && target !== "mono_mix") return;
+    if (target === "mono_mix") {
+      handleStftChange({ channelMode: !isMono && preferStereoPan ? "stereo_pan" : "mono_mix" });
+    } else {
+      handleStftChange({ channelMode: target });
+    }
   }
 
   let crosshair = $state<CrosshairReadout>({
@@ -152,9 +156,18 @@
   });
 
   const activeLodWindowSize = $derived(
-    currentLodLevels[diag.targetLod]?.windowSize ||
-      currentLodLevels[0]?.windowSize ||
-      stft.windowSize,
+    currentLodLevels[diag.targetLod]?.windowSize || currentLodLevels[0]?.windowSize || stft.windowSize,
+  );
+  const clippedTimes = $derived(metrics?.clippedTimesSec ?? []);
+  const isStereoDoc = $derived((activeDoc?.channels ?? 0) >= 2);
+  const hasSideSpectrum = $derived(Boolean(metrics?.sideSpectrumDb && metrics.sideSpectrumDb.length > 1));
+  const hasLrSpectrum = $derived(
+    Boolean(
+      metrics?.leftSpectrumDb &&
+      metrics.leftSpectrumDb.length > 1 &&
+      metrics?.rightSpectrumDb &&
+      metrics.rightSpectrumDb.length > 1,
+    ),
   );
 
   let configDebounceTimer = 0;
@@ -236,11 +249,11 @@
       adaptiveBias: stft.adaptiveBias ?? "balanced",
       reassigned2d: Boolean(stft.reassigned2d),
       windowFn: stft.windowFn,
-      kaiserBeta: stft.kaiserBeta,
+      kaiserBeta: stft.kaiserBeta ?? 8.6,
       zeroPadFactor: stft.zeroPadFactor,
       overlapRatio: stft.overlapRatio,
       waveletQ: stft.waveletQ ?? 24,
-      waveletBinsPerOctave: stft.waveletBinsPerOctave ?? 48,
+      waveletBinsPerOctave: stft.waveletBinsPerOctave ?? 72,
       waveletVqtGamma: stft.waveletVqtGamma ?? 12,
     });
   });
@@ -291,15 +304,20 @@
     try {
       if (activeDoc) void client.closeDocument(activeDoc.docId).catch(() => {});
       const meta = await client.openDocument(filePath);
-      const nextWindowSize = windowSizeCustomized
-        ? stft.windowSize
-        : defaultStftWindowSize(meta.sampleRate);
+      const nextWindowSize = windowSizeCustomized ? stft.windowSize : defaultStftWindowSize(meta.sampleRate);
+      const nextChannelMode =
+        meta.channels <= 1 && stft.channelMode !== "mono_mix" ? "mono_mix" : stft.channelMode;
       stft = {
         ...stft,
         streamIndex: meta.streams[0]?.index ?? 0,
+        channelMode: nextChannelMode,
         windowSize: nextWindowSize,
         zeroPadFactor: clampZeroPadForWindow(nextWindowSize, stft.zeroPadFactor),
       };
+      renderer?.updateParams({
+        channelMode: stft.channelMode,
+        stereoPanMode: stft.channelMode === "stereo_pan",
+      });
       const configured = await client.configureSpectrogram(meta.docId, stft);
       meta.initialGenerationId = configured.generationId;
       meta.lodLevels = configured.lodLevels;
@@ -315,6 +333,7 @@
       renderer?.setLoopEnabled(loopEnabled);
       if (client.isNativeHost) {
         void client.setLoopEnabled(meta.docId, loopEnabled).catch(() => {});
+        void client.setChannelMode(stft.channelMode).catch(() => {});
         void client.setVolume(volumePct / 100).catch(() => {});
       }
       liveMessage = i18n.t("status.loaded", { name: meta.filePath.split(/[\\/]/).pop() ?? meta.filePath });
@@ -359,7 +378,9 @@
         const { savedPath } = await client.exportPng(`${base}-tonemap.png`, dataUrl);
         if (savedPath) liveMessage = i18n.t("status.exported", { path: savedPath });
       } catch (err) {
-        liveMessage = i18n.t("status.exportFailed", { msg: err instanceof Error ? err.message : String(err) });
+        liveMessage = i18n.t("status.exportFailed", {
+          msg: err instanceof Error ? err.message : String(err),
+        });
       }
     } else {
       const a = document.createElement("a");
@@ -456,7 +477,9 @@
     if (!isDemoMode) {
       void client.setBandpass(activeDoc.docId, false, 20, 20000);
       if (playing) {
-        void client.play(activeDoc.docId, undefined, null, loopEnabled).then((a) => renderer?.setPlaybackAnchor(a));
+        void client
+          .play(activeDoc.docId, undefined, null, loopEnabled)
+          .then((a) => renderer?.setPlaybackAnchor(a));
       }
     }
     liveMessage = i18n.t("status.loopCleared");
@@ -558,7 +581,13 @@
 
   function cycleOverviewMode(): void {
     overviewMode =
-      overviewMode === "all" ? "wave" : overviewMode === "wave" ? "lufs" : overviewMode === "lufs" ? "spec" : "all";
+      overviewMode === "all"
+        ? "wave"
+        : overviewMode === "wave"
+          ? "lufs"
+          : overviewMode === "lufs"
+            ? "spec"
+            : "all";
     renderer?.updateParams({ overviewMode });
   }
 
@@ -574,7 +603,8 @@
   function jumpClip(delta: -1 | 1): void {
     const clips = metrics?.clippedTimesSec;
     if (!clips || clips.length === 0 || !renderer) return;
-    const next = clipIdx < 0 ? (delta > 0 ? 0 : clips.length - 1) : (clipIdx + delta + clips.length) % clips.length;
+    const next =
+      clipIdx < 0 ? (delta > 0 ? 0 : clips.length - 1) : (clipIdx + delta + clips.length) % clips.length;
     clipIdx = next;
     const t = clips[next]!;
     renderer.focusTimePoint(t, 0.45);
@@ -658,6 +688,9 @@
         channelMode: stft.channelMode,
         stereoPanMode: stft.channelMode === "stereo_pan",
       });
+      if (client.isNativeHost && !isDemoMode) {
+        void client.setChannelMode(stft.channelMode).catch(() => {});
+      }
     }
     // Auto-switch from Linear to Log when entering Wavelet / Synchrosqueezed mode
     if (
@@ -678,20 +711,18 @@
           currentLodLevels = res.lodLevels;
           renderer?.updateGeneration(res.generationId, res.lodLevels);
           const effectiveSize =
-            res.lodLevels[diag.targetLod]?.windowSize ||
-            res.lodLevels[0]?.windowSize ||
-            stft.windowSize;
+            res.lodLevels[diag.targetLod]?.windowSize || res.lodLevels[0]?.windowSize || stft.windowSize;
           if (stft.transformMode === "wavelet") {
             liveMessage = i18n.t("status.waveletUpdated", {
               q: stft.waveletQ ?? 24,
-              bpo: stft.waveletBinsPerOctave ?? 48,
+              bpo: stft.waveletBinsPerOctave ?? 72,
             });
           } else if (stft.transformMode === "multires") {
             liveMessage = i18n.t("status.multiresUpdated", { size: effectiveSize, fn: stft.windowFn });
           } else if (stft.transformMode === "reassigned") {
             liveMessage = i18n.t("status.reassignedUpdated", {
               q: stft.waveletQ ?? 24,
-              bpo: stft.waveletBinsPerOctave ?? 48,
+              bpo: stft.waveletBinsPerOctave ?? 72,
             });
           } else {
             liveMessage = i18n.t("status.stftUpdated", { size: effectiveSize, fn: stft.windowFn });
@@ -788,13 +819,17 @@
     );
 
     if (client.isNativeHost) {
+      void client.setChannelMode(stft.channelMode).catch(() => {});
       void client.setVolume(volumePct / 100).catch(() => {});
-      void client.getComputeInfo().then((info) => {
-        computeBackend = info;
-      }).catch(() => {});
+      void client
+        .getComputeInfo()
+        .then((info) => {
+          computeBackend = info;
+        })
+        .catch(() => {});
     }
 
-      const unsubs = [
+    const unsubs = [
       client.on("file.dropped", ({ paths }) => {
         if (paths[0]) void openPath(paths[0]);
       }),
@@ -850,6 +885,7 @@
       onExport: () => void handleExportPng(),
       onSetScale: setFrequencyScale,
       onToggleTransformFamily: toggleTransformFamily,
+      onSelectChannelMonitor: selectChannelMonitor,
       onToggleHarmonics: () => {
         showHarmonics = !showHarmonics;
         renderer?.updateParams({ showHarmonics });
@@ -908,18 +944,37 @@
     onZoomIn={() => renderer?.zoomTimeBy(0.55)}
     onZoomOut={() => renderer?.zoomTimeBy(1.8)}
     onResetZoom={() => renderer?.resetZoom()}
-    onToggleStereoPan={() =>
-      handleStftChange({ channelMode: stft.channelMode === "stereo_pan" ? "mono_mix" : "stereo_pan" })}
+    onToggleStereoPan={() => {
+      if (activeDoc && activeDoc.channels <= 1) return;
+      if (stft.channelMode === "stereo_pan") {
+        preferStereoPan = false;
+        handleStftChange({ channelMode: "mono_mix" });
+      } else {
+        preferStereoPan = true;
+        handleStftChange({ channelMode: "stereo_pan" });
+      }
+    }}
     onToggleHarmonics={() => {
       showHarmonics = !showHarmonics;
       renderer?.updateParams({ showHarmonics });
       liveMessage = i18n.t(showHarmonics ? "status.harmonicsOn" : "status.harmonicsOff");
     }}
-    onToggleGrid={() => { showGrid = !showGrid; renderer?.updateParams({ showGrid }); }}
-    onToggleWaveStrip={() => { showOverview = !showOverview; }}
-    onToggleSlice={() => { showSlice = !showSlice; }}
-    onToggleInspector={() => { showInspector = !showInspector; }}
-    onSelectLocale={() => { liveMessage = i18n.t("status.langSwitched"); }}
+    onToggleGrid={() => {
+      showGrid = !showGrid;
+      renderer?.updateParams({ showGrid });
+    }}
+    onToggleWaveStrip={() => {
+      showOverview = !showOverview;
+    }}
+    onToggleSlice={() => {
+      showSlice = !showSlice;
+    }}
+    onToggleInspector={() => {
+      showInspector = !showInspector;
+    }}
+    onSelectLocale={() => {
+      liveMessage = i18n.t("status.langSwitched");
+    }}
   />
 
   <div class="flex min-h-0 min-w-0">
@@ -938,7 +993,7 @@
             ></canvas>
             <button
               type="button"
-              class="absolute left-1.5 top-1/2 -translate-y-1/2 w-[52px] py-1 px-1 rounded border border-slate-400/25 bg-elevated/90 text-[11px] font-medium text-slate-200 hover:bg-hover hover:text-white cursor-pointer"
+              class="absolute left-1.5 top-1/2 -translate-y-1/2 w-13 py-1 px-1 rounded border border-slate-400/25 bg-elevated/90 text-[11px] font-medium text-slate-200 hover:bg-hover hover:text-white cursor-pointer"
               title={i18n.t("wave.mode.tip")}
               onclick={cycleOverviewMode}
             >
@@ -952,11 +1007,15 @@
             </button>
           </div>
           {#if showSlice}
-            {@const clips = metrics?.clippedTimesSec ?? []}
-            <div class="w-56 shrink-0 flex items-center justify-between gap-1.5 px-2.5 bg-[#0b0e15] border-l border-slate-400/15 text-[11px]">
-              {#if clips.length > 0}
+            <div
+              class="w-56 shrink-0 flex items-center justify-between gap-1.5 px-2.5 bg-[#0b0e15] border-l border-slate-400/15 text-[11px]"
+            >
+              {#if clippedTimes.length > 0}
                 <span class="text-rose-300 font-mono truncate">
-                  {i18n.t("wave.clipJump", { idx: clipIdx >= 0 ? clipIdx + 1 : 1, total: clips.length })}
+                  {i18n.t("wave.clipJump", {
+                    idx: clipIdx >= 0 ? clipIdx + 1 : 1,
+                    total: clippedTimes.length,
+                  })}
                 </span>
                 <span class="inline-flex items-center gap-1 shrink-0">
                   <button
@@ -967,7 +1026,13 @@
                     onclick={() => jumpClip(-1)}
                   >
                     <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                      <path d="M10.25 3.25L5.5 8l4.75 4.75" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                      <path
+                        d="M10.25 3.25L5.5 8l4.75 4.75"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      />
                     </svg>
                   </button>
                   <button
@@ -978,7 +1043,13 @@
                     onclick={() => jumpClip(1)}
                   >
                     <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                      <path d="M5.75 3.25L10.5 8l-4.75 4.75" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                      <path
+                        d="M5.75 3.25L10.5 8l-4.75 4.75"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      />
                     </svg>
                   </button>
                 </span>
@@ -1040,14 +1111,6 @@
           fetchRta={(id, t, sig) => fetchRtaShared(id, t, !showSlice, sig)}
         />
         {#if showSlice}
-          {@const isStereoDoc = (activeDoc?.channels ?? 0) >= 2}
-          {@const hasSide = Boolean(metrics?.sideSpectrumDb && metrics.sideSpectrumDb.length > 1)}
-          {@const hasLR = Boolean(
-            metrics?.leftSpectrumDb &&
-              metrics.leftSpectrumDb.length > 1 &&
-              metrics?.rightSpectrumDb &&
-              metrics.rightSpectrumDb.length > 1,
-          )}
           <div
             role="region"
             aria-label={i18n.t("slice.title")}
@@ -1070,7 +1133,8 @@
                   <span class="w-1.5 h-1.5 rounded-full bg-red-400 inline-block"></span>
                 </span>
               {:else}
-                <span class="w-1.5 h-1.5 rounded-full bg-slate-50 inline-block" title={i18n.t("slice.live")}></span>
+                <span class="w-1.5 h-1.5 rounded-full bg-slate-50 inline-block" title={i18n.t("slice.live")}
+                ></span>
               {/if}
               <span
                 class={`w-1.5 h-1.5 rounded-full bg-amber-500 inline-block transition-opacity ${showEnvelope && showSlicePeak ? "" : "opacity-25"}`}
@@ -1078,26 +1142,28 @@
               ></span>
               <span
                 class={`w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block transition-opacity ${showEnvelope && showSliceAvg ? "" : "opacity-25"}`}
-                title={hasSide ? "Mid (L+R)" : i18n.t("slice.avg")}
+                title={hasSideSpectrum ? "Mid (L+R)" : i18n.t("slice.avg")}
               ></span>
-              {#if hasSide}
+              {#if hasSideSpectrum}
                 <span
                   class={`w-1.5 h-1.5 rounded-full bg-red-400 inline-block transition-opacity ${showEnvelope && showSliceSide ? "" : "opacity-25"}`}
                   title={`${i18n.t("slice.side")} (L−R)`}
                 ></span>
               {/if}
-              {#if hasLR && showEnvelope && showSliceLeft}
-                <span class="w-1.5 h-1.5 rounded-full bg-sky-400 inline-block" title={i18n.t("slice.left")}></span>
+              {#if hasLrSpectrum && showEnvelope && showSliceLeft}
+                <span class="w-1.5 h-1.5 rounded-full bg-sky-400 inline-block" title={i18n.t("slice.left")}
+                ></span>
               {/if}
-              {#if hasLR && showEnvelope && showSliceRight}
-                <span class="w-1.5 h-1.5 rounded-full bg-pink-400 inline-block" title={i18n.t("slice.right")}></span>
+              {#if hasLrSpectrum && showEnvelope && showSliceRight}
+                <span class="w-1.5 h-1.5 rounded-full bg-pink-400 inline-block" title={i18n.t("slice.right")}
+                ></span>
               {/if}
               <span class="text-slate-300 font-medium">{i18n.t("slice.title")}</span>
             </span>
             <span class="inline-flex items-center gap-1 shrink-0">
               <button
                 type="button"
-                class={`w-[42px] py-0.5 rounded border text-[10.5px] font-mono text-center cursor-pointer transition-colors ${
+                class={`w-10.5 py-0.5 rounded border text-[10.5px] font-mono text-center cursor-pointer transition-colors ${
                   sliceTilt > 0
                     ? "border-violet-400/60 bg-violet-500/20 text-violet-200"
                     : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
@@ -1109,7 +1175,7 @@
               </button>
               <button
                 type="button"
-                class={`w-[50px] py-0.5 rounded border text-[10.5px] font-medium text-center truncate cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                class={`w-12.5 py-0.5 rounded border text-[10.5px] font-medium text-center truncate cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                   sliceFrozen
                     ? "border-fuchsia-400/70 bg-fuchsia-500/20 text-fuchsia-200"
                     : "border-slate-400/20 bg-elevated text-slate-300 hover:text-white"
@@ -1152,10 +1218,14 @@
         onToneChange={handleToneChange}
         onResetTone={() => handleToneChange({ floorDb: -110, ceilingDb: 0, gamma: 1.0 })}
         onStftChange={handleStftChange}
+        onSelectChannelMonitor={selectChannelMonitor}
         onToggleOverviewClips={toggleOverviewClips}
         onTogglePanelCollapse={togglePanelCollapse}
         onJumpClip={jumpClip}
-        onVolumeChange={(pct) => { volumePct = pct; if (client.isNativeHost) void client.setVolume(pct / 100); }}
+        onVolumeChange={(pct) => {
+          volumePct = pct;
+          if (client.isNativeHost) void client.setVolume(pct / 100);
+        }}
         onExitSolo={clearLoopAndSolo}
       />
     {/if}
@@ -1168,9 +1238,9 @@
     hasSide={Boolean(metrics?.sideSpectrumDb && metrics.sideSpectrumDb.length > 1)}
     hasLR={Boolean(
       metrics?.leftSpectrumDb &&
-        metrics.leftSpectrumDb.length > 1 &&
-        metrics?.rightSpectrumDb &&
-        metrics.rightSpectrumDb.length > 1,
+      metrics.leftSpectrumDb.length > 1 &&
+      metrics?.rightSpectrumDb &&
+      metrics.rightSpectrumDb.length > 1,
     )}
     liveMode={sliceLiveMode}
     {showEnvelope}

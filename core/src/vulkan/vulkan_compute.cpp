@@ -1832,7 +1832,8 @@ private:
             1, static_cast<int64_t>(std::llround(info.step_sec * static_cast<double>(sr))));
 
         constexpr double kFwhmFactor = 2.3548200450309493;
-        const uint32_t n_oct = (q > 28.0) ? 2048u : ((q > 14.0) ? 1024u : 512u);
+        const double gamma_hz = std::max(0.0, static_cast<double>(cfg.wavelet_vqt_gamma));
+        const uint32_t n_oct = dsp::detail::choose_vqt_octave_fft(q, gamma_hz, sr);
         const uint32_t half_n = n_oct / 2u;
 
         uint32_t num_octaves = 1;
@@ -1861,7 +1862,6 @@ private:
         const double inv_log_ratio = 1.0 / std::max(log_ratio, 1e-12);
         const double inv_rows_m1 = (rows > 1u) ? (1.0 / static_cast<double>(rows - 1u)) : 0.0;
         const double bins_per_oct = (rows > 1u) ? (static_cast<double>(rows - 1u) / std::log2(f_max / f_min)) : 48.0;
-        const double gamma_hz = std::max(0.0, static_cast<double>(cfg.wavelet_vqt_gamma));
         const double max_shift_cap = std::max(3.0, 0.85 * bins_per_oct);
         const double max_col_cap = std::min(
             kMaxMorletShiftSec / std::max(info.step_sec, 1e-9),
@@ -1881,7 +1881,16 @@ private:
 
         for (uint32_t row = 0; row < rows; ++row) {
             const double f_hz = f_min * std::exp(log_ratio * static_cast<double>(row) * inv_rows_m1);
-            const double fwhm_hz = f_hz / q + gamma_hz;
+            const double sigma_ideal = dsp::detail::compute_vqt_fwhm_ideal_hz(f_hz, q, gamma_hz) / kFwhmFactor;
+
+            uint32_t chosen_oct = 0;
+            for (uint32_t o = 1; o < num_octaves; ++o) {
+                const double sr_oct_cand = static_cast<double>(sr) / static_cast<double>(1u << o);
+                if (f_hz <= 0.35 * sr_oct_cand && (f_hz + 3.5 * sigma_ideal) <= 0.45 * sr_oct_cand) chosen_oct = o;
+                else break;
+            }
+            const double sr_oct = static_cast<double>(sr) / static_cast<double>(1u << chosen_oct);
+            const double fwhm_hz = dsp::detail::compute_vqt_fwhm_hz(f_hz, q, gamma_hz, sr, sr_oct, n_oct);
             const double sigma_hz = fwhm_hz / kFwhmFactor;
             row_freq_hz[row] = f_hz;
             row_sigma_hz[row] = sigma_hz;
@@ -1895,20 +1904,12 @@ private:
                 const double sigma_t_sec = 1.0 / std::max(kTwoPi * sigma_hz, 1e-6);
                 col_shift_cap = std::clamp(2.4 * sigma_t_sec / std::max(info.step_sec, 1e-9), 0.5, std::max(1.0, max_col_cap));
             }
-
-            uint32_t chosen_oct = 0;
-            for (uint32_t o = 1; o < num_octaves; ++o) {
-                const double sr_oct = static_cast<double>(sr) / static_cast<double>(1u << o);
-                if (f_hz <= 0.35 * sr_oct && (f_hz + 3.5 * sigma_hz) <= 0.45 * sr_oct) chosen_oct = o;
-                else break;
-            }
             if (enable_2d) {
                 const int64_t h_row = std::clamp<int64_t>(static_cast<int64_t>(std::ceil(col_shift_cap)), 1, kMaxMorletHaloCols);
                 oct_packs[chosen_oct].halo = std::max(oct_packs[chosen_oct].halo, h_row);
                 global_halo = std::max(global_halo, h_row);
             }
 
-            const double sr_oct = static_cast<double>(sr) / static_cast<double>(1u << chosen_oct);
             const double u = f_hz / sr_oct;
             const double sigma = std::max(sigma_hz / sr_oct, 0.75 / static_cast<double>(n_oct));
             const int m_lo_r = static_cast<int>(std::floor((u - 4.2 * sigma) * static_cast<double>(n_oct)));

@@ -31,12 +31,23 @@
     const cm = metrics?.channelMetrics;
     if (!cm || cm.length === 0) return [];
     if (cm.length === 1) {
-      return [{ label: "M", colorCls: "text-slate-200", ...cm[0]! }];
+      const m = cm[0]!;
+      return [
+        {
+          label: "M",
+          colorCls: "text-slate-200",
+          truePeakDbfs: m.truePeakDbfs,
+          samplePeakDbfs: m.samplePeakDbfs,
+          clippedSamples: m.clippedSamples,
+        },
+      ];
     }
     return cm.slice(0, 2).map((row, idx) => ({
       label: idx === 0 ? "L" : "R",
       colorCls: idx === 0 ? "text-sky-300" : "text-pink-300",
-      ...row,
+      truePeakDbfs: row.truePeakDbfs,
+      samplePeakDbfs: row.samplePeakDbfs,
+      clippedSamples: row.clippedSamples,
     }));
   });
 
@@ -80,16 +91,19 @@
   const bitDepthLabel = $derived.by(() => {
     if (!auth) return "—";
     if (!auth.isLosslessCodec) return i18n.t("auth.bitDepthLossy");
-    if (auth.reportedBitDepth >= 24 && auth.effectiveBitDepth > 0 && auth.effectiveBitDepth < auth.reportedBitDepth && auth.unusedLsbBits >= 4) {
+    if (
+      auth.reportedBitDepth >= 24 &&
+      auth.effectiveBitDepth > 0 &&
+      auth.effectiveBitDepth < auth.reportedBitDepth &&
+      auth.unusedLsbBits >= 4
+    ) {
       return i18n.t("auth.bitDepthPadded", {
         eff: auth.effectiveBitDepth,
         rep: auth.reportedBitDepth,
         pad: auth.unusedLsbBits,
       });
     }
-    return auth.effectiveBitDepth > 0
-      ? i18n.t("auth.bitDepthExact", { eff: auth.effectiveBitDepth })
-      : "—";
+    return auth.effectiveBitDepth > 0 ? i18n.t("auth.bitDepthExact", { eff: auth.effectiveBitDepth }) : "—";
   });
 
   const cutoffLabel = $derived.by(() => {
@@ -108,7 +122,9 @@
   <div class={collapsed ? "" : "mb-2.5"}>
     <SectionHeader title={i18n.t("sec.health")} {collapsed} onToggle={onToggleCollapse}>
       {#snippet badge()}
-        <span class="text-[11px] font-semibold px-2 py-0.5 rounded border border-slate-400/20 bg-elevated text-slate-400">
+        <span
+          class="text-[11px] font-semibold px-2 py-0.5 rounded border border-slate-400/20 bg-elevated text-slate-400"
+        >
           {statusBadge}
         </span>
       {/snippet}
@@ -124,21 +140,29 @@
     <dl class="grid grid-cols-2 gap-2 m-0 mb-2">
       <div class="px-2.5 py-2 rounded-md bg-elevated border border-slate-400/15">
         <dt class="text-[11px] text-slate-400 mb-0.5">{i18n.t("metrics.lufs")}</dt>
-        <dd class="m-0 text-[13.5px] font-semibold font-mono">{metrics ? `${metrics.integratedLufs.toFixed(1)} LUFS` : "— LUFS"}</dd>
+        <dd class="m-0 text-[13.5px] font-semibold font-mono">
+          {metrics ? `${metrics.integratedLufs.toFixed(1)} LUFS` : "— LUFS"}
+        </dd>
       </div>
       <div class="px-2.5 py-2 rounded-md bg-elevated border border-slate-400/15">
         <dt class="text-[11px] text-slate-400 mb-0.5">{i18n.t("metrics.lra")}</dt>
         <dd class="m-0 text-[13.5px] font-semibold font-mono">
-          {metrics && metrics.loudnessRangeLu !== undefined ? `${metrics.loudnessRangeLu.toFixed(1)} LU` : "— LU"}
+          {metrics && metrics.loudnessRangeLu !== undefined
+            ? `${metrics.loudnessRangeLu.toFixed(1)} LU`
+            : "— LU"}
         </dd>
       </div>
     </dl>
 
     <!-- Row 2: Dynamic Range + Overview Clip Markers Switch -->
-    <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 mb-2 rounded-md bg-elevated border border-slate-400/15 text-[11.5px]">
+    <div
+      class="flex items-center justify-between gap-2 px-2.5 py-1.5 mb-2 rounded-md bg-elevated border border-slate-400/15 text-[11.5px]"
+    >
       <span class="inline-flex items-baseline gap-1.5">
         <span class="text-slate-400">{i18n.t("metrics.dr")}</span>
-        <span class="font-mono font-semibold text-slate-100">{metrics ? `DR ${metrics.drScore.toFixed(1)}` : "DR —"}</span>
+        <span class="font-mono font-semibold text-slate-100">
+          {metrics ? `DR ${metrics.drScore.toFixed(1)}` : "DR —"}
+        </span>
       </span>
       <button
         type="button"
@@ -165,7 +189,9 @@
 
     <!-- Row 3: Per-channel True Peak / Sample Peak / Clipped table -->
     <div class="rounded-md bg-elevated border border-slate-400/15 overflow-hidden">
-      <div class="flex items-center justify-between px-2.5 py-1 border-b border-slate-400/15 bg-[#0d111a] text-[10.5px] text-slate-400">
+      <div
+        class="flex items-center justify-between px-2.5 py-1 border-b border-slate-400/15 bg-[#0d111a] text-[10.5px] text-slate-400"
+      >
         <span class="font-medium">{i18n.t("metrics.chTable")}</span>
         {#if clipCount > 0}
           <span class="inline-flex items-center gap-1">
@@ -180,7 +206,13 @@
               onclick={() => onJumpClip(-1)}
             >
               <svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M10.25 3.25L5.5 8l4.75 4.75" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                <path
+                  d="M10.25 3.25L5.5 8l4.75 4.75"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
               </svg>
             </button>
             <button
@@ -191,7 +223,13 @@
               onclick={() => onJumpClip(1)}
             >
               <svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M5.75 3.25L10.5 8l-4.75 4.75" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                <path
+                  d="M5.75 3.25L10.5 8l-4.75 4.75"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
               </svg>
             </button>
           </span>
@@ -212,13 +250,19 @@
             {#each channelRows as row (row.label)}
               <tr class="border-t border-slate-400/10">
                 <td class={`py-1.5 pl-2.5 pr-1 font-semibold ${row.colorCls}`}>{row.label}</td>
-                <td class={`py-1.5 px-1 text-right ${row.truePeakDbfs > -0.1 ? "text-rose-400 font-semibold" : "text-emerald-400"}`}>
+                <td
+                  class={`py-1.5 px-1 text-right ${row.truePeakDbfs > -0.1 ? "text-rose-400 font-semibold" : "text-emerald-400"}`}
+                >
                   {row.truePeakDbfs.toFixed(2)}
                 </td>
-                <td class={`py-1.5 px-1 text-right ${row.samplePeakDbfs > -0.1 ? "text-amber-300" : "text-slate-200"}`}>
+                <td
+                  class={`py-1.5 px-1 text-right ${row.samplePeakDbfs > -0.1 ? "text-amber-300" : "text-slate-200"}`}
+                >
                   {row.samplePeakDbfs.toFixed(2)}
                 </td>
-                <td class={`py-1.5 pl-1 pr-2.5 text-right ${row.clippedSamples > 0 ? "text-rose-400 font-semibold" : "text-slate-400"}`}>
+                <td
+                  class={`py-1.5 pl-1 pr-2.5 text-right ${row.clippedSamples > 0 ? "text-rose-400 font-semibold" : "text-slate-400"}`}
+                >
                   {row.clippedSamples.toLocaleString()}
                 </td>
               </tr>
@@ -226,9 +270,13 @@
           {:else}
             <tr>
               <td class="py-1.5 pl-2.5 pr-1 text-slate-500">—</td>
-              <td class="py-1.5 px-1 text-right text-slate-500">{metrics ? metrics.truePeakDbfs.toFixed(2) : "—"}</td>
+              <td class="py-1.5 px-1 text-right text-slate-500">
+                {metrics ? metrics.truePeakDbfs.toFixed(2) : "—"}
+              </td>
               <td class="py-1.5 px-1 text-right text-slate-500">—</td>
-              <td class="py-1.5 pl-1 pr-2.5 text-right text-slate-500">{metrics ? metrics.clippedSamples.toLocaleString() : "—"}</td>
+              <td class="py-1.5 pl-1 pr-2.5 text-right text-slate-500">
+                {metrics ? metrics.clippedSamples.toLocaleString() : "—"}
+              </td>
             </tr>
           {/if}
         </tbody>
@@ -241,14 +289,18 @@
           <span class="text-[11px] font-semibold text-slate-400">{i18n.t("auth.title")}</span>
         </div>
 
-        <div class={`px-2.5 py-1.5 rounded-md border text-[12.5px] font-semibold mb-2 ${verdictTone(auth.verdict)}`}>
+        <div
+          class={`px-2.5 py-1.5 rounded-md border text-[12.5px] font-semibold mb-2 ${verdictTone(auth.verdict)}`}
+        >
           {verdictLabel}
         </div>
 
         <dl class="m-0 grid gap-1.5 text-[12px]">
           <div class="flex justify-between items-baseline gap-2">
             <dt class="text-slate-400 shrink-0">{i18n.t("auth.bitDepth")}</dt>
-            <dd class={`m-0 font-mono text-right ${auth.reportedBitDepth >= 24 && auth.effectiveBitDepth > 0 && auth.effectiveBitDepth <= 16 ? "text-amber-300 font-semibold" : "text-slate-200"}`}>
+            <dd
+              class={`m-0 font-mono text-right ${auth.reportedBitDepth >= 24 && auth.effectiveBitDepth > 0 && auth.effectiveBitDepth <= 16 ? "text-amber-300 font-semibold" : "text-slate-200"}`}
+            >
               {bitDepthLabel}
             </dd>
           </div>
@@ -258,14 +310,18 @@
           </div>
           <div class="flex justify-between items-baseline gap-2">
             <dt class="text-slate-400 shrink-0">{i18n.t("auth.cutoff")}</dt>
-            <dd class={`m-0 font-mono text-right ${auth.brickwallCutoffHz > 0 ? "text-amber-300 font-semibold" : "text-slate-300"}`}>
+            <dd
+              class={`m-0 font-mono text-right ${auth.brickwallCutoffHz > 0 ? "text-amber-300 font-semibold" : "text-slate-300"}`}
+            >
               {cutoffLabel}
             </dd>
           </div>
           {#if auth.ultrasonicPeakDb > -159.5}
             <div class="flex justify-between items-baseline gap-2">
               <dt class="text-slate-400 shrink-0">{i18n.t("auth.ultrasonic")}</dt>
-              <dd class={`m-0 font-mono ${auth.ultrasonicPeakDb < -104 ? "text-amber-300" : "text-emerald-300"}`}>
+              <dd
+                class={`m-0 font-mono ${auth.ultrasonicPeakDb < -104 ? "text-amber-300" : "text-emerald-300"}`}
+              >
                 {auth.ultrasonicPeakDb.toFixed(1)} dBFS
               </dd>
             </div>
