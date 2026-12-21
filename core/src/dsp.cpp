@@ -156,10 +156,13 @@ std::vector<LodInfo> build_lod_pyramid(
         tile_height = static_cast<uint32_t>(std::clamp<int>(
             static_cast<int>(std::lround(octaves * static_cast<double>(cfg.wavelet_bins_per_octave))) + 1,
             64, 2048));
-        // ~4 ms finest step at 75% overlap, finer at 87.5%/93.75%
-        const double base_hop = static_cast<double>(sr) / 64.0;
+        // ~0.24 ms finest step at default 75% overlap (zooms cleanly to LOD 8-9 for ultrasonic transients,
+        // matching Adaptive STFT close-zoom granularity; coarser at 50%, finer down to ~0.12 ms at 93.75%).
+        const double base_hop = static_cast<double>(sr) / 1024.0;
         const double hop_d = std::floor(base_hop * (1.0 - static_cast<double>(cfg.overlap_ratio)));
-        hop_min = std::max<uint64_t>(32ULL, static_cast<uint64_t>(hop_d));
+        const uint64_t min_floor = std::max<uint64_t>(
+            4ULL, static_cast<uint64_t>(std::floor(static_cast<double>(sr) * 0.00012)));
+        hop_min = std::max<uint64_t>(min_floor, static_cast<uint64_t>(hop_d));
     } else {
         if (use_adaptive) {
             const uint32_t finest_win = adaptive_stft_window_size(sr, 0.1, cfg.adaptive_bias);
