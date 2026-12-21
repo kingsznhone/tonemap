@@ -111,16 +111,26 @@
           <span class="inline-flex items-center gap-0.5">
             <button
               type="button"
-              class="w-4 h-4 rounded border border-rose-400/40 bg-rose-500/15 text-rose-200 text-[10px] leading-none cursor-pointer hover:bg-rose-500/30"
+              class="w-4 h-4 p-0 inline-flex items-center justify-center rounded border border-rose-400/40 bg-rose-500/15 text-rose-200 cursor-pointer hover:bg-rose-500/30"
               title={i18n.t("wave.clipPrev")}
+              aria-label={i18n.t("wave.clipPrev")}
               onclick={() => onJumpClip(-1)}
-            >‹</button>
+            >
+              <svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M10.25 3.25L5.5 8l4.75 4.75" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
             <button
               type="button"
-              class="w-4 h-4 rounded border border-rose-400/40 bg-rose-500/15 text-rose-200 text-[10px] leading-none cursor-pointer hover:bg-rose-500/30"
+              class="w-4 h-4 p-0 inline-flex items-center justify-center rounded border border-rose-400/40 bg-rose-500/15 text-rose-200 cursor-pointer hover:bg-rose-500/30"
               title={i18n.t("wave.clipNext")}
+              aria-label={i18n.t("wave.clipNext")}
               onclick={() => onJumpClip(1)}
-            >›</button>
+            >
+              <svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M5.75 3.25L10.5 8l-4.75 4.75" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
           </span>
         {/if}
       </div>

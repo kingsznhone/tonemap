@@ -159,6 +159,8 @@ export interface AudioMetrics {
   peakSpectrumDb?: number[];
   avgSpectrumDb?: number[];
   sideSpectrumDb?: number[];
+  leftSpectrumDb?: number[];
+  rightSpectrumDb?: number[];
   waveformPeak?: number[];
   waveformRms?: number[];
   shortTermLufs?: number[];
@@ -314,12 +316,13 @@ export function formatPitchNote(hz: number): string {
 }
 
 export function formatTimeSec(sec: number, showMillis = false): string {
-  const s = Math.max(0, sec);
-  const totalWhole = Math.floor(s);
+  const s = Math.max(0, Number.isFinite(sec) ? sec : 0);
+  const totalMs = showMillis ? Math.round(s * 1000) : Math.floor(s) * 1000;
+  const totalWhole = Math.floor(totalMs / 1000);
   const hours = Math.floor(totalWhole / 3600);
   const mins = Math.floor((totalWhole % 3600) / 60);
   const whole = totalWhole % 60;
-  const ms = Math.floor((s - totalWhole) * 1000);
+  const ms = totalMs % 1000;
 
   if (hours > 0) {
     const base = `${hours}:${String(mins).padStart(2, "0")}:${String(whole).padStart(2, "0")}`;
@@ -327,6 +330,17 @@ export function formatTimeSec(sec: number, showMillis = false): string {
   }
   const base = `${String(mins).padStart(2, "0")}:${String(whole).padStart(2, "0")}`;
   return showMillis ? `${base}.${String(ms).padStart(3, "0")}` : base;
+}
+
+export function formatTimestampFull(sec: number): string {
+  const s = Math.max(0, Number.isFinite(sec) ? sec : 0);
+  const totalMs = Math.round(s * 1000);
+  const totalWhole = Math.floor(totalMs / 1000);
+  const hours = Math.floor(totalWhole / 3600);
+  const mins = Math.floor((totalWhole % 3600) / 60);
+  const whole = totalWhole % 60;
+  const ms = totalMs % 1000;
+  return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(whole).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
 }
 
 export function formatFreqHz(hz: number): string {

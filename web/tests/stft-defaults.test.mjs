@@ -4,6 +4,7 @@ import {
   clampZeroPadForWindow,
   defaultStftWindowSize,
   formatTimeSec,
+  formatTimestampFull,
   formatWindowDurationMs,
 } from "../src/bridge/protocol.ts";
 
@@ -45,4 +46,13 @@ test("formatTimeSec switches cleanly from MM:SS to H:MM:SS for multi-hour audio"
   assert.equal(formatTimeSec(10865), "3:01:05");
   assert.equal(formatTimeSec(3661.25, true), "1:01:01.250");
   assert.equal(formatTimeSec(61.5, true), "01:01.500");
+});
+
+test("formatTimestampFull always formats as hh:mm:ss.fff", () => {
+  assert.equal(formatTimestampFull(0), "00:00:00.000");
+  assert.equal(formatTimestampFull(-5), "00:00:00.000");
+  assert.equal(formatTimestampFull(Number.NaN), "00:00:00.000");
+  assert.equal(formatTimestampFull(74.952), "00:01:14.952");
+  assert.equal(formatTimestampFull(3661.25), "01:01:01.250");
+  assert.equal(formatTimestampFull(36000.009), "10:00:00.009");
 });

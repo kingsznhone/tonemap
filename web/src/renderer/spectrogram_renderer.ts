@@ -10,12 +10,13 @@ import { type PlotRect, renderMinimapBitmap } from "./axis_drawing";
 import { InputController } from "./input_controller";
 import { OverlayLayer } from "./overlay_layer";
 import { blobToDataUrl, compositeCanvasToSrgbPngBlob } from "./png_export";
-import { SliceLayer, type SliceTilt } from "./slice_layer";
+import { SLICE_TILT_OPTIONS, SliceLayer, type SliceTilt } from "./slice_layer";
 import { type TileFetcher, TileManager } from "./tile_manager";
 import { MARGIN_LEFT, MARGIN_TOP, Viewport } from "./viewport";
 import { type OverviewMode, OverviewStripLayer } from "./waveform_strip";
 import { WebGLLayer } from "./webgl_layer";
 
+export { SLICE_TILT_OPTIONS };
 export type { OverviewMode, SliceTilt };
 
 export interface ToneMapParams {
@@ -27,6 +28,11 @@ export interface ToneMapParams {
   showGrid: boolean;
   showPianoNotes: boolean;
   showEnvelope: boolean;
+  showSlicePeak: boolean;
+  showSliceAvg: boolean;
+  showSliceSide: boolean;
+  showSliceLeft: boolean;
+  showSliceRight: boolean;
   stereoPanMode: boolean;
   showHarmonics: boolean;
   sliceTilt: SliceTilt;
@@ -107,6 +113,11 @@ export class SpectrogramRenderer {
     showGrid: true,
     showPianoNotes: true,
     showEnvelope: true,
+    showSlicePeak: true,
+    showSliceAvg: true,
+    showSliceSide: true,
+    showSliceLeft: false,
+    showSliceRight: false,
     stereoPanMode: false,
     showHarmonics: false,
     sliceTilt: 0,
@@ -461,6 +472,10 @@ export class SpectrogramRenderer {
     return this.crosshair.active ? this.crosshair.timeSec : this.playheadSec;
   }
 
+  getPlayheadTime(): number {
+    return this.playheadSec;
+  }
+
   updateParams(patch: Partial<ToneMapParams>): void {
     const prevMap = this.params.colormap;
     const prevScale = this.params.freqScale;
@@ -664,7 +679,13 @@ export class SpectrogramRenderer {
       this.metrics,
       this.params.floorDb,
       this.params.ceilingDb,
-      this.params.showEnvelope,
+      {
+        peak: this.params.showEnvelope && this.params.showSlicePeak,
+        avg: this.params.showEnvelope && this.params.showSliceAvg,
+        side: this.params.showEnvelope && this.params.showSliceSide,
+        left: this.params.showEnvelope && this.params.showSliceLeft,
+        right: this.params.showEnvelope && this.params.showSliceRight,
+      },
       hasDoc,
       this.anchor?.playing ?? false,
       this.crosshair.active,

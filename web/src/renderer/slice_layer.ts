@@ -3,7 +3,16 @@ import type { PlotRect } from "./axis_drawing";
 import type { TileAxisMeta, TileManager } from "./tile_manager";
 import type { Viewport } from "./viewport";
 
-export type SliceTilt = 0 | 3 | 4.5;
+export const SLICE_TILT_OPTIONS = [0, 1.5, 3, 4.5, 6, 7.5] as const;
+export type SliceTilt = (typeof SLICE_TILT_OPTIONS)[number];
+
+export interface SliceCurveVisibility {
+  peak: boolean;
+  avg: boolean;
+  side: boolean;
+  left: boolean;
+  right: boolean;
+}
 
 interface FrozenSlice {
   data: Float32Array;
@@ -14,7 +23,7 @@ interface FrozenSlice {
 /**
  * Renders the live 2D vertical spectrum cross-section pane with:
  * - Offscreen static backdrop cache (dB gridlines + Peak/Avg/Side envelopes + Frozen snapshot)
- * - Optional Tilt slope calibration (0 / +3 / +4.5 dB/oct anchored at 1 kHz, Pro-Q/SPAN style)
+ * - Optional Tilt slope calibration (0 / +1.5 / +3 / +4.5 / +6 / +7.5 dB/oct anchored at 1 kHz, Pro-Q/SPAN style)
  * - Frame-rate-independent RTA ballistic smoothing (14ms attack / 85ms release) during playback
  * - Zero-GC pre-allocated Float32Array working buffers
  */
@@ -120,7 +129,7 @@ export class SliceLayer {
     metrics: AudioMetrics | null,
     floorDb: number,
     ceilingDb: number,
-    showEnvelope: boolean,
+    curves: SliceCurveVisibility,
     hasDoc: boolean,
     isPlaying: boolean,
     hovering: boolean,
@@ -130,7 +139,7 @@ export class SliceLayer {
   ): void {
     if (this.bgDirty) {
       this.bgDirty = false;
-      this.rebuildBg(plot, dpr, viewport, metrics, floorDb, ceilingDb, showEnvelope, hasDoc);
+      this.rebuildBg(plot, dpr, viewport, metrics, floorDb, ceilingDb, curves, hasDoc);
     }
 
     const ctx = this.ctx;
@@ -227,7 +236,7 @@ export class SliceLayer {
     metrics: AudioMetrics | null,
     floorDb: number,
     ceilingDb: number,
-    showEnvelope: boolean,
+    curves: SliceCurveVisibility,
     hasDoc: boolean,
   ): void {
     const ctx = this.bgCtx;
@@ -276,7 +285,7 @@ export class SliceLayer {
     ctx.rect(padX, plot.y, innerW, plot.h);
     ctx.clip();
 
-    if (showEnvelope && metrics?.peakSpectrumDb && metrics.peakSpectrumDb.length > 1) {
+    if (curves.peak && metrics?.peakSpectrumDb && metrics.peakSpectrumDb.length > 1) {
       this.traceCurve(
         ctx,
         metrics.peakSpectrumDb,
@@ -289,7 +298,7 @@ export class SliceLayer {
         false,
       );
     }
-    if (showEnvelope && metrics?.avgSpectrumDb && metrics.avgSpectrumDb.length > 1) {
+    if (curves.avg && metrics?.avgSpectrumDb && metrics.avgSpectrumDb.length > 1) {
       this.traceCurve(
         ctx,
         metrics.avgSpectrumDb,
@@ -302,7 +311,7 @@ export class SliceLayer {
         false,
       );
     }
-    if (showEnvelope && metrics?.sideSpectrumDb && metrics.sideSpectrumDb.length > 1) {
+    if (curves.side && metrics?.sideSpectrumDb && metrics.sideSpectrumDb.length > 1) {
       ctx.setLineDash([3, 3]);
       this.traceCurve(
         ctx,
@@ -313,6 +322,36 @@ export class SliceLayer {
         dbToX,
         "rgba(244, 114, 182, 0.62)",
         1.05,
+        false,
+      );
+      ctx.setLineDash([]);
+    }
+    if (curves.left && metrics?.leftSpectrumDb && metrics.leftSpectrumDb.length > 1) {
+      ctx.setLineDash([4, 2]);
+      this.traceCurve(
+        ctx,
+        metrics.leftSpectrumDb,
+        viewport,
+        plot,
+        floorDb,
+        dbToX,
+        "rgba(52, 211, 153, 0.72)",
+        1.1,
+        false,
+      );
+      ctx.setLineDash([]);
+    }
+    if (curves.right && metrics?.rightSpectrumDb && metrics.rightSpectrumDb.length > 1) {
+      ctx.setLineDash([4, 2]);
+      this.traceCurve(
+        ctx,
+        metrics.rightSpectrumDb,
+        viewport,
+        plot,
+        floorDb,
+        dbToX,
+        "rgba(248, 113, 113, 0.72)",
+        1.1,
         false,
       );
       ctx.setLineDash([]);

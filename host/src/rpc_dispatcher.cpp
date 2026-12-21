@@ -385,6 +385,8 @@ std::string RpcDispatcher::make_metrics_event(const AudioMetrics& m) {
             {"peakSpectrumDb", m.peak_spectrum_db},
             {"avgSpectrumDb", m.avg_spectrum_db},
             {"sideSpectrumDb", m.side_spectrum_db},
+            {"leftSpectrumDb", m.left_spectrum_db},
+            {"rightSpectrumDb", m.right_spectrum_db},
             {"waveformPeak", m.waveform_peak},
             {"waveformRms", m.waveform_rms},
             {"shortTermLufs", m.short_term_lufs},

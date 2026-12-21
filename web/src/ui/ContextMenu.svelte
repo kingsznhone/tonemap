@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { formatFreqHz, formatTimeSec } from "../bridge/protocol";
+  import { formatFreqHz, formatTimeSec, formatTimestampFull } from "../bridge/protocol";
   import { i18n } from "../i18n/i18n.svelte";
   import type { CrosshairReadout } from "../renderer/spectrogram_renderer";
 
   interface Props {
     hasSolo: boolean;
     onPlayFrom: (timeSec: number) => void;
+    onCopyTimestamp: (timeSec: number) => void;
     onCopyReadout: (readout: CrosshairReadout) => void;
     onExitSolo: () => void;
     onExportPng: () => void;
@@ -16,6 +17,7 @@
   let {
     hasSolo,
     onPlayFrom,
+    onCopyTimestamp,
     onCopyReadout,
     onExitSolo,
     onExportPng,
@@ -38,7 +40,7 @@
       menuEl.style.removeProperty("top");
     } else {
       menuEl.style.left = `${Math.min(clientX, window.innerWidth - 240)}px`;
-      menuEl.style.top = `${Math.min(clientY, window.innerHeight - 210)}px`;
+      menuEl.style.top = `${Math.min(clientY, window.innerHeight - 245)}px`;
     }
 
     try {
@@ -114,6 +116,18 @@
         }}
       >
         {i18n.t("ctx.playHere", { time: formatTimeSec(readout.timeSec, true) })}
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        class={itemCls}
+        onclick={() => {
+          const r = readout;
+          close();
+          if (r) onCopyTimestamp(r.timeSec);
+        }}
+      >
+        {i18n.t("ctx.copyTimestamp", { time: formatTimestampFull(readout.timeSec) })}
       </button>
       <button
         type="button"

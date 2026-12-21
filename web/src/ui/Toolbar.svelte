@@ -19,7 +19,6 @@
     stereoPanMode: boolean;
     showHarmonics: boolean;
     showGrid: boolean;
-    showEnvelope: boolean;
     showWaveStrip: boolean;
     showSlice: boolean;
     showInspector: boolean;
@@ -34,7 +33,6 @@
     onToggleStereoPan: () => void;
     onToggleHarmonics: () => void;
     onToggleGrid: () => void;
-    onToggleEnvelope: () => void;
     onToggleWaveStrip: () => void;
     onToggleSlice: () => void;
     onToggleInspector: () => void;
@@ -49,7 +47,6 @@
     stereoPanMode,
     showHarmonics,
     showGrid,
-    showEnvelope,
     showWaveStrip,
     showSlice,
     showInspector,
@@ -64,7 +61,6 @@
     onToggleStereoPan,
     onToggleHarmonics,
     onToggleGrid,
-    onToggleEnvelope,
     onToggleWaveStrip,
     onToggleSlice,
     onToggleInspector,
@@ -264,9 +260,6 @@
       </button>
       <button type="button" class={btnDefault} aria-pressed={showGrid} title={i18n.t("btn.grid.tip")} onclick={onToggleGrid}>
         {i18n.t("btn.grid")}
-      </button>
-      <button type="button" class={btnDefault} aria-pressed={showEnvelope} title={i18n.t("btn.env.tip")} onclick={onToggleEnvelope}>
-        {i18n.t("btn.env")}
       </button>
       <button type="button" class={btnDefault} aria-pressed={showWaveStrip} title={i18n.t("btn.wave.tip")} onclick={onToggleWaveStrip}>
         {i18n.t("btn.wave")}

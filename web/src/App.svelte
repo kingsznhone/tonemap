@@ -9,16 +9,19 @@
     type FrequencyScale,
     type LodInfo,
     type SpectrogramConfig,
+    type StereoScopeFrame,
     clampZeroPadForWindow,
     defaultStftWindowSize,
     formatFreqHz,
     formatTimeSec,
+    formatTimestampFull,
   } from "./bridge/protocol";
   import { i18n } from "./i18n/i18n.svelte";
   import {
     type CrosshairReadout,
     type OverviewMode,
     type RendererDiagnostics,
+    SLICE_TILT_OPTIONS,
     type SelectionBox,
     type SliceTilt,
     SpectrogramRenderer,
@@ -26,7 +29,9 @@
   import { createDemoDocumentMeta, makeSyntheticDemoTile } from "./renderer/synthetic_demo";
   import ContextMenu from "./ui/ContextMenu.svelte";
   import Inspector from "./ui/Inspector.svelte";
+  import LevelMeter from "./ui/LevelMeter.svelte";
   import { createShortcutHandler } from "./ui/shortcuts";
+  import SliceContextMenu from "./ui/SliceContextMenu.svelte";
   import SlicePane from "./ui/SlicePane.svelte";
   import StageOverlays from "./ui/StageOverlays.svelte";
   import StatusBar from "./ui/StatusBar.svelte";
@@ -41,6 +46,7 @@
   let sliceCanvas = $state<HTMLCanvasElement | undefined>(undefined);
   let overviewCanvas = $state<HTMLCanvasElement | undefined>(undefined);
   let contextMenu: ContextMenu;
+  let sliceContextMenu: SliceContextMenu;
   let renderer = $state.raw<SpectrogramRenderer | null>(null);
   let resizeObserver = $state<ResizeObserver | null>(null);
 
@@ -63,6 +69,11 @@
   let showHarmonics = $state(false);
   let showGrid = $state(true);
   let showEnvelope = $state(true);
+  let showSlicePeak = $state(true);
+  let showSliceAvg = $state(true);
+  let showSliceSide = $state(true);
+  let showSliceLeft = $state(false);
+  let showSliceRight = $state(false);
   let showOverview = $state(true);
   let overviewMode = $state<OverviewMode>("all");
   let sliceTilt = $state<SliceTilt>(0);
@@ -112,6 +123,22 @@
   );
 
   let configDebounceTimer = 0;
+
+  // Deduplicate identical per-frame TMS1 scope fetches shared by LevelMeter & Vectorscope
+  let scopeCacheKey = "";
+  let scopeCacheMs = 0;
+  let scopeCachePromise: Promise<StereoScopeFrame | null> | null = null;
+  function fetchScopeShared(id: string, tSec: number): Promise<StereoScopeFrame | null> {
+    const key = `${id}:${Math.round(tSec * 1000)}`;
+    const now = performance.now();
+    if (scopeCachePromise && scopeCacheKey === key && now - scopeCacheMs < 14) {
+      return scopeCachePromise;
+    }
+    scopeCacheKey = key;
+    scopeCacheMs = now;
+    scopeCachePromise = client.fetchStereoScope(id, tSec);
+    return scopeCachePromise;
+  }
 
   // Automatically clear transient status-bar toast messages after 3.5 s
   $effect(() => {
@@ -245,6 +272,16 @@
     }
   }
 
+  async function handleCopyTimestamp(timeSec: number): Promise<void> {
+    const text = formatTimestampFull(timeSec);
+    try {
+      await navigator.clipboard.writeText(text);
+      liveMessage = i18n.t("status.timestampCopied", { time: text });
+    } catch {
+      liveMessage = i18n.t("status.copyFailed");
+    }
+  }
+
   async function handleCopyReadout(r: CrosshairReadout): Promise<void> {
     const dbStr = r.db !== null ? `${r.db.toFixed(1)} dBFS` : "— dBFS";
     const text = `${formatTimeSec(r.timeSec, true)} | ${formatFreqHz(r.freqHz)} (${r.pitch}) | ${dbStr}`;
@@ -311,9 +348,81 @@
     liveMessage = i18n.t("status.scaleChanged", { scale: i18n.t(labelKey) });
   }
 
-  function cycleSliceTilt(): void {
-    sliceTilt = sliceTilt === 0 ? 3 : sliceTilt === 3 ? 4.5 : 0;
+  function syncSliceCurves(): void {
+    renderer?.updateParams({
+      showEnvelope,
+      showSlicePeak,
+      showSliceAvg,
+      showSliceSide,
+      showSliceLeft,
+      showSliceRight,
+    });
+  }
+
+  function toggleSliceEnvelope(): void {
+    showEnvelope = !showEnvelope;
+    syncSliceCurves();
+  }
+
+  function toggleSlicePeak(): void {
+    if (!showEnvelope) {
+      showEnvelope = true;
+      showSlicePeak = true;
+    } else {
+      showSlicePeak = !showSlicePeak;
+    }
+    syncSliceCurves();
+  }
+
+  function toggleSliceAvg(): void {
+    if (!showEnvelope) {
+      showEnvelope = true;
+      showSliceAvg = true;
+    } else {
+      showSliceAvg = !showSliceAvg;
+    }
+    syncSliceCurves();
+  }
+
+  function toggleSliceSide(): void {
+    if (!showEnvelope) {
+      showEnvelope = true;
+      showSliceSide = true;
+    } else {
+      showSliceSide = !showSliceSide;
+    }
+    syncSliceCurves();
+  }
+
+  function toggleSliceLeft(): void {
+    if (!showEnvelope) {
+      showEnvelope = true;
+      showSliceLeft = true;
+    } else {
+      showSliceLeft = !showSliceLeft;
+    }
+    syncSliceCurves();
+  }
+
+  function toggleSliceRight(): void {
+    if (!showEnvelope) {
+      showEnvelope = true;
+      showSliceRight = true;
+    } else {
+      showSliceRight = !showSliceRight;
+    }
+    syncSliceCurves();
+  }
+
+  function setSliceTilt(tilt: SliceTilt): void {
+    sliceTilt = tilt;
     renderer?.updateParams({ sliceTilt });
+  }
+
+  function cycleSliceTilt(): void {
+    const idx = SLICE_TILT_OPTIONS.indexOf(sliceTilt);
+    const next = SLICE_TILT_OPTIONS[(idx + 1) % SLICE_TILT_OPTIONS.length] ?? 0;
+    setSliceTilt(next);
   }
 
   function handleToggleSliceFreeze(): void {
@@ -616,7 +725,6 @@
     stereoPanMode={stft.channelMode === "stereo_pan"}
     {showHarmonics}
     {showGrid}
-    {showEnvelope}
     showWaveStrip={showOverview}
     {showSlice}
     {showInspector}
@@ -636,7 +744,6 @@
       liveMessage = i18n.t(showHarmonics ? "status.harmonicsOn" : "status.harmonicsOff");
     }}
     onToggleGrid={() => { showGrid = !showGrid; renderer?.updateParams({ showGrid }); }}
-    onToggleEnvelope={() => { showEnvelope = !showEnvelope; renderer?.updateParams({ showEnvelope }); }}
     onToggleWaveStrip={() => { showOverview = !showOverview; }}
     onToggleSlice={() => { showSlice = !showSlice; }}
     onToggleInspector={() => { showInspector = !showInspector; }}
@@ -682,16 +789,26 @@
                 <span class="inline-flex items-center gap-1 shrink-0">
                   <button
                     type="button"
-                    class="px-1.5 py-0.5 rounded border border-rose-400/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/30 cursor-pointer"
+                    class="w-6 h-6 p-0 inline-flex items-center justify-center rounded border border-rose-400/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/30 cursor-pointer"
                     title={i18n.t("wave.clipPrev")}
+                    aria-label={i18n.t("wave.clipPrev")}
                     onclick={() => jumpClip(-1)}
-                  >‹</button>
+                  >
+                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M10.25 3.25L5.5 8l4.75 4.75" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                  </button>
                   <button
                     type="button"
-                    class="px-1.5 py-0.5 rounded border border-rose-400/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/30 cursor-pointer"
+                    class="w-6 h-6 p-0 inline-flex items-center justify-center rounded border border-rose-400/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/30 cursor-pointer"
                     title={i18n.t("wave.clipNext")}
+                    aria-label={i18n.t("wave.clipNext")}
                     onclick={() => jumpClip(1)}
-                  >›</button>
+                  >
+                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M5.75 3.25L10.5 8l-4.75 4.75" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                  </button>
                 </span>
               {:else}
                 <span class="text-slate-400 font-mono truncate">{i18n.t("wave.clipNone")}</span>
@@ -724,6 +841,7 @@
             bind:this={contextMenu}
             hasSolo={Boolean(soloBox)}
             onPlayFrom={(tSec) => playOrSeek(tSec)}
+            onCopyTimestamp={handleCopyTimestamp}
             onCopyReadout={handleCopyReadout}
             onExitSolo={clearLoopAndSolo}
             onExportPng={handleExportPng}
@@ -734,15 +852,93 @@
 
         <SlicePane
           visible={showSlice}
-          hasDoc={Boolean(activeDoc)}
-          hasSide={Boolean(metrics?.sideSpectrumDb && metrics.sideSpectrumDb.length > 1)}
-          tilt={sliceTilt}
-          frozen={sliceFrozen}
-          onCycleTilt={cycleSliceTilt}
-          onToggleFreeze={handleToggleSliceFreeze}
           bind:paneEl={slicePaneEl}
           bind:canvasEl={sliceCanvas}
+          onContextMenu={(cx, cy) => sliceContextMenu.openAt(cx, cy)}
         />
+      </div>
+
+      <!-- Bottom dock row: [1] Horizontal Mono/Stereo Level Meter | [2] 2D Slice Legend & Controls -->
+      <div class="flex h-10 bg-[#090c13] border-t border-slate-400/15 shrink-0">
+        <LevelMeter
+          docId={activeDoc && !isDemoMode ? activeDoc.docId : null}
+          channels={activeDoc?.channels ?? 2}
+          {playing}
+          getSampleTime={() => renderer?.getPlayheadTime() ?? 0}
+          fetchScope={(id, t) => fetchScopeShared(id, t)}
+        />
+        {#if showSlice}
+          {@const hasSide = Boolean(metrics?.sideSpectrumDb && metrics.sideSpectrumDb.length > 1)}
+          {@const hasLR = Boolean(
+            metrics?.leftSpectrumDb &&
+              metrics.leftSpectrumDb.length > 1 &&
+              metrics?.rightSpectrumDb &&
+              metrics.rightSpectrumDb.length > 1,
+          )}
+          <div
+            role="region"
+            aria-label={i18n.t("slice.title")}
+            class="w-56 shrink-0 flex items-center justify-between gap-1 px-2 bg-[#0b0e15] border-l border-slate-400/15 text-[11px] text-slate-400"
+            oncontextmenu={(ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              sliceContextMenu.openAt(ev.clientX, ev.clientY);
+            }}
+          >
+            <span class="inline-flex items-center gap-1.5 shrink-0">
+              <span class="w-1.5 h-1.5 rounded-full bg-slate-50 inline-block" title={i18n.t("slice.live")}></span>
+              <span
+                class={`w-1.5 h-1.5 rounded-full bg-amber-500 inline-block transition-opacity ${showEnvelope && showSlicePeak ? "" : "opacity-25"}`}
+                title={i18n.t("slice.peak")}
+              ></span>
+              <span
+                class={`w-1.5 h-1.5 rounded-full bg-sky-400 inline-block transition-opacity ${showEnvelope && showSliceAvg ? "" : "opacity-25"}`}
+                title={hasSide ? "Mid (L+R)" : i18n.t("slice.avg")}
+              ></span>
+              {#if hasSide}
+                <span
+                  class={`w-1.5 h-1.5 rounded-full bg-pink-400 inline-block transition-opacity ${showEnvelope && showSliceSide ? "" : "opacity-25"}`}
+                  title={`${i18n.t("slice.side")} (L−R)`}
+                ></span>
+              {/if}
+              {#if hasLR && showEnvelope && showSliceLeft}
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block" title={i18n.t("slice.left")}></span>
+              {/if}
+              {#if hasLR && showEnvelope && showSliceRight}
+                <span class="w-1.5 h-1.5 rounded-full bg-red-400 inline-block" title={i18n.t("slice.right")}></span>
+              {/if}
+              <span class="text-slate-300 font-medium">{i18n.t("slice.title")}</span>
+            </span>
+            <span class="inline-flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                class={`px-1.5 py-0.5 rounded border text-[10.5px] font-mono cursor-pointer transition-colors ${
+                  sliceTilt > 0
+                    ? "border-violet-400/60 bg-violet-500/20 text-violet-200"
+                    : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+                }`}
+                title={i18n.t("slice.tilt.tip")}
+                onclick={cycleSliceTilt}
+              >
+                {sliceTilt > 0 ? `+${sliceTilt}` : "0 dB"}
+              </button>
+              <button
+                type="button"
+                class={`px-1.5 py-0.5 rounded border text-[10.5px] font-medium cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                  sliceFrozen
+                    ? "border-fuchsia-400/70 bg-fuchsia-500/20 text-fuchsia-200"
+                    : "border-slate-400/20 bg-elevated text-slate-300 hover:text-white"
+                }`}
+                disabled={!activeDoc && !sliceFrozen}
+                aria-pressed={sliceFrozen}
+                title={i18n.t("slice.freeze.tip")}
+                onclick={handleToggleSliceFreeze}
+              >
+                {sliceFrozen ? i18n.t("slice.frozen") : i18n.t("slice.freeze")}
+              </button>
+            </span>
+          </div>
+        {/if}
       </div>
     </main>
 
@@ -764,7 +960,7 @@
         {volumePct}
         {soloBox}
         getSampleTime={() => renderer?.getActiveSampleTime() ?? 0}
-        fetchScope={(id, t, sig) => client.fetchStereoScope(id, t, sig)}
+        fetchScope={(id, t) => fetchScopeShared(id, t)}
         onToneChange={handleToneChange}
         onResetTone={() => handleToneChange({ floorDb: -110, ceilingDb: 0, gamma: 1.0 })}
         onStftChange={handleStftChange}
@@ -774,6 +970,34 @@
       />
     {/if}
   </div>
+
+  <SliceContextMenu
+    bind:this={sliceContextMenu}
+    hasDoc={Boolean(activeDoc)}
+    hasSide={Boolean(metrics?.sideSpectrumDb && metrics.sideSpectrumDb.length > 1)}
+    hasLR={Boolean(
+      metrics?.leftSpectrumDb &&
+        metrics.leftSpectrumDb.length > 1 &&
+        metrics?.rightSpectrumDb &&
+        metrics.rightSpectrumDb.length > 1,
+    )}
+    {showEnvelope}
+    showPeak={showSlicePeak}
+    showAvg={showSliceAvg}
+    showSide={showSliceSide}
+    showLeft={showSliceLeft}
+    showRight={showSliceRight}
+    tilt={sliceTilt}
+    frozen={sliceFrozen}
+    onToggleEnvelope={toggleSliceEnvelope}
+    onTogglePeak={toggleSlicePeak}
+    onToggleAvg={toggleSliceAvg}
+    onToggleSide={toggleSliceSide}
+    onToggleLeft={toggleSliceLeft}
+    onToggleRight={toggleSliceRight}
+    onSetTilt={setSliceTilt}
+    onToggleFreeze={handleToggleSliceFreeze}
+  />
 
   <StatusBar hasDoc={Boolean(activeDoc)} {crosshair} {liveMessage} {diag} {computeBackend} />
 </div>
