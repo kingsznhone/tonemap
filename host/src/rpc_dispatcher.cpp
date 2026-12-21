@@ -415,6 +415,7 @@ std::string RpcDispatcher::make_metrics_event(const AudioMetrics& m) {
             {"shortTermLufs", m.short_term_lufs},
             {"shortTermStepSec", m.short_term_step_sec},
             {"clippedTimesSec", m.clipped_times_sec},
+            {"clippedChannelMasks", m.clipped_channel_masks},
             {"authenticity", {
                 {"verdict", to_string(a.verdict)},
                 {"isLosslessCodec", a.is_lossless_codec},

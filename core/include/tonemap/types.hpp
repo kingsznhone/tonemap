@@ -207,6 +207,7 @@ struct AudioMetrics {
     std::vector<float> short_term_lufs;    // EBU R128 3s sliding window LUFS timeline
     double short_term_step_sec = 0.5;
     std::vector<double> clipped_times_sec; // Coalesced timestamps (sec) of clipped transients
+    std::vector<uint8_t> clipped_channel_masks; // Parallel bitmask per clip pin: 1=L, 2=R, 3=L+R
     AudioAuthenticity authenticity{};
 };
 

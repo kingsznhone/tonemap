@@ -324,14 +324,25 @@ export class OverviewStripLayer {
       ctx.fillRect(lx0, 1, Math.max(2, lx1 - lx0), ch - 2);
     }
 
-    // 5. Clipped transient crimson pins
+    // 5. Clipped transient pins (channel-coded for stereo: L = cyan, R = pink, L+R / Mono = crimson)
     const clips = showClips ? metrics?.clippedTimesSec : undefined;
     if (clips && clips.length > 0) {
-      ctx.strokeStyle = "rgba(244, 63, 94, 0.9)";
-      ctx.fillStyle = "#f43f5e";
-      ctx.lineWidth = 1.1;
+      const masks = metrics?.clippedChannelMasks;
+      const isStereo = (metrics?.channelMetrics?.length ?? 2) >= 2;
+      ctx.lineWidth = 1.15;
       for (let i = 0; i < clips.length; i++) {
         const cx = timeToX(clips[i]!);
+        const mask = masks && i < masks.length ? masks[i]! : 3;
+        if (isStereo && mask === 1) {
+          ctx.strokeStyle = "rgba(56, 189, 248, 0.95)";
+          ctx.fillStyle = "#38bdf8";
+        } else if (isStereo && mask === 2) {
+          ctx.strokeStyle = "rgba(244, 114, 182, 0.95)";
+          ctx.fillStyle = "#f472b6";
+        } else {
+          ctx.strokeStyle = "rgba(244, 63, 94, 0.92)";
+          ctx.fillStyle = "#f43f5e";
+        }
         ctx.beginPath();
         ctx.moveTo(cx, 1);
         ctx.lineTo(cx, ch - 1);

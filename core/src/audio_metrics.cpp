@@ -350,6 +350,7 @@ std::optional<AudioMetrics> compute_audio_metrics(
     std::vector<uint64_t> ch_clipped_samples(ch, 0u);
     uint64_t total_frames_seen = 0;
     std::vector<double> raw_clip_times;
+    std::vector<uint8_t> raw_clip_masks;
     double last_clip_sec = -1.0;
     std::array<uint64_t, 16> bit_counts{};
     uint64_t nonzero_samples = 0;
@@ -440,7 +441,7 @@ std::optional<AudioMetrics> compute_audio_metrics(
         for (uint32_t i = 0; i < count; ++i) {
             float mono = 0.0f;
             float frame_peak = 0.0f;
-            bool frame_clipped = false;
+            uint8_t frame_clip_mask = 0;
             for (uint32_t c = 0; c < ch; ++c) {
                 const float s = planes[c][i];
                 mono += s * inv_ch;
@@ -452,7 +453,7 @@ std::optional<AudioMetrics> compute_audio_metrics(
                 if (abs_s >= 0.9999f) {
                     ++clipped_samples;
                     ++ch_clipped_samples[c];
-                    frame_clipped = true;
+                    frame_clip_mask |= (c == 0 ? 1u : c == 1 ? 2u : 3u);
                 }
 
                 // Effective bit depth quantization probe (subsample every 4th sample for zero overhead)
@@ -485,11 +486,14 @@ std::optional<AudioMetrics> compute_audio_metrics(
                 if (ads > dr_peak_acc[c]) dr_peak_acc[c] = ads;
             }
 
-            if (frame_clipped) {
+            if (frame_clip_mask != 0) {
                 const double t_sec = static_cast<double>(total_frames_seen) * inv_sr;
                 if (last_clip_sec < 0.0 || (t_sec - last_clip_sec) >= 0.10) {
                     raw_clip_times.push_back(t_sec);
+                    raw_clip_masks.push_back(frame_clip_mask);
                     last_clip_sec = t_sec;
+                } else if (!raw_clip_masks.empty()) {
+                    raw_clip_masks.back() |= frame_clip_mask;
                 }
             }
             ++total_frames_seen;
@@ -773,12 +777,15 @@ std::optional<AudioMetrics> compute_audio_metrics(
         constexpr size_t kMaxClipEvents = 256;
         if (raw_clip_times.size() <= kMaxClipEvents) {
             m.clipped_times_sec = std::move(raw_clip_times);
+            m.clipped_channel_masks = std::move(raw_clip_masks);
         } else {
             m.clipped_times_sec.reserve(kMaxClipEvents);
+            m.clipped_channel_masks.reserve(kMaxClipEvents);
             const double step = static_cast<double>(raw_clip_times.size() - 1) / static_cast<double>(kMaxClipEvents - 1);
             for (size_t k = 0; k < kMaxClipEvents; ++k) {
                 const size_t idx = std::min(raw_clip_times.size() - 1, static_cast<size_t>(std::llround(step * static_cast<double>(k))));
                 m.clipped_times_sec.push_back(raw_clip_times[idx]);
+                m.clipped_channel_masks.push_back(idx < raw_clip_masks.size() ? raw_clip_masks[idx] : 3u);
             }
         }
     }

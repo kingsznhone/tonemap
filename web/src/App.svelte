@@ -562,6 +562,15 @@
     renderer?.updateParams({ overviewMode });
   }
 
+  function formatClipChannelTag(idx: number): string {
+    if ((activeDoc?.channels ?? 0) < 2) return "";
+    const mask = metrics?.clippedChannelMasks?.[idx];
+    if (mask === 1) return " [L]";
+    if (mask === 2) return " [R]";
+    if (mask === 3) return " [L+R]";
+    return "";
+  }
+
   function jumpClip(delta: -1 | 1): void {
     const clips = metrics?.clippedTimesSec;
     if (!clips || clips.length === 0 || !renderer) return;
@@ -572,7 +581,7 @@
     if (playing && activeDoc && !isDemoMode) {
       void client.seek(activeDoc.docId, t).then((a) => renderer?.setPlaybackAnchor(a));
     }
-    liveMessage = `${i18n.t("wave.clipJump", { idx: next + 1, total: clips.length })} @ ${formatTimeSec(t, true)}`;
+    liveMessage = `${i18n.t("wave.clipJump", { idx: next + 1, total: clips.length })}${formatClipChannelTag(next)} @ ${formatTimeSec(t, true)}`;
   }
 
   let overviewDragging = false;
@@ -614,7 +623,7 @@
           void client.seek(activeDoc.docId, hit.timeSec).then((a) => renderer?.setPlaybackAnchor(a));
         }
         if (idx >= 0) {
-          liveMessage = `${i18n.t("wave.clipJump", { idx: idx + 1, total: clips.length })} @ ${formatTimeSec(hit.timeSec, true)}`;
+          liveMessage = `${i18n.t("wave.clipJump", { idx: idx + 1, total: clips.length })}${formatClipChannelTag(idx)} @ ${formatTimeSec(hit.timeSec, true)}`;
         }
       } else if (renderer.isTimeZoomed()) {
         renderer.panOverviewToClientX(ev.clientX);

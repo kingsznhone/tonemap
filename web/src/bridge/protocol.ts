@@ -177,6 +177,7 @@ export interface AudioMetrics {
   shortTermLufs?: number[];
   shortTermStepSec?: number;
   clippedTimesSec?: number[];
+  clippedChannelMasks?: number[];
   authenticity?: AudioAuthenticity;
 }
 
