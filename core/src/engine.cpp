@@ -8,10 +8,21 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <limits>
 #include <list>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace tonemap {
 
@@ -134,6 +145,11 @@ public:
 
 private:
     void worker_loop() {
+#ifdef _WIN32
+        // Keep tile DSP workers below normal priority so heavy 2D-reassignment bursts
+        // never starve the Win32 UI thread, WebView2 renderer, or DWM compositor.
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
         while (true) {
             std::function<void()> task;
             {
@@ -167,6 +183,11 @@ struct DocumentState {
     std::vector<LodInfo> lod_levels;
     std::atomic<uint32_t> active_generation{1};
     std::atomic<uint32_t> min_valid_generation{1};
+    std::atomic<uint32_t> view_generation{0};
+    std::atomic<int32_t> view_lod{-1};
+    std::atomic<uint32_t> view_min_tx{0};
+    std::atomic<uint32_t> view_max_tx{std::numeric_limits<uint32_t>::max()};
+    std::atomic<int32_t> view_rta_lod{-1};
     std::atomic<bool> closed{false};
     std::thread metrics_thread;
 
@@ -197,7 +218,9 @@ struct Engine::Impl {
     Impl(size_t pcm_bytes, size_t tile_bytes)
         : pcm_cache_bytes(pcm_bytes),
           tile_cache(tile_bytes),
-          tile_pool(std::max<size_t>(2, std::thread::hardware_concurrency() > 1 ? std::thread::hardware_concurrency() - 1 : 2)) {}
+          // Cap worker threads to half of hardware cores (clamped to [2, 6]) to leave ample
+          // CPU headroom for WebView2/GPU compositing and bound peak scratch RAM across workers.
+          tile_pool(std::clamp<size_t>(std::thread::hardware_concurrency() / 2u, 2u, 6u)) {}
 
     ~Impl() {
         playback.stop();
@@ -336,6 +359,9 @@ std::optional<ConfigureResult> Engine::configure(
     doc->lod_levels = dsp::build_lod_pyramid(doc->decoder->total_samples(), doc->decoder->sample_rate(), cfg);
     doc->active_generation.store(new_gen, std::memory_order_release);
     doc->min_valid_generation.store(new_gen, std::memory_order_release);
+    doc->view_generation.store(0u, std::memory_order_release);
+    doc->view_lod.store(-1, std::memory_order_release);
+    doc->view_rta_lod.store(-1, std::memory_order_release);
 
     ConfigureResult res{};
     res.generation_id = new_gen;
@@ -352,6 +378,24 @@ uint32_t Engine::cancel_before(const std::string& doc_id, uint32_t before_genera
            !doc->min_valid_generation.compare_exchange_weak(prev, before_generation_id, std::memory_order_acq_rel)) {
     }
     return before_generation_id > prev ? (before_generation_id - prev) : 0u;
+}
+
+void Engine::set_active_viewport(
+    const std::string& doc_id,
+    uint32_t generation_id,
+    int32_t lod,
+    uint32_t min_tx,
+    uint32_t max_tx,
+    int32_t rta_lod) {
+    auto doc = impl_->find_doc(doc_id);
+    if (!doc || doc->closed.load(std::memory_order_acquire)) return;
+    if (generation_id != doc->active_generation.load(std::memory_order_acquire)) return;
+
+    doc->view_lod.store(lod, std::memory_order_relaxed);
+    doc->view_min_tx.store(min_tx, std::memory_order_relaxed);
+    doc->view_max_tx.store(max_tx, std::memory_order_relaxed);
+    doc->view_rta_lod.store(rta_lod, std::memory_order_relaxed);
+    doc->view_generation.store(generation_id, std::memory_order_release);
 }
 
 TileResult Engine::render_tile(
@@ -392,10 +436,28 @@ TileResult Engine::render_tile(
         return {TileStatus::Ok, std::move(bytes)};
     }
 
-    auto is_cancelled = [&doc, generation_id]() noexcept -> bool {
+    auto is_tile_obsolete = [&doc, generation_id, lod, tile_x]() noexcept -> bool {
+        if (lod == 0u) return false;  // Overview LOD 0 is always retained
+        if (doc->view_generation.load(std::memory_order_acquire) != generation_id) return false;
+        const int32_t cur_lod = doc->view_lod.load(std::memory_order_relaxed);
+        if (cur_lod < 0) return false;
+        const int32_t rta_lod = doc->view_rta_lod.load(std::memory_order_relaxed);
+        if (rta_lod >= 0 && static_cast<uint32_t>(rta_lod) == lod) return false;
+        if (static_cast<uint32_t>(cur_lod) != lod) return true;
+        const uint32_t lo = doc->view_min_tx.load(std::memory_order_relaxed);
+        const uint32_t hi = doc->view_max_tx.load(std::memory_order_relaxed);
+        return tile_x < lo || tile_x > hi;
+    };
+
+    if (is_tile_obsolete()) {
+        return {TileStatus::Cancelled, {}};
+    }
+
+    auto is_cancelled = [&doc, generation_id, &is_tile_obsolete]() noexcept -> bool {
         return doc->closed.load(std::memory_order_acquire) ||
                generation_id != doc->active_generation.load(std::memory_order_acquire) ||
-               generation_id < doc->min_valid_generation.load(std::memory_order_acquire);
+               generation_id < doc->min_valid_generation.load(std::memory_order_acquire) ||
+               is_tile_obsolete();
     };
 
     auto rendered = dsp::compute_tile(*doc->decoder, cfg, lods, generation_id, lod, tile_x, is_cancelled);

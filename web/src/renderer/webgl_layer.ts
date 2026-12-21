@@ -48,6 +48,8 @@ export class WebGLLayer {
 
   private readonly uTileRect: WebGLUniformLocation | null;
   private readonly uTileTex: WebGLUniformLocation | null;
+  private readonly uNextTileTex: WebGLUniformLocation | null;
+  private readonly uHasNextTile: WebGLUniformLocation | null;
   private readonly uColormapLut: WebGLUniformLocation | null;
   private readonly uTexSize: WebGLUniformLocation | null;
   private readonly uFloorDb: WebGLUniformLocation | null;
@@ -80,6 +82,8 @@ export class WebGLLayer {
 
     this.uTileRect = gl.getUniformLocation(this.program, "u_tileRect");
     this.uTileTex = gl.getUniformLocation(this.program, "u_tileTex");
+    this.uNextTileTex = gl.getUniformLocation(this.program, "u_nextTileTex");
+    this.uHasNextTile = gl.getUniformLocation(this.program, "u_hasNextTile");
     this.uColormapLut = gl.getUniformLocation(this.program, "u_colormapLut");
     this.uTexSize = gl.getUniformLocation(this.program, "u_texSize");
     this.uFloorDb = gl.getUniformLocation(this.program, "u_floorDb");
@@ -120,6 +124,7 @@ export class WebGLLayer {
     ceilingDb: number,
     gamma: number,
     hasDoc: boolean,
+    getNextTile?: (tile: GpuTile) => GpuTile | null,
   ): void {
     const gl = this.gl;
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
@@ -152,6 +157,7 @@ export class WebGLLayer {
       gl.uniform1i(this.uColormapLut, 1);
 
       gl.uniform1i(this.uTileTex, 0);
+      gl.uniform1i(this.uNextTileTex, 2);
       gl.uniform1f(this.uFloorDb, floorDb);
       gl.uniform1f(this.uCeilingDb, ceilingDb);
       gl.uniform1f(this.uGamma, gamma);
@@ -160,14 +166,26 @@ export class WebGLLayer {
       gl.uniform1f(this.uFMax, viewport.fMax);
       gl.uniform1f(this.uNyquist, viewport.nyquistHz);
 
-      gl.activeTexture(gl.TEXTURE0);
       for (let i = 0; i < tiles.length; i++) {
         const tile = tiles[i]!;
         const x0 = (tile.startSec - viewport.tStart) / tSpan;
         const x1 = (tile.endSec - viewport.tStart) / tSpan;
         if (x1 <= 0 || x0 >= 1) continue;
 
+        const nextCand = getNextTile ? getNextTile(tile) : null;
+        const hasNext =
+          nextCand !== null &&
+          nextCand.generationId === tile.generationId &&
+          nextCand.lod === tile.lod &&
+          nextCand.texHeight === tile.texHeight &&
+          nextCand.isStereo === tile.isStereo &&
+          nextCand.width > 0;
+
+        gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, tile.texture);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, hasNext ? nextCand.texture : tile.texture);
+        gl.uniform1i(this.uHasNextTile, hasNext ? 1 : 0);
         gl.uniform4f(this.uTileRect, x0, 0.0, x1, 1.0);
         gl.uniform2f(this.uTexSize, tile.width, tile.texHeight);
         gl.uniform1i(this.uTileAxisMode, tile.freqAxis === "log" ? 1 : 0);

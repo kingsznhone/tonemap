@@ -263,6 +263,21 @@ std::vector<float> make_tukey_window(uint32_t n, double alpha = 0.25) {
     return w;
 }
 
+/// Reusable per-worker scratch buffers for 2D reassignment to avoid 30-67 MB VirtualAlloc/VirtualFree
+/// kernel page-fault storms on every tile during rapid zooming.
+struct ThreadReassignScratch {
+    std::vector<float> raw_power;
+    std::vector<float> sq_power;
+    std::vector<std::array<float, 2>> vg;
+    std::vector<std::array<float, 2>> vdg;
+    std::array<std::vector<float>, 3> band_pow_raw;
+};
+
+ThreadReassignScratch& thread_reassign_scratch() {
+    thread_local ThreadReassignScratch scratch;
+    return scratch;
+}
+
 }  // namespace
 
 std::optional<RenderedTile> compute_tile_stft_reassigned(
@@ -338,12 +353,16 @@ std::optional<RenderedTile> compute_tile_stft_reassigned(
     const float max_time_shift_f = static_cast<float>(max_time_shift_cols);
     constexpr float kMinPower = 1e-16f;
 
-    std::vector<std::array<float, 2>> vg, vdg;
+    auto& scratch = thread_reassign_scratch();
+    auto& vg = scratch.vg;
+    auto& vdg = scratch.vdg;
 
     if (enable_time) {
         const size_t total_px = static_cast<size_t>(width) * static_cast<size_t>(bins);
-        std::vector<float> raw_power(total_px, 0.0f);
-        std::vector<float> sq_power(total_px, 0.0f);
+        auto& raw_power = scratch.raw_power;
+        auto& sq_power = scratch.sq_power;
+        raw_power.assign(total_px, 0.0f);
+        sq_power.assign(total_px, 0.0f);
 
         const int64_t x_begin = -halo;
         const int64_t x_end = static_cast<int64_t>(width) + halo;
@@ -662,8 +681,10 @@ std::optional<RenderedTile> compute_tile_multires(
     const float inv_step_samples = static_cast<float>(1.0 / static_cast<double>(step_samples));
     constexpr float kMinPower = 1e-16f;
     // Blend linear power directly for the 12% raw bed (eliminates millions of sqrt/log10/pow calls per tile!)
-    std::array<std::vector<float>, 3> band_pow_raw;
-    std::vector<std::array<float, 2>> vg, vdg;
+    auto& scratch = thread_reassign_scratch();
+    auto& band_pow_raw = scratch.band_pow_raw;
+    auto& vg = scratch.vg;
+    auto& vdg = scratch.vdg;
 
     auto exec_window_inplace = [&](int64_t center_sample, const std::vector<float>& weights, uint32_t b_fft, fftwf_plan b_plan) {
         const uint32_t wlen = static_cast<uint32_t>(weights.size());
@@ -681,8 +702,10 @@ std::optional<RenderedTile> compute_tile_multires(
 
     if (enable_time) {
         const size_t total_px = static_cast<size_t>(width) * static_cast<size_t>(bins);
-        std::vector<float> raw_power(total_px, 0.0f);
-        std::vector<float> sq_power(total_px, 0.0f);
+        auto& raw_power = scratch.raw_power;
+        auto& sq_power = scratch.sq_power;
+        raw_power.assign(total_px, 0.0f);
+        sq_power.assign(total_px, 0.0f);
 
         const int64_t x_begin = -halo;
         const int64_t x_end = static_cast<int64_t>(width) + halo;
@@ -1098,8 +1121,11 @@ std::optional<RenderedTile> compute_tile_morlet(
 
     if (enable_2d) {
         const size_t total_px = static_cast<size_t>(width) * static_cast<size_t>(rows);
-        std::vector<float> raw_2d(total_px, 0.0f);
-        std::vector<float> sq_2d(total_px, 0.0f);
+        auto& scratch = thread_reassign_scratch();
+        auto& raw_2d = scratch.raw_power;
+        auto& sq_2d = scratch.sq_power;
+        raw_2d.assign(total_px, 0.0f);
+        sq_2d.assign(total_px, 0.0f);
 
         const int64_t x_begin = -halo;
         const int64_t x_end = static_cast<int64_t>(width) + halo;

@@ -314,22 +314,26 @@ RenderSummary render_spectrogram_png(Engine& engine, const RenderOptions& opts) 
     std::vector<uint8_t> rgb(static_cast<size_t>(out_w) * out_h * 3u, 0);
     for (uint32_t px = 0; px < out_w; ++px) {
         const double t = t_start + ((static_cast<double>(px) + 0.5) / static_cast<double>(out_w)) * (t_end - t_start);
-        const DecodedTile* tile = nullptr;
-        for (const auto& cand : tiles) {
-            if (t >= cand.start_sec && t <= cand.end_sec()) {
-                tile = &cand;
+        size_t tile_idx = tiles.size() - 1;
+        for (size_t i = 0; i < tiles.size(); ++i) {
+            if (t >= tiles[i].start_sec && t <= tiles[i].end_sec()) {
+                tile_idx = i;
                 break;
             }
         }
-        if (!tile) tile = &tiles.back();
+        const DecodedTile* tile = &tiles[tile_idx];
+        const DecodedTile* next_tile = (tile_idx + 1 < tiles.size() && tiles[tile_idx + 1].height == tile->height &&
+                                        tiles[tile_idx + 1].is_stereo == tile->is_stereo &&
+                                        tiles[tile_idx + 1].width > 0)
+            ? &tiles[tile_idx + 1]
+            : nullptr;
 
-        const double col_f = std::clamp(
-            (t - tile->start_sec) / std::max(1e-9, tile->step_sec) - 0.5,
-            0.0,
-            static_cast<double>(tile->width - 1));
-        const uint32_t x0 = static_cast<uint32_t>(std::floor(col_f));
-        const uint32_t x1 = std::min(tile->width - 1, x0 + 1);
-        const float fx = static_cast<float>(col_f - static_cast<double>(x0));
+        const double col_f = std::max(0.0, (t - tile->start_sec) / std::max(1e-9, tile->step_sec));
+        const uint32_t x0 = std::min(tile->width - 1, static_cast<uint32_t>(std::floor(col_f)));
+        const float fx = static_cast<float>(std::clamp(col_f - static_cast<double>(x0), 0.0, 1.0));
+        const bool x1_from_next = (x0 + 1 >= tile->width) && (next_tile != nullptr);
+        const DecodedTile* tile1 = x1_from_next ? next_tile : tile;
+        const uint32_t x1 = x1_from_next ? 0u : std::min(tile->width - 1, x0 + 1);
 
         for (uint32_t py = 0; py < out_h; ++py) {
             const double bin_f = row_bin[py];
@@ -341,18 +345,18 @@ RenderSummary render_spectrogram_png(Engine& engine, const RenderOptions& opts) 
                 const float fy = static_cast<float>(bin_f - static_cast<double>(y0));
 
                 const float d00 = tile->db_at(x0, y0);
-                const float d10 = tile->db_at(x1, y0);
+                const float d10 = tile1->db_at(x1, y0);
                 const float d01 = tile->db_at(x0, y1);
-                const float d11 = tile->db_at(x1, y1);
+                const float d11 = tile1->db_at(x1, y1);
                 const float dx0 = d00 + (d10 - d00) * fx;
                 const float dx1 = d01 + (d11 - d01) * fx;
                 db = dx0 + (dx1 - dx0) * fy;
 
                 if (tile->is_stereo) {
                     const float p00 = tile->pan_at(x0, y0);
-                    const float p10 = tile->pan_at(x1, y0);
+                    const float p10 = tile1->pan_at(x1, y0);
                     const float p01 = tile->pan_at(x0, y1);
-                    const float p11 = tile->pan_at(x1, y1);
+                    const float p11 = tile1->pan_at(x1, y1);
                     pan = (p00 + (p10 - p00) * fx) * (1.0f - fy) + (p01 + (p11 - p01) * fx) * fy;
                 }
             }

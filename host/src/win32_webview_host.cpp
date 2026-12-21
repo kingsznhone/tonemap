@@ -343,14 +343,22 @@ struct AppState {
             parsed.lod,
             parsed.tile_x,
             [this, args = std::move(args), deferral = std::move(deferral)](TileResult result) mutable {
-                post_ui([this, args = std::move(args), deferral = std::move(deferral), res = std::move(result)]() mutable {
+                // Allocate & copy tile stream on the worker thread so large 8-16 MB payloads
+                // never stall the Win32 HWND message loop with synchronous memcpy.
+                wil::com_ptr<IStream> stream;
+                const TileStatus status = result.status;
+                if (status == TileStatus::Ok && !result.payload.empty()) {
+                    stream.attach(SHCreateMemStream(
+                        result.payload.data(),
+                        static_cast<UINT>(result.payload.size())));
+                }
+                result.payload.clear();
+                result.payload.shrink_to_fit();
+
+                post_ui([this, args = std::move(args), deferral = std::move(deferral), status, stream = std::move(stream)]() mutable {
                     if (env) {
                         wil::com_ptr<ICoreWebView2WebResourceResponse> resp;
-                        if (res.status == TileStatus::Ok) {
-                            wil::com_ptr<IStream> stream;
-                            stream.attach(SHCreateMemStream(
-                                res.payload.data(),
-                                static_cast<UINT>(res.payload.size())));
+                        if (status == TileStatus::Ok && stream) {
                             env->CreateWebResourceResponse(
                                 stream.get(),
                                 200,
@@ -359,7 +367,7 @@ struct AppState {
                                 L"Access-Control-Allow-Origin: *\r\n"
                                 L"Cache-Control: no-store",
                                 &resp);
-                        } else if (res.status == TileStatus::StaleGeneration || res.status == TileStatus::Cancelled) {
+                        } else if (status == TileStatus::StaleGeneration || status == TileStatus::Cancelled) {
                             env->CreateWebResourceResponse(
                                 nullptr,
                                 410,

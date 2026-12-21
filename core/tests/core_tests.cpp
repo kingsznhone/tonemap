@@ -1041,8 +1041,145 @@ TEST_CASE("2D time-frequency reassignment calibrates tones and sharpens impulses
         const float wav_2d_drop = measure_wavelet_impulse_drop(true);
         REQUIRE((wav_2d_drop - wav_1d_drop) > 5.0f);
 
+        // Verify Engine::set_active_viewport cancels skipped intermediate LOD tiles while preserving LOD 0 & rta_lod
+        {
+            tonemap::SpectrogramConfig cfg{};
+            cfg.transform_mode = tonemap::TransformMode::Stft;
+            cfg.adaptive_window = true;
+            auto conf = engine.configure(meta->doc_id, cfg);
+            REQUIRE(conf.has_value());
+            REQUIRE(conf->lod_levels.size() >= 3);
+
+            const uint32_t target_lod = static_cast<uint32_t>(conf->lod_levels.size() - 1);
+            const uint32_t skipped_lod = 1u;
+            engine.set_active_viewport(meta->doc_id, conf->generation_id, static_cast<int32_t>(target_lod), 0u, 2u, -1);
+
+            // Skipped intermediate LOD must immediately cancel
+            auto skipped = engine.render_tile(meta->doc_id, conf->generation_id, skipped_lod, 0u);
+            REQUIRE(skipped.status == tonemap::TileStatus::Cancelled);
+
+            // Out-of-range tile_x at target_lod must also cancel
+            if (conf->lod_levels[target_lod].num_tiles > 4u) {
+                auto offscreen = engine.render_tile(meta->doc_id, conf->generation_id, target_lod, 4u);
+                REQUIRE(offscreen.status == tonemap::TileStatus::Cancelled);
+            }
+
+            // LOD 0 overview and in-viewport target_lod tiles must succeed
+            auto l0 = engine.render_tile(meta->doc_id, conf->generation_id, 0u, 0u);
+            REQUIRE(l0.status == tonemap::TileStatus::Ok);
+            auto cur = engine.render_tile(meta->doc_id, conf->generation_id, target_lod, 0u);
+            REQUIRE(cur.status == tonemap::TileStatus::Ok);
+        }
+
         REQUIRE(engine.close_document(meta->doc_id));
         std::error_code ec;
         std::filesystem::remove(tmp, ec);
     }
+}
+
+TEST_CASE("Wavelet Smooth, SSWT 1D, and 2D VQT Reassignment are seamless across tile boundaries at 96 kHz", "[dsp]") {
+    const auto tmp = std::filesystem::temp_directory_path() / "tonemap_wavelet_seam_96k.wav";
+    constexpr uint32_t sr = 96000;
+    constexpr double dur = 6.5;
+    const uint32_t num_samples = static_cast<uint32_t>(sr * dur);
+    constexpr uint16_t channels = 2;
+    constexpr uint16_t bps = 16;
+    const uint32_t data_bytes = num_samples * channels * (bps / 8);
+    {
+        std::ofstream ofs(tmp, std::ios::binary);
+        auto wu16 = [&ofs](uint16_t v) { ofs.write(reinterpret_cast<const char*>(&v), 2); };
+        auto wu32 = [&ofs](uint32_t v) { ofs.write(reinterpret_cast<const char*>(&v), 4); };
+        ofs.write("RIFF", 4); wu32(36 + data_bytes);
+        ofs.write("WAVEfmt ", 8); wu32(16); wu16(1); wu16(channels);
+        wu32(sr); wu32(sr * channels * (bps / 8)); wu16(channels * (bps / 8)); wu16(bps);
+        ofs.write("data", 4); wu32(data_bytes);
+        for (uint32_t i = 0; i < num_samples; ++i) {
+            const double t = static_cast<double>(i) / static_cast<double>(sr);
+            // Multi-tone spanning lowest decimated octave to highest (octave 0) ultrasonic band
+            const double v = 0.2 * std::sin(kTwoPi * 100.0 * t)
+                + 0.2 * std::sin(kTwoPi * 1000.0 * t)
+                + 0.2 * std::sin(kTwoPi * 12000.0 * t)
+                + 0.2 * std::sin(kTwoPi * 32000.0 * t);
+            const int16_t s = static_cast<int16_t>(std::lround(v * 32767.0));
+            ofs.write(reinterpret_cast<const char*>(&s), 2);
+            ofs.write(reinterpret_cast<const char*>(&s), 2);
+        }
+    }
+
+    const auto u8 = tmp.u8string();
+    const std::string path_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+    tonemap::Engine engine;
+    auto meta = engine.open_document(path_utf8, nullptr, false);
+    REQUIRE(meta.has_value());
+
+    struct CaseSpec {
+        tonemap::TransformMode mode;
+        bool reassigned_2d;
+    };
+    const CaseSpec cases[] = {
+        {tonemap::TransformMode::Wavelet, false},
+        {tonemap::TransformMode::Reassigned, false},
+        {tonemap::TransformMode::Reassigned, true},
+    };
+
+    for (const auto& cs : cases) {
+        tonemap::SpectrogramConfig cfg{};
+        cfg.transform_mode = cs.mode;
+        cfg.reassigned_2d = cs.reassigned_2d;
+        cfg.wavelet_q = 24.0f;
+        cfg.wavelet_bins_per_octave = 48;
+        cfg.wavelet_vqt_gamma = 12.0f;
+        cfg.overlap_ratio = 0.75f;
+        auto conf = engine.configure(meta->doc_id, cfg);
+        REQUIRE(conf.has_value());
+
+        const uint32_t fine_lod = static_cast<uint32_t>(conf->lod_levels.size() - 1);
+        REQUIRE(conf->lod_levels[fine_lod].num_tiles >= 2u);
+
+        auto t0 = engine.render_tile(meta->doc_id, conf->generation_id, fine_lod, 0u);
+        auto t1 = engine.render_tile(meta->doc_id, conf->generation_id, fine_lod, 1u);
+        REQUIRE(t0.status == tonemap::TileStatus::Ok);
+        REQUIRE(t1.status == tonemap::TileStatus::Ok);
+
+        uint32_t w0 = 0, h0 = 0, w1 = 0, h1 = 0;
+        double start0 = 0.0, step0 = 0.0, start1 = 0.0, step1 = 0.0;
+        std::memcpy(&w0, t0.payload.data() + 8, 4);
+        std::memcpy(&h0, t0.payload.data() + 12, 4);
+        std::memcpy(&start0, t0.payload.data() + 16, 8);
+        std::memcpy(&step0, t0.payload.data() + 24, 8);
+        std::memcpy(&w1, t1.payload.data() + 8, 4);
+        std::memcpy(&h1, t1.payload.data() + 12, 4);
+        std::memcpy(&start1, t1.payload.data() + 16, 8);
+        std::memcpy(&step1, t1.payload.data() + 24, 8);
+        REQUIRE(h0 == h1);
+        REQUIRE(w0 == 512u);
+        REQUIRE(w1 >= 2u);
+        REQUIRE((start0 + static_cast<double>(w0) * step0) == Catch::Approx(start1).margin(1e-9));
+
+        // Signal frequencies (100, 1000, 12000, 32000 Hz) are exact integer cycles per 1.0 s, and
+        // 96000 samples (256 cols) is an exact multiple of 256 (all active octaves o <= 8).
+        // Comparing tile 0's right edge (col 511, t=1.996s) against tile 1's interior (col 255, t=2.996s)
+        // and tile 1's left edge (col 0, t=2.000s) against tile 1's interior (col 256, t=3.000s)
+        // keeps the full lowest-octave window well inside [0, 6.5s] and verifies zero C++ tile-edge drift.
+        auto read_db = [](const std::vector<uint8_t>& p, uint32_t w, uint32_t x, uint32_t row) {
+            uint16_t q = 0;
+            std::memcpy(&q, p.data() + 32 + (static_cast<size_t>(row) * w + x) * 2, 2);
+            return tonemap::decode_db(q);
+        };
+        float max_edge_err_db = 0.0f;
+        for (uint32_t y = 0; y < h0; ++y) {
+            const float edge_right = read_db(t0.payload, w0, 511u, y);
+            const float inner_prev = read_db(t1.payload, w1, 255u, y);
+            const float edge_left = read_db(t1.payload, w1, 0u, y);
+            const float inner_curr = read_db(t1.payload, w1, 256u, y);
+            if (std::max({inner_prev, edge_right, inner_curr, edge_left}) < -90.0f) continue;
+            max_edge_err_db = std::max(max_edge_err_db, std::abs(edge_right - inner_prev));
+            max_edge_err_db = std::max(max_edge_err_db, std::abs(edge_left - inner_curr));
+        }
+        REQUIRE(max_edge_err_db < 0.05f);
+    }
+
+    REQUIRE(engine.close_document(meta->doc_id));
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
 }

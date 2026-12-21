@@ -108,3 +108,62 @@ test("TileManager caps concurrent fetches and drops scrolled-off pending tiles b
   assert.ok(launched.includes("1:4"));
   assert.ok(!launched.includes("1:0"));
 });
+
+test("getNextTile and sampleColumnSlice interpolate seamlessly across adjacent tile boundaries", () => {
+  const manager = new TileManager({ MAX_TEXTURE_SIZE: 1, getParameter: () => 16384 }, async () => null, () => {});
+  manager.setDocument("doc-stitch", 1, [
+    { lod: 0, tileWidth: 4, tileHeight: 2, numTiles: 2, totalColumns: 8, stepSec: 0.5 },
+  ]);
+  // Quantized dB encoding: q = round(((db + 160) / 180) * 65535)
+  const enc = (db) => Math.round(((db + 160) / 180) * 65535);
+  const t0 = {
+    key: "doc-stitch:1:0:0",
+    docId: "doc-stitch",
+    generationId: 1,
+    lod: 0,
+    tileX: 0,
+    width: 4,
+    height: 2,
+    texHeight: 2,
+    startSec: 0.0,
+    stepSec: 0.5,
+    endSec: 2.0,
+    freqAxis: "log",
+    freqMinHz: 20,
+    freqMaxHz: 20000,
+    isStereo: false,
+    texture: {},
+    // Row 0: cols [-60, -60, -60, -40], Row 1: cols [-80, -80, -80, -20]
+    quantizedDb: new Uint16Array([
+      enc(-60), enc(-60), enc(-60), enc(-40),
+      enc(-80), enc(-80), enc(-80), enc(-20),
+    ]),
+    byteSize: 16,
+    lastUsedFrame: 1,
+  };
+  const t1 = {
+    ...t0,
+    key: "doc-stitch:1:0:1",
+    tileX: 1,
+    startSec: 2.0,
+    endSec: 4.0,
+    texture: {},
+    // Row 0 col 0 = -20, Row 1 col 0 = -60
+    quantizedDb: new Uint16Array([
+      enc(-20), enc(-20), enc(-20), enc(-20),
+      enc(-60), enc(-60), enc(-60), enc(-60),
+    ]),
+  };
+  manager.cache.set(t0.key, t0);
+  manager.cache.set(t1.key, t1);
+
+  assert.equal(manager.getNextTile(t0), t1);
+  assert.equal(manager.getNextTile(t1), null);
+
+  // Midpoint between t0 col 3 (t = 1.5s) and t1 col 0 (t = 2.0s) is t = 1.75s
+  const out = new Float32Array(2);
+  const n = manager.sampleColumnSlice(1.75, out);
+  assert.equal(n, 2);
+  assert.ok(Math.abs(out[0] - -30.0) < 0.05, `expected -30 dB, got ${out[0]}`);
+  assert.ok(Math.abs(out[1] - -40.0) < 0.05, `expected -40 dB, got ${out[1]}`);
+});

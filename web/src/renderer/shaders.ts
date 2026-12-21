@@ -34,7 +34,9 @@ precision highp float;
 in vec2 v_uv;
 out vec4 fragColor;
 
-uniform sampler2D u_tileTex;     // RG8, GL_NEAREST
+uniform sampler2D u_tileTex;     // RG8 or RGBA8, GL_NEAREST
+uniform sampler2D u_nextTileTex; // Adjacent tile (tileX + 1) at same LOD for seamless right-edge stitch
+uniform int u_hasNextTile;       // 1 if u_nextTileTex is a valid adjacent tile, else 0
 uniform sampler2D u_colormapLut; // 256x1 RGBA8, GL_LINEAR
 uniform vec2 u_texSize;          // (width, height)
 
@@ -56,31 +58,42 @@ float decodeRG8Db(vec2 rg) {
   return -160.0 + norm * 180.0;
 }
 
+vec4 fetchTileTexel(int x, int y, bool fromNext) {
+  return fromNext
+    ? texelFetch(u_nextTileTex, ivec2(0, y), 0)
+    : texelFetch(u_tileTex, ivec2(x, y), 0);
+}
+
 vec2 sampleDbPanBilinear(vec2 uv) {
   vec2 clampedUv = clamp(uv, vec2(0.0), vec2(1.0));
-  vec2 p = clampedUv * (u_texSize - vec2(1.0));
-  vec2 p0 = floor(p);
-  vec2 p1 = min(p0 + vec2(1.0), u_texSize - vec2(1.0));
-  vec2 f = p - p0;
+  int maxX = max(0, int(u_texSize.x) - 1);
+  int maxY = max(0, int(u_texSize.y) - 1);
 
-  vec2 invSize = 1.0 / u_texSize;
-  vec2 uv00 = (p0 + vec2(0.5)) * invSize;
-  vec2 uv10 = (vec2(p1.x, p0.y) + vec2(0.5)) * invSize;
-  vec2 uv01 = (vec2(p0.x, p1.y) + vec2(0.5)) * invSize;
-  vec2 uv11 = (p1 + vec2(0.5)) * invSize;
+  // Column k sits at exact timestamp startSec + k * stepSec; tile quad spans [0, width * stepSec].
+  // The final interval [width - 1, width] interpolates seamlessly into col 0 of u_nextTileTex.
+  float px = clampedUv.x * u_texSize.x;
+  int x0 = min(int(floor(px)), maxX);
+  float fx = clamp(px - float(x0), 0.0, 1.0);
+  bool x1FromNext = (x0 >= maxX) && (u_hasNextTile == 1);
+  int x1 = x1FromNext ? 0 : min(x0 + 1, maxX);
 
-  vec4 t00 = texture(u_tileTex, uv00);
-  vec4 t10 = texture(u_tileTex, uv10);
-  vec4 t01 = texture(u_tileTex, uv01);
-  vec4 t11 = texture(u_tileTex, uv11);
+  float py = clampedUv.y * float(maxY);
+  int y0 = min(int(floor(py)), maxY);
+  int y1 = min(y0 + 1, maxY);
+  float fy = clamp(py - float(y0), 0.0, 1.0);
+
+  vec4 t00 = fetchTileTexel(x0, y0, false);
+  vec4 t10 = fetchTileTexel(x1, y0, x1FromNext);
+  vec4 t01 = fetchTileTexel(x0, y1, false);
+  vec4 t11 = fetchTileTexel(x1, y1, x1FromNext);
 
   float d00 = decodeRG8Db(t00.rg);
   float d10 = decodeRG8Db(t10.rg);
   float d01 = decodeRG8Db(t01.rg);
   float d11 = decodeRG8Db(t11.rg);
 
-  float db = mix(mix(d00, d10, f.x), mix(d01, d11, f.x), f.y);
-  float pan = mix(mix(t00.b, t10.b, f.x), mix(t01.b, t11.b, f.x), f.y) * 2.0 - 1.0;
+  float db = mix(mix(d00, d10, fx), mix(d01, d11, fx), fy);
+  float pan = mix(mix(t00.b, t10.b, fx), mix(t01.b, t11.b, fx), fy) * 2.0 - 1.0;
   return vec2(db, pan);
 }
 
@@ -123,17 +136,20 @@ float mapScreenYToHz(float y) {
 }
 
 vec2 sampleDbPanHorizLinear(float u, float v) {
-  vec2 clampedUv = clamp(vec2(u, v), vec2(0.0), vec2(1.0));
-  float px = clampedUv.x * (u_texSize.x - 1.0);
-  float x0 = floor(px);
-  float x1 = min(x0 + 1.0, u_texSize.x - 1.0);
-  float fx = px - x0;
-  float py = floor(clampedUv.y * (u_texSize.y - 1.0) + 0.5);
+  float cu = clamp(u, 0.0, 1.0);
+  float cv = clamp(v, 0.0, 1.0);
+  int maxX = max(0, int(u_texSize.x) - 1);
+  int maxY = max(0, int(u_texSize.y) - 1);
 
-  vec2 invSize = 1.0 / u_texSize;
-  float vv = (py + 0.5) * invSize.y;
-  vec4 t0 = texture(u_tileTex, vec2((x0 + 0.5) * invSize.x, vv));
-  vec4 t1 = texture(u_tileTex, vec2((x1 + 0.5) * invSize.x, vv));
+  float px = cu * u_texSize.x;
+  int x0 = min(int(floor(px)), maxX);
+  float fx = clamp(px - float(x0), 0.0, 1.0);
+  bool x1FromNext = (x0 >= maxX) && (u_hasNextTile == 1);
+  int x1 = x1FromNext ? 0 : min(x0 + 1, maxX);
+
+  int py = clamp(int(floor(cv * float(maxY) + 0.5)), 0, maxY);
+  vec4 t0 = fetchTileTexel(x0, py, false);
+  vec4 t1 = fetchTileTexel(x1, py, x1FromNext);
 
   float db = mix(decodeRG8Db(t0.rg), decodeRG8Db(t1.rg), fx);
   float pan = mix(t0.b, t1.b, fx) * 2.0 - 1.0;

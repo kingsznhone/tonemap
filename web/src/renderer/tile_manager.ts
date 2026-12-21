@@ -44,7 +44,7 @@ export type TileFetcher = (
   signal: AbortSignal,
 ) => Promise<ParsedTile | null>;
 
-const MAX_GPU_CACHE_BYTES = 256 * 1024 * 1024; // 256 MB GPU LRU cache
+const MAX_GPU_CACHE_BYTES = 1024 * 1024 * 1024; // 1 GB GPU LRU cache
 // Bound concurrent native tile fetches so rapid panning drops stale tiles in JS before
 // saturating the C++ WorkerPool with off-screen work.
 const MAX_CONCURRENT_FETCHES = 6;
@@ -55,11 +55,21 @@ interface PendingTile {
   priority: number; // lower = higher priority
 }
 
+export type ViewportTilesNotifier = (
+  docId: string,
+  generationId: number,
+  lod: number,
+  minTx: number,
+  maxTx: number,
+  rtaLod: number,
+) => void;
+
 export class TileManager {
   private readonly gl: WebGL2RenderingContext;
   private readonly maxTextureSize: number;
   private readonly fetcher: TileFetcher;
   private readonly onTileReady: (lod: number) => void;
+  private readonly onViewportTilesChanged?: ViewportTilesNotifier;
 
   private readonly cache = new Map<string, GpuTile>();
   private readonly inflight = new Map<string, AbortController>();
@@ -73,12 +83,19 @@ export class TileManager {
   private generationId = 0;
   private lodLevels: LodInfo[] = [];
   private activeLod = -1;
+  private lastViewportSig = "";
 
-  constructor(gl: WebGL2RenderingContext, fetcher: TileFetcher, onTileReady: (lod: number) => void) {
+  constructor(
+    gl: WebGL2RenderingContext,
+    fetcher: TileFetcher,
+    onTileReady: (lod: number) => void,
+    onViewportTilesChanged?: ViewportTilesNotifier,
+  ) {
     this.gl = gl;
     this.maxTextureSize = Math.max(2048, Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 8192);
     this.fetcher = fetcher;
     this.onTileReady = onTileReady;
+    this.onViewportTilesChanged = onViewportTilesChanged;
   }
 
   setDocument(docId: string, generationId: number, lodLevels: LodInfo[]): void {
@@ -95,6 +112,7 @@ export class TileManager {
     this.playheadKeys.clear();
     this.visibleKeys.clear();
     this.activeLod = -1;
+    this.lastViewportSig = "";
     for (const tile of this.cache.values()) {
       this.gl.deleteTexture(tile.texture);
     }
@@ -262,6 +280,8 @@ export class TileManager {
     }
 
     // Request visible range + 1-tile prefetch margin at targetLod (center visible tiles prioritized first)
+    let notifyMinTx = 0;
+    let notifyMaxTx = 0;
     if (targetLod > 0) {
       const info = this.lodLevels[targetLod]!;
       const tileDur = info.tileWidth * info.stepSec;
@@ -269,6 +289,8 @@ export class TileManager {
       const visMaxTx = Math.min(info.numTiles - 1, Math.floor(tEnd / tileDur));
       const minTx = Math.max(0, visMinTx - 1);
       const maxTx = Math.min(info.numTiles - 1, visMaxTx + 1);
+      notifyMinTx = minTx;
+      notifyMaxTx = maxTx;
       const centerTx = 0.5 * (visMinTx + visMaxTx);
 
       // Draw any cached intermediate coarse tiles first, then targetLod on top
@@ -302,6 +324,17 @@ export class TileManager {
           const priority = (isVisible ? 10 : 100) + dist;
           this.enqueueFetch(targetLod, tx, key, priority, false);
         }
+      }
+    }
+
+    // Notify C++ engine when the active tile window changes so workers immediately cancel
+    // mid-flight tiles from skipped intermediate zoom LODs or scrolled-off regions.
+    if (this.onViewportTilesChanged) {
+      const rtaLod = this.playheadKeys.size > 0 ? this.getPlayheadRtaLod() : -1;
+      const sig = `${this.docId}:${this.generationId}:${targetLod}:${notifyMinTx}:${notifyMaxTx}:${rtaLod}`;
+      if (sig !== this.lastViewportSig) {
+        this.lastViewportSig = sig;
+        this.onViewportTilesChanged(this.docId, this.generationId, targetLod, notifyMinTx, notifyMaxTx, rtaLod);
       }
     }
 
@@ -410,6 +443,16 @@ export class TileManager {
     return q !== undefined ? decodeQuantizedDb(q) : null;
   }
 
+  /** Returns the cached right-adjacent tile (same LOD & generation) for seamless cross-tile interpolation. */
+  getNextTile(tile: GpuTile): GpuTile | null {
+    if (tile.docId !== this.docId || tile.generationId !== this.generationId) return null;
+    const next = this.cache.get(this.makeKey(tile.lod, tile.tileX + 1));
+    if (!next || next.width <= 0 || next.texHeight !== tile.texHeight || next.isStereo !== tile.isStereo) {
+      return null;
+    }
+    return next;
+  }
+
   /**
    * Fills `outDb` with the sub-column linearly interpolated vertical spectrum slice at `timeSec`
    * from the finest cached tile available (including playhead-prefetched LOD_max tiles!).
@@ -418,18 +461,28 @@ export class TileManager {
     const tile = this.findFinestCachedTile(timeSec);
     if (!tile) return 0;
 
-    const colF = Math.min(
-      tile.width - 1,
-      Math.max(0, (timeSec - tile.startSec) / tile.stepSec),
-    );
-    const col0 = Math.floor(colF);
-    const col1 = Math.min(tile.width - 1, col0 + 1);
-    const frac = colF - col0;
+    const colF = Math.max(0, (timeSec - tile.startSec) / tile.stepSec);
+    const col0 = Math.min(tile.width - 1, Math.floor(colF));
+    const frac = Math.min(1, Math.max(0, colF - col0));
     const invFrac = 1.0 - frac;
 
     const bins = Math.min(tile.height, outDb.length);
     const w = tile.width;
     const qArr = tile.quantizedDb;
+    const nextTile = col0 >= tile.width - 1 && frac > 1e-4 ? this.getNextTile(tile) : null;
+
+    if (nextTile && nextTile.height >= bins) {
+      const nw = nextTile.width;
+      const nq = nextTile.quantizedDb;
+      for (let y = 0; y < bins; y++) {
+        const d0 = decodeQuantizedDb(qArr[y * w + col0] ?? 0);
+        const d1 = decodeQuantizedDb(nq[y * nw] ?? 0);
+        outDb[y] = d0 * invFrac + d1 * frac;
+      }
+      return bins;
+    }
+
+    const col1 = Math.min(tile.width - 1, col0 + 1);
     if (col0 === col1 || frac < 1e-4) {
       for (let y = 0; y < bins; y++) {
         outDb[y] = decodeQuantizedDb(qArr[y * w + col0] ?? 0);
@@ -496,7 +549,8 @@ export class TileManager {
       .then((parsed) => {
         if (this.inflight.get(key) !== ctrl) return;
         this.inflight.delete(key);
-        if (!ctrl.signal.aborted && parsed && this.docId === docId && this.generationId === gen &&
+        const stillRelevant = lod === 0 || this.visibleKeys.size === 0 || this.visibleKeys.has(key) || this.playheadKeys.has(key);
+        if (!ctrl.signal.aborted && stillRelevant && parsed && this.docId === docId && this.generationId === gen &&
             parsed.generationId === gen && parsed.width > 0 && parsed.height > 0) {
           this.uploadTile(key, docId, gen, lod, tileX, parsed);
           this.onTileReady(lod);

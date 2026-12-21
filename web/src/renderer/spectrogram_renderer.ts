@@ -63,6 +63,14 @@ export interface RendererCallbacks {
   onSeekClick?: (timeSec: number) => void;
   onLoopBandSelect?: (box: SelectionBox) => void;
   onContextMenu?: (clientX: number, clientY: number, readout: CrosshairReadout | null) => void;
+  onViewportTilesChanged?: (
+    docId: string,
+    generationId: number,
+    lod: number,
+    minTx: number,
+    maxTx: number,
+    rtaLod: number,
+  ) => void;
 }
 
 /**
@@ -159,15 +167,20 @@ export class SpectrogramRenderer {
     this.overlay = new OverlayLayer(overlayCanvas);
     this.slice = sliceCanvas ? new SliceLayer(sliceCanvas) : null;
 
-    this.tileManager = new TileManager(this.webgl.gl, tileFetcher, (lod) => {
-      if (lod === 0) {
-        this.minimapDirty = true;
-        this.glDirty = true;
-      } else if (lod <= this.diagOut.targetLod) {
-        this.glDirty = true;
-      }
-      this.dirty = true;
-    });
+    this.tileManager = new TileManager(
+      this.webgl.gl,
+      tileFetcher,
+      (lod) => {
+        if (lod === 0) {
+          this.minimapDirty = true;
+          this.glDirty = true;
+        } else if (lod <= this.diagOut.targetLod) {
+          this.glDirty = true;
+        }
+        this.dirty = true;
+      },
+      callbacks.onViewportTilesChanged,
+    );
 
     this.input = new InputController(overlayCanvas, {
       hasDocument: () => this.doc !== null,
@@ -605,6 +618,7 @@ export class SpectrogramRenderer {
         this.params.ceilingDb,
         this.params.gamma,
         hasDoc,
+        (tile) => this.tileManager.getNextTile(tile),
       );
     }
 

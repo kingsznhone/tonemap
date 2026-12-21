@@ -481,6 +481,9 @@
           }
         },
         onContextMenu: (cx, cy, snap) => contextMenu.openAt(cx, cy, snap),
+        onViewportTilesChanged: (docId, gen, lod, minTx, maxTx, rtaLod) => {
+          if (!isDemoMode) client.notifyActiveViewport(docId, gen, lod, minTx, maxTx, rtaLod);
+        },
       },
     );
     renderer.setOverviewCanvas(showOverview ? (overviewCanvas ?? null) : null);

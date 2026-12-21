@@ -157,6 +157,22 @@ export class TonemapClient {
     return this.call("spectrogram.configure", { docId, config });
   }
 
+  /** Fire-and-forget notification so C++ workers immediately abort skipped zoom-LOD tiles. */
+  notifyActiveViewport(
+    docId: string,
+    generationId: number,
+    lod: number,
+    minTx: number,
+    maxTx: number,
+    rtaLod: number,
+  ): void {
+    if (!this.webview) return;
+    this.webview.postMessage({
+      method: "tile.setViewport",
+      params: { docId, generationId, lod, minTx, maxTx, rtaLod },
+    });
+  }
+
   play(
     docId: string,
     startSec?: number,

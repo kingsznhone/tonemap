@@ -40,7 +40,7 @@ class Engine {
 public:
     explicit Engine(
         size_t pcm_cache_bytes = 512ULL * 1024 * 1024,
-        size_t tile_cache_bytes = 128ULL * 1024 * 1024);
+        size_t tile_cache_bytes = 1024ULL * 1024 * 1024);
     ~Engine();
 
     Engine(const Engine&) = delete;
@@ -63,6 +63,16 @@ public:
 
     /// Cancels in-flight tile computations older than `before_generation_id`.
     [[nodiscard]] uint32_t cancel_before(const std::string& doc_id, uint32_t before_generation_id);
+
+    /// Updates the active visible tile window so in-flight tiles from skipped zoom LODs
+    /// or scrolled-off regions abort immediately without saturating CPU/IPC/GPU.
+    void set_active_viewport(
+        const std::string& doc_id,
+        uint32_t generation_id,
+        int32_t lod,
+        uint32_t min_tx,
+        uint32_t max_tx,
+        int32_t rta_lod = -1);
 
     /// Synchronously computes or fetches a cached serialized TMT1 binary tile.
     [[nodiscard]] TileResult render_tile(

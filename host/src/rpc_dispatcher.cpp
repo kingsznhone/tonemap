@@ -181,13 +181,33 @@ std::optional<std::string> RpcDispatcher::handle_message(const std::string& json
         return make_err(0, "PARSE_ERROR", e.what()).dump();
     }
 
-    if (!req.is_object() || !req.contains("method") || !req.contains("id")) {
+    if (!req.is_object() || !req.contains("method")) {
+        return std::nullopt;
+    }
+
+    const std::string method = req.value("method", "");
+    const json params = req.contains("params") && req["params"].is_object() ? req["params"] : json::object();
+
+    // Fire-and-forget viewport notification (no "id" / no reply needed) so C++ workers
+    // abort tiles from skipped zoom LODs immediately with zero IPC roundtrip overhead.
+    if (method == "tile.setViewport") {
+        const std::string doc_id = params.value("docId", "");
+        const uint32_t gen_id = params.value("generationId", 0u);
+        const int32_t lod = params.value("lod", -1);
+        const uint32_t min_tx = params.value("minTx", 0u);
+        const uint32_t max_tx = params.value("maxTx", 0xFFFFFFFFu);
+        const int32_t rta_lod = params.value("rtaLod", -1);
+        if (!doc_id.empty() && gen_id > 0u) {
+            engine_.set_active_viewport(doc_id, gen_id, lod, min_tx, max_tx, rta_lod);
+        }
+        return std::nullopt;
+    }
+
+    if (!req.contains("id")) {
         return std::nullopt;
     }
 
     const json id = req["id"];
-    const std::string method = req.value("method", "");
-    const json params = req.contains("params") && req["params"].is_object() ? req["params"] : json::object();
 
     try {
         if (method == "dialog.openAudio") {
