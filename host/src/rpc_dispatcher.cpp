@@ -227,6 +227,7 @@ std::optional<std::string> RpcDispatcher::handle_message(const std::string& json
             cfg.zero_pad_factor = cfg_json.value("zeroPadFactor", 1u);
             cfg.adaptive_window = cfg_json.value("adaptiveWindow", false);
             cfg.adaptive_bias = parse_adaptive_bias(cfg_json.value("adaptiveBias", "balanced"));
+            cfg.reassigned_2d = cfg_json.value("reassigned2d", false);
             cfg.window_fn = parse_window_fn(cfg_json.value("windowFn", "hann"));
             cfg.kaiser_beta = cfg_json.value("kaiserBeta", 8.6f);
             cfg.overlap_ratio = cfg_json.value("overlapRatio", 0.75f);

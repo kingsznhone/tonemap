@@ -66,6 +66,7 @@ struct SpectrogramConfig {
     uint32_t zero_pad_factor = 1;
     bool adaptive_window = false;
     AdaptiveBias adaptive_bias = AdaptiveBias::Balanced;
+    bool reassigned_2d = false;       // 2D time-frequency reassignment (STFT / Multi-Res / Wavelet; off by default)
     WindowFunction window_fn = WindowFunction::Hann;
     float kaiser_beta = 8.6f;
     float overlap_ratio = 0.75f;
@@ -217,6 +218,7 @@ struct TileHeader {
     mix(cfg.zero_pad_factor);
     mix(static_cast<uint64_t>(cfg.adaptive_window));
     mix(static_cast<uint64_t>(cfg.adaptive_bias));
+    mix(static_cast<uint64_t>(cfg.reassigned_2d));
     mix(static_cast<uint64_t>(cfg.window_fn));
     uint32_t beta_bits = 0;
     std::memcpy(&beta_bits, &cfg.kaiser_beta, sizeof(beta_bits));

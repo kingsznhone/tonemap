@@ -234,6 +234,7 @@ tonemap render <file> -o <out.png> [options]
 | `--zero-pad <N>` | `1` \| `2` \| `4` | `1` | STFT / Multi-Res zero-padding factor (capped at 32768 linear FFT) |
 | `--adaptive` | Flag | Off | Enable Per-LOD zoom-adaptive STFT / Multi-Res window sizing |
 | `--adaptive-bias <mode>` | `balanced` \| `transient` \| `frequency` | `balanced` | Adaptive priority (`transient`: ÷2, `frequency`: ×2; implies `--adaptive`) |
+| `--reassigned-2d` | Flag (alias `--2d`) | Off | Enable 2D time-frequency reassignment (STFT / Multi-Res / Wavelet) |
 | `--vqt-gamma <Hz>` | `0` – `40` | `12` | Wavelet / SSWT Variable-Q (VQT) low-end ERB bandwidth floor in Hz (`0` = pure Constant-Q) |
 | `--scale <name>` | `mel` \| `linear` (`lin`) \| `log` | `mel` | Vertical frequency scale |
 | `--palette <name>` | `inferno` \| `magma` \| `rx_classic` (`rx`) \| `viridis` \| `sox` \| `grayscale` (`gray`) | `inferno` | Color palette |

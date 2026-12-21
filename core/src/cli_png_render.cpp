@@ -228,6 +228,7 @@ RenderSummary render_spectrogram_png(Engine& engine, const RenderOptions& opts) 
     cfg.zero_pad_factor = opts.zero_pad_factor;
     cfg.adaptive_window = opts.adaptive_window;
     cfg.adaptive_bias = opts.adaptive_bias;
+    cfg.reassigned_2d = opts.reassigned_2d;
     cfg.window_fn = WindowFunction::Hann;
     cfg.overlap_ratio = 0.75f;
     cfg.wavelet_q = 24.0f;

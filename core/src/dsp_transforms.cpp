@@ -40,6 +40,141 @@ void run_centered_stft_db(
     fft_complex_to_db(bufs.out, bins, win.coherent_gain, out_db.data());
 }
 
+void run_centered_r2c_complex(
+    const float* pcm,
+    size_t pcm_len,
+    int64_t pcm_origin,
+    int64_t center_sample,
+    const std::vector<float>& weights,
+    uint32_t fft_size,
+    fftwf_plan plan,
+    ThreadFftBuffers& bufs,
+    std::vector<std::array<float, 2>>& out_complex) {
+    const uint32_t win_len = static_cast<uint32_t>(weights.size());
+    const uint32_t bins = fft_size / 2 + 1;
+    out_complex.resize(bins);
+
+    const int64_t start_sample = center_sample - static_cast<int64_t>(win_len / 2);
+    const int64_t rel = start_sample - pcm_origin;
+
+    for (uint32_t i = 0; i < win_len; ++i) {
+        const int64_t idx = rel + static_cast<int64_t>(i);
+        const float sample = (idx >= 0 && static_cast<size_t>(idx) < pcm_len) ? pcm[idx] : 0.0f;
+        bufs.in[i] = sample * weights[i];
+    }
+    if (win_len < fft_size) {
+        std::memset(bufs.in + win_len, 0, (fft_size - win_len) * sizeof(float));
+    }
+
+    fftwf_execute_dft_r2c(plan, bufs.in, bufs.out);
+    for (uint32_t k = 0; k < bins; ++k) {
+        out_complex[k][0] = bufs.out[k][0];
+        out_complex[k][1] = bufs.out[k][1];
+    }
+}
+
+struct ReassignWindowSet {
+    WindowData base;
+    std::vector<float> deriv;
+    std::vector<float> ramp;
+    double inv_enbw = 1.0;  // Parseval normalization: (sum g)^2 / (fft_size * sum g^2)
+};
+
+ReassignWindowSet make_reassign_windows(
+    WindowFunction fn,
+    uint32_t win_len,
+    uint32_t fft_size,
+    float kaiser_beta) {
+    ReassignWindowSet ws;
+    ws.base = make_window(fn, win_len, kaiser_beta);
+    ws.deriv.resize(win_len, 0.0f);
+    ws.ramp.resize(win_len, 0.0f);
+
+    const double denom = static_cast<double>(std::max(1u, win_len));
+    const double dph_dn = kTwoPi / denom;
+    const double half_w = 0.5 * static_cast<double>(win_len);
+
+    double sum_sq = 0.0;
+    for (uint32_t n = 0; n < win_len; ++n) {
+        const double g = static_cast<double>(ws.base.weights[n]);
+        sum_sq += g * g;
+        ws.ramp[n] = static_cast<float>((static_cast<double>(n) - half_w) * g);
+
+        if (fn != WindowFunction::Kaiser) {
+            const double ph = dph_dn * static_cast<double>(n);
+            double dg = 0.0;
+            switch (fn) {
+                case WindowFunction::Hann:
+                    dg = 0.5 * std::sin(ph) * dph_dn;
+                    break;
+                case WindowFunction::Hamming:
+                    dg = 0.46 * std::sin(ph) * dph_dn;
+                    break;
+                case WindowFunction::BlackmanHarris:
+                    dg = (0.48829 * std::sin(ph)
+                          - 2.0 * 0.14128 * std::sin(2.0 * ph)
+                          + 3.0 * 0.01168 * std::sin(3.0 * ph)) * dph_dn;
+                    break;
+                case WindowFunction::FlatTop:
+                    dg = (0.41663158 * std::sin(ph)
+                          - 2.0 * 0.277263158 * std::sin(2.0 * ph)
+                          + 3.0 * 0.083578947 * std::sin(3.0 * ph)
+                          - 4.0 * 0.006947368 * std::sin(4.0 * ph)) * dph_dn;
+                    break;
+                case WindowFunction::Kaiser:
+                    break;
+            }
+            ws.deriv[n] = static_cast<float>(dg);
+        }
+    }
+
+    if (fn == WindowFunction::Kaiser && win_len >= 2u) {
+        ws.deriv[0] = ws.base.weights[1] - ws.base.weights[0];
+        for (uint32_t n = 1; n + 1 < win_len; ++n) {
+            ws.deriv[n] = 0.5f * (ws.base.weights[n + 1] - ws.base.weights[n - 1]);
+        }
+        ws.deriv[win_len - 1] = ws.base.weights[win_len - 1] - ws.base.weights[win_len - 2];
+    }
+
+    const double gc2 = ws.base.coherent_gain * ws.base.coherent_gain;
+    const double enbw_total = static_cast<double>(fft_size) * sum_sq / std::max(gc2, 1e-12);
+    ws.inv_enbw = 1.0 / std::max(enbw_total, 1.0);
+    return ws;
+}
+
+inline void scatter_bilinear_2d(
+    std::vector<float>& grid,
+    uint32_t width,
+    uint32_t height,
+    double tx,
+    double ty,
+    float energy) noexcept {
+    const int x0 = static_cast<int>(std::floor(tx));
+    const int x1 = x0 + 1;
+    const float fx = static_cast<float>(tx - static_cast<double>(x0));
+    const float wx0 = 1.0f - fx;
+    const float wx1 = fx;
+
+    const double cy = std::clamp(ty, 0.0, static_cast<double>(height - 1u));
+    const uint32_t y0 = static_cast<uint32_t>(std::floor(cy));
+    const uint32_t y1 = std::min(y0 + 1u, height - 1u);
+    const float fy = static_cast<float>(cy - static_cast<double>(y0));
+    const float wy0 = 1.0f - fy;
+    const float wy1 = fy;
+
+    const int w_i = static_cast<int>(width);
+    if (x0 >= 0 && x0 < w_i) {
+        const size_t ux0 = static_cast<size_t>(x0);
+        grid[static_cast<size_t>(y0) * width + ux0] += energy * (wx0 * wy0);
+        grid[static_cast<size_t>(y1) * width + ux0] += energy * (wx0 * wy1);
+    }
+    if (x1 >= 0 && x1 < w_i) {
+        const size_t ux1 = static_cast<size_t>(x1);
+        grid[static_cast<size_t>(y0) * width + ux1] += energy * (wx1 * wy0);
+        grid[static_cast<size_t>(y1) * width + ux1] += energy * (wx1 * wy1);
+    }
+}
+
 inline float sample_band_interp(const std::vector<float>& band_db, float pos) noexcept {
     if (band_db.empty()) return kDbMin;
     const float max_idx = static_cast<float>(band_db.size() - 1);
@@ -130,6 +265,178 @@ std::vector<float> make_tukey_window(uint32_t n, double alpha = 0.25) {
 
 }  // namespace
 
+std::optional<RenderedTile> compute_tile_stft_reassigned(
+    AudioDecoder& decoder,
+    const SpectrogramConfig& cfg,
+    const LodInfo& info,
+    uint32_t generation_id,
+    uint32_t tile_x,
+    const std::function<bool()>& is_cancelled) {
+    const uint32_t sr = std::max(1u, decoder.sample_rate());
+    const uint32_t win_len = cfg.window_size;
+    const uint32_t fft_size = cfg.fft_size();
+    const uint32_t bins = cfg.num_bins();
+    const int64_t half_win = static_cast<int64_t>(win_len / 2u);
+
+    const uint64_t col_start = static_cast<uint64_t>(tile_x) * static_cast<uint64_t>(info.tile_width);
+    if (col_start >= info.total_columns) return std::nullopt;
+    const uint32_t width = static_cast<uint32_t>(
+        std::min<uint64_t>(info.tile_width, info.total_columns - col_start));
+
+    const int64_t step_samples = std::max<int64_t>(
+        1, static_cast<int64_t>(std::llround(info.step_sec * static_cast<double>(sr))));
+
+    const double hop_min_d = std::floor(static_cast<double>(win_len) * (1.0 - static_cast<double>(cfg.overlap_ratio)));
+    const int64_t hop_min = std::max<int64_t>(8, static_cast<int64_t>(hop_min_d));
+
+    uint32_t sub_frames = 1;
+    if (step_samples > 2 * hop_min) {
+        const int64_t ratio = step_samples / std::max<int64_t>(hop_min, static_cast<int64_t>(win_len / 2u));
+        sub_frames = static_cast<uint32_t>(std::clamp<int64_t>(ratio, 2, 4));
+    }
+
+    // Fine LODs (sub_frames == 1) use full 2D time-frequency reassignment with tile-edge halo columns.
+    // Coarse overview LODs (sub_frames > 1) automatically fall back to 1D FSST so peak-pooling never drops energy.
+    const bool enable_time = (sub_frames == 1u);
+    const double max_time_shift_cols = std::clamp(
+        0.35 * static_cast<double>(win_len) / static_cast<double>(step_samples), 1.0, 12.0);
+    const int64_t halo = enable_time ? static_cast<int64_t>(std::ceil(max_time_shift_cols)) : 0;
+
+    const int64_t first_center = static_cast<int64_t>(col_start) * step_samples;
+    const int64_t halo_first_center = (static_cast<int64_t>(col_start) - halo) * step_samples;
+    const int64_t halo_last_center = (static_cast<int64_t>(col_start + width - 1u) + halo) * step_samples +
+        (sub_frames > 1u ? step_samples : 0);
+    const int64_t read_start = halo_first_center - half_win;
+    const int64_t read_end = halo_last_center + static_cast<int64_t>(win_len) - half_win;
+    const size_t read_count = static_cast<size_t>(std::max<int64_t>(win_len, read_end - read_start));
+
+    if (is_cancelled && is_cancelled()) return std::nullopt;
+
+    std::vector<float> pcm;
+    decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, pcm);
+
+    const ReassignWindowSet rwin = make_reassign_windows(cfg.window_fn, win_len, fft_size, cfg.kaiser_beta);
+    fftwf_plan plan = FftPlanCache::instance().get_r2c(fft_size);
+    auto& bufs = thread_fft_buffers();
+    bufs.ensure(fft_size);
+
+    RenderedTile tile;
+    tile.header.generation_id = generation_id;
+    tile.header.width = width;
+    tile.header.height = bins;
+    tile.header.start_sec = static_cast<double>(first_center) / static_cast<double>(sr);
+    tile.header.step_sec = info.step_sec;
+    tile.quantized_db.resize(static_cast<size_t>(width) * static_cast<size_t>(bins));
+
+    const double inv_gc = 1.0 / std::max(rwin.base.coherent_gain, 1e-12);
+    const double pow_scale_edge = inv_gc * inv_gc;
+    const double pow_scale_int = 4.0 * pow_scale_edge;
+    const double dk_factor = static_cast<double>(fft_size) / kTwoPi;
+    const double inv_step_samples = 1.0 / static_cast<double>(step_samples);
+    const double max_bin_shift = std::max(2.5, 2.5 * static_cast<double>(cfg.zero_pad_factor));
+    constexpr float kMinPower = 1e-16f;
+
+    std::vector<std::array<float, 2>> vg, vdg, vtg;
+
+    if (enable_time) {
+        const size_t total_px = static_cast<size_t>(width) * static_cast<size_t>(bins);
+        std::vector<float> raw_power(total_px, 0.0f);
+        std::vector<float> sq_power(total_px, 0.0f);
+
+        const int64_t x_begin = -halo;
+        const int64_t x_end = static_cast<int64_t>(width) + halo;
+        uint32_t iter = 0;
+        for (int64_t rel_x = x_begin; rel_x < x_end; ++rel_x, ++iter) {
+            if ((iter & 15u) == 0u && is_cancelled && is_cancelled()) return std::nullopt;
+            const int64_t col_center = (static_cast<int64_t>(col_start) + rel_x) * step_samples;
+            run_centered_r2c_complex(pcm.data(), pcm.size(), read_start, col_center, rwin.base.weights, fft_size, plan, bufs, vg);
+            run_centered_r2c_complex(pcm.data(), pcm.size(), read_start, col_center, rwin.deriv, fft_size, plan, bufs, vdg);
+            run_centered_r2c_complex(pcm.data(), pcm.size(), read_start, col_center, rwin.ramp, fft_size, plan, bufs, vtg);
+
+            const bool in_tile = (rel_x >= 0 && rel_x < static_cast<int64_t>(width));
+            const size_t ux = in_tile ? static_cast<size_t>(rel_x) : 0u;
+
+            for (uint32_t k = 0; k < bins; ++k) {
+                const double re_g = vg[k][0];
+                const double im_g = vg[k][1];
+                const double mag2 = re_g * re_g + im_g * im_g;
+                const double p_scale = (k == 0u || k + 1u == bins) ? pow_scale_edge : pow_scale_int;
+                const float p_raw = static_cast<float>(mag2 * p_scale);
+                if (in_tile) {
+                    raw_power[static_cast<size_t>(k) * width + ux] = p_raw;
+                }
+                if (p_raw <= 1e-14f) continue;
+
+                const double inv_mag2 = 1.0 / mag2;
+                const double dk_raw = dk_factor * (static_cast<double>(vdg[k][0]) * im_g - static_cast<double>(vdg[k][1]) * re_g) * inv_mag2;
+                const double dk = std::clamp(dk_raw, -max_bin_shift, max_bin_shift);
+                const double dt_samples = (static_cast<double>(vtg[k][0]) * re_g + static_cast<double>(vtg[k][1]) * im_g) * inv_mag2;
+                const double dx = std::clamp(dt_samples * inv_step_samples, -max_time_shift_cols, max_time_shift_cols);
+
+                const float p_norm = static_cast<float>(static_cast<double>(p_raw) * rwin.inv_enbw);
+                scatter_bilinear_2d(sq_power, width, bins, static_cast<double>(rel_x) + dx, static_cast<double>(k) + dk, p_norm);
+            }
+        }
+
+        for (size_t i = 0; i < total_px; ++i) {
+            const float blended = 0.88f * sq_power[i] + 0.12f * raw_power[i];
+            const float db = 10.0f * std::log10(std::max(blended, kMinPower));
+            tile.quantized_db[i] = encode_db(db);
+        }
+        return tile;
+    }
+
+    // Coarse LOD 1D FSST fallback (2 FFTs per sub-frame, peak max-pooled across sub-frames)
+    std::vector<float> raw_col(bins, 0.0f);
+    std::vector<float> sq_col(bins, 0.0f);
+    std::vector<float> col_db(bins, kDbMin);
+
+    for (uint32_t x = 0; x < width; ++x) {
+        if ((x & 15u) == 0u && is_cancelled && is_cancelled()) return std::nullopt;
+        const int64_t col_center = static_cast<int64_t>(col_start + x) * step_samples;
+        std::fill(col_db.begin(), col_db.end(), kDbMin);
+
+        for (uint32_t s = 0; s < sub_frames; ++s) {
+            const double frac = (static_cast<double>(s) + 0.5) / static_cast<double>(sub_frames) - 0.5;
+            const int64_t sub_center = col_center + static_cast<int64_t>(std::llround(frac * static_cast<double>(step_samples)));
+            run_centered_r2c_complex(pcm.data(), pcm.size(), read_start, sub_center, rwin.base.weights, fft_size, plan, bufs, vg);
+            run_centered_r2c_complex(pcm.data(), pcm.size(), read_start, sub_center, rwin.deriv, fft_size, plan, bufs, vdg);
+
+            std::fill(raw_col.begin(), raw_col.end(), 0.0f);
+            std::fill(sq_col.begin(), sq_col.end(), 0.0f);
+            for (uint32_t k = 0; k < bins; ++k) {
+                const double re_g = vg[k][0];
+                const double im_g = vg[k][1];
+                const double mag2 = re_g * re_g + im_g * im_g;
+                const double p_scale = (k == 0u || k + 1u == bins) ? pow_scale_edge : pow_scale_int;
+                const float p_raw = static_cast<float>(mag2 * p_scale);
+                raw_col[k] = p_raw;
+                if (p_raw <= 1e-14f) continue;
+
+                const double dk_raw = dk_factor * (static_cast<double>(vdg[k][0]) * im_g - static_cast<double>(vdg[k][1]) * re_g) / mag2;
+                const double ty = std::clamp(static_cast<double>(k) + std::clamp(dk_raw, -max_bin_shift, max_bin_shift), 0.0, static_cast<double>(bins - 1u));
+                const uint32_t y0 = static_cast<uint32_t>(std::floor(ty));
+                const uint32_t y1 = std::min(y0 + 1u, bins - 1u);
+                const float fy = static_cast<float>(ty - static_cast<double>(y0));
+                const float p_norm = static_cast<float>(static_cast<double>(p_raw) * rwin.inv_enbw);
+                sq_col[y0] += p_norm * (1.0f - fy);
+                sq_col[y1] += p_norm * fy;
+            }
+            for (uint32_t k = 0; k < bins; ++k) {
+                const float blended = 0.88f * sq_col[k] + 0.12f * raw_col[k];
+                const float db = 10.0f * std::log10(std::max(blended, kMinPower));
+                if (db > col_db[k]) col_db[k] = db;
+            }
+        }
+
+        for (uint32_t y = 0; y < bins; ++y) {
+            tile.quantized_db[static_cast<size_t>(y) * width + x] = encode_db(col_db[y]);
+        }
+    }
+
+    return tile;
+}
+
 std::optional<RenderedTile> compute_tile_multires(
     AudioDecoder& decoder,
     const SpectrogramConfig& cfg,
@@ -164,11 +471,18 @@ std::optional<RenderedTile> compute_tile_multires(
         sub_frames = static_cast<uint32_t>(std::clamp<int64_t>(ratio, 2, 4));
     }
 
+    const bool use_reassign = cfg.reassigned_2d;
+    const bool enable_time = use_reassign && (sub_frames == 1u);
+    const double max_time_shift_cols = std::clamp(
+        0.35 * static_cast<double>(max_win) / static_cast<double>(step_samples), 1.0, 12.0);
+    const int64_t halo = enable_time ? static_cast<int64_t>(std::ceil(max_time_shift_cols)) : 0;
+
     const int64_t first_center = static_cast<int64_t>(col_start) * step_samples;
-    const int64_t last_center = static_cast<int64_t>(col_start + width - 1) * step_samples +
-        (sub_frames > 1 ? step_samples : 0);
-    const int64_t read_start = first_center - half_max_win;
-    const int64_t read_end = last_center + static_cast<int64_t>(max_win) - half_max_win;
+    const int64_t halo_first_center = (static_cast<int64_t>(col_start) - halo) * step_samples;
+    const int64_t halo_last_center = (static_cast<int64_t>(col_start + width - 1u) + halo) * step_samples +
+        (sub_frames > 1u ? step_samples : 0);
+    const int64_t read_start = halo_first_center - half_max_win;
+    const int64_t read_end = halo_last_center + static_cast<int64_t>(max_win) - half_max_win;
     const size_t read_count = static_cast<size_t>(std::max<int64_t>(max_win, read_end - read_start));
 
     if (is_cancelled && is_cancelled()) return std::nullopt;
@@ -176,10 +490,8 @@ std::optional<RenderedTile> compute_tile_multires(
     std::vector<float> pcm;
     decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, pcm);
 
-    std::array<WindowData, 3> wins;
     std::array<fftwf_plan, 3> plans{};
     for (size_t b = 0; b < 3; ++b) {
-        wins[b] = make_window(cfg.window_fn, band_wins[b], cfg.kaiser_beta);
         plans[b] = FftPlanCache::instance().get_r2c(band_ffts[b]);
     }
 
@@ -229,40 +541,253 @@ std::optional<RenderedTile> compute_tile_multires(
     tile.header.step_sec = info.step_sec;
     tile.quantized_db.resize(static_cast<size_t>(width) * static_cast<size_t>(bins));
 
-    std::array<std::vector<float>, 3> band_db;
-    std::vector<float> col_db(bins, kDbMin);
-
-    auto eval_multires_at = [&](int64_t center, bool accumulate_max) {
+    if (!use_reassign) {
+        std::array<WindowData, 3> wins;
         for (size_t b = 0; b < 3; ++b) {
-            run_centered_stft_db(
-                pcm.data(), pcm.size(), read_start, center,
-                wins[b], band_ffts[b], plans[b], bufs, band_db[b]);
+            wins[b] = make_window(cfg.window_fn, band_wins[b], cfg.kaiser_beta);
         }
-        for (uint32_t k = 0; k < bins; ++k) {
-            const auto& bl = blend_lut[k];
-            const float v0 = sample_band_interp(band_db[bl.b0], bl.pos0);
-            const float val = (bl.b0 == bl.b1)
-                ? v0
-                : (v0 + (sample_band_interp(band_db[bl.b1], bl.pos1) - v0) * bl.t);
-            if (!accumulate_max || val > col_db[k]) {
-                col_db[k] = val;
+
+        std::array<std::vector<float>, 3> band_db;
+        std::vector<float> col_db(bins, kDbMin);
+
+        auto eval_multires_at = [&](int64_t center, bool accumulate_max) {
+            for (size_t b = 0; b < 3; ++b) {
+                run_centered_stft_db(
+                    pcm.data(), pcm.size(), read_start, center,
+                    wins[b], band_ffts[b], plans[b], bufs, band_db[b]);
+            }
+            for (uint32_t k = 0; k < bins; ++k) {
+                const auto& bl = blend_lut[k];
+                const float v0 = sample_band_interp(band_db[bl.b0], bl.pos0);
+                const float val = (bl.b0 == bl.b1)
+                    ? v0
+                    : (v0 + (sample_band_interp(band_db[bl.b1], bl.pos1) - v0) * bl.t);
+                if (!accumulate_max || val > col_db[k]) {
+                    col_db[k] = val;
+                }
+            }
+        };
+
+        for (uint32_t x = 0; x < width; ++x) {
+            if ((x & 15u) == 0u && is_cancelled && is_cancelled()) {
+                return std::nullopt;
+            }
+            const int64_t col_center = static_cast<int64_t>(col_start + x) * step_samples;
+            if (sub_frames == 1u) {
+                eval_multires_at(col_center, false);
+            } else {
+                std::fill(col_db.begin(), col_db.end(), kDbMin);
+                for (uint32_t s = 0; s < sub_frames; ++s) {
+                    const double frac = (static_cast<double>(s) + 0.5) / static_cast<double>(sub_frames) - 0.5;
+                    const int64_t sub_center = col_center + static_cast<int64_t>(std::llround(frac * static_cast<double>(step_samples)));
+                    eval_multires_at(sub_center, true);
+                }
+            }
+
+            for (uint32_t y = 0; y < bins; ++y) {
+                tile.quantized_db[static_cast<size_t>(y) * width + x] = encode_db(col_db[y]);
             }
         }
-    };
+        return tile;
+    }
 
-    for (uint32_t x = 0; x < width; ++x) {
-        if ((x & 15u) == 0u && is_cancelled && is_cancelled()) {
-            return std::nullopt;
+    // 3-Band Multi-Resolution 2D Reassignment:
+    // Each band scatters its own continuous (t_hat, f_hat) weighted by the smooth 750 Hz / 3 kHz partition
+    // directly onto the unified (width, bins) output power grid, preventing double-line split ridges at crossovers.
+    std::array<ReassignWindowSet, 3> rwins;
+    std::array<std::vector<float>, 3> band_weights;
+    std::array<uint32_t, 3> k_begin{};
+    std::array<uint32_t, 3> k_end{};
+    std::array<double, 3> band_max_dx{};
+    std::array<double, 3> band_max_dk{};
+    std::array<double, 3> band_to_out_y{};
+
+    for (size_t b = 0; b < 3; ++b) {
+        rwins[b] = make_reassign_windows(cfg.window_fn, band_wins[b], band_ffts[b], cfg.kaiser_beta);
+        const uint32_t b_bins = band_ffts[b] / 2u + 1u;
+        const double b_hz_per_bin = static_cast<double>(sr) / static_cast<double>(band_ffts[b]);
+        band_weights[b].resize(b_bins, 0.0f);
+        uint32_t first_nz = b_bins;
+        uint32_t last_nz = 0u;
+        for (uint32_t k = 0; k < b_bins; ++k) {
+            const double f = static_cast<double>(k) * b_hz_per_bin;
+            float w = 0.0f;
+            if (b == 0u) {
+                w = (f < 560.0) ? 1.0f : (f < 1000.0 ? (1.0f - smoothstep_log(f, 560.0, 1000.0)) : 0.0f);
+            } else if (b == 1u) {
+                if (f >= 560.0 && f < 1000.0) w = smoothstep_log(f, 560.0, 1000.0);
+                else if (f >= 1000.0 && f < 2250.0) w = 1.0f;
+                else if (f >= 2250.0 && f < 4000.0) w = 1.0f - smoothstep_log(f, 2250.0, 4000.0);
+            } else {
+                w = (f >= 4000.0) ? 1.0f : (f >= 2250.0 ? smoothstep_log(f, 2250.0, 4000.0) : 0.0f);
+            }
+            band_weights[b][k] = w;
+            if (w > 1e-5f) {
+                first_nz = std::min(first_nz, k);
+                last_nz = k + 1u;
+            }
         }
+        k_begin[b] = first_nz;
+        k_end[b] = last_nz;
+        const double zp_b = static_cast<double>(band_ffts[b]) / static_cast<double>(std::max(1u, band_wins[b]));
+        band_max_dk[b] = std::max(2.5, 2.5 * zp_b);
+        band_max_dx[b] = std::clamp(0.35 * static_cast<double>(band_wins[b]) / static_cast<double>(step_samples), 1.0, 12.0);
+        band_to_out_y[b] = static_cast<double>(max_fft) / static_cast<double>(band_ffts[b]);
+    }
+
+    const double inv_step_samples = 1.0 / static_cast<double>(step_samples);
+    constexpr float kMinPower = 1e-16f;
+    std::array<std::vector<float>, 3> band_db_raw;
+    std::vector<std::array<float, 2>> vg, vdg, vtg;
+
+    if (enable_time) {
+        const size_t total_px = static_cast<size_t>(width) * static_cast<size_t>(bins);
+        std::vector<float> raw_power(total_px, 0.0f);
+        std::vector<float> sq_power(total_px, 0.0f);
+
+        const int64_t x_begin = -halo;
+        const int64_t x_end = static_cast<int64_t>(width) + halo;
+        uint32_t iter = 0;
+        for (int64_t rel_x = x_begin; rel_x < x_end; ++rel_x, ++iter) {
+            if ((iter & 15u) == 0u && is_cancelled && is_cancelled()) return std::nullopt;
+            const int64_t col_center = (static_cast<int64_t>(col_start) + rel_x) * step_samples;
+            const bool in_tile = (rel_x >= 0 && rel_x < static_cast<int64_t>(width));
+            const size_t ux = in_tile ? static_cast<size_t>(rel_x) : 0u;
+
+            for (size_t b = 0; b < 3; ++b) {
+                const uint32_t b_fft = band_ffts[b];
+                const uint32_t b_bins = b_fft / 2u + 1u;
+                const auto& rw = rwins[b];
+                run_centered_r2c_complex(pcm.data(), pcm.size(), read_start, col_center, rw.base.weights, b_fft, plans[b], bufs, vg);
+                if (in_tile) {
+                    band_db_raw[b].resize(b_bins);
+                    const double inv_gc = 1.0 / std::max(rw.base.coherent_gain, 1e-12);
+                    for (uint32_t k = 0; k < b_bins; ++k) {
+                        const double sc = (k == 0u || k + 1u == b_bins) ? inv_gc : (2.0 * inv_gc);
+                        const double amp = std::sqrt(static_cast<double>(vg[k][0]) * vg[k][0] + static_cast<double>(vg[k][1]) * vg[k][1]) * sc;
+                        band_db_raw[b][k] = static_cast<float>(20.0 * std::log10(std::max(amp, static_cast<double>(kMinLinearAmp))));
+                    }
+                }
+                if (k_begin[b] >= k_end[b]) continue;
+
+                run_centered_r2c_complex(pcm.data(), pcm.size(), read_start, col_center, rw.deriv, b_fft, plans[b], bufs, vdg);
+                run_centered_r2c_complex(pcm.data(), pcm.size(), read_start, col_center, rw.ramp, b_fft, plans[b], bufs, vtg);
+
+                const double inv_gc = 1.0 / std::max(rw.base.coherent_gain, 1e-12);
+                const double pow_scale_edge = inv_gc * inv_gc;
+                const double pow_scale_int = 4.0 * pow_scale_edge;
+                const double dk_factor = static_cast<double>(b_fft) / kTwoPi;
+                const double max_dk = band_max_dk[b];
+                const double max_dx = band_max_dx[b];
+                const double y_scale = band_to_out_y[b];
+
+                for (uint32_t k = k_begin[b]; k < k_end[b]; ++k) {
+                    const float bw = band_weights[b][k];
+                    if (bw <= 1e-5f) continue;
+                    const double re_g = vg[k][0];
+                    const double im_g = vg[k][1];
+                    const double mag2 = re_g * re_g + im_g * im_g;
+                    const double p_scale = (k == 0u || k + 1u == b_bins) ? pow_scale_edge : pow_scale_int;
+                    const double p_raw = mag2 * p_scale;
+                    if (p_raw <= 1e-14) continue;
+
+                    const double inv_mag2 = 1.0 / mag2;
+                    const double dk_raw = dk_factor * (static_cast<double>(vdg[k][0]) * im_g - static_cast<double>(vdg[k][1]) * re_g) * inv_mag2;
+                    const double dk = std::clamp(dk_raw, -max_dk, max_dk);
+                    const double dt_samples = (static_cast<double>(vtg[k][0]) * re_g + static_cast<double>(vtg[k][1]) * im_g) * inv_mag2;
+                    const double dx = std::clamp(dt_samples * inv_step_samples, -max_dx, max_dx);
+
+                    const double ty = (static_cast<double>(k) + dk) * y_scale;
+                    const float p_norm = static_cast<float>(p_raw * rw.inv_enbw * static_cast<double>(bw));
+                    scatter_bilinear_2d(sq_power, width, bins, static_cast<double>(rel_x) + dx, ty, p_norm);
+                }
+            }
+
+            if (in_tile) {
+                for (uint32_t k = 0; k < bins; ++k) {
+                    const auto& bl = blend_lut[k];
+                    const float v0 = sample_band_interp(band_db_raw[bl.b0], bl.pos0);
+                    const float db = (bl.b0 == bl.b1)
+                        ? v0
+                        : (v0 + (sample_band_interp(band_db_raw[bl.b1], bl.pos1) - v0) * bl.t);
+                    raw_power[static_cast<size_t>(k) * width + ux] = static_cast<float>(std::pow(10.0, static_cast<double>(db) * 0.1));
+                }
+            }
+        }
+
+        for (size_t i = 0; i < total_px; ++i) {
+            const float blended = 0.88f * sq_power[i] + 0.12f * raw_power[i];
+            const float db = 10.0f * std::log10(std::max(blended, kMinPower));
+            tile.quantized_db[i] = encode_db(db);
+        }
+        return tile;
+    }
+
+    // Coarse LOD 3-band 1D FSST fallback
+    std::vector<float> sq_col(bins, 0.0f);
+    std::vector<float> col_db(bins, kDbMin);
+    for (uint32_t x = 0; x < width; ++x) {
+        if ((x & 15u) == 0u && is_cancelled && is_cancelled()) return std::nullopt;
         const int64_t col_center = static_cast<int64_t>(col_start + x) * step_samples;
-        if (sub_frames == 1) {
-            eval_multires_at(col_center, false);
-        } else {
-            std::fill(col_db.begin(), col_db.end(), kDbMin);
-            for (uint32_t s = 0; s < sub_frames; ++s) {
-                const double frac = (static_cast<double>(s) + 0.5) / static_cast<double>(sub_frames) - 0.5;
-                const int64_t sub_center = col_center + static_cast<int64_t>(std::llround(frac * static_cast<double>(step_samples)));
-                eval_multires_at(sub_center, true);
+        std::fill(col_db.begin(), col_db.end(), kDbMin);
+
+        for (uint32_t s = 0; s < sub_frames; ++s) {
+            const double frac = (static_cast<double>(s) + 0.5) / static_cast<double>(sub_frames) - 0.5;
+            const int64_t sub_center = col_center + static_cast<int64_t>(std::llround(frac * static_cast<double>(step_samples)));
+            std::fill(sq_col.begin(), sq_col.end(), 0.0f);
+
+            for (size_t b = 0; b < 3; ++b) {
+                const uint32_t b_fft = band_ffts[b];
+                const uint32_t b_bins = b_fft / 2u + 1u;
+                const auto& rw = rwins[b];
+                run_centered_r2c_complex(pcm.data(), pcm.size(), read_start, sub_center, rw.base.weights, b_fft, plans[b], bufs, vg);
+                band_db_raw[b].resize(b_bins);
+                const double inv_gc = 1.0 / std::max(rw.base.coherent_gain, 1e-12);
+                for (uint32_t k = 0; k < b_bins; ++k) {
+                    const double sc = (k == 0u || k + 1u == b_bins) ? inv_gc : (2.0 * inv_gc);
+                    const double amp = std::sqrt(static_cast<double>(vg[k][0]) * vg[k][0] + static_cast<double>(vg[k][1]) * vg[k][1]) * sc;
+                    band_db_raw[b][k] = static_cast<float>(20.0 * std::log10(std::max(amp, static_cast<double>(kMinLinearAmp))));
+                }
+                if (k_begin[b] >= k_end[b]) continue;
+
+                run_centered_r2c_complex(pcm.data(), pcm.size(), read_start, sub_center, rw.deriv, b_fft, plans[b], bufs, vdg);
+                const double pow_scale_edge = inv_gc * inv_gc;
+                const double pow_scale_int = 4.0 * pow_scale_edge;
+                const double dk_factor = static_cast<double>(b_fft) / kTwoPi;
+                const double max_dk = band_max_dk[b];
+                const double y_scale = band_to_out_y[b];
+
+                for (uint32_t k = k_begin[b]; k < k_end[b]; ++k) {
+                    const float bw = band_weights[b][k];
+                    if (bw <= 1e-5f) continue;
+                    const double re_g = vg[k][0];
+                    const double im_g = vg[k][1];
+                    const double mag2 = re_g * re_g + im_g * im_g;
+                    const double p_scale = (k == 0u || k + 1u == b_bins) ? pow_scale_edge : pow_scale_int;
+                    const double p_raw = mag2 * p_scale;
+                    if (p_raw <= 1e-14) continue;
+
+                    const double dk_raw = dk_factor * (static_cast<double>(vdg[k][0]) * im_g - static_cast<double>(vdg[k][1]) * re_g) / mag2;
+                    const double ty = std::clamp((static_cast<double>(k) + std::clamp(dk_raw, -max_dk, max_dk)) * y_scale, 0.0, static_cast<double>(bins - 1u));
+                    const uint32_t y0 = static_cast<uint32_t>(std::floor(ty));
+                    const uint32_t y1 = std::min(y0 + 1u, bins - 1u);
+                    const float fy = static_cast<float>(ty - static_cast<double>(y0));
+                    const float p_norm = static_cast<float>(p_raw * rw.inv_enbw * static_cast<double>(bw));
+                    sq_col[y0] += p_norm * (1.0f - fy);
+                    sq_col[y1] += p_norm * fy;
+                }
+            }
+
+            for (uint32_t k = 0; k < bins; ++k) {
+                const auto& bl = blend_lut[k];
+                const float v0 = sample_band_interp(band_db_raw[bl.b0], bl.pos0);
+                const float raw_db = (bl.b0 == bl.b1)
+                    ? v0
+                    : (v0 + (sample_band_interp(band_db_raw[bl.b1], bl.pos1) - v0) * bl.t);
+                const float p_raw = static_cast<float>(std::pow(10.0, static_cast<double>(raw_db) * 0.1));
+                const float blended = 0.88f * sq_col[k] + 0.12f * p_raw;
+                const float db = 10.0f * std::log10(std::max(blended, kMinPower));
+                if (db > col_db[k]) col_db[k] = db;
             }
         }
 
@@ -281,10 +806,12 @@ std::optional<RenderedTile> compute_tile_morlet(
     uint32_t generation_id,
     uint32_t tile_x,
     bool synchrosqueeze,
+    bool reassign_time,
     const std::function<bool()>& is_cancelled) {
-    // Evaluates the Complex Morlet CWT octave pyramid, and when `synchrosqueeze` is enabled,
-    // computes each row's instantaneous frequency via frequency-weighted inner product (SSWT)
-    // to collapse harmonics onto razor-sharp ridges above a velvet 6% broadband bed.
+    // Evaluates the Variable-Q / Constant-Q Complex Morlet octave pyramid.
+    // - `synchrosqueeze`: collapses harmonics onto exact instantaneous frequency ridges (1D SSWT).
+    // - `reassign_time`: additionally shifts energy horizontally using frequency-derivative group delay (2D VQT Reassignment)
+    //   with zero extra FFTs, tile-edge halo columns for seamless joins, and automatic coarse-LOD 1D fallback.
     const uint32_t sr = std::max(1u, decoder.sample_rate());
     const uint32_t rows = info.tile_height;
     const double f_min = std::max(10.0, info.freq_min_hz);
@@ -321,31 +848,8 @@ std::optional<RenderedTile> compute_tile_morlet(
         sub_frames = static_cast<uint32_t>(std::clamp<int64_t>(ratio, 2, 8));
     }
 
-    // Compute exact PCM read margin needed for the lowest octave + FIR edge guard
-    const int64_t max_decim = 1LL << (num_octaves - 1u);
-    const int64_t margin_samples = (static_cast<int64_t>(half_n) + 32) * max_decim;
-
-    const int64_t first_center = static_cast<int64_t>(col_start) * step_samples;
-    const int64_t last_center = static_cast<int64_t>(col_start + width - 1u) * step_samples +
-        (sub_frames > 1 ? step_samples : 0);
-
-    // Align read_start down to a multiple of max_decim so every octave's sample 0 shares exact phase alignment
-    auto floor_align = [](int64_t v, int64_t align) noexcept -> int64_t {
-        const int64_t r = v % align;
-        return r < 0 ? (v - r - align) : (v - r);
-    };
-    const int64_t read_start = floor_align(first_center - margin_samples, max_decim);
-    const int64_t read_end = last_center + margin_samples + max_decim;
-    const size_t read_count = static_cast<size_t>(std::max<int64_t>(n_oct, read_end - read_start));
-
-    if (is_cancelled && is_cancelled()) return std::nullopt;
-
-    // Build zero-phase octave decimation pyramid once for the whole tile
-    std::vector<std::vector<float>> oct_pcm(num_octaves);
-    decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, oct_pcm[0]);
-    for (uint32_t o = 1; o < num_octaves; ++o) {
-        decimate_by_2(oct_pcm[o - 1], oct_pcm[o]);
-    }
+    const bool enable_2d = synchrosqueeze && reassign_time && (sub_frames == 1u);
+    constexpr int64_t kMaxMorletHalo = 16;
 
     struct MorletKernel {
         uint32_t row = 0;
@@ -353,7 +857,9 @@ std::optional<RenderedTile> compute_tile_morlet(
         uint32_t m_hi = 1;
         double sr_oct = 48000.0;
         double max_row_shift = 2.0;
+        double max_col_shift = 0.0;
         std::vector<float> weights;
+        std::vector<float> dweights;  // dG/df_m for zero-extra-FFT group-delay (2D reassignment)
     };
     std::vector<std::vector<MorletKernel>> oct_kernels(num_octaves);
 
@@ -363,14 +869,13 @@ std::optional<RenderedTile> compute_tile_morlet(
     const double bins_per_oct = (rows > 1u) ? (static_cast<double>(rows - 1u) / std::log2(f_max / f_min)) : 48.0;
 
     // Variable-Q Transform (VQT): FWHM_f(f) = f / Q + gamma_hz (gamma_hz == 0 -> classic Constant-Q).
-    // Adding an ERB-like constant bandwidth floor caps low-frequency temporal smearing (e.g. kick drums)
-    // while keeping high-frequency logarithmic pitch resolution virtually identical to Constant-Q.
     const double gamma_hz = std::max(0.0, static_cast<double>(cfg.wavelet_vqt_gamma));
     const double max_shift_cap = std::max(3.0, 0.85 * bins_per_oct);
 
     std::vector<double> row_freq_hz(rows, f_min);
     std::vector<double> row_sigma_hz(rows, 1.0);
     std::vector<double> row_max_shift(rows, 2.0);
+    double global_max_col_shift = 0.0;
 
     for (uint32_t row = 0; row < rows; ++row) {
         const double f_hz = f_min * std::exp(log_ratio * static_cast<double>(row) * inv_rows_m1);
@@ -379,10 +884,16 @@ std::optional<RenderedTile> compute_tile_morlet(
         row_freq_hz[row] = f_hz;
         row_sigma_hz[row] = sigma_hz;
 
-        // Clamp per-row instantaneous-frequency reassignment radius to ~2.8 sigma (capped at 0.85 oct)
         const double sigma_rel_row = sigma_hz / std::max(f_hz, 1.0);
         const double max_shift = std::clamp(2.8 * (bins_per_oct / std::log(2.0)) * sigma_rel_row, 2.0, max_shift_cap);
         row_max_shift[row] = max_shift;
+
+        double col_shift_cap = 0.0;
+        if (enable_2d) {
+            const double sigma_t_sec = 1.0 / std::max(kTwoPi * sigma_hz, 1e-6);
+            col_shift_cap = std::clamp(2.2 * sigma_t_sec / std::max(info.step_sec, 1e-9), 0.5, static_cast<double>(kMaxMorletHalo));
+            if (col_shift_cap > global_max_col_shift) global_max_col_shift = col_shift_cap;
+        }
 
         uint32_t chosen_oct = 0;
         for (uint32_t o = 1; o < num_octaves; ++o) {
@@ -409,28 +920,66 @@ std::optional<RenderedTile> compute_tile_morlet(
         kern.m_hi = m_hi;
         kern.sr_oct = sr_oct;
         kern.max_row_shift = max_shift;
-        kern.weights.resize(m_hi - m_lo + 1u);
+        kern.max_col_shift = col_shift_cap;
+        const uint32_t klen = m_hi - m_lo + 1u;
+        kern.weights.resize(klen);
+        if (enable_2d) kern.dweights.resize(klen);
 
-        const double inv_2sig2 = 0.5 / (sigma * sigma);
+        const double inv_sig2 = 1.0 / (sigma * sigma);
+        const double inv_2sig2 = 0.5 * inv_sig2;
         const double dc_corr = std::exp(-u * u * inv_2sig2);
         const double peak_gain = (dc_corr > 1e-6) ? std::max(1e-6, 1.0 - dc_corr * dc_corr) : 1.0;
         const double inv_peak_gain = 1.0 / peak_gain;
         for (uint32_t m = m_lo; m <= m_hi; ++m) {
             const double fm = static_cast<double>(m) / static_cast<double>(n_oct);
             const double df = fm - u;
-            double g = std::exp(-df * df * inv_2sig2);
+            const double e_main = std::exp(-df * df * inv_2sig2);
+            double g = e_main;
+            double dg = -df * inv_sig2 * e_main;
             if (dc_corr > 1e-6) {
-                // Exact Morlet zero-mean admissibility correction with exact unity peak gain at fm = u
-                g = (g - dc_corr * std::exp(-fm * fm * inv_2sig2)) * inv_peak_gain;
+                const double e_dc = dc_corr * std::exp(-fm * fm * inv_2sig2);
+                g = (g - e_dc) * inv_peak_gain;
+                dg = (dg + fm * inv_sig2 * e_dc) * inv_peak_gain;
             }
             kern.weights[m - m_lo] = static_cast<float>(g);
+            if (enable_2d) {
+                kern.dweights[m - m_lo] = static_cast<float>(dg);
+            }
         }
         oct_kernels[chosen_oct].push_back(std::move(kern));
     }
 
-    // Exact per-target-row discrete energy normalization for SSWT (works for both CQT and VQT!):
-    // For a unit sine at target row y, sum |g_r(f_y)|^2 across every source row r whose
-    // reassignment radius reaches y, so a 0 dBFS sine squeezes to total power = 1.0 (0.0 dBFS).
+    const int64_t halo = enable_2d
+        ? std::clamp<int64_t>(static_cast<int64_t>(std::ceil(global_max_col_shift)), 1, kMaxMorletHalo)
+        : 0;
+
+    // Compute exact PCM read margin needed for the lowest octave + FIR edge guard + halo columns
+    const int64_t max_decim = 1LL << (num_octaves - 1u);
+    const int64_t margin_samples = (static_cast<int64_t>(half_n) + 32) * max_decim;
+
+    const int64_t first_center = static_cast<int64_t>(col_start) * step_samples;
+    const int64_t halo_first_center = (static_cast<int64_t>(col_start) - halo) * step_samples;
+    const int64_t halo_last_center = (static_cast<int64_t>(col_start + width - 1u) + halo) * step_samples +
+        (sub_frames > 1u ? step_samples : 0);
+
+    auto floor_align = [](int64_t v, int64_t align) noexcept -> int64_t {
+        const int64_t r = v % align;
+        return r < 0 ? (v - r - align) : (v - r);
+    };
+    const int64_t read_start = floor_align(halo_first_center - margin_samples, max_decim);
+    const int64_t read_end = halo_last_center + margin_samples + max_decim;
+    const size_t read_count = static_cast<size_t>(std::max<int64_t>(n_oct, read_end - read_start));
+
+    if (is_cancelled && is_cancelled()) return std::nullopt;
+
+    // Build zero-phase octave decimation pyramid once for the whole tile
+    std::vector<std::vector<float>> oct_pcm(num_octaves);
+    decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, oct_pcm[0]);
+    for (uint32_t o = 1; o < num_octaves; ++o) {
+        decimate_by_2(oct_pcm[o - 1], oct_pcm[o]);
+    }
+
+    // Exact per-target-row discrete energy normalization for SSWT & 2D VQT Reassignment
     std::vector<float> inv_target_energy(synchrosqueeze ? rows : 0u, 1.0f);
     if (synchrosqueeze) {
         std::vector<double> target_energy(rows, 0.0);
@@ -471,14 +1020,138 @@ std::optional<RenderedTile> compute_tile_morlet(
     tile.header.step_sec = info.step_sec;
     tile.quantized_db.resize(static_cast<size_t>(width) * static_cast<size_t>(rows));
 
-    std::vector<float> raw_power(synchrosqueeze ? rows : 0u, 0.0f);
-    std::vector<float> squeezed_power(synchrosqueeze ? rows : 0u, 0.0f);
-    std::vector<float> col_db(rows, kDbMin);
-
     const float amp_scale = 2.0f / static_cast<float>(n_oct);
     const float pow_scale = amp_scale * amp_scale;
     const double inv_n_oct = 1.0 / static_cast<double>(n_oct);
+    const double inv_step_samples = 1.0 / static_cast<double>(step_samples);
     constexpr float kMinPower = 1e-16f;
+
+    auto load_octave_fft = [&](uint32_t o, int64_t center_sample) {
+        const auto& pcm_o = oct_pcm[o];
+        const size_t pcm_len = pcm_o.size();
+        const int64_t decim = 1LL << o;
+        const int64_t c = (center_sample - read_start + (decim / 2)) / decim;
+
+        if (c >= static_cast<int64_t>(half_n) && c + static_cast<int64_t>(half_n) <= static_cast<int64_t>(pcm_len)) {
+            const float* right_src = pcm_o.data() + c;
+            const float* left_src = pcm_o.data() + (c - static_cast<int64_t>(half_n));
+            for (uint32_t i = 0; i < half_n; ++i) {
+                bufs.in[i] = right_src[i] * tukey[half_n + i];
+            }
+            for (uint32_t i = 0; i < half_n; ++i) {
+                bufs.in[half_n + i] = left_src[i] * tukey[i];
+            }
+        } else {
+            for (uint32_t i = 0; i < half_n; ++i) {
+                const int64_t idx = c + static_cast<int64_t>(i);
+                const float s = (idx >= 0 && static_cast<size_t>(idx) < pcm_len) ? pcm_o[static_cast<size_t>(idx)] : 0.0f;
+                bufs.in[i] = s * tukey[half_n + i];
+            }
+            for (uint32_t i = 0; i < half_n; ++i) {
+                const int64_t idx = c - static_cast<int64_t>(half_n) + static_cast<int64_t>(i);
+                const float s = (idx >= 0 && static_cast<size_t>(idx) < pcm_len) ? pcm_o[static_cast<size_t>(idx)] : 0.0f;
+                bufs.in[half_n + i] = s * tukey[i];
+            }
+        }
+        fftwf_execute_dft_r2c(plan, bufs.in, bufs.out);
+    };
+
+    if (enable_2d) {
+        const size_t total_px = static_cast<size_t>(width) * static_cast<size_t>(rows);
+        std::vector<float> raw_2d(total_px, 0.0f);
+        std::vector<float> sq_2d(total_px, 0.0f);
+
+        const int64_t x_begin = -halo;
+        const int64_t x_end = static_cast<int64_t>(width) + halo;
+        uint32_t iter = 0;
+        for (int64_t rel_x = x_begin; rel_x < x_end; ++rel_x, ++iter) {
+            if ((iter & 15u) == 0u && is_cancelled && is_cancelled()) return std::nullopt;
+            const int64_t col_center = (static_cast<int64_t>(col_start) + rel_x) * step_samples;
+            const bool in_tile = (rel_x >= 0 && rel_x < static_cast<int64_t>(width));
+            const size_t ux = in_tile ? static_cast<size_t>(rel_x) : 0u;
+
+            for (uint32_t o = 0; o < num_octaves; ++o) {
+                const auto& kernels = oct_kernels[o];
+                if (kernels.empty()) continue;
+                load_octave_fft(o, col_center);
+                const double decim_d = static_cast<double>(1LL << o);
+
+                for (const auto& kern : kernels) {
+                    float re = 0.0f;
+                    float im = 0.0f;
+                    float re_f = 0.0f;
+                    float im_f = 0.0f;
+                    float re_dg = 0.0f;
+                    float im_dg = 0.0f;
+                    const float* w_ptr = kern.weights.data();
+                    const float* dw_ptr = kern.dweights.data();
+                    const uint32_t len = kern.m_hi - kern.m_lo + 1u;
+                    for (uint32_t i = 0; i < len; ++i) {
+                        const uint32_t m = kern.m_lo + i;
+                        const float br = bufs.out[m][0];
+                        const float bi = bufs.out[m][1];
+                        const float w = w_ptr[i];
+                        const float xr = br * w;
+                        const float xi = bi * w;
+                        re += xr;
+                        im += xi;
+                        const float mf = static_cast<float>(m);
+                        re_f += xr * mf;
+                        im_f += xi * mf;
+                        const float dw = dw_ptr[i];
+                        re_dg += br * dw;
+                        im_dg += bi * dw;
+                    }
+
+                    const float mag2 = re * re + im * im;
+                    const float p_raw = mag2 * pow_scale;
+                    if (in_tile) {
+                        raw_2d[static_cast<size_t>(kern.row) * width + ux] = p_raw;
+                    }
+                    if (p_raw <= 1e-14f) continue;
+
+                    const double inv_mag2 = 1.0 / static_cast<double>(mag2);
+                    const double u_hat = (static_cast<double>(re_f) * re + static_cast<double>(im_f) * im) *
+                        inv_n_oct * inv_mag2;
+                    const double f_hat = u_hat * kern.sr_oct;
+
+                    double target_row = static_cast<double>(kern.row);
+                    if (f_hat >= f_min * 0.9 && f_hat <= f_max * 1.1) {
+                        const double mapped = std::log(std::max(f_hat, f_min) / f_min) * inv_log_ratio *
+                            static_cast<double>(rows - 1u);
+                        const double delta = std::clamp(mapped - static_cast<double>(kern.row), -kern.max_row_shift, kern.max_row_shift);
+                        target_row = std::clamp(static_cast<double>(kern.row) + delta, 0.0, static_cast<double>(rows - 1u));
+                    }
+
+                    // Group delay (in octave samples) from frequency-domain derivative: tau = Im(W_dg * conj(W)) / (2*pi*|W|^2)
+                    const double tau_oct = (static_cast<double>(im_dg) * re - static_cast<double>(re_dg) * im) *
+                        inv_mag2 / kTwoPi;
+                    const double dx = std::clamp(tau_oct * decim_d * inv_step_samples, -kern.max_col_shift, kern.max_col_shift);
+
+                    scatter_bilinear_2d(sq_2d, width, rows, static_cast<double>(rel_x) + dx, target_row, p_raw);
+                }
+            }
+        }
+
+        // Preserve a 12% raw VQT bed underneath 88% 2D-reassigned ridges to suppress noise speckles
+        for (uint32_t y = 0; y < rows; ++y) {
+            const float inv_e = inv_target_energy[y];
+            const size_t row_off = static_cast<size_t>(y) * width;
+            for (uint32_t x = 0; x < width; ++x) {
+                const size_t idx = row_off + x;
+                const float sq_norm = sq_2d[idx] * inv_e;
+                const float blended = 0.88f * sq_norm + 0.12f * raw_2d[idx];
+                const float db = 10.0f * std::log10(std::max(blended, kMinPower));
+                tile.quantized_db[idx] = encode_db(db);
+            }
+        }
+        return tile;
+    }
+
+    // Standard VQT Morlet or 1D SSWT path
+    std::vector<float> raw_power(synchrosqueeze ? rows : 0u, 0.0f);
+    std::vector<float> squeezed_power(synchrosqueeze ? rows : 0u, 0.0f);
+    std::vector<float> col_db(rows, kDbMin);
 
     auto eval_morlet_at = [&](int64_t center_sample, bool accumulate_max) {
         if (synchrosqueeze) {
@@ -486,40 +1159,10 @@ std::optional<RenderedTile> compute_tile_morlet(
             std::fill(squeezed_power.begin(), squeezed_power.end(), 0.0f);
         }
 
-        const int64_t rel_base = center_sample - read_start;
         for (uint32_t o = 0; o < num_octaves; ++o) {
             const auto& kernels = oct_kernels[o];
             if (kernels.empty()) continue;
-
-            const auto& pcm_o = oct_pcm[o];
-            const size_t pcm_len = pcm_o.size();
-            const int64_t decim = 1LL << o;
-            const int64_t c = (rel_base + (decim / 2)) / decim;
-
-            // Load Tukey-tapered frame with fftshift so t = 0 (center) sits at index 0
-            if (c >= static_cast<int64_t>(half_n) && c + static_cast<int64_t>(half_n) <= static_cast<int64_t>(pcm_len)) {
-                const float* right_src = pcm_o.data() + c;
-                const float* left_src = pcm_o.data() + (c - static_cast<int64_t>(half_n));
-                for (uint32_t i = 0; i < half_n; ++i) {
-                    bufs.in[i] = right_src[i] * tukey[half_n + i];
-                }
-                for (uint32_t i = 0; i < half_n; ++i) {
-                    bufs.in[half_n + i] = left_src[i] * tukey[i];
-                }
-            } else {
-                for (uint32_t i = 0; i < half_n; ++i) {
-                    const int64_t idx = c + static_cast<int64_t>(i);
-                    const float s = (idx >= 0 && static_cast<size_t>(idx) < pcm_len) ? pcm_o[static_cast<size_t>(idx)] : 0.0f;
-                    bufs.in[i] = s * tukey[half_n + i];
-                }
-                for (uint32_t i = 0; i < half_n; ++i) {
-                    const int64_t idx = c - static_cast<int64_t>(half_n) + static_cast<int64_t>(i);
-                    const float s = (idx >= 0 && static_cast<size_t>(idx) < pcm_len) ? pcm_o[static_cast<size_t>(idx)] : 0.0f;
-                    bufs.in[half_n + i] = s * tukey[i];
-                }
-            }
-
-            fftwf_execute_dft_r2c(plan, bufs.in, bufs.out);
+            load_octave_fft(o, center_sample);
 
             for (const auto& kern : kernels) {
                 float re = 0.0f;
@@ -595,7 +1238,7 @@ std::optional<RenderedTile> compute_tile_morlet(
             return std::nullopt;
         }
         const int64_t col_center = static_cast<int64_t>(col_start + x) * step_samples;
-        if (sub_frames == 1) {
+        if (sub_frames == 1u) {
             eval_morlet_at(col_center, false);
         } else {
             std::fill(col_db.begin(), col_db.end(), kDbMin);

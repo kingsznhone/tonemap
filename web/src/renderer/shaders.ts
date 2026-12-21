@@ -122,6 +122,27 @@ float mapScreenYToHz(float y) {
   }
 }
 
+vec2 sampleDbPanPeakFiltered(float u, float v, float dv) {
+  float texelSpan = dv * u_texSize.y;
+  if (texelSpan <= 1.5) {
+    return sampleDbPanBilinear(vec2(u, v));
+  }
+  // Peak-preserving multi-tap vertical filter prevents 1-bin reassigned ridges from flickering
+  // or disappearing when high-height linear STFT tiles (4097-16385 rows) map onto shorter viewports.
+  int taps = clamp(int(ceil(texelSpan)), 2, 7);
+  float halfDv = 0.5 * dv;
+  vec2 best = vec2(-160.0, 0.0);
+  for (int i = 0; i < 7; i++) {
+    if (i >= taps) break;
+    float frac = (float(i) + 0.5) / float(taps) - 0.5;
+    vec2 sp = sampleDbPanBilinear(vec2(u, clamp(v + frac * (2.0 * halfDv), 0.0, 1.0)));
+    if (sp.x > best.x) {
+      best = sp;
+    }
+  }
+  return best;
+}
+
 void main() {
   float hz = mapScreenYToHz(v_uv.y);
   float db = -160.0;
@@ -130,15 +151,17 @@ void main() {
   if (u_tileAxisMode == 1) {
     float tLo = max(u_tileFMin, 1.0);
     float tHi = max(u_tileFMax, tLo + 1.0);
+    float normV = clamp(log(max(hz, tLo) / tLo) / log(tHi / tLo), 0.0, 1.0);
+    float dv = abs(dFdy(normV));
     if (hz >= tLo * 0.98 && hz <= tHi * 1.02) {
-      float normV = clamp(log(max(hz, tLo) / tLo) / log(tHi / tLo), 0.0, 1.0);
-      vec2 sp = sampleDbPanBilinear(vec2(v_uv.x, normV));
+      vec2 sp = sampleDbPanPeakFiltered(v_uv.x, normV, dv);
       db = sp.x;
       pan = sp.y;
     }
   } else {
     float normFreq = clamp(hz / max(u_nyquist, 1.0), 0.0, 1.0);
-    vec2 sp = sampleDbPanBilinear(vec2(v_uv.x, normFreq));
+    float dv = abs(dFdy(normFreq));
+    vec2 sp = sampleDbPanPeakFiltered(v_uv.x, normFreq, dv);
     db = sp.x;
     pan = sp.y;
   }

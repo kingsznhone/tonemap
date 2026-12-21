@@ -6,9 +6,10 @@
 
 ## 1. 四大时频变换引擎（`core/src/dsp.cpp` & `dsp_transforms.cpp`）
 
-### 1.1 同步压缩变 Q Morlet 小波（`reassigned` / SSWT + VQT，默认）
+### 1.1 同步压缩 / 2D 重分配变 Q Morlet 小波（`reassigned` / SSWT + VQT，默认）
 - 先构建 31 抽头零相位 Blackman-Harris FIR 2× 倍频程降采样金字塔，在 FFT 域执行 **变 Q（Variable-Q / VQT）** 复 Morlet 滤波器组：$\text{FWHM}_f(f_0) = f_0 / Q + \gamma$，支持 $Q \in \{12, 24, 36\}$、$24 / 48 / 72\text{ bins/oct}$ 以及低频 ERB 带宽下限 $\gamma \in [0, 40]\text{ Hz}$（默认 **$\gamma = 12\text{ Hz}$**，可选 `0 Hz` 经典恒 Q / `20 Hz` 底鼓瞬态增强），将 50–100 Hz 底鼓时域拖尾从 212–424 ms 锐化至 ~54–62 ms，同时在中高频保持与恒 Q 等价的对数音高分辨；
-- 直接利用同一次 FFT 输出的相位导数计算瞬时频率，按每行精确目标能量归一化将能量沿频率轴同步压缩（Daubechies–Lu–Wu SSWT）至 1 像素级细丝，并与 `6%` 原始平滑基底融合——兼顾极高谐波锐度、精准 dBFS 幅值标定与丝滑背景，无传统 2D 重分配黑洞伪影；
+- 默认采用 **1D 同步压缩（SSWT）**：直接利用同一次 FFT 输出的相位导数计算瞬时频率，按每行精确目标能量归一化将能量沿频率轴压缩至 1 像素级细丝，并与 `6%` 原始平滑基底融合——兼顾极高谐波锐度、精准 dBFS 幅值标定与丝滑背景，无黑斑伪影；
+- 可选 **2D 时频重分配（`reassigned_2d`，默认关闭）**：利用频域核导数 $dG/df_m$ 零额外 FFT 同步计算群延迟 $\hat{\tau}$ 与瞬时频率 $\hat{f}$，配套瓦片左右 `halo` 边距消缝、粗 LOD 自动退回 1D SSWT 及 `12%` 基底融合，同时将音高谐波与鼓点瞬态压至 1 px；
 - 原生输出对数频率轴瓦片（`20 Hz .. 0.49·sr`），WebGL2 Shader 通过 `u_tileAxisMode / u_tileFMin / u_tileFMax` 自由重采样至 Mel / 线性 / 对数坐标。
 
 ### 1.2 变 Q / 恒 Q 复 Morlet 小波（`wavelet`）
@@ -21,6 +22,7 @@
 ### 1.4 经典固定窗 STFT（`stft`）与 Per-LOD 缩放自适应窗长
 - R2C FFTW3 实现，相干增益 $G_c = \sum w[n]$ 严格幅值标定（`0 dBFS` 正弦波精确读作 `0.0 dBFS`）；默认窗长按采样率归一化至约 `85 ms`（`≤12 kHz → 1024`，`≤24 kHz → 2048`，`≤48 kHz → 4096`，`≤96 kHz → 8192`，`≤192 kHz → 16384`，`>192 kHz → 32768`）；
 - **Per-LOD 缩放自适应窗长**（STFT / 三段多分辨率共用，GUI 默认开启）：直接在 `build_lod_pyramid()` 中为每一层 `LodInfo` 绑定窗长（按逻辑 CSS 视口宽度 `1200 px` 对齐可视跨度：`<0.75 s ÷4`、`0.75–3 s ÷2`、`3–20 s 1×`、`>20 s ×2`，叠加 `默认 1× / 瞬态优先 ÷2 / 频率优先 ×2` 偏好，钳位在 `128–32768`）；在保留近景谐波清晰度的同时避免高分屏 DPI 提前掉档，缩放时直接复用 `TileManager` 37% 施密特迟滞切换 LOD，**零 `generation_id` 重建、零 GPU 缓存清空、导览轨零闪烁**，并对 2D RTA 播放头预取自动保护频域精度；
+- **可选 2D 时频重分配（`reassigned_2d`，默认关闭）**：基于 Auger–Flandrin 三窗 FFT（$g$、$g'$、$t\cdot g$）与帕塞瓦尔 $\text{ENBW}$ 精确标定，在纯 STFT 与三段多分辨率（统一频格按平滑权重累加防交界双影）下均支持将谐波与瞬态同步聚焦至 1 px，配套瓦片左右 `halo` 消缝、粗 LOD 自动退化 1D FSST、12% 基底融合以及 WebGL2 `dFdy` 纵向多点峰值抗闪烁采样；
 - 核心层与 UI 统一支持 `128–32768` 窗长、`1×/2×/4×` 零填充（线性总 FFT 上限 `32768`，避免越过 WebGL2 `GL_MAX_TEXTURE_SIZE` 与显存预算）及 `Hann / Blackman-Harris / Kaiser / Hamming / Flat-Top` 窗函数。
 
 ---

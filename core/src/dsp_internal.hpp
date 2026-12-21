@@ -180,6 +180,14 @@ struct MultiResBandPlan {
     return p;
 }
 
+[[nodiscard]] std::optional<RenderedTile> compute_tile_stft_reassigned(
+    AudioDecoder& decoder,
+    const SpectrogramConfig& cfg,
+    const LodInfo& info,
+    uint32_t generation_id,
+    uint32_t tile_x,
+    const std::function<bool()>& is_cancelled);
+
 [[nodiscard]] std::optional<RenderedTile> compute_tile_multires(
     AudioDecoder& decoder,
     const SpectrogramConfig& cfg,
@@ -195,6 +203,7 @@ struct MultiResBandPlan {
     uint32_t generation_id,
     uint32_t tile_x,
     bool synchrosqueeze,
+    bool reassign_time,
     const std::function<bool()>& is_cancelled);
 
 }  // namespace tonemap::dsp::detail

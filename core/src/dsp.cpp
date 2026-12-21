@@ -298,10 +298,15 @@ std::optional<RenderedTile> compute_tile(
         return detail::compute_tile_multires(decoder, eff_cfg, info, generation_id, tile_x, is_cancelled);
     }
     if (eff_cfg.transform_mode == TransformMode::Wavelet) {
-        return detail::compute_tile_morlet(decoder, eff_cfg, info, generation_id, tile_x, false, is_cancelled);
+        return detail::compute_tile_morlet(
+            decoder, eff_cfg, info, generation_id, tile_x, eff_cfg.reassigned_2d, eff_cfg.reassigned_2d, is_cancelled);
     }
     if (eff_cfg.transform_mode == TransformMode::Reassigned) {
-        return detail::compute_tile_morlet(decoder, eff_cfg, info, generation_id, tile_x, true, is_cancelled);
+        return detail::compute_tile_morlet(
+            decoder, eff_cfg, info, generation_id, tile_x, true, eff_cfg.reassigned_2d, is_cancelled);
+    }
+    if (eff_cfg.reassigned_2d) {
+        return detail::compute_tile_stft_reassigned(decoder, eff_cfg, info, generation_id, tile_x, is_cancelled);
     }
 
     const uint32_t sr = std::max(1u, decoder.sample_rate());

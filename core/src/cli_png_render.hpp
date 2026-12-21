@@ -24,6 +24,7 @@ struct RenderOptions {
     uint32_t zero_pad_factor = 1;  // 1 | 2 | 4
     bool adaptive_window = false;
     AdaptiveBias adaptive_bias = AdaptiveBias::Balanced;
+    bool reassigned_2d = false;
     float wavelet_vqt_gamma = 12.0f;  // VQT ERB floor Hz (0 = pure Constant-Q)
     uint32_t width = 1280;
     uint32_t height = 600;

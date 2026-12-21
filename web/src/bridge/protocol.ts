@@ -78,6 +78,7 @@ export interface SpectrogramConfig {
   zeroPadFactor: 1 | 2 | 4;
   adaptiveWindow?: boolean;
   adaptiveBias?: AdaptiveBias;
+  reassigned2d?: boolean;
   windowFn: WindowFunction;
   kaiserBeta?: number;
   overlapRatio: number;

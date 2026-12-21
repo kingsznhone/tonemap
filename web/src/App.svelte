@@ -78,6 +78,7 @@
     zeroPadFactor: 1,
     adaptiveWindow: true,
     adaptiveBias: "balanced",
+    reassigned2d: false,
     windowFn: "hann",
     kaiserBeta: 8.6,
     overlapRatio: 0.75,
@@ -538,7 +539,11 @@
       onOpen: () => void triggerOpenDialog(),
       onExport: () => void handleExportPng(),
       onSetScale: setFrequencyScale,
-      onSetTransformMode: (mode) => handleStftChange({ transformMode: mode }),
+      onSetTransformMode: (mode) =>
+        handleStftChange({
+          transformMode: mode,
+          ...(mode === "wavelet" || mode === "reassigned" ? { reassigned2d: false } : {}),
+        }),
       onToggleHarmonics: () => {
         showHarmonics = !showHarmonics;
         renderer?.updateParams({ showHarmonics });

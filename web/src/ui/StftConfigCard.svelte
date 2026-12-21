@@ -22,39 +22,63 @@
   const selectCls =
     "w-full px-2.5 py-2 rounded-md border border-slate-400/20 bg-elevated text-slate-100 text-[13px] focus-visible:outline-2 focus-visible:outline-sky-400";
 
-  // Remember each family's sub-option when switching between Wavelet and STFT
-  let preferSswt = $state(true);
+  type WaveletSharpenMode = "smooth" | "sswt" | "2d";
+
+  // Remember each family's independent sub-options when switching between Wavelet and STFT
+  let preferWaveletSharpen = $state<WaveletSharpenMode>("sswt");
   let preferMultiRes = $state(true);
+  let preferStftReassign2d = $state(false);
 
   const isWaveletFamily = $derived(stft.transformMode === "wavelet" || stft.transformMode === "reassigned");
-  const isSswt = $derived(stft.transformMode === "reassigned");
+  const isReassigned2d = $derived(stft.reassigned2d ?? false);
+  const waveletSharpen = $derived<WaveletSharpenMode>(
+    stft.transformMode === "wavelet" && !isReassigned2d
+      ? "smooth"
+      : isReassigned2d
+        ? "2d"
+        : "sswt",
+  );
   const isMultiRes = $derived(stft.transformMode === "multires");
   const isAdaptive = $derived(stft.adaptiveWindow ?? false);
   const adaptiveBias = $derived<AdaptiveBias>(stft.adaptiveBias ?? "balanced");
 
   $effect(() => {
-    if (stft.transformMode === "reassigned") preferSswt = true;
-    else if (stft.transformMode === "wavelet") preferSswt = false;
-    else if (stft.transformMode === "multires") preferMultiRes = true;
-    else if (stft.transformMode === "stft") preferMultiRes = false;
+    if (isWaveletFamily) {
+      preferWaveletSharpen = waveletSharpen;
+    } else {
+      preferMultiRes = stft.transformMode === "multires";
+      preferStftReassign2d = isReassigned2d;
+    }
   });
 
   const badgeText = $derived(
-    stft.transformMode === "reassigned"
-      ? i18n.t("mode.reassigned.badge")
-      : stft.transformMode === "wavelet"
-        ? i18n.t("mode.wavelet.badge")
-        : stft.transformMode === "multires"
-          ? i18n.t("mode.multires.badge")
-          : isAdaptive
-            ? i18n.t("mode.stftAuto.badge")
-            : i18n.t("mode.stft.badge"),
+    isReassigned2d
+      ? i18n.t("mode.reassigned2d.badge")
+      : stft.transformMode === "reassigned"
+        ? i18n.t("mode.reassigned.badge")
+        : stft.transformMode === "wavelet"
+          ? i18n.t("mode.wavelet.badge")
+          : stft.transformMode === "multires"
+            ? i18n.t("mode.multires.badge")
+            : isAdaptive
+              ? i18n.t("mode.stftAuto.badge")
+              : i18n.t("mode.stft.badge"),
   );
 
   const displayWin = $derived(isAdaptive ? (activeWindowSize || stft.windowSize) : stft.windowSize);
   const bandLo = $derived(Math.min(displayWin * 2, MAX_LINEAR_FFT_SIZE));
   const bandMid = $derived(displayWin);
   const bandHi = $derived(Math.max(Math.floor(displayWin / 2), 64));
+
+  const waveletSharpenOptions: {
+    id: WaveletSharpenMode;
+    labelKey: "opt.sharpen.smooth" | "opt.sharpen.sswt" | "opt.sharpen.2d";
+    tipKey: "mode.wavelet.tip" | "mode.reassigned.tip" | "mode.reassigned2d.tip";
+  }[] = [
+    { id: "smooth", labelKey: "opt.sharpen.smooth", tipKey: "mode.wavelet.tip" },
+    { id: "sswt", labelKey: "opt.sharpen.sswt", tipKey: "mode.reassigned.tip" },
+    { id: "2d", labelKey: "opt.sharpen.2d", tipKey: "mode.reassigned2d.tip" },
+  ];
 
   const biasOptions: {
     id: AdaptiveBias;
@@ -68,16 +92,30 @@
 
   function selectFamily(family: "wavelet" | "stft"): void {
     if (family === "wavelet") {
-      onChange({ transformMode: preferSswt ? "reassigned" : "wavelet" });
+      if (preferWaveletSharpen === "smooth") {
+        onChange({ transformMode: "wavelet", reassigned2d: false });
+      } else if (preferWaveletSharpen === "2d") {
+        onChange({ transformMode: "reassigned", reassigned2d: true });
+      } else {
+        onChange({ transformMode: "reassigned", reassigned2d: false });
+      }
     } else {
-      onChange({ transformMode: preferMultiRes ? "multires" : "stft" });
+      onChange({
+        transformMode: preferMultiRes ? "multires" : "stft",
+        reassigned2d: preferStftReassign2d,
+      });
     }
   }
 
-  function toggleSswt(): void {
-    const next = !isSswt;
-    preferSswt = next;
-    onChange({ transformMode: next ? "reassigned" : "wavelet" });
+  function setWaveletSharpen(mode: WaveletSharpenMode): void {
+    preferWaveletSharpen = mode;
+    if (mode === "smooth") {
+      onChange({ transformMode: "wavelet", reassigned2d: false });
+    } else if (mode === "2d") {
+      onChange({ transformMode: "reassigned", reassigned2d: true });
+    } else {
+      onChange({ transformMode: "reassigned", reassigned2d: false });
+    }
   }
 
   function toggleMultiRes(): void {
@@ -97,21 +135,29 @@
       onChange({ adaptiveWindow: true });
     }
   }
+
+  function toggleStftReassign2d(): void {
+    const next = !isReassigned2d;
+    preferStftReassign2d = next;
+    onChange({ reassigned2d: next });
+  }
 </script>
 
 <section class="pb-3.5 mb-3.5 border-b border-slate-400/15">
   <div class="flex items-center justify-between mb-3">
     <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400 m-0">{i18n.t("sec.stft")}</h2>
     <span class={`text-[11px] font-semibold px-2 py-0.5 rounded border ${
-      stft.transformMode === "reassigned"
-        ? "border-fuchsia-400/50 bg-fuchsia-400/15 text-fuchsia-200"
-        : stft.transformMode === "wavelet"
-          ? "border-sky-400/45 bg-sky-400/15 text-sky-200"
-          : stft.transformMode === "multires"
-            ? "border-emerald-400/45 bg-emerald-400/15 text-emerald-200"
-            : isAdaptive
-              ? "border-cyan-400/45 bg-cyan-400/15 text-cyan-200"
-              : "border-slate-400/20 bg-elevated text-slate-400"
+      isReassigned2d
+        ? "border-violet-400/55 bg-violet-500/20 text-violet-200"
+        : stft.transformMode === "reassigned"
+          ? "border-fuchsia-400/50 bg-fuchsia-400/15 text-fuchsia-200"
+          : stft.transformMode === "wavelet"
+            ? "border-sky-400/45 bg-sky-400/15 text-sky-200"
+            : stft.transformMode === "multires"
+              ? "border-emerald-400/45 bg-emerald-400/15 text-emerald-200"
+              : isAdaptive
+                ? "border-cyan-400/45 bg-cyan-400/15 text-cyan-200"
+                : "border-slate-400/20 bg-elevated text-slate-400"
     }`}>
       {badgeText}
     </span>
@@ -151,28 +197,42 @@
   </div>
 
   {#if isWaveletFamily}
-    <!-- Wavelet Enhancement Toggle: Synchrosqueeze (SSWT) -->
+    <!-- Wavelet Sharpening Mode: Smooth | SSWT 1D (Default) | 2D Reassign -->
     <div class="mb-3">
-      <button
-        type="button"
-        class={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md border text-[12.5px] font-medium cursor-pointer transition-colors ${
-          isSswt
-            ? "border-fuchsia-400/50 bg-fuchsia-400/12 text-fuchsia-100"
-            : "border-slate-400/20 bg-elevated text-slate-300 hover:bg-hover/70"
-        }`}
-        aria-pressed={isSswt}
-        title={i18n.t("mode.reassigned.tip")}
-        onclick={toggleSswt}
-      >
-        <span class="truncate">{i18n.t("lbl.reassignedOption")}</span>
-        <span class={`inline-flex items-center w-8 h-4.5 rounded-full p-0.5 shrink-0 transition-colors ${
-          isSswt ? "bg-fuchsia-400/75 justify-end" : "bg-slate-600/80 justify-start"
-        }`}>
-          <span class="w-3.5 h-3.5 rounded-full bg-white shadow-xs"></span>
-        </span>
-      </button>
-      <p class={`mt-1.5 mb-0 text-[11.5px] leading-relaxed ${isSswt ? "text-fuchsia-300/85" : "text-sky-300/85"}`}>
-        {isSswt ? i18n.t("mode.reassigned.desc") : i18n.t("mode.wavelet.desc")}
+      <div class="text-[13px] text-slate-300 mb-1.5">{i18n.t("lbl.waveletSharpen")}</div>
+      <div class="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#0d1119] border border-slate-400/15" role="group" aria-label={i18n.t("lbl.waveletSharpen")}>
+        {#each waveletSharpenOptions as opt (opt.id)}
+          <button
+            type="button"
+            class={`min-w-0 truncate py-1.5 px-1.5 rounded-md text-[12px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+              waveletSharpen === opt.id
+                ? opt.id === "2d"
+                  ? "bg-violet-500/25 border border-violet-400/70 text-violet-100 shadow-xs"
+                  : opt.id === "sswt"
+                    ? "bg-fuchsia-500/25 border border-fuchsia-400/70 text-fuchsia-100 shadow-xs"
+                    : "bg-sky-500/25 border border-sky-400/70 text-sky-100 shadow-xs"
+                : "border border-transparent text-slate-400 hover:text-slate-100 hover:bg-hover/60"
+            }`}
+            aria-pressed={waveletSharpen === opt.id}
+            title={i18n.t(opt.tipKey)}
+            onclick={() => setWaveletSharpen(opt.id)}
+          >
+            {i18n.t(opt.labelKey)}
+          </button>
+        {/each}
+      </div>
+      <p class={`mt-1.5 mb-0 text-[11.5px] leading-relaxed ${
+        waveletSharpen === "2d"
+          ? "text-violet-300/85"
+          : waveletSharpen === "sswt"
+            ? "text-fuchsia-300/85"
+            : "text-sky-300/85"
+      }`}>
+        {waveletSharpen === "2d"
+          ? i18n.t("mode.reassigned2d.desc")
+          : waveletSharpen === "sswt"
+            ? i18n.t("mode.reassigned.desc")
+            : i18n.t("mode.wavelet.desc")}
       </p>
     </div>
 
@@ -241,7 +301,7 @@
     </div>
 
     <!-- STFT Enhancement Toggle 2: Per-LOD Adaptive Window -->
-    <div class="mb-2.5">
+    <div class="mb-2">
       <button
         type="button"
         class={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md border text-[12.5px] font-medium cursor-pointer transition-colors ${
@@ -260,6 +320,32 @@
           <span class="w-3.5 h-3.5 rounded-full bg-white shadow-xs"></span>
         </span>
       </button>
+    </div>
+
+    <!-- STFT Enhancement Toggle 3: 2D Time-Frequency Reassignment (OFF by default) -->
+    <div class="mb-2.5">
+      <button
+        type="button"
+        class={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md border text-[12.5px] font-medium cursor-pointer transition-colors ${
+          isReassigned2d
+            ? "border-violet-400/55 bg-violet-500/15 text-violet-100"
+            : "border-slate-400/20 bg-elevated text-slate-300 hover:bg-hover/70"
+        }`}
+        aria-pressed={isReassigned2d}
+        title={i18n.t("lbl.stftReassign2d.tip")}
+        onclick={toggleStftReassign2d}
+      >
+        <span class="truncate">{i18n.t("lbl.stftReassign2d")}</span>
+        <span class={`inline-flex items-center w-8 h-4.5 rounded-full p-0.5 shrink-0 transition-colors ${
+          isReassigned2d ? "bg-violet-400/80 justify-end" : "bg-slate-600/80 justify-start"
+        }`}>
+          <span class="w-3.5 h-3.5 rounded-full bg-white shadow-xs"></span>
+        </span>
+      </button>
+
+      {#if isReassigned2d}
+        <p class="mt-1.5 mb-0 text-[11.5px] leading-relaxed text-violet-300/85">{i18n.t("mode.stftReassign2d.desc")}</p>
+      {/if}
 
       {#if isMultiRes}
         <div class="mt-1.5 px-2 py-1 rounded bg-[#0d1119] border border-emerald-400/20 text-[11px] font-mono text-emerald-200/90 truncate">
