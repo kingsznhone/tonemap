@@ -71,6 +71,7 @@ struct SpectrogramConfig {
     float overlap_ratio = 0.75f;
     float wavelet_q = 24.0f;
     uint32_t wavelet_bins_per_octave = 48;
+    float wavelet_vqt_gamma = 12.0f;  // VQT ERB bandwidth floor in Hz (0 = pure Constant-Q)
 
     [[nodiscard]] uint32_t fft_size() const noexcept {
         return window_size * zero_pad_factor;
@@ -227,6 +228,9 @@ struct TileHeader {
     std::memcpy(&q_bits, &cfg.wavelet_q, sizeof(q_bits));
     mix(q_bits);
     mix(cfg.wavelet_bins_per_octave);
+    uint32_t gamma_bits = 0;
+    std::memcpy(&gamma_bits, &cfg.wavelet_vqt_gamma, sizeof(gamma_bits));
+    mix(gamma_bits);
     return h;
 }
 
@@ -298,6 +302,7 @@ struct TileHeader {
     cfg.overlap_ratio = std::clamp(cfg.overlap_ratio, 0.5f, 0.9375f);
     cfg.wavelet_q = std::clamp(cfg.wavelet_q, 4.0f, 48.0f);
     cfg.wavelet_bins_per_octave = std::clamp(cfg.wavelet_bins_per_octave, 12u, 96u);
+    cfg.wavelet_vqt_gamma = std::clamp(cfg.wavelet_vqt_gamma, 0.0f, 40.0f);
     return cfg;
 }
 

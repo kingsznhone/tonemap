@@ -83,6 +83,7 @@ export interface SpectrogramConfig {
   overlapRatio: number;
   waveletQ?: number;
   waveletBinsPerOctave?: number;
+  waveletVqtGamma?: number;
 }
 
 export interface StreamInfo {

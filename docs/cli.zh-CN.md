@@ -234,6 +234,7 @@ tonemap render <file> -o <out.png> [options]
 | `--zero-pad <N>` | `1` \| `2` \| `4` | `1` | STFT / 多分辨率零填充倍率（线性总 FFT 上限 32768） |
 | `--adaptive` | 开关 | 关 | 开启 Per-LOD 缩放自适应 STFT / 多分辨率窗长 |
 | `--adaptive-bias <mode>` | `balanced` \| `transient` \| `frequency` | `balanced` | 自适应偏好（`transient` ÷2、`frequency` ×2，隐含 `--adaptive`） |
+| `--vqt-gamma <Hz>` | `0` – `40` | `12` | Wavelet / SSWT 变 Q（VQT）低频 ERB 带宽下限（Hz，默认 `12`，`0` 为经典恒 Q） |
 | `--scale <name>` | `mel` \| `linear` (`lin`) \| `log` | `mel` | 纵轴频率刻度 |
 | `--palette <name>` | `inferno` \| `magma` \| `rx_classic` (`rx`) \| `viridis` \| `sox` \| `grayscale` (`gray`) | `inferno` | 色调映射色板 |
 | `--channel <name>` | `mono` (`mono_mix`) \| `stereo_pan` (`pan`) \| `mid` \| `side` \| `left` (`l`) \| `right` (`r`) | `mono` | 声道/声像渲染模式（`stereo_pan` 采用左青/中金/右品红着色） |

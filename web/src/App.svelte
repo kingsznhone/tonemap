@@ -83,6 +83,7 @@
     overlapRatio: 0.75,
     waveletQ: 24,
     waveletBinsPerOctave: 48,
+    waveletVqtGamma: 12,
   });
   let windowSizeCustomized = false;
 

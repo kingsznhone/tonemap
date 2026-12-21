@@ -232,6 +232,7 @@ std::optional<std::string> RpcDispatcher::handle_message(const std::string& json
             cfg.overlap_ratio = cfg_json.value("overlapRatio", 0.75f);
             cfg.wavelet_q = cfg_json.value("waveletQ", 24.0f);
             cfg.wavelet_bins_per_octave = cfg_json.value("waveletBinsPerOctave", 48u);
+            cfg.wavelet_vqt_gamma = cfg_json.value("waveletVqtGamma", 12.0f);
 
             std::string err;
             auto res = engine_.configure(doc_id, cfg, &err);

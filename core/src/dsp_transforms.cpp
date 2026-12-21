@@ -352,6 +352,7 @@ std::optional<RenderedTile> compute_tile_morlet(
         uint32_t m_lo = 1;
         uint32_t m_hi = 1;
         double sr_oct = 48000.0;
+        double max_row_shift = 2.0;
         std::vector<float> weights;
     };
     std::vector<std::vector<MorletKernel>> oct_kernels(num_octaves);
@@ -361,27 +362,32 @@ std::optional<RenderedTile> compute_tile_morlet(
     const double inv_rows_m1 = (rows > 1u) ? (1.0 / static_cast<double>(rows - 1u)) : 0.0;
     const double bins_per_oct = (rows > 1u) ? (static_cast<double>(rows - 1u) / std::log2(f_max / f_min)) : 48.0;
 
-    // Exact discrete row-energy normalization so a 0 dBFS sine squeezes to total power = 1.0 (0.0 dBFS)
-    const double sigma_rel = 1.0 / (kFwhmFactor * q);
-    double row_energy_sum = 0.0;
-    if (synchrosqueeze) {
-        for (int d = -40; d <= 40; ++d) {
-            const double df_rel = std::pow(2.0, static_cast<double>(d) / bins_per_oct) - 1.0;
-            const double g = std::exp(-0.5 * (df_rel / sigma_rel) * (df_rel / sigma_rel));
-            row_energy_sum += g * g;
-        }
-    }
-    const double inv_row_energy = 1.0 / std::max(row_energy_sum, 1.0);
-    // Clamp instantaneous-frequency reassignment radius to ~2.8 sigma so noise cannot teleport across octaves
-    const double max_row_shift = std::max(2.0, 2.8 * (bins_per_oct / std::log(2.0)) * sigma_rel);
+    // Variable-Q Transform (VQT): FWHM_f(f) = f / Q + gamma_hz (gamma_hz == 0 -> classic Constant-Q).
+    // Adding an ERB-like constant bandwidth floor caps low-frequency temporal smearing (e.g. kick drums)
+    // while keeping high-frequency logarithmic pitch resolution virtually identical to Constant-Q.
+    const double gamma_hz = std::max(0.0, static_cast<double>(cfg.wavelet_vqt_gamma));
+    const double max_shift_cap = std::max(3.0, 0.85 * bins_per_oct);
+
+    std::vector<double> row_freq_hz(rows, f_min);
+    std::vector<double> row_sigma_hz(rows, 1.0);
+    std::vector<double> row_max_shift(rows, 2.0);
 
     for (uint32_t row = 0; row < rows; ++row) {
         const double f_hz = f_min * std::exp(log_ratio * static_cast<double>(row) * inv_rows_m1);
+        const double fwhm_hz = f_hz / q + gamma_hz;
+        const double sigma_hz = fwhm_hz / kFwhmFactor;
+        row_freq_hz[row] = f_hz;
+        row_sigma_hz[row] = sigma_hz;
+
+        // Clamp per-row instantaneous-frequency reassignment radius to ~2.8 sigma (capped at 0.85 oct)
+        const double sigma_rel_row = sigma_hz / std::max(f_hz, 1.0);
+        const double max_shift = std::clamp(2.8 * (bins_per_oct / std::log(2.0)) * sigma_rel_row, 2.0, max_shift_cap);
+        row_max_shift[row] = max_shift;
 
         uint32_t chosen_oct = 0;
         for (uint32_t o = 1; o < num_octaves; ++o) {
             const double sr_oct = static_cast<double>(sr) / static_cast<double>(1u << o);
-            if (f_hz <= 0.35 * sr_oct) {
+            if (f_hz <= 0.35 * sr_oct && (f_hz + 3.5 * sigma_hz) <= 0.45 * sr_oct) {
                 chosen_oct = o;
             } else {
                 break;
@@ -390,7 +396,7 @@ std::optional<RenderedTile> compute_tile_morlet(
 
         const double sr_oct = static_cast<double>(sr) / static_cast<double>(1u << chosen_oct);
         const double u = f_hz / sr_oct;
-        const double sigma = std::max(u * sigma_rel, 0.75 / static_cast<double>(n_oct));
+        const double sigma = std::max(sigma_hz / sr_oct, 0.75 / static_cast<double>(n_oct));
 
         const int m_lo_raw = static_cast<int>(std::floor((u - 4.2 * sigma) * static_cast<double>(n_oct)));
         const int m_hi_raw = static_cast<int>(std::ceil((u + 4.2 * sigma) * static_cast<double>(n_oct)));
@@ -402,21 +408,54 @@ std::optional<RenderedTile> compute_tile_morlet(
         kern.m_lo = m_lo;
         kern.m_hi = m_hi;
         kern.sr_oct = sr_oct;
+        kern.max_row_shift = max_shift;
         kern.weights.resize(m_hi - m_lo + 1u);
 
         const double inv_2sig2 = 0.5 / (sigma * sigma);
         const double dc_corr = std::exp(-u * u * inv_2sig2);
+        const double peak_gain = (dc_corr > 1e-6) ? std::max(1e-6, 1.0 - dc_corr * dc_corr) : 1.0;
+        const double inv_peak_gain = 1.0 / peak_gain;
         for (uint32_t m = m_lo; m <= m_hi; ++m) {
             const double fm = static_cast<double>(m) / static_cast<double>(n_oct);
             const double df = fm - u;
             double g = std::exp(-df * df * inv_2sig2);
             if (dc_corr > 1e-6) {
-                // Exact Morlet zero-mean admissibility correction for small Q
-                g -= dc_corr * std::exp(-fm * fm * inv_2sig2);
+                // Exact Morlet zero-mean admissibility correction with exact unity peak gain at fm = u
+                g = (g - dc_corr * std::exp(-fm * fm * inv_2sig2)) * inv_peak_gain;
             }
             kern.weights[m - m_lo] = static_cast<float>(g);
         }
         oct_kernels[chosen_oct].push_back(std::move(kern));
+    }
+
+    // Exact per-target-row discrete energy normalization for SSWT (works for both CQT and VQT!):
+    // For a unit sine at target row y, sum |g_r(f_y)|^2 across every source row r whose
+    // reassignment radius reaches y, so a 0 dBFS sine squeezes to total power = 1.0 (0.0 dBFS).
+    std::vector<float> inv_target_energy(synchrosqueeze ? rows : 0u, 1.0f);
+    if (synchrosqueeze) {
+        std::vector<double> target_energy(rows, 0.0);
+        for (uint32_t r = 0; r < rows; ++r) {
+            const double fr = row_freq_hz[r];
+            const double sr_hz = std::max(row_sigma_hz[r], 1e-6);
+            const double inv_2sig2_hz = 0.5 / (sr_hz * sr_hz);
+            const double dc_r = std::exp(-fr * fr * inv_2sig2_hz);
+            const double inv_pg_r = (dc_r > 1e-6) ? (1.0 / std::max(1e-6, 1.0 - dc_r * dc_r)) : 1.0;
+            const int span = static_cast<int>(std::ceil(row_max_shift[r]));
+            const int y0 = std::max(0, static_cast<int>(r) - span);
+            const int y1 = std::min(static_cast<int>(rows) - 1, static_cast<int>(r) + span);
+            for (int y = y0; y <= y1; ++y) {
+                const double fy = row_freq_hz[static_cast<size_t>(y)];
+                const double df = fy - fr;
+                double g = std::exp(-df * df * inv_2sig2_hz);
+                if (dc_r > 1e-6) {
+                    g = (g - dc_r * std::exp(-fy * fy * inv_2sig2_hz)) * inv_pg_r;
+                }
+                target_energy[static_cast<size_t>(y)] += g * g;
+            }
+        }
+        for (uint32_t y = 0; y < rows; ++y) {
+            inv_target_energy[y] = static_cast<float>(1.0 / std::max(target_energy[y], 1.0));
+        }
     }
 
     const std::vector<float> tukey = make_tukey_window(n_oct, 0.25);
@@ -526,23 +565,23 @@ std::optional<RenderedTile> compute_tile_morlet(
                 if (f_hat >= f_min * 0.9 && f_hat <= f_max * 1.1) {
                     const double mapped = std::log(std::max(f_hat, f_min) / f_min) * inv_log_ratio *
                         static_cast<double>(rows - 1u);
-                    const double delta = std::clamp(mapped - static_cast<double>(kern.row), -max_row_shift, max_row_shift);
+                    const double delta = std::clamp(mapped - static_cast<double>(kern.row), -kern.max_row_shift, kern.max_row_shift);
                     target_row = std::clamp(static_cast<double>(kern.row) + delta, 0.0, static_cast<double>(rows - 1u));
                 }
 
-                const float p_sq = static_cast<float>(static_cast<double>(p_raw) * inv_row_energy);
                 const uint32_t r0 = static_cast<uint32_t>(std::floor(target_row));
                 const uint32_t r1 = std::min(r0 + 1u, rows - 1u);
                 const float frac = static_cast<float>(target_row - static_cast<double>(r0));
-                squeezed_power[r0] += p_sq * (1.0f - frac);
-                squeezed_power[r1] += p_sq * frac;
+                squeezed_power[r0] += p_raw * (1.0f - frac);
+                squeezed_power[r1] += p_raw * frac;
             }
         }
 
         if (synchrosqueeze) {
-            // Preserve a 6% raw CWT bed underneath 94% squeezed ridges to avoid black holes
+            // Normalize squeezed energy per target row and preserve a 6% raw CWT/VQT bed to avoid black holes
             for (uint32_t y = 0; y < rows; ++y) {
-                const float blended = 0.94f * squeezed_power[y] + 0.06f * raw_power[y];
+                const float sq_norm = squeezed_power[y] * inv_target_energy[y];
+                const float blended = 0.94f * sq_norm + 0.06f * raw_power[y];
                 const float db = 10.0f * std::log10(std::max(blended, kMinPower));
                 if (!accumulate_max || db > col_db[y]) {
                     col_db[y] = db;

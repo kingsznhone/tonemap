@@ -203,6 +203,20 @@
         <option value={72}>{i18n.t("opt.bpo.72")}</option>
       </select>
     </div>
+
+    <div class="mb-2.5">
+      <label class="block text-[13px] text-slate-300 mb-1.5" for="sel-vqt">{i18n.t("lbl.waveletVqt")}</label>
+      <select
+        id="sel-vqt"
+        class={selectCls}
+        value={stft.waveletVqtGamma ?? 12}
+        onchange={(e) => onChange({ waveletVqtGamma: Number((e.currentTarget as HTMLSelectElement).value) })}
+      >
+        <option value={12}>{i18n.t("opt.vqt.12")}</option>
+        <option value={20}>{i18n.t("opt.vqt.20")}</option>
+        <option value={0}>{i18n.t("opt.vqt.0")}</option>
+      </select>
+    </div>
   {:else}
     <!-- STFT Enhancement Toggle 1: 3-Band Multi-Resolution -->
     <div class="mb-2">

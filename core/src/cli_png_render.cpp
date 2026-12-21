@@ -232,6 +232,7 @@ RenderSummary render_spectrogram_png(Engine& engine, const RenderOptions& opts) 
     cfg.overlap_ratio = 0.75f;
     cfg.wavelet_q = 24.0f;
     cfg.wavelet_bins_per_octave = 48;
+    cfg.wavelet_vqt_gamma = opts.wavelet_vqt_gamma;
 
     auto conf = engine.configure(meta->doc_id, cfg, &err);
     if (!conf.has_value() || conf->lod_levels.empty()) {

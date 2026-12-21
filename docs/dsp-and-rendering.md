@@ -6,13 +6,13 @@
 
 ## 1. 四大时频变换引擎（`core/src/dsp.cpp` & `dsp_transforms.cpp`）
 
-### 1.1 同步压缩 Morlet 小波（`reassigned` / SSWT，默认）
-- 先构建 31 抽头零相位 Blackman-Harris FIR 2× 倍频程降采样金字塔，在 FFT 域执行恒 Q 复 Morlet 滤波器组（FWHM 规范：$\sigma = u / (2.35482 \cdot Q)$，支持 $Q \in \{12, 24, 36\}$、$24 / 48 / 72\text{ bins/oct}$）；
-- 直接利用同一次 FFT 输出的相位导数计算瞬时频率，将能量沿频率轴同步压缩（Daubechies–Lu–Wu SSWT）至 1 像素级细丝，并与 `6%` 原始平滑 Morlet 基底融合——兼顾极高谐波锐度与丝滑背景，无传统 2D 重分配黑洞伪影；
+### 1.1 同步压缩变 Q Morlet 小波（`reassigned` / SSWT + VQT，默认）
+- 先构建 31 抽头零相位 Blackman-Harris FIR 2× 倍频程降采样金字塔，在 FFT 域执行 **变 Q（Variable-Q / VQT）** 复 Morlet 滤波器组：$\text{FWHM}_f(f_0) = f_0 / Q + \gamma$，支持 $Q \in \{12, 24, 36\}$、$24 / 48 / 72\text{ bins/oct}$ 以及低频 ERB 带宽下限 $\gamma \in [0, 40]\text{ Hz}$（默认 **$\gamma = 12\text{ Hz}$**，可选 `0 Hz` 经典恒 Q / `20 Hz` 底鼓瞬态增强），将 50–100 Hz 底鼓时域拖尾从 212–424 ms 锐化至 ~54–62 ms，同时在中高频保持与恒 Q 等价的对数音高分辨；
+- 直接利用同一次 FFT 输出的相位导数计算瞬时频率，按每行精确目标能量归一化将能量沿频率轴同步压缩（Daubechies–Lu–Wu SSWT）至 1 像素级细丝，并与 `6%` 原始平滑基底融合——兼顾极高谐波锐度、精准 dBFS 幅值标定与丝滑背景，无传统 2D 重分配黑洞伪影；
 - 原生输出对数频率轴瓦片（`20 Hz .. 0.49·sr`），WebGL2 Shader 通过 `u_tileAxisMode / u_tileFMin / u_tileFMax` 自由重采样至 Mel / 线性 / 对数坐标。
 
-### 1.2 恒 Q 复 Morlet 小波（`wavelet`）
-- 与 SSWT 共用倍频程降采样金字塔与复 Morlet 滤波器组，保留完整时频能量包络，适合观察低频音高与宽带瞬态平衡。
+### 1.2 变 Q / 恒 Q 复 Morlet 小波（`wavelet`）
+- 与 SSWT 共用倍频程降采样金字塔与 VQT 复 Morlet 滤波器组（默认开启 $\gamma = 12\text{ Hz}$ VQT，支持一键退回 $\gamma = 0$ 经典恒 Q），保留完整时频能量包络，兼顾低频底鼓瞬态与音高平衡。
 
 ### 1.3 三段相对窗长多分辨率 STFT（`multires`）
 - 作为 STFT 引擎下的可选项，以名义窗长 $W$（对应中频段 `750 Hz–3 kHz`）为基准划分 3 个频段：`< 750 Hz` 使用 `2W`、`750 Hz–3 kHz` 使用 `W`、`> 3 kHz` 使用 `W/2`（各段统一受线性 FFT 上限 `32768` 与下限 `64` 约束，并支持 `1×/2×/4×` 零填充）；

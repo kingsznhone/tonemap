@@ -108,6 +108,7 @@ void print_usage() {
         << "  --zero-pad <1|2|4>         STFT/Multi-Res zero-padding factor (default: 1)\n"
         << "  --adaptive                 Enable Per-LOD zoom-adaptive STFT window size\n"
         << "  --adaptive-bias <mode>     balanced (default) | transient (/2) | frequency (*2) (implies --adaptive)\n"
+        << "  --vqt-gamma <Hz>           Wavelet/SSWT VQT low-end bandwidth floor Hz 0..40 (default: 12, 0=Constant-Q)\n"
         << "  --scale <name>             mel (default) | linear | log\n"
         << "  --palette <name>           inferno (default) | magma | rx_classic | viridis | sox | grayscale\n"
         << "  --channel <name>           mono (default) | stereo_pan | mid | side | left | right\n"
@@ -506,6 +507,10 @@ int cmd_render(const std::vector<std::string>& args) {
             else if (*v == "transient") opts.adaptive_bias = tonemap::AdaptiveBias::Transient;
             else if (*v == "frequency" || *v == "freq") opts.adaptive_bias = tonemap::AdaptiveBias::Frequency;
             else { std::cerr << "Error: unknown --adaptive-bias '" << *v << "'\n"; return 2; }
+        } else if (a == "--vqt-gamma") {
+            const auto* v = need_val("--vqt-gamma");
+            if (!v) return 2;
+            opts.wavelet_vqt_gamma = std::stof(*v);
         } else if (a == "--scale") {
             const auto* v = need_val("--scale");
             if (!v) return 2;

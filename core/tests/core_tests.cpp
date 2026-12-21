@@ -705,3 +705,167 @@ TEST_CASE("Per-LOD adaptive STFT window sizing, bias tiers, and tile calibration
         std::filesystem::remove(tmp, ec);
     }
 }
+
+TEST_CASE("Variable-Q Morlet & SSWT (VQT) preserves 60 Hz calibration and sharpens low-end kick transients", "[dsp]") {
+    // 1) Steady 60 Hz (-6.02 dBFS) sine: verify exact amplitude calibration under VQT (gamma = 12 & 20 Hz)
+    //    for both Morlet CWT and SSWT synchrosqueezing
+    {
+        const auto tmp = std::filesystem::temp_directory_path() / "tonemap_vqt_sine_60hz.wav";
+        write_test_wav_16bit(tmp, 48000, 2.5, 60.0);
+        const auto u8 = tmp.u8string();
+        const std::string path_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+
+        tonemap::Engine engine;
+        auto meta = engine.open_document(path_utf8, nullptr, false);
+        REQUIRE(meta.has_value());
+
+        const float gammas[2] = {12.0f, 20.0f};
+        for (float g_hz : gammas) {
+            // Raw VQT Morlet
+            {
+                tonemap::SpectrogramConfig cfg{};
+                cfg.transform_mode = tonemap::TransformMode::Wavelet;
+                cfg.wavelet_q = 24.0f;
+                cfg.wavelet_bins_per_octave = 48;
+                cfg.wavelet_vqt_gamma = g_hz;
+                auto conf = engine.configure(meta->doc_id, cfg);
+                REQUIRE(conf.has_value());
+
+                auto tile = engine.render_tile(meta->doc_id, conf->generation_id, 0, 0);
+                REQUIRE(tile.status == tonemap::TileStatus::Ok);
+                uint32_t w = 0, h = 0;
+                std::memcpy(&w, tile.payload.data() + 8, 4);
+                std::memcpy(&h, tile.payload.data() + 12, 4);
+                const uint32_t mid_x = w / 2;
+
+                uint32_t best_y = 0;
+                float best_db = -160.0f;
+                for (uint32_t y = 0; y < h; ++y) {
+                    uint16_t q = 0;
+                    std::memcpy(&q, tile.payload.data() + 32 + (static_cast<size_t>(y) * w + mid_x) * 2, 2);
+                    const float db = tonemap::decode_db(q);
+                    if (db > best_db) {
+                        best_db = db;
+                        best_y = y;
+                    }
+                }
+                const double f_min = conf->lod_levels[0].freq_min_hz;
+                const double f_max = conf->lod_levels[0].freq_max_hz;
+                const double peak_hz = f_min * std::pow(f_max / f_min, static_cast<double>(best_y) / static_cast<double>(h - 1));
+                REQUIRE(peak_hz == Catch::Approx(60.0).margin(3.0));
+                REQUIRE(best_db == Catch::Approx(-6.02f).margin(0.8f));
+            }
+
+            // Synchrosqueezed VQT (SSWT)
+            {
+                tonemap::SpectrogramConfig cfg{};
+                cfg.transform_mode = tonemap::TransformMode::Reassigned;
+                cfg.wavelet_q = 24.0f;
+                cfg.wavelet_bins_per_octave = 48;
+                cfg.wavelet_vqt_gamma = g_hz;
+                auto conf = engine.configure(meta->doc_id, cfg);
+                REQUIRE(conf.has_value());
+
+                auto tile = engine.render_tile(meta->doc_id, conf->generation_id, 0, 0);
+                REQUIRE(tile.status == tonemap::TileStatus::Ok);
+                uint32_t w = 0, h = 0;
+                std::memcpy(&w, tile.payload.data() + 8, 4);
+                std::memcpy(&h, tile.payload.data() + 12, 4);
+                const uint32_t mid_x = w / 2;
+
+                uint32_t best_y = 0;
+                float best_db = -160.0f;
+                for (uint32_t y = 0; y < h; ++y) {
+                    uint16_t q = 0;
+                    std::memcpy(&q, tile.payload.data() + 32 + (static_cast<size_t>(y) * w + mid_x) * 2, 2);
+                    const float db = tonemap::decode_db(q);
+                    if (db > best_db) {
+                        best_db = db;
+                        best_y = y;
+                    }
+                }
+                double local_power = 0.0;
+                for (int dy = -1; dy <= 1; ++dy) {
+                    const uint32_t yy = static_cast<uint32_t>(std::clamp<int>(static_cast<int>(best_y) + dy, 0, static_cast<int>(h - 1)));
+                    uint16_t q = 0;
+                    std::memcpy(&q, tile.payload.data() + 32 + (static_cast<size_t>(yy) * w + mid_x) * 2, 2);
+                    local_power += std::pow(10.0, static_cast<double>(tonemap::decode_db(q)) / 10.0);
+                }
+                const double total_db = 10.0 * std::log10(std::max(local_power, 1e-16));
+                REQUIRE(total_db == Catch::Approx(-6.02).margin(1.2));
+            }
+        }
+
+        REQUIRE(engine.close_document(meta->doc_id));
+        std::error_code ec;
+        std::filesystem::remove(tmp, ec);
+    }
+
+    // 2) Short 60 Hz kick burst at t = 1.0 s: VQT (gamma = 12 Hz) must decay dramatically faster
+    //    at t = 1.15 s (150 ms off-center) than pure Constant-Q (gamma = 0 Hz)
+    {
+        const auto tmp = std::filesystem::temp_directory_path() / "tonemap_vqt_kick_burst.wav";
+        constexpr uint32_t sr = 48000;
+        constexpr uint32_t num_samples = sr * 2;
+        constexpr uint16_t channels = 2;
+        constexpr uint16_t bps = 16;
+        const uint32_t data_bytes = num_samples * channels * (bps / 8);
+        {
+            std::ofstream ofs(tmp, std::ios::binary);
+            auto wu16 = [&ofs](uint16_t v) { ofs.write(reinterpret_cast<const char*>(&v), 2); };
+            auto wu32 = [&ofs](uint32_t v) { ofs.write(reinterpret_cast<const char*>(&v), 4); };
+            ofs.write("RIFF", 4); wu32(36 + data_bytes);
+            ofs.write("WAVEfmt ", 8); wu32(16); wu16(1); wu16(channels);
+            wu32(sr); wu32(sr * channels * (bps / 8)); wu16(channels * (bps / 8)); wu16(bps);
+            ofs.write("data", 4); wu32(data_bytes);
+            for (uint32_t i = 0; i < num_samples; ++i) {
+                const double t = static_cast<double>(i) / static_cast<double>(sr);
+                const double dt = t - 1.0;
+                const double env = std::exp(-0.5 * (dt / 0.015) * (dt / 0.015));  // ~35 ms FWHM kick burst
+                const double val = 0.8 * env * std::sin(kTwoPi * 60.0 * t);
+                const int16_t s = static_cast<int16_t>(std::lround(val * 32767.0));
+                ofs.write(reinterpret_cast<const char*>(&s), 2);
+                ofs.write(reinterpret_cast<const char*>(&s), 2);
+            }
+        }
+
+        const auto u8 = tmp.u8string();
+        const std::string path_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+        tonemap::Engine engine;
+        auto meta = engine.open_document(path_utf8, nullptr, false);
+        REQUIRE(meta.has_value());
+
+        auto measure_decay_db = [&](float gamma_hz) -> float {
+            tonemap::SpectrogramConfig cfg{};
+            cfg.transform_mode = tonemap::TransformMode::Wavelet;
+            cfg.wavelet_q = 24.0f;
+            cfg.wavelet_bins_per_octave = 48;
+            cfg.wavelet_vqt_gamma = gamma_hz;
+            auto conf = engine.configure(meta->doc_id, cfg);
+            REQUIRE(conf.has_value());
+            const auto& info = conf->lod_levels[0];
+            auto tile = engine.render_tile(meta->doc_id, conf->generation_id, 0, 0);
+            REQUIRE(tile.status == tonemap::TileStatus::Ok);
+            uint32_t w = 0, h = 0;
+            std::memcpy(&w, tile.payload.data() + 8, 4);
+            std::memcpy(&h, tile.payload.data() + 12, 4);
+            const double row_f = std::log(60.0 / info.freq_min_hz) / std::log(info.freq_max_hz / info.freq_min_hz) * (h - 1);
+            const uint32_t row60 = static_cast<uint32_t>(std::clamp<int>(static_cast<int>(std::lround(row_f)), 0, static_cast<int>(h - 1)));
+            const uint32_t x_center = static_cast<uint32_t>(std::clamp<int>(static_cast<int>(std::lround(1.0 / info.step_sec)), 0, static_cast<int>(w - 1)));
+            const uint32_t x_off = static_cast<uint32_t>(std::clamp<int>(static_cast<int>(std::lround(1.15 / info.step_sec)), 0, static_cast<int>(w - 1)));
+            uint16_t qc = 0, qo = 0;
+            std::memcpy(&qc, tile.payload.data() + 32 + (static_cast<size_t>(row60) * w + x_center) * 2, 2);
+            std::memcpy(&qo, tile.payload.data() + 32 + (static_cast<size_t>(row60) * w + x_off) * 2, 2);
+            return tonemap::decode_db(qc) - tonemap::decode_db(qo);
+        };
+
+        const float decay_cqt = measure_decay_db(0.0f);
+        const float decay_vqt = measure_decay_db(12.0f);
+        // VQT must suppress the 150 ms off-center smear by at least 20 dB more than Constant-Q!
+        REQUIRE((decay_vqt - decay_cqt) > 20.0f);
+
+        REQUIRE(engine.close_document(meta->doc_id));
+        std::error_code ec;
+        std::filesystem::remove(tmp, ec);
+    }
+}
