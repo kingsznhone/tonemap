@@ -96,11 +96,12 @@ struct TruePeakDetector {
     float max_l1_norm = 0.0f;
     std::vector<std::array<float, kTaps>> history;
     std::vector<int> write_pos;
+    std::vector<int> hot_countdown;
     std::vector<float> ch_max_peak;
     float max_peak = 0.0f;
 
     explicit TruePeakDetector(uint32_t channels)
-        : history(channels), write_pos(channels, 0), ch_max_peak(channels, 0.0f) {
+        : history(channels), write_pos(channels, 0), hot_countdown(channels, 0), ch_max_peak(channels, 0.0f) {
         for (auto& h : history) h.fill(0.0f);
         const double inv_i0_beta = 1.0 / bessel_i0(kKaiserBeta);
         const double half_span = static_cast<double>(kTaps) * 0.5;
@@ -139,19 +140,25 @@ struct TruePeakDetector {
         write_pos[ch] = wp;
 
         const float abs_s = std::abs(sample);
-        if (abs_s > ch_max_peak[ch]) ch_max_peak[ch] = abs_s;
-        if (abs_s > max_peak) max_peak = abs_s;
-
-        // Exact Holder inequality bound: max_p |sum(h * phase_p)| <= max(|h|) * max_l1_norm
-        float ring_max = 0.0f;
-        for (int i = 0; i < kTaps; ++i) {
-            const float a = std::abs(h[i]);
-            if (a > ring_max) ring_max = a;
+        float ch_peak = ch_max_peak[ch];
+        if (abs_s > ch_peak) {
+            ch_peak = abs_s;
+            ch_max_peak[ch] = ch_peak;
+            if (ch_peak > max_peak) max_peak = ch_peak;
         }
-        const float ch_peak = ch_max_peak[ch];
-        if (ring_max * max_l1_norm <= ch_peak) {
+
+        // O(1) exact Holder inequality pruning:
+        // Any sample pushed at time t remains inside the kTaps ring buffer for [t, t + kTaps - 1].
+        // Because ch_max_peak[ch] is monotonically non-decreasing, if every sample that entered the
+        // current window satisfied |s| * max_l1_norm <= ch_max_peak[ch] at insertion time, then
+        // max(|h|) * max_l1_norm <= ch_max_peak[ch] holds mathematically with bit-identical accuracy.
+        if (abs_s * max_l1_norm > ch_peak) {
+            hot_countdown[ch] = kTaps;
+        }
+        if (hot_countdown[ch] <= 0) {
             return;
         }
+        --hot_countdown[ch];
 
         // Oldest sample sits at wp; iterate chronologically without copying history
         for (int p = 0; p < kNumPhases; ++p) {
@@ -163,8 +170,11 @@ struct TruePeakDetector {
                 idx = (idx + 1 == kTaps) ? 0 : (idx + 1);
             }
             const float a = std::abs(acc);
-            if (a > ch_max_peak[ch]) ch_max_peak[ch] = a;
-            if (a > max_peak) max_peak = a;
+            if (a > ch_peak) ch_peak = a;
+        }
+        if (ch_peak > ch_max_peak[ch]) {
+            ch_max_peak[ch] = ch_peak;
+            if (ch_peak > max_peak) max_peak = ch_peak;
         }
     }
 
@@ -452,42 +462,105 @@ std::optional<AudioMetrics> compute_audio_metrics(
     std::vector<double> right_spec_acc(ch >= 2 ? env_bins : 0, 0.0);
     uint64_t avg_spec_frames = 0;
     std::vector<float> env_buf;
-    std::vector<float> side_env_buf;
     std::vector<float> left_env_buf;
     std::vector<float> right_env_buf;
-    env_buf.reserve(env_window);
+    std::vector<std::array<float, 2>> fft_l;
+    if (ch != 2) {
+        env_buf.reserve(env_window);
+    }
     if (ch >= 2) {
-        side_env_buf.reserve(env_window);
         left_env_buf.reserve(env_window);
         right_env_buf.reserve(env_window);
+        fft_l.resize(env_bins);
     }
     uint64_t env_skip_counter = 0;
 
-    auto process_env_frame = [&]() {
-        dsp::detail::execute_frame_db(
-            env_buf.data(), env_buf.size(), env_win, env_window, env_plan, env_fft_bufs, tmp_spec.data());
-        for (uint32_t k = 0; k < env_bins; ++k) {
-            if (tmp_spec[k] > peak_spec[k]) peak_spec[k] = tmp_spec[k];
-            avg_spec_acc[k] += static_cast<double>(tmp_spec[k]);
+    const float env_inv_gc = static_cast<float>(1.0 / std::max(env_win.coherent_gain, 1e-12));
+    const float env_inv_gc_sq = env_inv_gc * env_inv_gc;
+    const float env_inv_gc_two_sq = 4.0f * env_inv_gc_sq;
+    constexpr float kMinLinearPower = dsp::detail::kMinLinearAmp * dsp::detail::kMinLinearAmp;
+
+    auto execute_r2c_raw = [&](const float* samples, size_t available) {
+        const size_t copy_len = std::min<size_t>(available, env_win.weights.size());
+        for (size_t k = 0; k < copy_len; ++k) {
+            env_fft_bufs.in[k] = samples[k] * env_win.weights[k];
         }
-        if (ch >= 2 && side_env_buf.size() >= env_buf.size()) {
-            dsp::detail::execute_frame_db(
-                side_env_buf.data(), side_env_buf.size(), env_win, env_window, env_plan, env_fft_bufs, tmp_spec.data());
+        if (copy_len < env_window) {
+            std::memset(env_fft_bufs.in + copy_len, 0, (env_window - copy_len) * sizeof(float));
+        }
+        fftwf_execute_dft_r2c(env_plan, env_fft_bufs.in, env_fft_bufs.out);
+    };
+
+    auto process_env_frame = [&]() {
+        if (ch == 2) {
+            // Linearity of DFT: Mid = 0.5 * (L + R) and Side = 0.5 * (L - R) are computed
+            // directly in the complex frequency domain from just 2 R2C FFTs (L and R) instead of 4.
+            execute_r2c_raw(left_env_buf.data(), left_env_buf.size());
+            std::memcpy(fft_l.data(), env_fft_bufs.out, static_cast<size_t>(env_bins) * sizeof(std::array<float, 2>));
+            execute_r2c_raw(right_env_buf.data(), right_env_buf.size());
+
             for (uint32_t k = 0; k < env_bins; ++k) {
-                if (tmp_spec[k] > peak_side_spec[k]) peak_side_spec[k] = tmp_spec[k];
-                side_spec_acc[k] += static_cast<double>(tmp_spec[k]);
+                const float sc_sq = (k == 0 || k + 1 == env_bins) ? env_inv_gc_sq : env_inv_gc_two_sq;
+                const float l_re = fft_l[k][0];
+                const float l_im = fft_l[k][1];
+                const float r_re = env_fft_bufs.out[k][0];
+                const float r_im = env_fft_bufs.out[k][1];
+                const float m_re = 0.5f * (l_re + r_re);
+                const float m_im = 0.5f * (l_im + r_im);
+                const float s_re = 0.5f * (l_re - r_re);
+                const float s_im = 0.5f * (l_im - r_im);
+
+                const float m_db = 10.0f * std::log10(std::max((m_re * m_re + m_im * m_im) * sc_sq, kMinLinearPower));
+                const float s_db = 10.0f * std::log10(std::max((s_re * s_re + s_im * s_im) * sc_sq, kMinLinearPower));
+                const float l_db = 10.0f * std::log10(std::max((l_re * l_re + l_im * l_im) * sc_sq, kMinLinearPower));
+                const float r_db = 10.0f * std::log10(std::max((r_re * r_re + r_im * r_im) * sc_sq, kMinLinearPower));
+
+                if (m_db > peak_spec[k]) peak_spec[k] = m_db;
+                avg_spec_acc[k] += static_cast<double>(m_db);
+                if (s_db > peak_side_spec[k]) peak_side_spec[k] = s_db;
+                side_spec_acc[k] += static_cast<double>(s_db);
+                if (l_db > peak_left_spec[k]) peak_left_spec[k] = l_db;
+                left_spec_acc[k] += static_cast<double>(l_db);
+                if (r_db > peak_right_spec[k]) peak_right_spec[k] = r_db;
+                right_spec_acc[k] += static_cast<double>(r_db);
             }
+        } else {
             dsp::detail::execute_frame_db(
-                left_env_buf.data(), left_env_buf.size(), env_win, env_window, env_plan, env_fft_bufs, tmp_spec.data());
+                env_buf.data(), env_buf.size(), env_win, env_window, env_plan, env_fft_bufs, tmp_spec.data());
             for (uint32_t k = 0; k < env_bins; ++k) {
-                if (tmp_spec[k] > peak_left_spec[k]) peak_left_spec[k] = tmp_spec[k];
-                left_spec_acc[k] += static_cast<double>(tmp_spec[k]);
+                if (tmp_spec[k] > peak_spec[k]) peak_spec[k] = tmp_spec[k];
+                avg_spec_acc[k] += static_cast<double>(tmp_spec[k]);
             }
-            dsp::detail::execute_frame_db(
-                right_env_buf.data(), right_env_buf.size(), env_win, env_window, env_plan, env_fft_bufs, tmp_spec.data());
-            for (uint32_t k = 0; k < env_bins; ++k) {
-                if (tmp_spec[k] > peak_right_spec[k]) peak_right_spec[k] = tmp_spec[k];
-                right_spec_acc[k] += static_cast<double>(tmp_spec[k]);
+            if (ch > 2 && left_env_buf.size() >= env_buf.size()) {
+                // Multichannel: mono is average of all channels; reuse FFT(L) and FFT(R) to derive Side.
+                execute_r2c_raw(left_env_buf.data(), left_env_buf.size());
+                std::memcpy(
+                    fft_l.data(), env_fft_bufs.out, static_cast<size_t>(env_bins) * sizeof(std::array<float, 2>));
+                execute_r2c_raw(right_env_buf.data(), right_env_buf.size());
+
+                for (uint32_t k = 0; k < env_bins; ++k) {
+                    const float sc_sq = (k == 0 || k + 1 == env_bins) ? env_inv_gc_sq : env_inv_gc_two_sq;
+                    const float l_re = fft_l[k][0];
+                    const float l_im = fft_l[k][1];
+                    const float r_re = env_fft_bufs.out[k][0];
+                    const float r_im = env_fft_bufs.out[k][1];
+                    const float s_re = 0.5f * (l_re - r_re);
+                    const float s_im = 0.5f * (l_im - r_im);
+
+                    const float s_db =
+                        10.0f * std::log10(std::max((s_re * s_re + s_im * s_im) * sc_sq, kMinLinearPower));
+                    const float l_db =
+                        10.0f * std::log10(std::max((l_re * l_re + l_im * l_im) * sc_sq, kMinLinearPower));
+                    const float r_db =
+                        10.0f * std::log10(std::max((r_re * r_re + r_im * r_im) * sc_sq, kMinLinearPower));
+
+                    if (s_db > peak_side_spec[k]) peak_side_spec[k] = s_db;
+                    side_spec_acc[k] += static_cast<double>(s_db);
+                    if (l_db > peak_left_spec[k]) peak_left_spec[k] = l_db;
+                    left_spec_acc[k] += static_cast<double>(l_db);
+                    if (r_db > peak_right_spec[k]) peak_right_spec[k] = r_db;
+                    right_spec_acc[k] += static_cast<double>(r_db);
+                }
             }
         }
         ++avg_spec_frames;
@@ -608,33 +681,49 @@ std::optional<AudioMetrics> compute_audio_metrics(
 
             // Envelope spectrum sampling (mono/mid + stereo side L-R + L/R)
             if (env_skip_counter == 0) {
-                env_buf.push_back(mono);
-                if (ch >= 2) {
-                    side_env_buf.push_back(0.5f * (planes[0][i] - planes[1][i]));
+                if (ch == 2) {
                     left_env_buf.push_back(planes[0][i]);
                     right_env_buf.push_back(planes[1][i]);
-                }
-                if (env_buf.size() >= env_window) {
-                    process_env_frame();
-                    if (env_hop < env_window) {
-                        const size_t keep = static_cast<size_t>(env_window - env_hop);
-                        std::memmove(env_buf.data(), env_buf.data() + env_hop, keep * sizeof(float));
-                        env_buf.resize(keep);
-                        if (ch >= 2) {
-                            std::memmove(side_env_buf.data(), side_env_buf.data() + env_hop, keep * sizeof(float));
-                            side_env_buf.resize(keep);
+                    if (left_env_buf.size() >= env_window) {
+                        process_env_frame();
+                        if (env_hop < env_window) {
+                            const size_t keep = static_cast<size_t>(env_window - env_hop);
                             std::memmove(left_env_buf.data(), left_env_buf.data() + env_hop, keep * sizeof(float));
                             left_env_buf.resize(keep);
                             std::memmove(right_env_buf.data(), right_env_buf.data() + env_hop, keep * sizeof(float));
                             right_env_buf.resize(keep);
+                            env_skip_counter = 0;
+                        } else {
+                            left_env_buf.clear();
+                            right_env_buf.clear();
+                            env_skip_counter = env_hop - env_window;
                         }
-                        env_skip_counter = 0;
-                    } else {
-                        env_buf.clear();
-                        side_env_buf.clear();
-                        left_env_buf.clear();
-                        right_env_buf.clear();
-                        env_skip_counter = env_hop - env_window;
+                    }
+                } else {
+                    env_buf.push_back(mono);
+                    if (ch > 2) {
+                        left_env_buf.push_back(planes[0][i]);
+                        right_env_buf.push_back(planes[1][i]);
+                    }
+                    if (env_buf.size() >= env_window) {
+                        process_env_frame();
+                        if (env_hop < env_window) {
+                            const size_t keep = static_cast<size_t>(env_window - env_hop);
+                            std::memmove(env_buf.data(), env_buf.data() + env_hop, keep * sizeof(float));
+                            env_buf.resize(keep);
+                            if (ch > 2) {
+                                std::memmove(left_env_buf.data(), left_env_buf.data() + env_hop, keep * sizeof(float));
+                                left_env_buf.resize(keep);
+                                std::memmove(right_env_buf.data(), right_env_buf.data() + env_hop, keep * sizeof(float));
+                                right_env_buf.resize(keep);
+                            }
+                            env_skip_counter = 0;
+                        } else {
+                            env_buf.clear();
+                            left_env_buf.clear();
+                            right_env_buf.clear();
+                            env_skip_counter = env_hop - env_window;
+                        }
                     }
                 }
             } else {
@@ -652,10 +741,12 @@ std::optional<AudioMetrics> compute_audio_metrics(
     tp.flush();
 
     // Flush short files (< env_window) or final trailing tail so peak/avg envelopes never miss end transients
-    if (!env_buf.empty() && (avg_spec_frames == 0 || env_buf.size() >= env_window / 4u)) {
-        env_buf.resize(env_window, 0.0f);
+    const size_t tail_len = (ch == 2) ? left_env_buf.size() : env_buf.size();
+    if (tail_len > 0 && (avg_spec_frames == 0 || tail_len >= env_window / 4u)) {
+        if (ch != 2) {
+            env_buf.resize(env_window, 0.0f);
+        }
         if (ch >= 2) {
-            side_env_buf.resize(env_window, 0.0f);
             left_env_buf.resize(env_window, 0.0f);
             right_env_buf.resize(env_window, 0.0f);
         }

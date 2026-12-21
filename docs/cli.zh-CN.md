@@ -18,14 +18,14 @@
 
 ```bash
 tonemap version
-# 输出示例：Tonemap 1.1.0
+# 输出示例：Tonemap 1.1.1
 
 tonemap version --pretty
 ```
 
 ```json
 {
-  "version": "1.1.0",
+  "version": "1.1.1",
   "backend": {
     "kind": "vulkan_discrete",
     "device": "NVIDIA GeForce RTX 4080",
@@ -109,7 +109,7 @@ tonemap info ./album -r --pretty -o inventory.json
 
 ```json
 {
-  "version": "1.1.0",
+  "version": "1.1.1",
   "command": "info",
   "count": 1,
   "results": [
@@ -296,7 +296,7 @@ tonemap render mix.wav -o chorus_pan.png --channel stereo_pan --bpo 96 --wavelet
 ```json
 {
   "ok": true,
-  "version": "1.1.0",
+  "version": "1.1.1",
   "command": "render",
   "input": "D:\\audio\\Studio_Master_96kHz.flac",
   "output": "spec.png",

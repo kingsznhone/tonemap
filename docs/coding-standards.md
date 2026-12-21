@@ -57,7 +57,7 @@
 - [x] `web`: Svelte 5 + Tailwind v4 + WebGL2 渲染器（6 套色板、Mel/线性/对数刻度、立体声声像着色、实时相位示波器、2D 断面 Tilt+冻结、48 px 合一导览轨、谐波游标、框选测量尺 HUD、sRGB 所见即所得 PNG 导出）
 - [x] 8 语种国际化与「关于 Tonemap」弹窗、统一版本控制（`VERSION` + `TONEMAP_VERSION`）、静态单 EXE / MSIX 打包与 Agent Skill
 
-### Phase 2 — v1.1.0（已完成，当前基准 `VERSION = 1.1.0`）
+### Phase 2 — v1.1.0 / v1.1.1（已完成，当前基准 `VERSION = 1.1.1`）
 - [x] **Vulkan Compute 硬件计算核心与异步预热**：`volk` 动态探测（独显 → 核显 → CPU FFTW3 兜底，拒绝软渲染与 Dozen）、`VkFFT` + 8 个内嵌 GLSL 450 着色器全引擎加速、`Engine::prewarm_compute_backend()` 启动异步预热、以及 **GPU Direct-FFT 稀疏粗 LOD 0/1 快路径**（`~10–25 ms/tile`）
 - [x] **全频段双边界 VQT 与 2D 时频重分配默认开启**：4 档单调 VQT（`0/6/12/20 Hz` + `sr_oct` 跨倍频程连续包络）、`48/72/96 BPO`（默认 `72`）、$Q \in \{12, 24, 36, 48\}$，完整覆盖 Wavelet / STFT / Multi-Res 2D 重分配与 Per-LOD 自适应窗长
 - [x] **广播级计量合规（55/55 实验室校准通过）**：ITU-R BS.1770-4 Stage 2 精确 `(1, -2, 1)` 分子、5.0/5.1 环绕加权、EBU Tech 3342 LRA、8× 24 抽头 Kaiser 多相 True Peak（含精确 Hölder L1 剪枝）、逐声道指标与削波声道掩码

@@ -1,6 +1,6 @@
 # Tonemap 后续规划备忘录（Roadmap & Backlog）
 
-本文档用于记录 Tonemap 在 **v1.1.0** 之后的潜在演进方向与功能想法。  
+本文档用于记录 Tonemap 在 **v1.1.1** 之后的潜在演进方向与功能想法。  
 **说明**：以下条目均为候选规划与工程备忘，不承诺具体发布版本号或排期，未来将视实际使用需求、架构契合度与社区反馈按需筛选落地。
 
 ---
@@ -62,4 +62,5 @@
 ## 已发布里程碑记录
 
 - **v1.0.0**：C++20 / FFmpeg / FFTW3 / WebView2 / WebGL2 桌面端与 `tonemap` CLI、SSWT / Wavelet / Multi-Res / STFT、Hi-Res 无损鉴伪、矢量示波器与带通独听。
-- **v1.1.0（当前版本）**：Vulkan Compute 自动探测与异步预热、GPU Direct-FFT 稀疏粗 LOD 0/1 快路径、全频段双边界 VQT + 72 BPO + 2D 时频重分配默认开启、3 列空间声道监听矩阵与 `WASDX` 快捷键、底部对齐电平表与 2D 断面目标参考斜率线、EBU R128 LRA 与分声道峰值/削波、**55/55 实验室声学校准（含官方 EBU Tech 3341/3342 100% 合规与 8× 24 抽头 Kaiser True Peak）**、CLI 对齐以及全栈模块化重构。
+- **v1.1.0**：Vulkan Compute 自动探测与异步预热、GPU Direct-FFT 稀疏粗 LOD 0/1 快路径、全频段双边界 VQT + 72 BPO + 2D 时频重分配默认开启、3 列空间声道监听矩阵与 `WASDX` 快捷键、底部对齐电平表与 2D 断面目标参考斜率线、EBU R128 LRA 与分声道峰值/削波、**55/55 实验室声学校准（含官方 EBU Tech 3341/3342 100% 合规与 8× 24 抽头 Kaiser True Peak）**、CLI 对齐以及全栈模块化重构。
+- **v1.1.1（当前版本）**：全栈稳定性与审计加固——确定性 `Engine::shutdown()` 与宿主 `weak_ptr` 生命周期守卫、Vulkan 持久命令缓冲复用与 3 s 有限围栏超时、`ensure_buf` 1.5× 扩容修复、长音频 FLAC 尾部 sparse seek 校验与安全回退、首次 `Alt+Drag` 带通保留与 `doc_id` 校验、慢 RPC 移出 WebView2 UI 线程 + `scope_worker` 过期帧丢弃、短文件早到 metrics 缓冲与全路径异步序列校验、`SharedFrameCache` 引用计数独立取消、TileManager 联合内存账本与 512 MB 硬上限、空闲 rAF 自动休眠、True Peak EOF FIR 延迟 flush 与完整 CI 门禁。
