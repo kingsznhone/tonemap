@@ -122,20 +122,37 @@ float mapScreenYToHz(float y) {
   }
 }
 
+vec2 sampleDbPanHorizLinear(float u, float v) {
+  vec2 clampedUv = clamp(vec2(u, v), vec2(0.0), vec2(1.0));
+  float px = clampedUv.x * (u_texSize.x - 1.0);
+  float x0 = floor(px);
+  float x1 = min(x0 + 1.0, u_texSize.x - 1.0);
+  float fx = px - x0;
+  float py = floor(clampedUv.y * (u_texSize.y - 1.0) + 0.5);
+
+  vec2 invSize = 1.0 / u_texSize;
+  float vv = (py + 0.5) * invSize.y;
+  vec4 t0 = texture(u_tileTex, vec2((x0 + 0.5) * invSize.x, vv));
+  vec4 t1 = texture(u_tileTex, vec2((x1 + 0.5) * invSize.x, vv));
+
+  float db = mix(decodeRG8Db(t0.rg), decodeRG8Db(t1.rg), fx);
+  float pan = mix(t0.b, t1.b, fx) * 2.0 - 1.0;
+  return vec2(db, pan);
+}
+
 vec2 sampleDbPanPeakFiltered(float u, float v, float dv) {
   float texelSpan = dv * u_texSize.y;
   if (texelSpan <= 1.5) {
     return sampleDbPanBilinear(vec2(u, v));
   }
-  // Peak-preserving multi-tap vertical filter prevents 1-bin reassigned ridges from flickering
-  // or disappearing when high-height linear STFT tiles (4097-16385 rows) map onto shorter viewports.
-  int taps = clamp(int(ceil(texelSpan)), 2, 7);
-  float halfDv = 0.5 * dv;
+  // Peak-preserving multi-tap vertical filter using 2-tap horizontal interpolation (<= 10 fetches/px)
+  // prevents 1-bin reassigned ridges from flickering while staying fast during 120-240 fps dragging.
+  int taps = clamp(int(ceil(texelSpan)), 2, 5);
   vec2 best = vec2(-160.0, 0.0);
-  for (int i = 0; i < 7; i++) {
+  for (int i = 0; i < 5; i++) {
     if (i >= taps) break;
     float frac = (float(i) + 0.5) / float(taps) - 0.5;
-    vec2 sp = sampleDbPanBilinear(vec2(u, clamp(v + frac * (2.0 * halfDv), 0.0, 1.0)));
+    vec2 sp = sampleDbPanHorizLinear(u, clamp(v + frac * dv, 0.0, 1.0));
     if (sp.x > best.x) {
       best = sp;
     }

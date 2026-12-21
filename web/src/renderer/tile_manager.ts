@@ -45,6 +45,15 @@ export type TileFetcher = (
 ) => Promise<ParsedTile | null>;
 
 const MAX_GPU_CACHE_BYTES = 256 * 1024 * 1024; // 256 MB GPU LRU cache
+// Bound concurrent native tile fetches so rapid panning drops stale tiles in JS before
+// saturating the C++ WorkerPool with off-screen work.
+const MAX_CONCURRENT_FETCHES = 6;
+
+interface PendingTile {
+  lod: number;
+  tileX: number;
+  priority: number; // lower = higher priority
+}
 
 export class TileManager {
   private readonly gl: WebGL2RenderingContext;
@@ -54,6 +63,7 @@ export class TileManager {
 
   private readonly cache = new Map<string, GpuTile>();
   private readonly inflight = new Map<string, AbortController>();
+  private readonly pending = new Map<string, PendingTile>();
   private readonly playheadKeys = new Set<string>();
   private readonly visibleKeys = new Set<string>();
   private cacheBytes = 0;
@@ -192,7 +202,7 @@ export class TileManager {
     if (curTile) {
       curTile.lastUsedFrame = this.frameCounter;
     } else {
-      this.enqueueFetch(rtaLod, tx, curKey);
+      this.enqueueFetch(rtaLod, tx, curKey, 50);
     }
 
     // Look ahead to the next tile once > 65% through the current tile for zero-gap transitions
@@ -203,7 +213,7 @@ export class TileManager {
       if (nextTile) {
         nextTile.lastUsedFrame = this.frameCounter;
       } else {
-        this.enqueueFetch(rtaLod, tx + 1, nextKey);
+        this.enqueueFetch(rtaLod, tx + 1, nextKey, 55);
       }
     }
   }
@@ -247,16 +257,19 @@ export class TileManager {
           drawTiles.push(cached);
         }
       } else {
-        this.enqueueFetch(0, tx, key);
+        this.enqueueFetch(0, tx, key, tx);
       }
     }
 
-    // Request visible range + 1-tile prefetch margin at targetLod
+    // Request visible range + 1-tile prefetch margin at targetLod (center visible tiles prioritized first)
     if (targetLod > 0) {
       const info = this.lodLevels[targetLod]!;
       const tileDur = info.tileWidth * info.stepSec;
-      const minTx = Math.max(0, Math.floor(tStart / tileDur) - 1);
-      const maxTx = Math.min(info.numTiles - 1, Math.floor(tEnd / tileDur) + 1);
+      const visMinTx = Math.max(0, Math.floor(tStart / tileDur));
+      const visMaxTx = Math.min(info.numTiles - 1, Math.floor(tEnd / tileDur));
+      const minTx = Math.max(0, visMinTx - 1);
+      const maxTx = Math.min(info.numTiles - 1, visMaxTx + 1);
+      const centerTx = 0.5 * (visMinTx + visMaxTx);
 
       // Draw any cached intermediate coarse tiles first, then targetLod on top
       for (let lod = 1; lod < targetLod; lod++) {
@@ -284,18 +297,28 @@ export class TileManager {
             drawTiles.push(cached);
           }
         } else {
-          this.enqueueFetch(targetLod, tx, key);
+          const isVisible = tx >= visMinTx && tx <= visMaxTx;
+          const dist = Math.abs(tx - centerTx);
+          const priority = (isVisible ? 10 : 100) + dist;
+          this.enqueueFetch(targetLod, tx, key, priority, false);
         }
       }
     }
 
-    // Abort in-flight tiles that have scrolled out of viewport + prefetch margin
+    // Drop stale queued tiles before they ever reach C++ and abort off-screen in-flight tiles
+    for (const key of this.pending.keys()) {
+      if (!wantedKeys.has(key)) {
+        this.pending.delete(key);
+      }
+    }
     for (const [key, ctrl] of this.inflight.entries()) {
       if (!wantedKeys.has(key)) {
         ctrl.abort();
         this.inflight.delete(key);
       }
     }
+
+    this.pumpQueue();
 
     return { targetLod, drawTiles };
   }
@@ -427,13 +450,41 @@ export class TileManager {
   }
 
   private abortAllInflight(): void {
+    this.pending.clear();
     for (const ctrl of this.inflight.values()) {
       ctrl.abort();
     }
     this.inflight.clear();
   }
 
-  private enqueueFetch(lod: number, tileX: number, key: string): void {
+  private enqueueFetch(lod: number, tileX: number, key: string, priority = 10, pumpNow = true): void {
+    if (this.inflight.has(key)) return;
+    const prev = this.pending.get(key);
+    if (!prev || priority < prev.priority) {
+      this.pending.set(key, { lod, tileX, priority });
+    }
+    if (pumpNow) {
+      this.pumpQueue();
+    }
+  }
+
+  private pumpQueue(): void {
+    while (this.inflight.size < MAX_CONCURRENT_FETCHES && this.pending.size > 0) {
+      let bestKey: string | null = null;
+      let bestItem: PendingTile | null = null;
+      for (const [k, item] of this.pending.entries()) {
+        if (!bestItem || item.priority < bestItem.priority) {
+          bestKey = k;
+          bestItem = item;
+        }
+      }
+      if (!bestKey || !bestItem) break;
+      this.pending.delete(bestKey);
+      this.startFetch(bestItem.lod, bestItem.tileX, bestKey);
+    }
+  }
+
+  private startFetch(lod: number, tileX: number, key: string): void {
     if (this.inflight.has(key)) return;
 
     const docId = this.docId;
@@ -445,18 +496,18 @@ export class TileManager {
       .then((parsed) => {
         if (this.inflight.get(key) !== ctrl) return;
         this.inflight.delete(key);
-        if (ctrl.signal.aborted) return;
-        if (!parsed || this.docId !== docId || this.generationId !== gen) {
-          return;
+        if (!ctrl.signal.aborted && parsed && this.docId === docId && this.generationId === gen &&
+            parsed.generationId === gen && parsed.width > 0 && parsed.height > 0) {
+          this.uploadTile(key, docId, gen, lod, tileX, parsed);
+          this.onTileReady(lod);
         }
-        if (parsed.generationId !== gen || parsed.width === 0 || parsed.height === 0) {
-          return;
-        }
-        this.uploadTile(key, docId, gen, lod, tileX, parsed);
-        this.onTileReady(lod);
+        this.pumpQueue();
       })
       .catch((err: unknown) => {
-        if (this.inflight.get(key) === ctrl) this.inflight.delete(key);
+        if (this.inflight.get(key) === ctrl) {
+          this.inflight.delete(key);
+          this.pumpQueue();
+        }
         if (err instanceof DOMException && err.name === "AbortError") {
           return;
         }

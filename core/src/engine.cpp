@@ -140,8 +140,10 @@ private:
                 std::unique_lock<std::mutex> lock(mutex_);
                 cv_.wait(lock, [this]() { return stopping_ || !queue_.empty(); });
                 if (stopping_ && queue_.empty()) return;
-                task = std::move(queue_.front());
-                queue_.pop_front();
+                // LIFO scheduling ensures the most recently requested (currently visible) tiles
+                // compute immediately instead of waiting behind scrolled-off stale drag tiles.
+                task = std::move(queue_.back());
+                queue_.pop_back();
             }
             if (task) {
                 task();

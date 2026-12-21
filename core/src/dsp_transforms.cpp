@@ -299,7 +299,7 @@ std::optional<RenderedTile> compute_tile_stft_reassigned(
     // Coarse overview LODs (sub_frames > 1) automatically fall back to 1D FSST so peak-pooling never drops energy.
     const bool enable_time = (sub_frames == 1u);
     const double max_time_shift_cols = std::clamp(
-        0.35 * static_cast<double>(win_len) / static_cast<double>(step_samples), 1.0, 12.0);
+        0.35 * static_cast<double>(win_len) / static_cast<double>(step_samples), 1.0, 8.0);
     const int64_t halo = enable_time ? static_cast<int64_t>(std::ceil(max_time_shift_cols)) : 0;
 
     const int64_t first_center = static_cast<int64_t>(col_start) * step_samples;
@@ -328,15 +328,17 @@ std::optional<RenderedTile> compute_tile_stft_reassigned(
     tile.header.step_sec = info.step_sec;
     tile.quantized_db.resize(static_cast<size_t>(width) * static_cast<size_t>(bins));
 
-    const double inv_gc = 1.0 / std::max(rwin.base.coherent_gain, 1e-12);
-    const double pow_scale_edge = inv_gc * inv_gc;
-    const double pow_scale_int = 4.0 * pow_scale_edge;
-    const double dk_factor = static_cast<double>(fft_size) / kTwoPi;
-    const double inv_step_samples = 1.0 / static_cast<double>(step_samples);
-    const double max_bin_shift = std::max(2.5, 2.5 * static_cast<double>(cfg.zero_pad_factor));
+    const float inv_gc = static_cast<float>(1.0 / std::max(rwin.base.coherent_gain, 1e-12));
+    const float pow_scale_edge = inv_gc * inv_gc;
+    const float pow_scale_int = 4.0f * pow_scale_edge;
+    const float dk_factor = static_cast<float>(static_cast<double>(fft_size) / kTwoPi);
+    const float inv_step_samples = static_cast<float>(1.0 / static_cast<double>(step_samples));
+    const float inv_enbw_f = static_cast<float>(rwin.inv_enbw);
+    const float max_bin_shift = static_cast<float>(std::max(2.5, 2.5 * static_cast<double>(cfg.zero_pad_factor)));
+    const float max_time_shift_f = static_cast<float>(max_time_shift_cols);
     constexpr float kMinPower = 1e-16f;
 
-    std::vector<std::array<float, 2>> vg, vdg, vtg;
+    std::vector<std::array<float, 2>> vg, vdg;
 
     if (enable_time) {
         const size_t total_px = static_cast<size_t>(width) * static_cast<size_t>(bins);
@@ -351,30 +353,41 @@ std::optional<RenderedTile> compute_tile_stft_reassigned(
             const int64_t col_center = (static_cast<int64_t>(col_start) + rel_x) * step_samples;
             run_centered_r2c_complex(pcm.data(), pcm.size(), read_start, col_center, rwin.base.weights, fft_size, plan, bufs, vg);
             run_centered_r2c_complex(pcm.data(), pcm.size(), read_start, col_center, rwin.deriv, fft_size, plan, bufs, vdg);
-            run_centered_r2c_complex(pcm.data(), pcm.size(), read_start, col_center, rwin.ramp, fft_size, plan, bufs, vtg);
+            // Execute 3rd FFT (time-ramp) directly into bufs.out without an extra copy
+            {
+                const int64_t rel = (col_center - half_win) - read_start;
+                for (uint32_t i = 0; i < win_len; ++i) {
+                    const int64_t idx = rel + static_cast<int64_t>(i);
+                    const float sample = (idx >= 0 && static_cast<size_t>(idx) < pcm.size()) ? pcm[idx] : 0.0f;
+                    bufs.in[i] = sample * rwin.ramp[i];
+                }
+                if (win_len < fft_size) {
+                    std::memset(bufs.in + win_len, 0, (fft_size - win_len) * sizeof(float));
+                }
+                fftwf_execute_dft_r2c(plan, bufs.in, bufs.out);
+            }
 
             const bool in_tile = (rel_x >= 0 && rel_x < static_cast<int64_t>(width));
             const size_t ux = in_tile ? static_cast<size_t>(rel_x) : 0u;
 
             for (uint32_t k = 0; k < bins; ++k) {
-                const double re_g = vg[k][0];
-                const double im_g = vg[k][1];
-                const double mag2 = re_g * re_g + im_g * im_g;
-                const double p_scale = (k == 0u || k + 1u == bins) ? pow_scale_edge : pow_scale_int;
-                const float p_raw = static_cast<float>(mag2 * p_scale);
+                const float re_g = vg[k][0];
+                const float im_g = vg[k][1];
+                const float mag2 = re_g * re_g + im_g * im_g;
+                const float p_scale = (k == 0u || k + 1u == bins) ? pow_scale_edge : pow_scale_int;
+                const float p_raw = mag2 * p_scale;
                 if (in_tile) {
                     raw_power[static_cast<size_t>(k) * width + ux] = p_raw;
                 }
                 if (p_raw <= 1e-14f) continue;
 
-                const double inv_mag2 = 1.0 / mag2;
-                const double dk_raw = dk_factor * (static_cast<double>(vdg[k][0]) * im_g - static_cast<double>(vdg[k][1]) * re_g) * inv_mag2;
-                const double dk = std::clamp(dk_raw, -max_bin_shift, max_bin_shift);
-                const double dt_samples = (static_cast<double>(vtg[k][0]) * re_g + static_cast<double>(vtg[k][1]) * im_g) * inv_mag2;
-                const double dx = std::clamp(dt_samples * inv_step_samples, -max_time_shift_cols, max_time_shift_cols);
+                const float inv_mag2 = 1.0f / mag2;
+                const float dk_raw = dk_factor * (vdg[k][0] * im_g - vdg[k][1] * re_g) * inv_mag2;
+                const float dk = std::clamp(dk_raw, -max_bin_shift, max_bin_shift);
+                const float dt_samples = (bufs.out[k][0] * re_g + bufs.out[k][1] * im_g) * inv_mag2;
+                const float dx = std::clamp(dt_samples * inv_step_samples, -max_time_shift_f, max_time_shift_f);
 
-                const float p_norm = static_cast<float>(static_cast<double>(p_raw) * rwin.inv_enbw);
-                scatter_bilinear_2d(sq_power, width, bins, static_cast<double>(rel_x) + dx, static_cast<double>(k) + dk, p_norm);
+                scatter_bilinear_2d(sq_power, width, bins, static_cast<double>(rel_x) + dx, static_cast<double>(k) + dk, p_raw * inv_enbw_f);
             }
         }
 
@@ -400,25 +413,36 @@ std::optional<RenderedTile> compute_tile_stft_reassigned(
             const double frac = (static_cast<double>(s) + 0.5) / static_cast<double>(sub_frames) - 0.5;
             const int64_t sub_center = col_center + static_cast<int64_t>(std::llround(frac * static_cast<double>(step_samples)));
             run_centered_r2c_complex(pcm.data(), pcm.size(), read_start, sub_center, rwin.base.weights, fft_size, plan, bufs, vg);
-            run_centered_r2c_complex(pcm.data(), pcm.size(), read_start, sub_center, rwin.deriv, fft_size, plan, bufs, vdg);
+            {
+                const int64_t rel = (sub_center - half_win) - read_start;
+                for (uint32_t i = 0; i < win_len; ++i) {
+                    const int64_t idx = rel + static_cast<int64_t>(i);
+                    const float sample = (idx >= 0 && static_cast<size_t>(idx) < pcm.size()) ? pcm[idx] : 0.0f;
+                    bufs.in[i] = sample * rwin.deriv[i];
+                }
+                if (win_len < fft_size) {
+                    std::memset(bufs.in + win_len, 0, (fft_size - win_len) * sizeof(float));
+                }
+                fftwf_execute_dft_r2c(plan, bufs.in, bufs.out);
+            }
 
             std::fill(raw_col.begin(), raw_col.end(), 0.0f);
             std::fill(sq_col.begin(), sq_col.end(), 0.0f);
             for (uint32_t k = 0; k < bins; ++k) {
-                const double re_g = vg[k][0];
-                const double im_g = vg[k][1];
-                const double mag2 = re_g * re_g + im_g * im_g;
-                const double p_scale = (k == 0u || k + 1u == bins) ? pow_scale_edge : pow_scale_int;
-                const float p_raw = static_cast<float>(mag2 * p_scale);
+                const float re_g = vg[k][0];
+                const float im_g = vg[k][1];
+                const float mag2 = re_g * re_g + im_g * im_g;
+                const float p_scale = (k == 0u || k + 1u == bins) ? pow_scale_edge : pow_scale_int;
+                const float p_raw = mag2 * p_scale;
                 raw_col[k] = p_raw;
                 if (p_raw <= 1e-14f) continue;
 
-                const double dk_raw = dk_factor * (static_cast<double>(vdg[k][0]) * im_g - static_cast<double>(vdg[k][1]) * re_g) / mag2;
-                const double ty = std::clamp(static_cast<double>(k) + std::clamp(dk_raw, -max_bin_shift, max_bin_shift), 0.0, static_cast<double>(bins - 1u));
-                const uint32_t y0 = static_cast<uint32_t>(std::floor(ty));
+                const float dk_raw = dk_factor * (bufs.out[k][0] * im_g - bufs.out[k][1] * re_g) / mag2;
+                const float ty = std::clamp(static_cast<float>(k) + std::clamp(dk_raw, -max_bin_shift, max_bin_shift), 0.0f, static_cast<float>(bins - 1u));
+                const uint32_t y0 = static_cast<uint32_t>(ty);
                 const uint32_t y1 = std::min(y0 + 1u, bins - 1u);
-                const float fy = static_cast<float>(ty - static_cast<double>(y0));
-                const float p_norm = static_cast<float>(static_cast<double>(p_raw) * rwin.inv_enbw);
+                const float fy = ty - static_cast<float>(y0);
+                const float p_norm = p_raw * inv_enbw_f;
                 sq_col[y0] += p_norm * (1.0f - fy);
                 sq_col[y1] += p_norm * fy;
             }
@@ -474,7 +498,7 @@ std::optional<RenderedTile> compute_tile_multires(
     const bool use_reassign = cfg.reassigned_2d;
     const bool enable_time = use_reassign && (sub_frames == 1u);
     const double max_time_shift_cols = std::clamp(
-        0.35 * static_cast<double>(max_win) / static_cast<double>(step_samples), 1.0, 12.0);
+        0.35 * static_cast<double>(max_win) / static_cast<double>(step_samples), 1.0, 8.0);
     const int64_t halo = enable_time ? static_cast<int64_t>(std::ceil(max_time_shift_cols)) : 0;
 
     const int64_t first_center = static_cast<int64_t>(col_start) * step_samples;
@@ -631,14 +655,29 @@ std::optional<RenderedTile> compute_tile_multires(
         k_end[b] = last_nz;
         const double zp_b = static_cast<double>(band_ffts[b]) / static_cast<double>(std::max(1u, band_wins[b]));
         band_max_dk[b] = std::max(2.5, 2.5 * zp_b);
-        band_max_dx[b] = std::clamp(0.35 * static_cast<double>(band_wins[b]) / static_cast<double>(step_samples), 1.0, 12.0);
+        band_max_dx[b] = std::clamp(0.35 * static_cast<double>(band_wins[b]) / static_cast<double>(step_samples), 1.0, 8.0);
         band_to_out_y[b] = static_cast<double>(max_fft) / static_cast<double>(band_ffts[b]);
     }
 
-    const double inv_step_samples = 1.0 / static_cast<double>(step_samples);
+    const float inv_step_samples = static_cast<float>(1.0 / static_cast<double>(step_samples));
     constexpr float kMinPower = 1e-16f;
-    std::array<std::vector<float>, 3> band_db_raw;
-    std::vector<std::array<float, 2>> vg, vdg, vtg;
+    // Blend linear power directly for the 12% raw bed (eliminates millions of sqrt/log10/pow calls per tile!)
+    std::array<std::vector<float>, 3> band_pow_raw;
+    std::vector<std::array<float, 2>> vg, vdg;
+
+    auto exec_window_inplace = [&](int64_t center_sample, const std::vector<float>& weights, uint32_t b_fft, fftwf_plan b_plan) {
+        const uint32_t wlen = static_cast<uint32_t>(weights.size());
+        const int64_t rel = (center_sample - static_cast<int64_t>(wlen / 2u)) - read_start;
+        for (uint32_t i = 0; i < wlen; ++i) {
+            const int64_t idx = rel + static_cast<int64_t>(i);
+            const float sample = (idx >= 0 && static_cast<size_t>(idx) < pcm.size()) ? pcm[idx] : 0.0f;
+            bufs.in[i] = sample * weights[i];
+        }
+        if (wlen < b_fft) {
+            std::memset(bufs.in + wlen, 0, (b_fft - wlen) * sizeof(float));
+        }
+        fftwf_execute_dft_r2c(b_plan, bufs.in, bufs.out);
+    };
 
     if (enable_time) {
         const size_t total_px = static_cast<size_t>(width) * static_cast<size_t>(bins);
@@ -655,62 +694,64 @@ std::optional<RenderedTile> compute_tile_multires(
             const size_t ux = in_tile ? static_cast<size_t>(rel_x) : 0u;
 
             for (size_t b = 0; b < 3; ++b) {
+                const int64_t band_halo = static_cast<int64_t>(std::ceil(band_max_dx[b]));
+                if (!in_tile && (rel_x < -band_halo || rel_x >= static_cast<int64_t>(width) + band_halo)) {
+                    continue;
+                }
                 const uint32_t b_fft = band_ffts[b];
                 const uint32_t b_bins = b_fft / 2u + 1u;
                 const auto& rw = rwins[b];
+                const float inv_gc = static_cast<float>(1.0 / std::max(rw.base.coherent_gain, 1e-12));
+                const float pow_scale_edge = inv_gc * inv_gc;
+                const float pow_scale_int = 4.0f * pow_scale_edge;
+
                 run_centered_r2c_complex(pcm.data(), pcm.size(), read_start, col_center, rw.base.weights, b_fft, plans[b], bufs, vg);
                 if (in_tile) {
-                    band_db_raw[b].resize(b_bins);
-                    const double inv_gc = 1.0 / std::max(rw.base.coherent_gain, 1e-12);
+                    band_pow_raw[b].resize(b_bins);
                     for (uint32_t k = 0; k < b_bins; ++k) {
-                        const double sc = (k == 0u || k + 1u == b_bins) ? inv_gc : (2.0 * inv_gc);
-                        const double amp = std::sqrt(static_cast<double>(vg[k][0]) * vg[k][0] + static_cast<double>(vg[k][1]) * vg[k][1]) * sc;
-                        band_db_raw[b][k] = static_cast<float>(20.0 * std::log10(std::max(amp, static_cast<double>(kMinLinearAmp))));
+                        const float sc = (k == 0u || k + 1u == b_bins) ? pow_scale_edge : pow_scale_int;
+                        band_pow_raw[b][k] = (vg[k][0] * vg[k][0] + vg[k][1] * vg[k][1]) * sc;
                     }
                 }
                 if (k_begin[b] >= k_end[b]) continue;
 
                 run_centered_r2c_complex(pcm.data(), pcm.size(), read_start, col_center, rw.deriv, b_fft, plans[b], bufs, vdg);
-                run_centered_r2c_complex(pcm.data(), pcm.size(), read_start, col_center, rw.ramp, b_fft, plans[b], bufs, vtg);
+                exec_window_inplace(col_center, rw.ramp, b_fft, plans[b]);
 
-                const double inv_gc = 1.0 / std::max(rw.base.coherent_gain, 1e-12);
-                const double pow_scale_edge = inv_gc * inv_gc;
-                const double pow_scale_int = 4.0 * pow_scale_edge;
-                const double dk_factor = static_cast<double>(b_fft) / kTwoPi;
-                const double max_dk = band_max_dk[b];
-                const double max_dx = band_max_dx[b];
+                const float dk_factor = static_cast<float>(static_cast<double>(b_fft) / kTwoPi);
+                const float max_dk = static_cast<float>(band_max_dk[b]);
+                const float max_dx = static_cast<float>(band_max_dx[b]);
                 const double y_scale = band_to_out_y[b];
+                const float inv_enbw_f = static_cast<float>(rw.inv_enbw);
 
                 for (uint32_t k = k_begin[b]; k < k_end[b]; ++k) {
                     const float bw = band_weights[b][k];
                     if (bw <= 1e-5f) continue;
-                    const double re_g = vg[k][0];
-                    const double im_g = vg[k][1];
-                    const double mag2 = re_g * re_g + im_g * im_g;
-                    const double p_scale = (k == 0u || k + 1u == b_bins) ? pow_scale_edge : pow_scale_int;
-                    const double p_raw = mag2 * p_scale;
-                    if (p_raw <= 1e-14) continue;
+                    const float re_g = vg[k][0];
+                    const float im_g = vg[k][1];
+                    const float mag2 = re_g * re_g + im_g * im_g;
+                    const float p_scale = (k == 0u || k + 1u == b_bins) ? pow_scale_edge : pow_scale_int;
+                    const float p_raw = mag2 * p_scale;
+                    if (p_raw <= 1e-14f) continue;
 
-                    const double inv_mag2 = 1.0 / mag2;
-                    const double dk_raw = dk_factor * (static_cast<double>(vdg[k][0]) * im_g - static_cast<double>(vdg[k][1]) * re_g) * inv_mag2;
-                    const double dk = std::clamp(dk_raw, -max_dk, max_dk);
-                    const double dt_samples = (static_cast<double>(vtg[k][0]) * re_g + static_cast<double>(vtg[k][1]) * im_g) * inv_mag2;
-                    const double dx = std::clamp(dt_samples * inv_step_samples, -max_dx, max_dx);
+                    const float inv_mag2 = 1.0f / mag2;
+                    const float dk_raw = dk_factor * (vdg[k][0] * im_g - vdg[k][1] * re_g) * inv_mag2;
+                    const float dk = std::clamp(dk_raw, -max_dk, max_dk);
+                    const float dt_samples = (bufs.out[k][0] * re_g + bufs.out[k][1] * im_g) * inv_mag2;
+                    const float dx = std::clamp(dt_samples * inv_step_samples, -max_dx, max_dx);
 
-                    const double ty = (static_cast<double>(k) + dk) * y_scale;
-                    const float p_norm = static_cast<float>(p_raw * rw.inv_enbw * static_cast<double>(bw));
-                    scatter_bilinear_2d(sq_power, width, bins, static_cast<double>(rel_x) + dx, ty, p_norm);
+                    const double ty = (static_cast<double>(k) + static_cast<double>(dk)) * y_scale;
+                    scatter_bilinear_2d(sq_power, width, bins, static_cast<double>(rel_x) + dx, ty, p_raw * inv_enbw_f * bw);
                 }
             }
 
             if (in_tile) {
                 for (uint32_t k = 0; k < bins; ++k) {
                     const auto& bl = blend_lut[k];
-                    const float v0 = sample_band_interp(band_db_raw[bl.b0], bl.pos0);
-                    const float db = (bl.b0 == bl.b1)
+                    const float v0 = sample_band_interp(band_pow_raw[bl.b0], bl.pos0);
+                    raw_power[static_cast<size_t>(k) * width + ux] = (bl.b0 == bl.b1)
                         ? v0
-                        : (v0 + (sample_band_interp(band_db_raw[bl.b1], bl.pos1) - v0) * bl.t);
-                    raw_power[static_cast<size_t>(k) * width + ux] = static_cast<float>(std::pow(10.0, static_cast<double>(db) * 0.1));
+                        : (v0 + (sample_band_interp(band_pow_raw[bl.b1], bl.pos1) - v0) * bl.t);
                 }
             }
         }
@@ -723,7 +764,7 @@ std::optional<RenderedTile> compute_tile_multires(
         return tile;
     }
 
-    // Coarse LOD 3-band 1D FSST fallback
+    // Coarse LOD 3-band 1D FSST fallback (pure linear-power blending, zero sqrt/log10/pow roundtrip)
     std::vector<float> sq_col(bins, 0.0f);
     std::vector<float> col_db(bins, kDbMin);
     for (uint32_t x = 0; x < width; ++x) {
@@ -740,39 +781,39 @@ std::optional<RenderedTile> compute_tile_multires(
                 const uint32_t b_fft = band_ffts[b];
                 const uint32_t b_bins = b_fft / 2u + 1u;
                 const auto& rw = rwins[b];
+                const float inv_gc = static_cast<float>(1.0 / std::max(rw.base.coherent_gain, 1e-12));
+                const float pow_scale_edge = inv_gc * inv_gc;
+                const float pow_scale_int = 4.0f * pow_scale_edge;
+
                 run_centered_r2c_complex(pcm.data(), pcm.size(), read_start, sub_center, rw.base.weights, b_fft, plans[b], bufs, vg);
-                band_db_raw[b].resize(b_bins);
-                const double inv_gc = 1.0 / std::max(rw.base.coherent_gain, 1e-12);
+                band_pow_raw[b].resize(b_bins);
                 for (uint32_t k = 0; k < b_bins; ++k) {
-                    const double sc = (k == 0u || k + 1u == b_bins) ? inv_gc : (2.0 * inv_gc);
-                    const double amp = std::sqrt(static_cast<double>(vg[k][0]) * vg[k][0] + static_cast<double>(vg[k][1]) * vg[k][1]) * sc;
-                    band_db_raw[b][k] = static_cast<float>(20.0 * std::log10(std::max(amp, static_cast<double>(kMinLinearAmp))));
+                    const float sc = (k == 0u || k + 1u == b_bins) ? pow_scale_edge : pow_scale_int;
+                    band_pow_raw[b][k] = (vg[k][0] * vg[k][0] + vg[k][1] * vg[k][1]) * sc;
                 }
                 if (k_begin[b] >= k_end[b]) continue;
 
-                run_centered_r2c_complex(pcm.data(), pcm.size(), read_start, sub_center, rw.deriv, b_fft, plans[b], bufs, vdg);
-                const double pow_scale_edge = inv_gc * inv_gc;
-                const double pow_scale_int = 4.0 * pow_scale_edge;
-                const double dk_factor = static_cast<double>(b_fft) / kTwoPi;
-                const double max_dk = band_max_dk[b];
-                const double y_scale = band_to_out_y[b];
+                exec_window_inplace(sub_center, rw.deriv, b_fft, plans[b]);
+                const float dk_factor = static_cast<float>(static_cast<double>(b_fft) / kTwoPi);
+                const float max_dk = static_cast<float>(band_max_dk[b]);
+                const float y_scale = static_cast<float>(band_to_out_y[b]);
+                const float inv_enbw_f = static_cast<float>(rw.inv_enbw);
 
                 for (uint32_t k = k_begin[b]; k < k_end[b]; ++k) {
                     const float bw = band_weights[b][k];
                     if (bw <= 1e-5f) continue;
-                    const double re_g = vg[k][0];
-                    const double im_g = vg[k][1];
-                    const double mag2 = re_g * re_g + im_g * im_g;
-                    const double p_scale = (k == 0u || k + 1u == b_bins) ? pow_scale_edge : pow_scale_int;
-                    const double p_raw = mag2 * p_scale;
-                    if (p_raw <= 1e-14) continue;
+                    const float re_g = vg[k][0];
+                    const float im_g = vg[k][1];
+                    const float mag2 = re_g * re_g + im_g * im_g;
+                    const float p_raw = band_pow_raw[b][k];
+                    if (p_raw <= 1e-14f) continue;
 
-                    const double dk_raw = dk_factor * (static_cast<double>(vdg[k][0]) * im_g - static_cast<double>(vdg[k][1]) * re_g) / mag2;
-                    const double ty = std::clamp((static_cast<double>(k) + std::clamp(dk_raw, -max_dk, max_dk)) * y_scale, 0.0, static_cast<double>(bins - 1u));
-                    const uint32_t y0 = static_cast<uint32_t>(std::floor(ty));
+                    const float dk_raw = dk_factor * (bufs.out[k][0] * im_g - bufs.out[k][1] * re_g) / mag2;
+                    const float ty = std::clamp((static_cast<float>(k) + std::clamp(dk_raw, -max_dk, max_dk)) * y_scale, 0.0f, static_cast<float>(bins - 1u));
+                    const uint32_t y0 = static_cast<uint32_t>(ty);
                     const uint32_t y1 = std::min(y0 + 1u, bins - 1u);
-                    const float fy = static_cast<float>(ty - static_cast<double>(y0));
-                    const float p_norm = static_cast<float>(p_raw * rw.inv_enbw * static_cast<double>(bw));
+                    const float fy = ty - static_cast<float>(y0);
+                    const float p_norm = p_raw * inv_enbw_f * bw;
                     sq_col[y0] += p_norm * (1.0f - fy);
                     sq_col[y1] += p_norm * fy;
                 }
@@ -780,11 +821,10 @@ std::optional<RenderedTile> compute_tile_multires(
 
             for (uint32_t k = 0; k < bins; ++k) {
                 const auto& bl = blend_lut[k];
-                const float v0 = sample_band_interp(band_db_raw[bl.b0], bl.pos0);
-                const float raw_db = (bl.b0 == bl.b1)
+                const float v0 = sample_band_interp(band_pow_raw[bl.b0], bl.pos0);
+                const float p_raw = (bl.b0 == bl.b1)
                     ? v0
-                    : (v0 + (sample_band_interp(band_db_raw[bl.b1], bl.pos1) - v0) * bl.t);
-                const float p_raw = static_cast<float>(std::pow(10.0, static_cast<double>(raw_db) * 0.1));
+                    : (v0 + (sample_band_interp(band_pow_raw[bl.b1], bl.pos1) - v0) * bl.t);
                 const float blended = 0.88f * sq_col[k] + 0.12f * p_raw;
                 const float db = 10.0f * std::log10(std::max(blended, kMinPower));
                 if (db > col_db[k]) col_db[k] = db;

@@ -82,3 +82,29 @@ test("adaptive STFT LOD selection aligns to CSS width so HiDPI scaling does not 
   const r200 = m200.requestVisibleTiles(0, 3.0, 2400, 1200);
   assert.equal(r100.targetLod, r200.targetLod);
 });
+
+test("TileManager caps concurrent fetches and drops scrolled-off pending tiles before calling fetcher", () => {
+  const launched = [];
+  const manager = new TileManager(
+    { MAX_TEXTURE_SIZE: 1, getParameter: () => 16384 },
+    (docId, gen, lod, tileX) => {
+      launched.push(`${lod}:${tileX}`);
+      return new Promise(() => {});
+    },
+    () => {},
+  );
+  manager.setDocument("doc-throttle", 1, [
+    { lod: 0, tileWidth: 512, tileHeight: 257, numTiles: 2, totalColumns: 1000, stepSec: 0.1 },
+    { lod: 1, tileWidth: 512, tileHeight: 257, numTiles: 20, totalColumns: 10000, stepSec: 0.01 },
+  ]);
+
+  // Visible span [10s, 36s] at LOD 1 (tileDur = 5.12s): tiles 1..7 + LOD 0 (2 tiles) = 9 wanted tiles
+  manager.requestVisibleTiles(10, 36, 1200, 1200);
+  // Concurrency cap bounds native in-flight fetches to 6
+  assert.equal(manager.stats.inflightCount, 6);
+  // LOD 0 tiles and center visible tiles must launch before off-screen prefetch margin tiles
+  assert.ok(launched.includes("0:0"));
+  assert.ok(launched.includes("0:1"));
+  assert.ok(launched.includes("1:4"));
+  assert.ok(!launched.includes("1:0"));
+});
