@@ -6,6 +6,7 @@ import type { Viewport } from "./viewport";
 export interface DragVisualState {
   active: boolean;
   isZoom: boolean;
+  isTimeOnly: boolean;
   startX: number;
   startY: number;
   curX: number;
@@ -205,14 +206,18 @@ export class OverlayLayer {
       }
     }
 
-    // Active drag selection rectangle (Shift+Drag box zoom or Alt+Drag solo/loop)
+    // Active drag selection rectangle (Shift+Drag box zoom, Alt+Drag solo/loop, or Ctrl+Drag time-only)
     if (drag.active) {
       const rx = plot.x + Math.min(drag.startX, drag.curX);
-      const ry = plot.y + Math.min(drag.startY, drag.curY);
+      const ry = drag.isTimeOnly ? plot.y : plot.y + Math.min(drag.startY, drag.curY);
       const rw = Math.abs(drag.curX - drag.startX);
-      const rh = Math.abs(drag.curY - drag.startY);
-      ctx.fillStyle = drag.isZoom ? "rgba(245, 158, 11, 0.15)" : "rgba(56, 189, 248, 0.16)";
-      ctx.strokeStyle = drag.isZoom ? "#f59e0b" : "#38bdf8";
+      const rh = drag.isTimeOnly ? plot.h : Math.abs(drag.curY - drag.startY);
+      ctx.fillStyle = drag.isZoom
+        ? "rgba(245, 158, 11, 0.15)"
+        : drag.isTimeOnly
+          ? "rgba(52, 211, 153, 0.14)"
+          : "rgba(56, 189, 248, 0.16)";
+      ctx.strokeStyle = drag.isZoom ? "#f59e0b" : drag.isTimeOnly ? "#34d399" : "#38bdf8";
       ctx.lineWidth = 1.5;
       ctx.fillRect(rx, ry, rw, rh);
       ctx.strokeRect(rx, ry, rw, rh);
@@ -259,14 +264,16 @@ export class OverlayLayer {
         timeExtra = `  •  ${formatTimeSec(t0, false)}–${formatTimeSec(t1, false)}`;
       }
       const line1 = `Δt ${formatDeltaSec(dt)}${timeExtra}`;
-      const line2 = `Δf ${formatFreqHz(df)}${formatIntervalSpan(fLo, fHi)}  (${formatFreqHz(fLo)}–${formatFreqHz(fHi)})`;
+      const line2 = drag.isTimeOnly
+        ? ""
+        : `Δf ${formatFreqHz(df)}${formatIntervalSpan(fLo, fHi)}  (${formatFreqHz(fLo)}–${formatFreqHz(fHi)})`;
 
       ctx.font = "500 11px 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       const padX = 10;
-      const boxW = Math.max(ctx.measureText(line1).width, ctx.measureText(line2).width) + padX * 2;
-      const boxH = 40;
+      const boxW = Math.max(ctx.measureText(line1).width, line2 ? ctx.measureText(line2).width : 0) + padX * 2;
+      const boxH = line2 ? 40 : 24;
       const anchorX = plot.x + drag.curX;
       const anchorY = plot.y + drag.curY;
       let bx = drag.curX >= drag.startX ? anchorX + 12 : anchorX - boxW - 12;
@@ -277,17 +284,23 @@ export class OverlayLayer {
       if (by < plot.y + 6) by = plot.y + 6;
 
       ctx.fillStyle = "rgba(11, 13, 18, 0.92)";
-      ctx.strokeStyle = drag.isZoom ? "rgba(245, 158, 11, 0.6)" : "rgba(56, 189, 248, 0.6)";
+      ctx.strokeStyle = drag.isZoom
+        ? "rgba(245, 158, 11, 0.6)"
+        : drag.isTimeOnly
+          ? "rgba(52, 211, 153, 0.6)"
+          : "rgba(56, 189, 248, 0.6)";
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.roundRect(bx, by, boxW, boxH, 6);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = drag.isZoom ? "#fbbf24" : "#38bdf8";
-      ctx.fillText(line1, bx + padX, by + 13);
-      ctx.fillStyle = "#f8fafc";
-      ctx.fillText(line2, bx + padX, by + 28);
+      ctx.fillStyle = drag.isZoom ? "#fbbf24" : drag.isTimeOnly ? "#34d399" : "#38bdf8";
+      ctx.fillText(line1, bx + padX, line2 ? by + 13 : by + 12);
+      if (line2) {
+        ctx.fillStyle = "#f8fafc";
+        ctx.fillText(line2, bx + padX, by + 28);
+      }
     }
 
     // Crosshair lines + optional Harmonic Cursor (1/2f, 2f..8f) + floating HUD pill (hidden while dragging ruler)

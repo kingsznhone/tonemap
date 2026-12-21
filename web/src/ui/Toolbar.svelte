@@ -3,7 +3,7 @@
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import Pause from "@lucide/svelte/icons/pause";
   import Play from "@lucide/svelte/icons/play";
-  import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
+  import Repeat from "@lucide/svelte/icons/repeat";
   import ZoomIn from "@lucide/svelte/icons/zoom-in";
   import ZoomOut from "@lucide/svelte/icons/zoom-out";
   import type { AudioDocumentMeta, FrequencyScale } from "../bridge/protocol";
@@ -14,7 +14,7 @@
   interface Props {
     doc: AudioDocumentMeta | null;
     playing: boolean;
-    hasSolo: boolean;
+    loopEnabled: boolean;
     freqScale: FrequencyScale;
     stereoPanMode: boolean;
     showHarmonics: boolean;
@@ -25,7 +25,7 @@
     onOpen: () => void;
     onExport: () => void;
     onTogglePlay: () => void;
-    onClearSolo: () => void;
+    onToggleLoop: () => void;
     onSetScale: (scale: FrequencyScale) => void;
     onZoomIn: () => void;
     onZoomOut: () => void;
@@ -42,7 +42,7 @@
   let {
     doc,
     playing,
-    hasSolo,
+    loopEnabled,
     freqScale,
     stereoPanMode,
     showHarmonics,
@@ -53,7 +53,7 @@
     onOpen,
     onExport,
     onTogglePlay,
-    onClearSolo,
+    onToggleLoop,
     onSetScale,
     onZoomIn,
     onZoomOut,
@@ -68,15 +68,6 @@
   }: Props = $props();
 
   let toolbarEl: HTMLDivElement | undefined;
-
-  // Derived file badge automatically stays in sync with BOTH doc changes AND language switches!
-  const fileBadgeText = $derived.by(() => {
-    if (!doc) return i18n.t("file.none");
-    const name = doc.filePath.split(/[\\/]/).pop() ?? doc.filePath;
-    const bit = doc.bitDepth > 0 ? ` ${doc.bitDepth}-bit` : "";
-    const kbps = doc.bitrate > 0 ? ` ${Math.round(doc.bitrate / 1000)} kbps` : "";
-    return `${name} • ${doc.codec.toUpperCase()} ${(doc.sampleRate / 1000).toFixed(1)} kHz ${doc.channels}ch${bit}${kbps}`;
-  });
 
   // Roving tabindex fallback ONLY when native focusgroup is unsupported
   $effect(() => {
@@ -143,19 +134,20 @@
     aria-controls="spectrogram-overlay"
   >
     <div role="group" class="inline-flex items-center gap-1" aria-label={i18n.t("toolbar.group.file")}>
-      <button type="button" class={btnPrimary} title={i18n.t("btn.open.tip")} onclick={onOpen}>
+      <button type="button" class={btnPrimary} aria-label={i18n.t("btn.open")} title={i18n.t("btn.open.tip")} onclick={onOpen}>
         <FolderOpen size={15} aria-hidden="true" />
-        <span>{i18n.t("btn.open")}</span>
+        <span class="hidden lg:inline">{i18n.t("btn.open")}</span>
       </button>
       <button
         type="button"
         class={btnDefault}
         aria-disabled={!doc}
+        aria-label={i18n.t("btn.export")}
         title={i18n.t("btn.export.tip")}
         onclick={() => doc && onExport()}
       >
         <Download size={15} aria-hidden="true" />
-        <span>{i18n.t("btn.export")}</span>
+        <span class="hidden lg:inline">{i18n.t("btn.export")}</span>
       </button>
     </div>
 
@@ -179,13 +171,13 @@
       </button>
       <button
         type="button"
-        class={`${btnDefault} ${hasSolo ? "!border-sky-400/70 !bg-sky-400/15 !text-sky-200" : ""}`}
-        aria-disabled={!hasSolo}
-        aria-label={i18n.t("btn.clearLoop.aria")}
-        title={i18n.t("btn.clearLoop.tip")}
-        onclick={() => hasSolo && onClearSolo()}
+        class={`${btnDefault} ${loopEnabled ? "!border-sky-400/70 !bg-sky-400/15 !text-sky-200" : ""}`}
+        aria-pressed={loopEnabled}
+        aria-label={i18n.t("btn.loop.aria")}
+        title={i18n.t("btn.loop.tip")}
+        onclick={onToggleLoop}
       >
-        <RotateCcw size={15} aria-hidden="true" />
+        <Repeat size={15} aria-hidden="true" />
       </button>
     </div>
 
@@ -273,10 +265,7 @@
     </div>
   </div>
 
-  <div class="flex items-center gap-1.5 shrink-0 min-w-0">
-    <div class="text-[12.5px] text-slate-400 max-w-80 truncate mr-1" title={doc?.filePath ?? ""}>
-      {fileBadgeText}
-    </div>
+  <div class="flex items-center gap-1.5 shrink-0">
     <LanguageMenu onSelect={onSelectLocale} />
     <AboutDialog />
   </div>

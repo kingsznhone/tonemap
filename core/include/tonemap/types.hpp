@@ -180,12 +180,20 @@ struct AudioAuthenticity {
     double ultrasonic_peak_db = -160.0;
 };
 
+struct ChannelAudioMetrics {
+    double true_peak_dbfs = -160.0;
+    double sample_peak_dbfs = -160.0;
+    uint64_t clipped_samples = 0;
+};
+
 struct AudioMetrics {
     std::string doc_id;
     double integrated_lufs = -70.0;
+    double loudness_range_lu = 0.0;
     double true_peak_dbfs = -160.0;
     double dr_score = 0.0;
     uint64_t clipped_samples = 0;
+    std::vector<ChannelAudioMetrics> channel_metrics;
     std::vector<float> peak_spectrum_db;
     std::vector<float> peak_side_spectrum_db;
     std::vector<float> peak_left_spectrum_db;

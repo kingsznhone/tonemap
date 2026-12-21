@@ -4,15 +4,18 @@
   import { ScopeSamplingGate, scopeResponseMatches } from "../renderer/ScopeSampling";
   import type { StereoScopeFrame } from "../bridge/protocol";
   import { i18n } from "../i18n/i18n.svelte";
+  import SectionHeader from "./SectionHeader.svelte";
 
   interface Props {
     docId: string | null;
     playing: boolean;
+    collapsed: boolean;
+    onToggleCollapse: () => void;
     getSampleTime: () => number;
     fetchScope: (docId: string, timeSec: number, signal?: AbortSignal) => Promise<StereoScopeFrame | null>;
   }
 
-  let { docId, playing, getSampleTime, fetchScope }: Props = $props();
+  let { docId, playing, collapsed, onToggleCollapse, getSampleTime, fetchScope }: Props = $props();
 
   let canvasEl: HTMLCanvasElement;
   let correlation = $state<number | null>(null);
@@ -134,30 +137,33 @@
   );
 </script>
 
-<section class="pb-3.5 mb-3.5 border-b border-slate-400/15 flex flex-col gap-2">
-  <div class="flex items-center justify-between">
-    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400 m-0">{i18n.t("scope.title")}</h2>
-    <span class={`text-[12px] font-mono font-semibold ${corrColor}`}>
-      {correlation !== null ? `${correlation >= 0 ? "+" : ""}${correlation.toFixed(2)}` : "—"}
-    </span>
-  </div>
+<section class={`border-b border-slate-400/15 flex flex-col gap-2 ${collapsed ? "pb-2.5 mb-2.5" : "pb-3.5 mb-3.5"}`}>
+  <SectionHeader title={i18n.t("scope.title")} {collapsed} onToggle={onToggleCollapse}>
+    {#snippet badge()}
+      <span class={`text-[12px] font-mono font-semibold ${corrColor}`}>
+        {correlation !== null ? `${correlation >= 0 ? "+" : ""}${correlation.toFixed(2)}` : "—"}
+      </span>
+    {/snippet}
+  </SectionHeader>
 
-  <div class="w-full aspect-square max-h-[184px] mx-auto rounded-lg overflow-hidden border border-slate-400/15 bg-[#0b0e15]">
-    <canvas bind:this={canvasEl} class="block w-full h-full" aria-label="Stereo Lissajous vectorscope"></canvas>
-  </div>
-
-  <!-- Phase correlation bar (-1 .. 0 .. +1) -->
-  <div>
-    <div class="relative h-1.5 rounded-full bg-slate-800/90 overflow-hidden">
-      <div class="absolute top-0 bottom-0 left-1/2 w-px bg-slate-400/50 z-10"></div>
-      {#if correlation !== null}
-        <div class={`absolute top-0 bottom-0 transition-none ${corrBarColor}`} style={corrBarStyle}></div>
-      {/if}
+  <div class={collapsed ? "hidden" : "flex flex-col gap-2"}>
+    <div class="w-full aspect-square max-h-[184px] mx-auto rounded-lg overflow-hidden border border-slate-400/15 bg-[#0b0e15]">
+      <canvas bind:this={canvasEl} class="block w-full h-full" aria-label="Stereo Lissajous vectorscope"></canvas>
     </div>
-    <div class="flex justify-between text-[10.5px] font-mono text-slate-500 mt-1">
-      <span>-1</span>
-      <span>0</span>
-      <span>+1</span>
+
+    <!-- Phase correlation bar (-1 .. 0 .. +1) -->
+    <div>
+      <div class="relative h-1.5 rounded-full bg-slate-800/90 overflow-hidden">
+        <div class="absolute top-0 bottom-0 left-1/2 w-px bg-slate-400/50 z-10"></div>
+        {#if correlation !== null}
+          <div class={`absolute top-0 bottom-0 transition-none ${corrBarColor}`} style={corrBarStyle}></div>
+        {/if}
+      </div>
+      <div class="flex justify-between text-[10.5px] font-mono text-slate-500 mt-1">
+        <span>-1</span>
+        <span>0</span>
+        <span>+1</span>
+      </div>
     </div>
   </div>
 </section>

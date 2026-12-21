@@ -738,6 +738,7 @@ int run_native_host(Engine& engine, const HostOptions& options) {
                                 settings->put_AreDefaultScriptDialogsEnabled(TRUE);
                                 settings->put_AreDefaultContextMenusEnabled(FALSE);
                                 settings->put_IsStatusBarEnabled(FALSE);
+                                settings->put_IsZoomControlEnabled(FALSE);
                                 settings->put_AreDevToolsEnabled(TRUE);
                             }
 

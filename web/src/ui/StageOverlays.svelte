@@ -26,12 +26,17 @@
 
   const soloBannerLabel = $derived(
     soloBox
-      ? i18n.t("status.bandpassActive", {
-          f0: formatFreqHz(soloBox.f0),
-          f1: formatFreqHz(soloBox.f1),
-          t0: formatTimeSec(soloBox.t0, true),
-          t1: formatTimeSec(soloBox.t1, true),
-        })
+      ? soloBox.hasFreqBand
+        ? i18n.t("status.bandpassActive", {
+            f0: formatFreqHz(soloBox.f0),
+            f1: formatFreqHz(soloBox.f1),
+            t0: formatTimeSec(soloBox.t0, true),
+            t1: formatTimeSec(soloBox.t1, true),
+          })
+        : i18n.t("status.timeSelectActive", {
+            t0: formatTimeSec(soloBox.t0, true),
+            t1: formatTimeSec(soloBox.t1, true),
+          })
       : "",
   );
 </script>

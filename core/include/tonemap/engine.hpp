@@ -123,9 +123,11 @@ public:
     [[nodiscard]] PlaybackClockAnchor playback_play(
         const std::string& doc_id,
         std::optional<double> start_sec = std::nullopt,
-        std::optional<std::pair<double, double>> loop_range = std::nullopt);
+        std::optional<std::pair<double, double>> selection_range = std::nullopt,
+        std::optional<bool> loop_enabled = std::nullopt);
     [[nodiscard]] PlaybackClockAnchor playback_pause(const std::string& doc_id);
     [[nodiscard]] PlaybackClockAnchor playback_seek(const std::string& doc_id, double time_sec);
+    bool playback_set_loop_enabled(const std::string& doc_id, bool enabled);
     bool playback_set_bandpass(const std::string& doc_id, bool enabled, double low_hz, double high_hz);
     void playback_set_volume(float gain);
 

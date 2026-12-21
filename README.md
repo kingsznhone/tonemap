@@ -57,7 +57,7 @@
 - **Auto-Probed Vulkan Compute GPU Backend (with Zero-Dependency CPU Fallback)**
   - Automatically detects hardware GPUs at runtime via dynamic `volk` loading (**Discrete GPU → Integrated GPU → CPU FFTW3 fallback**, strictly filtering out software renderers and D3D12 translation layers) with zero external `vulkan-1.dll` dependency.
   - Powered by `VkFFT` + 8 embedded GLSL 450 compute shaders, delivering **10×–28× end-to-end speedups** on 2D Reassignment, Multi-Res STFT, and VQT Wavelet tiles, with a live hardware badge (`VK · <GPU>` / `CPU`) in the status bar.
-- **Four High-Precision Time-Frequency Engines (`Ctrl+1..4`)**
+- **High-Precision Wavelet & STFT Engines (`T` to toggle)**
   - **2D Reassigned Variable-Q Wavelet (VQT + 2D Reassignment, default)**: Combines ERB Variable-Q Morlet filtering (default `γ = 12 Hz` for crisp sub-100 Hz kick transients), close-zoom LOD 8–9 (`~0.24 ms`) with `±45 ms` physical-time halo, and **2D Time-Frequency Reassignment ON by default** (switchable to 1D SSWT or Smooth Morlet).
   - Also includes **3-Band Relative Multi-Resolution STFT** (`<750 Hz: 2×`, `750 Hz–3 kHz: 1×`, `>3 kHz: ½×`) and **Classic STFT** — with **Per-LOD zoom-adaptive window sizing** & **Auger–Flandrin 2D Reassignment** ON by default, sample-rate-normalized defaults, `128–32768` window sizes, up to **`8×` zero-padding (`262144` FFT)** via compact 2048-row Mel tiles, and 5 window functions.
 - **Zero-Latency WebGL2 GPU Tonemapping & Multi-Hour Recording Ready**

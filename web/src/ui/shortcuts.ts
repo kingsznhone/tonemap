@@ -1,12 +1,13 @@
-import type { FrequencyScale, TransformMode } from "../bridge/protocol";
+import type { FrequencyScale } from "../bridge/protocol";
 
 interface ShortcutHandlers {
   onEscape: () => boolean;
   onTogglePlay: () => void;
+  onToggleLoop: () => void;
   onOpen: () => void;
   onExport: () => void;
   onSetScale: (scale: FrequencyScale) => void;
-  onSetTransformMode: (mode: TransformMode) => void;
+  onToggleTransformFamily: () => void;
   onToggleHarmonics: () => void;
   onZoomTime: (factor: number) => void;
   onZoomFreq: (factor: number) => void;
@@ -32,6 +33,10 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       }
     };
 
+    const isPlusKey = ev.code === "Equal" || ev.code === "NumpadAdd" || ev.key === "+" || ev.key === "=";
+    const isMinusKey = ev.code === "Minus" || ev.code === "NumpadSubtract" || ev.key === "-" || ev.key === "_";
+    const isZeroKey = ev.code === "Digit0" || ev.code === "Numpad0" || ev.key === "0";
+
     if (ev.key === "Escape" && h.onEscape()) {
       ev.preventDefault();
       return;
@@ -46,31 +51,15 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
     } else if (ctrl && ev.key.toLowerCase() === "s") {
       ev.preventDefault();
       h.onExport();
-    } else if (ctrl && (ev.key === "ArrowUp" || ev.key === "+" || ev.key === "=")) {
+    } else if (ctrl && (ev.key === "ArrowUp" || isPlusKey)) {
       ev.preventDefault();
       h.onZoomFreq(0.65);
-    } else if (ctrl && (ev.key === "ArrowDown" || ev.key === "-")) {
+    } else if (ctrl && (ev.key === "ArrowDown" || isMinusKey)) {
       ev.preventDefault();
       h.onZoomFreq(1.55);
-    } else if (ctrl && ev.key === "0") {
+    } else if (ctrl && isZeroKey) {
       ev.preventDefault();
       h.onResetZoom();
-    } else if (ctrl && !ev.altKey && ev.key === "1") {
-      ev.preventDefault();
-      blurToolbarButton();
-      h.onSetTransformMode("reassigned");
-    } else if (ctrl && !ev.altKey && ev.key === "2") {
-      ev.preventDefault();
-      blurToolbarButton();
-      h.onSetTransformMode("wavelet");
-    } else if (ctrl && !ev.altKey && ev.key === "3") {
-      ev.preventDefault();
-      blurToolbarButton();
-      h.onSetTransformMode("stft");
-    } else if (ctrl && !ev.altKey && ev.key === "4") {
-      ev.preventDefault();
-      blurToolbarButton();
-      h.onSetTransformMode("multires");
     } else if (noMod && ev.key === "1") {
       blurToolbarButton();
       h.onSetScale("mel");
@@ -80,16 +69,24 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
     } else if (noMod && ev.key === "3") {
       blurToolbarButton();
       h.onSetScale("log");
+    } else if (noMod && ev.key.toLowerCase() === "t") {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onToggleTransformFamily();
     } else if (noMod && ev.key.toLowerCase() === "h") {
       blurToolbarButton();
       h.onToggleHarmonics();
-    } else if (noMod && ev.key === "0") {
+    } else if (noMod && ev.key.toLowerCase() === "r") {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onToggleLoop();
+    } else if (noMod && isZeroKey) {
       blurToolbarButton();
       h.onResetZoom();
-    } else if (noMod && (ev.key === "+" || ev.key === "=")) {
+    } else if (noMod && isPlusKey) {
       blurToolbarButton();
       h.onZoomTime(0.6);
-    } else if (noMod && ev.key === "-") {
+    } else if (noMod && isMinusKey) {
       blurToolbarButton();
       h.onZoomTime(1.65);
     }

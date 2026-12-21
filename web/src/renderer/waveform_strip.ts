@@ -34,10 +34,12 @@ export class OverviewStripLayer {
     end: number;
     loopStart: number | undefined;
     loopEnd: number | undefined;
+    showClips: boolean;
     plotX: number;
     plotW: number;
     dpr: number;
   } | null = null;
+  private lastShowClips = true;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -91,18 +93,21 @@ export class OverviewStripLayer {
     hovering: boolean,
     hoverTimeSec: number,
     sampleTimeSec: number,
+    showClips = true,
   ): void {
+    this.lastShowClips = showClips;
     const previous = this.backgroundState;
     if (!previous || previous.metrics !== metrics || previous.spec !== specCacheCanvas ||
         previous.mode !== mode || previous.hasDoc !== hasDoc || previous.duration !== viewport.durationSec ||
         previous.start !== viewport.tStart || previous.end !== viewport.tEnd ||
         previous.loopStart !== loopRange?.[0] || previous.loopEnd !== loopRange?.[1] ||
+        previous.showClips !== showClips ||
         previous.plotX !== plot.x || previous.plotW !== plot.w || previous.dpr !== dpr) {
-      this.rebuildBackground(plot, dpr, viewport, metrics, specCacheCanvas, mode, hasDoc, loopRange);
+      this.rebuildBackground(plot, dpr, viewport, metrics, specCacheCanvas, mode, hasDoc, loopRange, showClips);
       this.backgroundState = {
         metrics, spec: specCacheCanvas, mode, hasDoc, duration: viewport.durationSec,
         start: viewport.tStart, end: viewport.tEnd, loopStart: loopRange?.[0], loopEnd: loopRange?.[1],
-        plotX: plot.x, plotW: plot.w, dpr,
+        showClips, plotX: plot.x, plotW: plot.w, dpr,
       };
     }
     const ctx = this.ctx;
@@ -181,6 +186,7 @@ export class OverviewStripLayer {
     mode: OverviewMode,
     hasDoc: boolean,
     loopRange: [number, number] | null,
+    showClips: boolean,
   ): void {
     const ctx = this.bgCtx;
     const cw = this.canvas.width / dpr;
@@ -319,7 +325,7 @@ export class OverviewStripLayer {
     }
 
     // 5. Clipped transient crimson pins
-    const clips = metrics?.clippedTimesSec;
+    const clips = showClips ? metrics?.clippedTimesSec : undefined;
     if (clips && clips.length > 0) {
       ctx.strokeStyle = "rgba(244, 63, 94, 0.9)";
       ctx.fillStyle = "#f43f5e";
@@ -369,7 +375,7 @@ export class OverviewStripLayer {
     if (mx < 0 || mx > plot.w) return null;
 
     const dur = Math.max(0.05, viewport.durationSec);
-    const clips = metrics?.clippedTimesSec;
+    const clips = this.lastShowClips ? metrics?.clippedTimesSec : undefined;
     if (clips && clips.length > 0) {
       let bestDist = 7;
       let bestClip: number | null = null;

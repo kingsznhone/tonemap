@@ -10,15 +10,18 @@
     formatWindowDurationMs,
   } from "../bridge/protocol";
   import { i18n } from "../i18n/i18n.svelte";
+  import SectionHeader from "./SectionHeader.svelte";
 
   interface Props {
     stft: SpectrogramConfig;
     sampleRate: number;
     activeWindowSize: number;
+    collapsed: boolean;
+    onToggleCollapse: () => void;
     onChange: (patch: Partial<SpectrogramConfig>) => void;
   }
 
-  let { stft, sampleRate, activeWindowSize, onChange }: Props = $props();
+  let { stft, sampleRate, activeWindowSize, collapsed, onToggleCollapse, onChange }: Props = $props();
 
   const selectCls =
     "w-full px-2.5 py-2 rounded-md border border-slate-400/20 bg-elevated text-slate-100 text-[13px] focus-visible:outline-2 focus-visible:outline-sky-400";
@@ -144,25 +147,30 @@
   }
 </script>
 
-<section class="pb-3.5 mb-3.5 border-b border-slate-400/15">
-  <div class="flex items-center justify-between mb-3">
-    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400 m-0">{i18n.t("sec.stft")}</h2>
-    <span class={`text-[11px] font-semibold px-2 py-0.5 rounded border ${
-      isReassigned2d
-        ? "border-violet-400/55 bg-violet-500/20 text-violet-200"
-        : stft.transformMode === "reassigned"
-          ? "border-fuchsia-400/50 bg-fuchsia-400/15 text-fuchsia-200"
-          : stft.transformMode === "wavelet"
-            ? "border-sky-400/45 bg-sky-400/15 text-sky-200"
-            : stft.transformMode === "multires"
-              ? "border-emerald-400/45 bg-emerald-400/15 text-emerald-200"
-              : isAdaptive
-                ? "border-cyan-400/45 bg-cyan-400/15 text-cyan-200"
-                : "border-slate-400/20 bg-elevated text-slate-400"
-    }`}>
-      {badgeText}
-    </span>
+<section class={`border-b border-slate-400/15 ${collapsed ? "pb-2.5 mb-2.5" : "pb-3.5 mb-3.5"}`}>
+  <div class={collapsed ? "" : "mb-3"}>
+    <SectionHeader title={i18n.t("sec.stft")} {collapsed} onToggle={onToggleCollapse}>
+      {#snippet badge()}
+        <span class={`text-[11px] font-semibold px-2 py-0.5 rounded border ${
+          isReassigned2d
+            ? "border-violet-400/55 bg-violet-500/20 text-violet-200"
+            : stft.transformMode === "reassigned"
+              ? "border-fuchsia-400/50 bg-fuchsia-400/15 text-fuchsia-200"
+              : stft.transformMode === "wavelet"
+                ? "border-sky-400/45 bg-sky-400/15 text-sky-200"
+                : stft.transformMode === "multires"
+                  ? "border-emerald-400/45 bg-emerald-400/15 text-emerald-200"
+                  : isAdaptive
+                    ? "border-cyan-400/45 bg-cyan-400/15 text-cyan-200"
+                    : "border-slate-400/20 bg-elevated text-slate-400"
+        }`}>
+          {badgeText}
+        </span>
+      {/snippet}
+    </SectionHeader>
   </div>
+
+  {#if !collapsed}
 
   <!-- 2-Family Transform Engine Switcher: Wavelet | STFT -->
   <div class="mb-2.5">
@@ -483,4 +491,5 @@
       <option value={0.9375}>{i18n.t("opt.overlap9375")}</option>
     </select>
   </div>
+  {/if}
 </section>

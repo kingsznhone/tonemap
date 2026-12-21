@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { DEFAULT_PREFS, parsePrefsJson } from "../src/bridge/prefs.ts";
 import {
   clampZeroPadForWindow,
   defaultStftWindowSize,
@@ -9,6 +10,7 @@ import {
   formatWindowDurationMs,
   parseRtaBuffer,
 } from "../src/bridge/protocol.ts";
+import { createShortcutHandler } from "../src/ui/shortcuts.ts";
 
 test("defaultStftWindowSize scales by sample rate tiers (~85 ms physical window)", () => {
   assert.equal(defaultStftWindowSize(8000), 1024);
@@ -107,4 +109,106 @@ test("parseRtaBuffer decodes TMR1 meter-only and full stereo 4-curve payloads", 
   assert.ok(Math.abs(full.sideDb[0] - -24) < 0.02);
   assert.ok(Math.abs(full.leftDb[0] - -6) < 0.02);
   assert.ok(Math.abs(full.rightDb[0] - -48) < 0.02);
+});
+
+test("parsePrefsJson validates bounds, preserves stereo_pan, and resets isolated channels", () => {
+  assert.deepEqual(parsePrefsJson(null), DEFAULT_PREFS);
+  assert.deepEqual(parsePrefsJson("{bad json"), DEFAULT_PREFS);
+
+  const restored = parsePrefsJson(
+    JSON.stringify({
+      colormap: "magma",
+      floorDb: -95,
+      ceilingDb: -5,
+      gamma: 1.4,
+      freqScale: "log",
+      sliceTilt: 6,
+      sliceLiveMode: "lr",
+      loopEnabled: true,
+      volumePct: 80,
+      channelMode: "stereo_pan",
+    }),
+  );
+  assert.equal(restored.colormap, "magma");
+  assert.equal(restored.floorDb, -95);
+  assert.equal(restored.ceilingDb, -5);
+  assert.equal(restored.sliceTilt, 6);
+  assert.equal(restored.sliceLiveMode, "lr");
+  assert.equal(restored.loopEnabled, true);
+  assert.equal(restored.volumePct, 80);
+  assert.equal(restored.channelMode, "stereo_pan");
+
+  const isolated = parsePrefsJson(JSON.stringify({ channelMode: "side", floorDb: -20, ceilingDb: -40 }));
+  assert.equal(isolated.channelMode, "mono_mix");
+  assert.equal(isolated.floorDb, -30);
+  assert.equal(isolated.ceilingDb, -24);
+});
+
+test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, and toggle transform on T", () => {
+  let loops = 0;
+  let transforms = 0;
+  let freqZooms = 0;
+  const noop = () => {};
+  const handler = createShortcutHandler({
+    onEscape: () => false,
+    onTogglePlay: noop,
+    onToggleLoop: () => { loops++; },
+    onOpen: noop,
+    onExport: noop,
+    onSetScale: noop,
+    onToggleTransformFamily: () => { transforms++; },
+    onToggleHarmonics: noop,
+    onZoomTime: noop,
+    onZoomFreq: () => { freqZooms++; },
+    onResetZoom: noop,
+  });
+
+  // Ensure DOM element checks don't throw in Node
+  globalThis.HTMLInputElement ??= class {};
+  globalThis.HTMLSelectElement ??= class {};
+  globalThis.HTMLTextAreaElement ??= class {};
+  globalThis.HTMLButtonElement ??= class {};
+  globalThis.document ??= { activeElement: null };
+
+  let prevented = false;
+  handler({
+    target: null,
+    ctrlKey: true,
+    metaKey: false,
+    altKey: false,
+    shiftKey: true,
+    key: "_",
+    code: "Minus",
+    preventDefault: () => { prevented = true; },
+  });
+  assert.equal(prevented, true);
+  assert.equal(freqZooms, 1);
+
+  prevented = false;
+  handler({
+    target: null,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    key: "r",
+    code: "KeyR",
+    preventDefault: () => { prevented = true; },
+  });
+  assert.equal(prevented, true);
+  assert.equal(loops, 1);
+
+  prevented = false;
+  handler({
+    target: null,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    key: "t",
+    code: "KeyT",
+    preventDefault: () => { prevented = true; },
+  });
+  assert.equal(prevented, true);
+  assert.equal(transforms, 1);
 });

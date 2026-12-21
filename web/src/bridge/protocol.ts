@@ -150,12 +150,20 @@ export interface AudioAuthenticity {
   ultrasonicPeakDb: number;
 }
 
+export interface ChannelAudioMetrics {
+  truePeakDbfs: number;
+  samplePeakDbfs: number;
+  clippedSamples: number;
+}
+
 export interface AudioMetrics {
   docId: string;
   integratedLufs: number;
+  loudnessRangeLu?: number;
   truePeakDbfs: number;
   drScore: number;
   clippedSamples: number;
+  channelMetrics?: ChannelAudioMetrics[];
   peakSpectrumDb?: number[];
   peakSideSpectrumDb?: number[];
   peakLeftSpectrumDb?: number[];

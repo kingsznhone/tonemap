@@ -294,11 +294,21 @@ std::optional<std::string> RpcDispatcher::handle_message(const std::string& json
                         params["loopRange"][0].get<double>(),
                         params["loopRange"][1].get<double>());
                 } else if (params["loopRange"].is_null()) {
-                    loop_range = std::make_pair(0.0, 0.0);  // explicitly clear loop
+                    loop_range = std::make_pair(0.0, 0.0);  // explicitly clear selection
                 }
             }
-            auto anchor = engine_.playback_play(doc_id, start_sec, loop_range);
+            std::optional<bool> loop_enabled;
+            if (params.contains("loopEnabled") && params["loopEnabled"].is_boolean()) {
+                loop_enabled = params["loopEnabled"].get<bool>();
+            }
+            auto anchor = engine_.playback_play(doc_id, start_sec, loop_range, loop_enabled);
             return make_ok(id, serialize_anchor(anchor)).dump();
+        }
+
+        if (method == "playback.setLoopEnabled") {
+            const std::string doc_id = params.value("docId", "");
+            const bool enabled = params.value("enabled", false);
+            return make_ok(id, {{"ok", engine_.playback_set_loop_enabled(doc_id, enabled)}}).dump();
         }
 
         if (method == "playback.pause") {
@@ -374,14 +384,24 @@ std::string RpcDispatcher::make_progress_event(const std::string& doc_id, double
 
 std::string RpcDispatcher::make_metrics_event(const AudioMetrics& m) {
     const auto& a = m.authenticity;
+    json ch_arr = json::array();
+    for (const auto& cm : m.channel_metrics) {
+        ch_arr.push_back({
+            {"truePeakDbfs", cm.true_peak_dbfs},
+            {"samplePeakDbfs", cm.sample_peak_dbfs},
+            {"clippedSamples", cm.clipped_samples},
+        });
+    }
     return json{
         {"event", "document.metrics"},
         {"payload", {
             {"docId", m.doc_id},
             {"integratedLufs", m.integrated_lufs},
+            {"loudnessRangeLu", m.loudness_range_lu},
             {"truePeakDbfs", m.true_peak_dbfs},
             {"drScore", m.dr_score},
             {"clippedSamples", m.clipped_samples},
+            {"channelMetrics", std::move(ch_arr)},
             {"peakSpectrumDb", m.peak_spectrum_db},
             {"peakSideSpectrumDb", m.peak_side_spectrum_db},
             {"peakLeftSpectrumDb", m.peak_left_spectrum_db},

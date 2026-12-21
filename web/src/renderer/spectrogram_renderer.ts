@@ -46,6 +46,7 @@ export interface ToneMapParams {
   showHarmonics: boolean;
   sliceTilt: SliceTilt;
   overviewMode: OverviewMode;
+  showOverviewClips: boolean;
 }
 
 export interface CrosshairReadout {
@@ -70,6 +71,7 @@ export interface SelectionBox {
   t1: number;
   f0: number;
   f1: number;
+  hasFreqBand: boolean;
 }
 
 export interface RendererCallbacks {
@@ -141,11 +143,14 @@ export class SpectrogramRenderer {
     showHarmonics: false,
     sliceTilt: 0,
     overviewMode: "all",
+    showOverviewClips: true,
   };
 
   private anchor: PlaybackClockAnchor | null = null;
   private localAnchorMs = 0;
   private playheadSec = 0;
+  private loopEnabled = false;
+  private activeSelection: SelectionBox | null = null;
   private loopRange: [number, number] | null = null;
   private bandpassRange: [number, number] | null = null;
 
@@ -216,6 +221,7 @@ export class SpectrogramRenderer {
       hasDocument: () => this.doc !== null,
       getPlotRect: () => this.getPlotRect(),
       getViewport: () => this.viewport,
+      getActiveSelection: () => this.activeSelection,
       onViewportChanged: () => this.invalidateViewport(),
       onPointerHover: (mx, my) => {
         this.pointerPlotX = mx;
@@ -240,9 +246,16 @@ export class SpectrogramRenderer {
         this.callbacks.onSeekClick?.(tSec);
         this.dirty = true;
       },
-      onLoopBandSelect: (box) => {
+      onSelectionMovePreview: (box) => {
+        this.activeSelection = box;
         this.loopRange = [box.t0, box.t1];
-        this.bandpassRange = [box.f0, box.f1];
+        this.bandpassRange = box.hasFreqBand ? [box.f0, box.f1] : null;
+        this.dirty = true;
+      },
+      onLoopBandSelect: (box) => {
+        this.activeSelection = box;
+        this.loopRange = [box.t0, box.t1];
+        this.bandpassRange = box.hasFreqBand ? [box.f0, box.f1] : null;
         this.callbacks.onLoopBandSelect?.(box);
         this.dirty = true;
       },
@@ -441,6 +454,7 @@ export class SpectrogramRenderer {
     this.viewport.setBounds(meta.durationSec, meta.sampleRate);
     this.anchor = null;
     this.playheadSec = 0;
+    this.activeSelection = null;
     this.loopRange = null;
     this.bandpassRange = null;
     this.slice?.resetSmoothing();
@@ -487,13 +501,26 @@ export class SpectrogramRenderer {
     this.dirty = true;
   }
 
+  setLoopEnabled(enabled: boolean): void {
+    this.loopEnabled = enabled;
+    this.dirty = true;
+  }
+
   setLoopRange(range: [number, number] | null): void {
     this.loopRange = range;
+    if (!range) this.activeSelection = null;
     this.dirty = true;
   }
 
   setBandpassRange(range: [number, number] | null): void {
     this.bandpassRange = range;
+    this.dirty = true;
+  }
+
+  setActiveSelection(box: SelectionBox | null): void {
+    this.activeSelection = box;
+    this.loopRange = box ? [box.t0, box.t1] : null;
+    this.bandpassRange = box && box.hasFreqBand ? [box.f0, box.f1] : null;
     this.dirty = true;
   }
 
@@ -582,10 +609,21 @@ export class SpectrogramRenderer {
     const dt = Math.max(0, (nowMs - this.localAnchorMs) / 1000.0);
     let t = this.anchor.audioTimeSec + dt * this.anchor.playbackRate;
     if (this.loopRange && this.loopRange[1] > this.loopRange[0]) {
-      const span = this.loopRange[1] - this.loopRange[0];
-      if (t >= this.loopRange[1]) t = this.loopRange[0] + ((t - this.loopRange[0]) % span);
-    } else if (this.doc && t > this.doc.durationSec) {
-      t = this.doc.durationSec;
+      const [a, b] = this.loopRange;
+      const span = b - a;
+      if (this.loopEnabled) {
+        if (t >= b) t = a + ((t - a) % span);
+      } else if (this.anchor.audioTimeSec < b && t > b) {
+        t = b;
+      } else if (this.doc && t > this.doc.durationSec) {
+        t = this.doc.durationSec;
+      }
+    } else if (this.doc && this.doc.durationSec > 0) {
+      if (this.loopEnabled) {
+        if (t >= this.doc.durationSec) t = t % this.doc.durationSec;
+      } else if (t > this.doc.durationSec) {
+        t = this.doc.durationSec;
+      }
     }
     return t;
   }
@@ -824,6 +862,7 @@ export class SpectrogramRenderer {
       this.crosshair.active,
       this.crosshair.timeSec,
       sampleT,
+      this.params.showOverviewClips,
     );
   }
 }

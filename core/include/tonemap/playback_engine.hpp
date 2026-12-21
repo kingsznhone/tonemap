@@ -30,13 +30,15 @@ public:
         const std::string& doc_id,
         std::shared_ptr<AudioDecoder> decoder,
         std::optional<double> start_sec = std::nullopt,
-        std::optional<std::pair<double, double>> loop_range = std::nullopt);
+        std::optional<std::pair<double, double>> selection_range = std::nullopt,
+        std::optional<bool> loop_enabled = std::nullopt);
 
     [[nodiscard]] PlaybackClockAnchor pause(const std::string& doc_id);
     [[nodiscard]] PlaybackClockAnchor seek(const std::string& doc_id, double time_sec);
     void stop_if_document(const std::string& doc_id);
     void stop();
 
+    bool set_loop_enabled(const std::string& doc_id, bool enabled);
     bool set_bandpass(const std::string& doc_id, bool enabled, double low_hz, double high_hz);
     void set_volume(float gain);
 

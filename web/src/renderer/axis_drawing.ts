@@ -26,6 +26,13 @@ const LOG_FREQ_CANDIDATES = [
   64000, 80000, 96000, 128000, 160000, 192000,
 ] as const;
 
+const MEL_FREQ_CANDIDATES = [
+  0, 50, 100, 150, 200, 250, 300, 400, 500, 600, 700, 800, 1000, 1200, 1500,
+  2000, 2500, 3000, 3500, 4000, 5000, 6000, 7000, 8000, 10000, 12000, 14000,
+  16000, 18000, 20000, 22000, 25000, 30000, 35000, 40000, 45000, 50000,
+  60000, 70000, 80000, 96000, 120000, 160000, 192000,
+] as const;
+
 const NICE_TIME_STEPS = [
   0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5,
   1, 2, 5, 10, 15, 30,
@@ -48,19 +55,15 @@ export function drawFrequencyAxis(
   ctx.textBaseline = "middle";
 
   const ticks: { hz: number; label: string }[] = [];
-  if (freqScale === "log") {
-    let lastY = Infinity;
-    for (const hz of LOG_FREQ_CANDIDATES) {
-      if (hz < fMin || hz > fMax) continue;
-      const py = freqToPlotY(hz, plot.h);
-      if (Math.abs(py - lastY) < 22) continue;
-      lastY = py;
-      ticks.push({
-        hz,
-        label: hz >= 1000 ? `${(hz / 1000).toFixed(hz % 1000 === 0 ? 0 : 1)}k` : `${hz}`,
-      });
+  const formatHzTick = (hz: number, decimals = 1): string => {
+    if (hz >= 1000) {
+      const k = hz / 1000;
+      return `${Number.isInteger(k) ? k.toFixed(0) : k.toFixed(decimals)}k`;
     }
-  } else {
+    return `${Math.round(hz)}`;
+  };
+
+  const pushLinearTicks = () => {
     const span = fMax - fMin;
     const targetTicks = Math.max(4, Math.floor(plot.h / 44));
     const rawStep = span / targetTicks;
@@ -75,6 +78,37 @@ export function drawFrequencyAxis(
         label: hz >= 1000 ? `${(hz / 1000).toFixed(step < 1000 ? 1 : 0)}k` : `${Math.round(hz)}`,
       });
     }
+  };
+
+  if (freqScale === "log") {
+    let lastY = Infinity;
+    for (const hz of LOG_FREQ_CANDIDATES) {
+      if (hz < fMin || hz > fMax) continue;
+      const py = freqToPlotY(hz, plot.h);
+      if (Math.abs(py - lastY) < 22) continue;
+      lastY = py;
+      ticks.push({ hz, label: formatHzTick(hz) });
+    }
+    if (ticks.length < 4) {
+      ticks.length = 0;
+      pushLinearTicks();
+    }
+  } else if (freqScale === "mel") {
+    const minSpacingPx = Math.max(26, Math.min(42, plot.h / 14));
+    let lastY = Infinity;
+    for (const hz of MEL_FREQ_CANDIDATES) {
+      if (hz < fMin || hz > fMax) continue;
+      const py = freqToPlotY(hz, plot.h);
+      if (Math.abs(py - lastY) < minSpacingPx) continue;
+      lastY = py;
+      ticks.push({ hz, label: formatHzTick(hz) });
+    }
+    if (ticks.length < 4) {
+      ticks.length = 0;
+      pushLinearTicks();
+    }
+  } else {
+    pushLinearTicks();
   }
 
   for (const tk of ticks) {

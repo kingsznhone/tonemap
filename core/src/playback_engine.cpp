@@ -135,6 +135,7 @@ struct PlaybackEngine::Impl {
     std::atomic<bool> seek_pending{false};
     std::atomic<int64_t> seek_target_sample{0};
     std::atomic<bool> loop_enabled{false};
+    std::atomic<bool> has_selection{false};
     std::atomic<int64_t> loop_start_sample{0};
     std::atomic<int64_t> loop_end_sample{0};
     std::mutex wake_mutex;
@@ -345,9 +346,10 @@ struct PlaybackEngine::Impl {
                 const bool is_playing = playing.load(std::memory_order_acquire);
                 const auto now = std::chrono::steady_clock::now();
 
-                // Emit 500ms calibration anchor while playing (only after epoch is primed so we never emit stale pre-seek pos)
+                // Emit 500ms calibration anchor while playing, and an immediate stop anchor when natural EOF ends playback.
+                const bool eof_stopped = prev_playing && !is_playing && reached_eof.load(std::memory_order_acquire);
                 if (((is_playing && epoch_fed_frames >= kPrimeFrames && (now - last_sync) >= std::chrono::milliseconds(500)) ||
-                     (prev_playing && !is_playing)) &&
+                     eof_stopped) &&
                     seek_epoch.load(std::memory_order_acquire) == active_epoch) {
                     last_sync = now;
                     emit_sync_direct(doc_id, sr);
@@ -373,15 +375,21 @@ struct PlaybackEngine::Impl {
                 }
 
                 const bool loop = loop_enabled.load(std::memory_order_acquire);
+                const bool sel = has_selection.load(std::memory_order_acquire);
                 const int64_t loop_s = loop_start_sample.load(std::memory_order_acquire);
                 const int64_t loop_e = loop_end_sample.load(std::memory_order_acquire);
+                const bool valid_sel = sel && loop_e > loop_s;
 
                 size_t to_read = kBlockFrames;
-                if (loop && loop_e > loop_s) {
-                    if (pos >= loop_e || pos < loop_s) {
-                        pos = loop_s;
+                if (valid_sel) {
+                    if (loop) {
+                        if (pos >= loop_e || pos < loop_s) {
+                            pos = loop_s;
+                        }
+                        to_read = static_cast<size_t>(std::min<int64_t>(static_cast<int64_t>(kBlockFrames), loop_e - pos));
+                    } else if (pos < loop_e) {
+                        to_read = static_cast<size_t>(std::min<int64_t>(static_cast<int64_t>(kBlockFrames), loop_e - pos));
                     }
-                    to_read = static_cast<size_t>(std::min<int64_t>(static_cast<int64_t>(kBlockFrames), loop_e - pos));
                 }
 
                 const size_t got = dec->read_stereo_interleaved(pos, to_read, tmp.data());
@@ -391,9 +399,12 @@ struct PlaybackEngine::Impl {
                 }
 
                 if (got == 0) {
-                    if (loop && loop_e > loop_s) {
-                        pos = loop_s;
-                        continue;
+                    if (loop) {
+                        const int64_t wrap_target = valid_sel ? loop_s : 0;
+                        if (pos != wrap_target) {
+                            pos = wrap_target;
+                            continue;
+                        }
                     }
                     reached_eof.store(true, std::memory_order_release);
                     notify_primed(active_epoch);
@@ -422,9 +433,14 @@ struct PlaybackEngine::Impl {
                     notify_primed(active_epoch);
                 }
 
-                if (loop && loop_e > loop_s && pos >= loop_e) {
-                    pos = loop_s;
-                    emit_sync_direct(doc_id, sr);
+                if (valid_sel && pos >= loop_e && (pos - static_cast<int64_t>(got)) < loop_e) {
+                    if (loop) {
+                        pos = loop_s;
+                        emit_sync_direct(doc_id, sr);
+                    } else {
+                        reached_eof.store(true, std::memory_order_release);
+                        notify_primed(active_epoch);
+                    }
                 }
             }
         });
@@ -468,7 +484,8 @@ PlaybackClockAnchor PlaybackEngine::play(
     const std::string& doc_id,
     std::shared_ptr<AudioDecoder> decoder,
     std::optional<double> start_sec,
-    std::optional<std::pair<double, double>> loop_range) {
+    std::optional<std::pair<double, double>> selection_range,
+    std::optional<bool> loop_enabled_opt) {
     std::lock_guard<std::mutex> lock(impl_->ctrl_mutex);
     if (!decoder || decoder->sample_rate() == 0) {
         return impl_->make_anchor_nolock(doc_id, impl_->sample_rate);
@@ -481,40 +498,47 @@ PlaybackClockAnchor PlaybackEngine::play(
         return impl_->make_anchor_nolock(doc_id, sr);
     }
 
-    if (loop_range.has_value() && loop_range->second > loop_range->first + 0.01) {
+    if (selection_range.has_value() && selection_range->second > selection_range->first + 0.01) {
         impl_->loop_start_sample.store(
-            std::max<int64_t>(0, static_cast<int64_t>(std::llround(loop_range->first * static_cast<double>(sr)))),
+            std::max<int64_t>(0, static_cast<int64_t>(std::llround(selection_range->first * static_cast<double>(sr)))),
             std::memory_order_release);
         impl_->loop_end_sample.store(
-            std::max<int64_t>(1, static_cast<int64_t>(std::llround(loop_range->second * static_cast<double>(sr)))),
+            std::max<int64_t>(1, static_cast<int64_t>(std::llround(selection_range->second * static_cast<double>(sr)))),
             std::memory_order_release);
-        impl_->loop_enabled.store(true, std::memory_order_release);
-    } else if (loop_range.has_value()) {
-        impl_->loop_enabled.store(false, std::memory_order_release);
+        impl_->has_selection.store(true, std::memory_order_release);
+    } else if (selection_range.has_value()) {
+        impl_->has_selection.store(false, std::memory_order_release);
     } else if (doc_changed) {
-        impl_->loop_enabled.store(false, std::memory_order_release);
+        impl_->has_selection.store(false, std::memory_order_release);
     }
 
+    if (loop_enabled_opt.has_value()) {
+        impl_->loop_enabled.store(*loop_enabled_opt, std::memory_order_release);
+    }
+
+    const bool was_eof = impl_->reached_eof.load(std::memory_order_acquire);
     int64_t target_sample = impl_->played_sample_pos.load(std::memory_order_acquire);
     if (start_sec.has_value()) {
         target_sample = std::max<int64_t>(0, static_cast<int64_t>(std::llround(*start_sec * static_cast<double>(sr))));
-    } else if (doc_changed || impl_->reached_eof.load(std::memory_order_acquire)) {
-        target_sample = impl_->loop_enabled.load(std::memory_order_acquire)
+    } else if (doc_changed || was_eof) {
+        target_sample = impl_->has_selection.load(std::memory_order_acquire)
             ? impl_->loop_start_sample.load(std::memory_order_acquire)
             : 0;
     }
 
     if (doc_changed || !impl_->feeder_thread.joinable()) {
         impl_->playing.store(false, std::memory_order_release);
+        impl_->reached_eof.store(false, std::memory_order_release);
         const uint64_t new_epoch = impl_->seek_epoch.fetch_add(1, std::memory_order_acq_rel) + 1u;
         impl_->active_doc_id = doc_id;
         impl_->decoder = decoder;
         impl_->start_feeder_locked(decoder, doc_id, sr, target_sample, new_epoch);
         impl_->wait_until_primed(new_epoch);
-    } else if (start_sec.has_value() || impl_->reached_eof.load(std::memory_order_acquire)) {
+    } else if (start_sec.has_value() || was_eof) {
         // Pause audio output while discarding stale ring slots and priming the new seek target,
         // so the playhead never extrapolates forward during cold chunk decode and snaps back!
         impl_->playing.store(false, std::memory_order_release);
+        impl_->reached_eof.store(false, std::memory_order_release);
         impl_->seek_target_sample.store(target_sample, std::memory_order_release);
         const uint64_t new_epoch = impl_->seek_epoch.fetch_add(1, std::memory_order_acq_rel) + 1u;
         impl_->seek_pending.store(true, std::memory_order_release);
@@ -545,6 +569,7 @@ PlaybackClockAnchor PlaybackEngine::seek(const std::string& doc_id, double time_
         const int64_t target = std::max<int64_t>(
             0, static_cast<int64_t>(std::llround(time_sec * static_cast<double>(impl_->sample_rate))));
         impl_->playing.store(false, std::memory_order_release);
+        impl_->reached_eof.store(false, std::memory_order_release);
         impl_->seek_target_sample.store(target, std::memory_order_release);
         const uint64_t new_epoch = impl_->seek_epoch.fetch_add(1, std::memory_order_acq_rel) + 1u;
         impl_->seek_pending.store(true, std::memory_order_release);
@@ -575,6 +600,11 @@ void PlaybackEngine::stop() {
     impl_->stop_device_locked();
     impl_->active_doc_id.clear();
     impl_->decoder.reset();
+}
+
+bool PlaybackEngine::set_loop_enabled(const std::string& /*doc_id*/, bool enabled) {
+    impl_->loop_enabled.store(enabled, std::memory_order_release);
+    return true;
 }
 
 bool PlaybackEngine::set_bandpass(const std::string& /*doc_id*/, bool enabled, double low_hz, double high_hz) {

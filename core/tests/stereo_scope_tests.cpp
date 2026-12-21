@@ -212,5 +212,13 @@ TEST_CASE("Stereo RTA TMR1 returns calibrated L/R/M/S spectra and meter-only hea
     REQUIRE(left_db <= m_peak_left + 0.35f);
     REQUIRE(mid_db <= m_peak_mid + 0.35f);
 
+    // 4. Per-channel True Peak / Sample Peak / Clipped metrics separate L vs R cleanly.
+    REQUIRE(metrics->channel_metrics.size() == 2u);
+    REQUIRE(metrics->channel_metrics[0].sample_peak_dbfs == Catch::Approx(20.0 * std::log10(0.9)).margin(0.15));
+    REQUIRE(metrics->channel_metrics[0].true_peak_dbfs >= metrics->channel_metrics[0].sample_peak_dbfs - 0.05);
+    REQUIRE(metrics->channel_metrics[1].sample_peak_dbfs < -120.0);
+    REQUIRE(metrics->channel_metrics[1].true_peak_dbfs < -120.0);
+    REQUIRE(metrics->loudness_range_lu >= 0.0);
+
     REQUIRE(engine.close_document(meta->doc_id));
 }

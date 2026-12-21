@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { TonemapClient } from "./bridge/client";
+  import { type CollapsedPanels, type PanelSectionId, loadPrefs, savePrefs } from "./bridge/prefs";
   import {
     type AudioDocumentMeta,
     type AudioMetrics,
@@ -63,46 +64,77 @@
   let dragDepth = $state(0);
   let liveMessage = $state("");
 
-  let colormap = $state<ColormapId>("inferno");
-  let floorDb = $state(-110);
-  let ceilingDb = $state(0);
-  let gamma = $state(1.0);
-  let freqScale = $state<FrequencyScale>("mel");
-  let showHarmonics = $state(false);
-  let showGrid = $state(true);
-  let showEnvelope = $state(true);
-  let showSlicePeak = $state(true);
-  let showSliceAvg = $state(true);
-  let showSliceSide = $state(true);
-  let showSliceLeft = $state(false);
-  let showSliceRight = $state(false);
-  let sliceLiveMode = $state<SliceLiveMode>("single");
-  let showOverview = $state(true);
-  let overviewMode = $state<OverviewMode>("all");
-  let sliceTilt = $state<SliceTilt>(0);
+  const initialPrefs = loadPrefs();
+  let colormap = $state<ColormapId>(initialPrefs.colormap);
+  let floorDb = $state(initialPrefs.floorDb);
+  let ceilingDb = $state(initialPrefs.ceilingDb);
+  let gamma = $state(initialPrefs.gamma);
+  let freqScale = $state<FrequencyScale>(initialPrefs.freqScale);
+  let showHarmonics = $state(initialPrefs.showHarmonics);
+  let showGrid = $state(initialPrefs.showGrid);
+  let showEnvelope = $state(initialPrefs.showEnvelope);
+  let showSlicePeak = $state(initialPrefs.showSlicePeak);
+  let showSliceAvg = $state(initialPrefs.showSliceAvg);
+  let showSliceSide = $state(initialPrefs.showSliceSide);
+  let showSliceLeft = $state(initialPrefs.showSliceLeft);
+  let showSliceRight = $state(initialPrefs.showSliceRight);
+  let sliceLiveMode = $state<SliceLiveMode>(initialPrefs.sliceLiveMode);
+  let showOverview = $state(initialPrefs.showOverview);
+  let overviewMode = $state<OverviewMode>(initialPrefs.overviewMode);
+  let showOverviewClips = $state(initialPrefs.showOverviewClips);
+  let sliceTilt = $state<SliceTilt>(initialPrefs.sliceTilt);
   let sliceFrozen = $state(false);
   let clipIdx = $state(-1);
-  let showSlice = $state(true);
-  let showInspector = $state(true);
-  let volumePct = $state(100);
+  let showSlice = $state(initialPrefs.showSlice);
+  let showInspector = $state(initialPrefs.showInspector);
+  let collapsedPanels = $state<CollapsedPanels>({ ...initialPrefs.collapsedPanels });
+  let volumePct = $state(initialPrefs.volumePct);
+  let loopEnabled = $state(initialPrefs.loopEnabled);
 
   let stft = $state<SpectrogramConfig>({
     streamIndex: 0,
-    channelMode: "mono_mix",
-    transformMode: "reassigned",
+    channelMode: initialPrefs.channelMode,
+    transformMode: initialPrefs.transformMode,
     windowSize: 4096,
-    zeroPadFactor: 1,
-    adaptiveWindow: true,
-    adaptiveBias: "balanced",
-    reassigned2d: true,
-    windowFn: "hann",
-    kaiserBeta: 8.6,
-    overlapRatio: 0.75,
-    waveletQ: 24,
-    waveletBinsPerOctave: 48,
-    waveletVqtGamma: 12,
+    zeroPadFactor: initialPrefs.zeroPadFactor,
+    adaptiveWindow: initialPrefs.adaptiveWindow,
+    adaptiveBias: initialPrefs.adaptiveBias,
+    reassigned2d: initialPrefs.reassigned2d,
+    windowFn: initialPrefs.windowFn,
+    kaiserBeta: initialPrefs.kaiserBeta,
+    overlapRatio: initialPrefs.overlapRatio,
+    waveletQ: initialPrefs.waveletQ,
+    waveletBinsPerOctave: initialPrefs.waveletBinsPerOctave,
+    waveletVqtGamma: initialPrefs.waveletVqtGamma,
   });
   let windowSizeCustomized = false;
+  let lastWaveletSub: { transformMode: "wavelet" | "reassigned"; reassigned2d: boolean } = {
+    transformMode: "reassigned",
+    reassigned2d: true,
+  };
+  let lastStftSub: { transformMode: "stft" | "multires"; reassigned2d: boolean } = {
+    transformMode: "multires",
+    reassigned2d: true,
+  };
+
+  $effect(() => {
+    if (stft.transformMode === "wavelet" || stft.transformMode === "reassigned") {
+      lastWaveletSub = {
+        transformMode: stft.transformMode,
+        reassigned2d: Boolean(stft.reassigned2d),
+      };
+    } else {
+      lastStftSub = {
+        transformMode: stft.transformMode,
+        reassigned2d: Boolean(stft.reassigned2d),
+      };
+    }
+  });
+
+  function toggleTransformFamily(): void {
+    const isWavelet = stft.transformMode === "wavelet" || stft.transformMode === "reassigned";
+    handleStftChange(isWavelet ? lastStftSub : lastWaveletSub);
+  }
 
   let crosshair = $state<CrosshairReadout>({
     active: false,
@@ -172,6 +204,47 @@
     return scopeCachePromise;
   }
 
+  // Persist user preferences automatically across restarts (playback selection/playing state is intentionally excluded)
+  $effect(() => {
+    savePrefs({
+      colormap,
+      floorDb,
+      ceilingDb,
+      gamma,
+      freqScale,
+      showGrid,
+      showHarmonics,
+      showOverview,
+      overviewMode,
+      showOverviewClips,
+      showSlice,
+      showInspector,
+      collapsedPanels: { ...collapsedPanels },
+      showEnvelope,
+      showSlicePeak,
+      showSliceAvg,
+      showSliceSide,
+      showSliceLeft,
+      showSliceRight,
+      sliceLiveMode,
+      sliceTilt,
+      volumePct,
+      loopEnabled,
+      channelMode: stft.channelMode,
+      transformMode: stft.transformMode,
+      adaptiveWindow: Boolean(stft.adaptiveWindow),
+      adaptiveBias: stft.adaptiveBias ?? "balanced",
+      reassigned2d: Boolean(stft.reassigned2d),
+      windowFn: stft.windowFn,
+      kaiserBeta: stft.kaiserBeta,
+      zeroPadFactor: stft.zeroPadFactor,
+      overlapRatio: stft.overlapRatio,
+      waveletQ: stft.waveletQ ?? 24,
+      waveletBinsPerOctave: stft.waveletBinsPerOctave ?? 48,
+      waveletVqtGamma: stft.waveletVqtGamma ?? 12,
+    });
+  });
+
   // Automatically clear transient status-bar toast messages after 3.5 s
   $effect(() => {
     if (!liveMessage) return;
@@ -239,6 +312,11 @@
       soloBox = null;
       clipIdx = -1;
       renderer?.setDocument(meta);
+      renderer?.setLoopEnabled(loopEnabled);
+      if (client.isNativeHost) {
+        void client.setLoopEnabled(meta.docId, loopEnabled).catch(() => {});
+        void client.setVolume(volumePct / 100).catch(() => {});
+      }
       liveMessage = i18n.t("status.loaded", { name: meta.filePath.split(/[\\/]/).pop() ?? meta.filePath });
     } catch (err) {
       liveMessage = i18n.t("status.openFailed", { msg: err instanceof Error ? err.message : String(err) });
@@ -331,19 +409,30 @@
     if (!activeDoc || isDemoMode) return;
     const seq = ++playbackReqSeq;
     const loopRange: [number, number] | null = soloBox ? [soloBox.t0, soloBox.t1] : null;
-    if (timeSec !== undefined && playing) {
-      void client.seek(activeDoc.docId, timeSec).then((a) => {
-        if (seq !== playbackReqSeq) return;
-        playing = a.playing;
-        renderer?.setPlaybackAnchor(a);
-      });
-    } else {
-      void client.play(activeDoc.docId, timeSec, loopRange).then((a) => {
-        if (seq !== playbackReqSeq) return;
-        playing = a.playing;
-        renderer?.setPlaybackAnchor(a);
-      });
+    // Always invoke playback.play so clicking anywhere after natural EOF reliably resumes audio!
+    void client.play(activeDoc.docId, timeSec, loopRange, loopEnabled).then((a) => {
+      if (seq !== playbackReqSeq) return;
+      playing = a.playing;
+      renderer?.setPlaybackAnchor(a);
+    });
+  }
+
+  function toggleOverviewClips(): void {
+    showOverviewClips = !showOverviewClips;
+    renderer?.updateParams({ showOverviewClips });
+  }
+
+  function togglePanelCollapse(id: PanelSectionId): void {
+    collapsedPanels = { ...collapsedPanels, [id]: !collapsedPanels[id] };
+  }
+
+  function toggleLoop(): void {
+    loopEnabled = !loopEnabled;
+    renderer?.setLoopEnabled(loopEnabled);
+    if (activeDoc && !isDemoMode) {
+      void client.setLoopEnabled(activeDoc.docId, loopEnabled).catch(() => {});
     }
+    liveMessage = i18n.t(loopEnabled ? "status.loopOn" : "status.loopOff");
   }
 
   async function togglePlayback(): Promise<void> {
@@ -367,7 +456,7 @@
     if (!isDemoMode) {
       void client.setBandpass(activeDoc.docId, false, 20, 20000);
       if (playing) {
-        void client.play(activeDoc.docId, undefined, null).then((a) => renderer?.setPlaybackAnchor(a));
+        void client.play(activeDoc.docId, undefined, null, loopEnabled).then((a) => renderer?.setPlaybackAnchor(a));
       }
     }
     liveMessage = i18n.t("status.loopCleared");
@@ -628,14 +717,29 @@
         onSeekClick: (tSec) => playOrSeek(tSec),
         onLoopBandSelect: (box) => {
           if (!activeDoc) return;
+          const hadSelection = soloBox !== null;
           soloBox = box;
-          liveMessage = i18n.t("status.bandpassAnnounce", {
-            f0: formatFreqHz(box.f0),
-            f1: formatFreqHz(box.f1),
-          });
+          if (!hadSelection) {
+            loopEnabled = true;
+            renderer?.setLoopEnabled(true);
+          }
+          liveMessage = box.hasFreqBand
+            ? i18n.t("status.bandpassAnnounce", {
+                f0: formatFreqHz(box.f0),
+                f1: formatFreqHz(box.f1),
+              })
+            : i18n.t("status.timeSelectActive", {
+                t0: formatTimeSec(box.t0, true),
+                t1: formatTimeSec(box.t1, true),
+              });
           if (!isDemoMode) {
-            void client.setBandpass(activeDoc.docId, true, box.f0, box.f1);
-            void client.play(activeDoc.docId, box.t0, [box.t0, box.t1]).then((a) => {
+            if (box.hasFreqBand) {
+              void client.setBandpass(activeDoc.docId, true, box.f0, box.f1);
+            } else {
+              void client.setBandpass(activeDoc.docId, false, 20, 20000);
+            }
+            const nextLoop = !hadSelection ? true : loopEnabled;
+            void client.play(activeDoc.docId, box.t0, [box.t0, box.t1], nextLoop).then((a) => {
               playing = a.playing;
               renderer?.setPlaybackAnchor(a);
             });
@@ -647,12 +751,35 @@
         },
       },
     );
+    renderer.updateParams({
+      colormap,
+      floorDb,
+      ceilingDb,
+      gamma,
+      freqScale,
+      showGrid,
+      showHarmonics,
+      showEnvelope,
+      showSlicePeak,
+      showSliceAvg,
+      showSliceSide,
+      showSliceLeft,
+      showSliceRight,
+      sliceLiveMode,
+      sliceTilt,
+      overviewMode,
+      showOverviewClips,
+      channelMode: stft.channelMode,
+      stereoPanMode: stft.channelMode === "stereo_pan",
+    });
+    renderer.setLoopEnabled(loopEnabled);
     renderer.setOverviewCanvas(showOverview ? (overviewCanvas ?? null) : null);
     renderer.setRtaFetcher((id, tSec, signal) =>
       isDemoMode ? Promise.resolve(null) : fetchRtaShared(id, tSec, false, signal),
     );
 
     if (client.isNativeHost) {
+      void client.setVolume(volumePct / 100).catch(() => {});
       void client.getComputeInfo().then((info) => {
         computeBackend = info;
       }).catch(() => {});
@@ -709,18 +836,11 @@
         return false;
       },
       onTogglePlay: () => void togglePlayback(),
+      onToggleLoop: toggleLoop,
       onOpen: () => void triggerOpenDialog(),
       onExport: () => void handleExportPng(),
       onSetScale: setFrequencyScale,
-      onSetTransformMode: (mode) =>
-        handleStftChange({
-          transformMode: mode,
-          ...(mode === "wavelet"
-            ? { reassigned2d: false }
-            : mode === "reassigned"
-              ? { reassigned2d: true }
-              : {}),
-        }),
+      onToggleTransformFamily: toggleTransformFamily,
       onToggleHarmonics: () => {
         showHarmonics = !showHarmonics;
         renderer?.updateParams({ showHarmonics });
@@ -763,7 +883,7 @@
   <Toolbar
     doc={activeDoc}
     {playing}
-    hasSolo={Boolean(soloBox)}
+    {loopEnabled}
     {freqScale}
     stereoPanMode={stft.channelMode === "stereo_pan"}
     {showHarmonics}
@@ -774,7 +894,7 @@
     onOpen={triggerOpenDialog}
     onExport={handleExportPng}
     onTogglePlay={togglePlayback}
-    onClearSolo={clearLoopAndSolo}
+    onToggleLoop={toggleLoop}
     onSetScale={setFrequencyScale}
     onZoomIn={() => renderer?.zoomTimeBy(0.55)}
     onZoomOut={() => renderer?.zoomTimeBy(1.8)}
@@ -968,7 +1088,7 @@
             <span class="inline-flex items-center gap-1 shrink-0">
               <button
                 type="button"
-                class={`px-1.5 py-0.5 rounded border text-[10.5px] font-mono cursor-pointer transition-colors ${
+                class={`w-[42px] py-0.5 rounded border text-[10.5px] font-mono text-center cursor-pointer transition-colors ${
                   sliceTilt > 0
                     ? "border-violet-400/60 bg-violet-500/20 text-violet-200"
                     : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
@@ -980,7 +1100,7 @@
               </button>
               <button
                 type="button"
-                class={`px-1.5 py-0.5 rounded border text-[10.5px] font-medium cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                class={`w-[50px] py-0.5 rounded border text-[10.5px] font-medium text-center truncate cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                   sliceFrozen
                     ? "border-fuchsia-400/70 bg-fuchsia-500/20 text-fuchsia-200"
                     : "border-slate-400/20 bg-elevated text-slate-300 hover:text-white"
@@ -1000,6 +1120,7 @@
 
     {#if showInspector}
       <Inspector
+        doc={activeDoc}
         hasDoc={Boolean(activeDoc)}
         docId={activeDoc && !isDemoMode ? activeDoc.docId : null}
         sampleRate={activeDoc?.sampleRate ?? 48000}
@@ -1013,6 +1134,8 @@
         {metrics}
         {decodeProgress}
         {clipIdx}
+        {showOverviewClips}
+        {collapsedPanels}
         {volumePct}
         {soloBox}
         getSampleTime={() => renderer?.getActiveSampleTime() ?? 0}
@@ -1020,6 +1143,8 @@
         onToneChange={handleToneChange}
         onResetTone={() => handleToneChange({ floorDb: -110, ceilingDb: 0, gamma: 1.0 })}
         onStftChange={handleStftChange}
+        onToggleOverviewClips={toggleOverviewClips}
+        onTogglePanelCollapse={togglePanelCollapse}
         onJumpClip={jumpClip}
         onVolumeChange={(pct) => { volumePct = pct; if (client.isNativeHost) void client.setVolume(pct / 100); }}
         onExitSolo={clearLoopAndSolo}

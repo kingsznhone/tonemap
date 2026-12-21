@@ -744,10 +744,11 @@ void Engine::prewarm_compute_backend() {
 PlaybackClockAnchor Engine::playback_play(
     const std::string& doc_id,
     std::optional<double> start_sec,
-    std::optional<std::pair<double, double>> loop_range) {
+    std::optional<std::pair<double, double>> selection_range,
+    std::optional<bool> loop_enabled) {
     auto doc = impl_->find_doc(doc_id);
     if (!doc) return PlaybackClockAnchor{};
-    return impl_->playback.play(doc_id, doc->decoder, start_sec, loop_range);
+    return impl_->playback.play(doc_id, doc->decoder, start_sec, selection_range, loop_enabled);
 }
 
 PlaybackClockAnchor Engine::playback_pause(const std::string& doc_id) {
@@ -756,6 +757,10 @@ PlaybackClockAnchor Engine::playback_pause(const std::string& doc_id) {
 
 PlaybackClockAnchor Engine::playback_seek(const std::string& doc_id, double time_sec) {
     return impl_->playback.seek(doc_id, time_sec);
+}
+
+bool Engine::playback_set_loop_enabled(const std::string& doc_id, bool enabled) {
+    return impl_->playback.set_loop_enabled(doc_id, enabled);
 }
 
 bool Engine::playback_set_bandpass(const std::string& doc_id, bool enabled, double low_hz, double high_hz) {

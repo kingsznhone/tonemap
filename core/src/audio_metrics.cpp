@@ -73,9 +73,10 @@ struct TruePeakDetector {
     static constexpr int kTaps = 12;
     std::array<std::array<float, kTaps>, 3> phases{};
     std::vector<std::array<float, kTaps>> history;
+    std::vector<float> ch_max_peak;
     float max_peak = 0.0f;
 
-    explicit TruePeakDetector(uint32_t channels) : history(channels) {
+    explicit TruePeakDetector(uint32_t channels) : history(channels), ch_max_peak(channels, 0.0f) {
         for (auto& h : history) h.fill(0.0f);
         const double offsets[3] = {0.25, 0.50, 0.75};
         for (int p = 0; p < 3; ++p) {
@@ -103,6 +104,7 @@ struct TruePeakDetector {
         h[kTaps - 1] = sample;
 
         const float abs_s = std::abs(sample);
+        if (abs_s > ch_max_peak[ch]) ch_max_peak[ch] = abs_s;
         if (abs_s > max_peak) max_peak = abs_s;
 
         for (int p = 0; p < 3; ++p) {
@@ -111,6 +113,7 @@ struct TruePeakDetector {
                 acc += h[i] * phases[p][i];
             }
             const float a = std::abs(acc);
+            if (a > ch_max_peak[ch]) ch_max_peak[ch] = a;
             if (a > max_peak) max_peak = a;
         }
     }
@@ -343,6 +346,8 @@ std::optional<AudioMetrics> compute_audio_metrics(
     // True peak + clipping + effective bit-depth quantization probe
     TruePeakDetector tp(ch);
     uint64_t clipped_samples = 0;
+    std::vector<float> ch_sample_peak(ch, 0.0f);
+    std::vector<uint64_t> ch_clipped_samples(ch, 0u);
     uint64_t total_frames_seen = 0;
     std::vector<double> raw_clip_times;
     double last_clip_sec = -1.0;
@@ -440,11 +445,13 @@ std::optional<AudioMetrics> compute_audio_metrics(
                 const float s = planes[c][i];
                 mono += s * inv_ch;
                 const float abs_s = std::abs(s);
+                if (abs_s > ch_sample_peak[c]) ch_sample_peak[c] = abs_s;
                 if (abs_s > frame_peak) frame_peak = abs_s;
 
                 // Clipping check
                 if (abs_s >= 0.9999f) {
                     ++clipped_samples;
+                    ++ch_clipped_samples[c];
                     frame_clipped = true;
                 }
 
@@ -582,6 +589,12 @@ std::optional<AudioMetrics> compute_audio_metrics(
     m.doc_id = doc_id;
     m.clipped_samples = clipped_samples;
     m.true_peak_dbfs = 20.0 * std::log10(std::max<double>(tp.max_peak, 1e-8));
+    m.channel_metrics.resize(ch);
+    for (uint32_t c = 0; c < ch; ++c) {
+        m.channel_metrics[c].true_peak_dbfs = 20.0 * std::log10(std::max<double>(tp.ch_max_peak[c], 1e-8));
+        m.channel_metrics[c].sample_peak_dbfs = 20.0 * std::log10(std::max<double>(ch_sample_peak[c], 1e-8));
+        m.channel_metrics[c].clipped_samples = ch_clipped_samples[c];
+    }
 
     // Integrated LUFS (400 ms overlapping blocks = 4 x 100 ms sub-blocks)
     if (sub_block_mean_sq.size() >= 4) {
@@ -698,7 +711,7 @@ std::optional<AudioMetrics> compute_audio_metrics(
         }
     }
 
-    // EBU R128 Short-Term Loudness (3.0 s sliding window = 30 x 100 ms sub-blocks)
+    // EBU R128 Short-Term Loudness (3.0 s sliding window = 30 x 100 ms sub-blocks) + EBU Tech 3342 LRA
     if (!sub_block_mean_sq.empty()) {
         const size_t n_sub = sub_block_mean_sq.size();
         const size_t win_sub = 30;  // 3.0 s
@@ -716,6 +729,42 @@ std::optional<AudioMetrics> compute_audio_metrics(
             const double mean_z = (prefix[hi] - prefix[lo]) / static_cast<double>(std::max<size_t>(1, hi - lo));
             const float st_lufs = static_cast<float>(std::max(-70.0, -0.691 + 10.0 * std::log10(std::max(mean_z, 1e-12))));
             m.short_term_lufs.push_back(st_lufs);
+        }
+
+        // EBU Tech 3342 Loudness Range (LRA): 3.0 s blocks @ 100 ms hop, -70 LUFS abs gate, -20 LU rel gate, P95 - P10
+        if (n_sub >= win_sub) {
+            std::vector<double> st_z;
+            std::vector<double> st_l;
+            st_z.reserve(n_sub - win_sub + 1);
+            st_l.reserve(n_sub - win_sub + 1);
+            for (size_t i = 0; i + win_sub <= n_sub; ++i) {
+                const double mean_z = (prefix[i + win_sub] - prefix[i]) / static_cast<double>(win_sub);
+                const double lufs = -0.691 + 10.0 * std::log10(std::max(mean_z, 1e-12));
+                if (lufs > -70.0) {
+                    st_z.push_back(mean_z);
+                    st_l.push_back(lufs);
+                }
+            }
+            if (!st_z.empty()) {
+                const double mean_z_abs = std::accumulate(st_z.begin(), st_z.end(), 0.0) / static_cast<double>(st_z.size());
+                const double rel_gate = -0.691 + 10.0 * std::log10(std::max(mean_z_abs, 1e-12)) - 20.0;
+                std::vector<double> gated;
+                gated.reserve(st_l.size());
+                for (double l : st_l) {
+                    if (l > rel_gate) gated.push_back(l);
+                }
+                if (gated.size() >= 2) {
+                    std::sort(gated.begin(), gated.end());
+                    const auto pct = [&](double p) -> double {
+                        const double pos = p * static_cast<double>(gated.size() - 1);
+                        const size_t i0 = static_cast<size_t>(std::floor(pos));
+                        const size_t i1 = std::min(gated.size() - 1, i0 + 1);
+                        const double frac = pos - static_cast<double>(i0);
+                        return gated[i0] * (1.0 - frac) + gated[i1] * frac;
+                    };
+                    m.loudness_range_lu = std::max(0.0, pct(0.95) - pct(0.10));
+                }
+            }
         }
     }
 

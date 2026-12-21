@@ -184,10 +184,12 @@ export class TonemapClient {
     docId: string,
     startSec?: number,
     loopRange?: [number, number] | null,
+    loopEnabled?: boolean,
   ): Promise<PlaybackClockAnchor> {
     const params: Record<string, unknown> = { docId };
     if (startSec !== undefined) params["startSec"] = startSec;
     if (loopRange !== undefined) params["loopRange"] = loopRange;
+    if (loopEnabled !== undefined) params["loopEnabled"] = loopEnabled;
     return this.call("playback.play", params);
   }
 
@@ -197,6 +199,10 @@ export class TonemapClient {
 
   seek(docId: string, timeSec: number): Promise<PlaybackClockAnchor> {
     return this.call("playback.seek", { docId, timeSec });
+  }
+
+  setLoopEnabled(docId: string, enabled: boolean): Promise<{ ok: boolean }> {
+    return this.call("playback.setLoopEnabled", { docId, enabled });
   }
 
   setBandpass(
