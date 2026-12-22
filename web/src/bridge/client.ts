@@ -203,6 +203,10 @@ export class TonemapClient {
     return this.call("playback.setLoopEnabled", { docId, enabled });
   }
 
+  setSelectionRange(docId: string, startSec: number, endSec: number): Promise<PlaybackClockAnchor> {
+    return this.call("playback.setSelectionRange", { docId, startSec, endSec });
+  }
+
   setBandpass(
     docId: string,
     enabled: boolean,
@@ -248,10 +252,15 @@ export class TonemapClient {
     docId: string,
     timeSec: number,
     signal?: AbortSignal,
+    bandpass?: { lowHz: number; highHz: number; slopeDb: number } | null,
   ): Promise<StereoScopeFrame | null> {
     if (!this.isNativeHost) return null;
     const ms = Math.max(0, Math.round(timeSec * 1000));
-    const url = `tonemap://scope/${encodeURIComponent(docId)}/${ms}`;
+    const q =
+      bandpass && bandpass.highHz > bandpass.lowHz
+        ? `?lo=${Math.round(bandpass.lowHz)}&hi=${Math.round(bandpass.highHz)}&slope=${bandpass.slopeDb}`
+        : "";
+    const url = `tonemap://scope/${encodeURIComponent(docId)}/${ms}${q}`;
     const resp = await fetch(url, signal ? { signal } : undefined);
     if (!resp.ok) return null;
     const buf = await resp.arrayBuffer();

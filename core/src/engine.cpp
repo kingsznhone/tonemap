@@ -1,4 +1,5 @@
 #include "tonemap/engine.hpp"
+#include "tonemap/biquad.hpp"
 #include "tonemap/audio_decoder.hpp"
 #include "tonemap/audio_metrics.hpp"
 #include "tonemap/dsp.hpp"
@@ -581,7 +582,10 @@ std::optional<AudioMetrics> Engine::compute_metrics_sync(const std::string& doc_
 std::vector<uint8_t> Engine::sample_stereo_scope(
     const std::string& doc_id,
     double time_sec,
-    uint32_t max_points) {
+    uint32_t max_points,
+    double bp_low_hz,
+    double bp_high_hz,
+    uint32_t bp_slope_db) {
     auto doc = impl_->find_doc(doc_id);
     if (!doc || doc->closed.load(std::memory_order_acquire)) return {};
 
@@ -593,9 +597,38 @@ std::vector<uint8_t> Engine::sample_stereo_scope(
     const int64_t center = static_cast<int64_t>(std::llround(std::max(0.0, time_sec) * static_cast<double>(sr)));
     const int64_t start = std::max<int64_t>(0, center - static_cast<int64_t>(window_frames / 2u));
 
-    std::vector<float> interleaved(static_cast<size_t>(window_frames) * 2u, 0.0f);
-    const size_t read = doc->decoder->read_stereo_interleaved(start, window_frames, interleaved.data());
-    if (read == 0) return {};
+    const bool use_bp = (bp_high_hz > 1.0 && bp_high_hz > bp_low_hz + 1.0);
+    std::vector<float> interleaved;
+    size_t read = 0;
+
+    if (use_bp) {
+        // Pre-roll the IIR Butterworth bandpass (~3/fc seconds, capped at 16384 frames) so the
+        // 25 ms scope window reflects steady-state band-isolated stereo phase with zero startup transient.
+        const double preroll_sec = std::clamp(3.0 / std::max(20.0, bp_low_hz), 0.02, 0.16);
+        const int64_t preroll_frames = std::min<int64_t>(
+            16384, static_cast<int64_t>(std::llround(preroll_sec * static_cast<double>(sr))));
+        const int64_t read_start = std::max<int64_t>(0, start - preroll_frames);
+        const size_t skip = static_cast<size_t>(start - read_start);
+        const size_t total_req = skip + static_cast<size_t>(window_frames);
+
+        std::vector<float> raw(total_req * 2u, 0.0f);
+        const size_t got = doc->decoder->read_stereo_interleaved(read_start, total_req, raw.data());
+        if (got <= skip) return {};
+
+        StereoBandpassFilter filter;
+        filter.configure(static_cast<double>(sr), bp_low_hz, bp_high_hz, bp_slope_db, true);
+        for (size_t i = 0; i < got; ++i) {
+            filter.process_frame(raw[i * 2u], raw[i * 2u + 1u]);
+        }
+
+        read = got - skip;
+        interleaved.assign(raw.begin() + static_cast<std::ptrdiff_t>(skip * 2u),
+                           raw.begin() + static_cast<std::ptrdiff_t>(got * 2u));
+    } else {
+        interleaved.assign(static_cast<size_t>(window_frames) * 2u, 0.0f);
+        read = doc->decoder->read_stereo_interleaved(start, window_frames, interleaved.data());
+        if (read == 0) return {};
+    }
 
     // Normalized L/R cross-correlation and RMS balance across the full window.
     double sum_ll = 0.0;
@@ -826,6 +859,10 @@ PlaybackClockAnchor Engine::playback_seek(const std::string& doc_id, double time
 
 bool Engine::playback_set_loop_enabled(const std::string& doc_id, bool enabled) {
     return impl_->playback.set_loop_enabled(doc_id, enabled);
+}
+
+PlaybackClockAnchor Engine::playback_set_selection_range(const std::string& doc_id, double start_sec, double end_sec) {
+    return impl_->playback.set_selection_range(doc_id, start_sec, end_sec);
 }
 
 bool Engine::playback_set_bandpass(const std::string& doc_id, bool enabled, double low_hz, double high_hz, uint32_t slope_db) {

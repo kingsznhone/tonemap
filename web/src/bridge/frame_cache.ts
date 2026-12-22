@@ -161,12 +161,21 @@ export class SharedFrameCache {
     });
   }
 
-  getScopeFrame(docId: string, timeSec: number, signal?: AbortSignal): Promise<StereoScopeFrame | null> {
+  getScopeFrame(
+    docId: string,
+    timeSec: number,
+    signal?: AbortSignal,
+    bandpass?: { lowHz: number; highHz: number; slopeDb: number } | null,
+  ): Promise<StereoScopeFrame | null> {
     if (signal?.aborted) {
       return Promise.reject(makeAbortError(signal));
     }
 
-    const key = `${docId}:${Math.round(timeSec * 1000)}`;
+    const bpKey =
+      bandpass && bandpass.highHz > bandpass.lowHz
+        ? `:bp:${Math.round(bandpass.lowHz)}-${Math.round(bandpass.highHz)}-${bandpass.slopeDb}`
+        : "";
+    const key = `${docId}:${Math.round(timeSec * 1000)}${bpKey}`;
     const nowMs = this.now();
     const cur = this.scopeEntry;
     const canReuse =
@@ -189,7 +198,7 @@ export class SharedFrameCache {
       promise: Promise.resolve(null),
     };
 
-    const req = this.client.fetchStereoScope(docId, timeSec, controller.signal);
+    const req = this.client.fetchStereoScope(docId, timeSec, controller.signal, bandpass);
     entry.promise = req.then(
       (frame) => {
         entry.inFlight = false;

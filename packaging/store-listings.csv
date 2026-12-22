@@ -256,47 +256,31 @@ Construido de forma nativa con C++20, FFmpeg, Vulkan Compute (VkFFT), FFTW3 y We
 [CLI nativa para IA y 50 formatos sin conexión]
 • Registra automáticamente la CLI tonemap en PATH con análisis JSON (analyze / info), renderizado PNG GPU sin interfaz (render) y Agent Skill integrado (tonemap skill).
 • Interfaz en 8 idiomas con decodificación nativa sin conexión de 39 formatos de audio (FLAC, WAV, ALAC, APE, WavPack, DSD/DSF/DFF, AIFF, CAF, TAK, TTA, AC3, DTS, MP3, AAC, Opus, OGG y más) y 11 contenedores de vídeo."
-ReleaseNotes,3,文本,,"Tonemap 1.1.4 — Vulkan GPU Compute, Stepless Bandpass Sweep & Studio Polish:
-• Vulkan Compute GPU acceleration (VkFFT) with automatic pixel-exact CPU fallback & 1.68× faster full-track health scans.
-• 9 scientific & mastering colormaps (added Plasma, Turbo & Ice across GUI and CLI) plus native offline support for 39 audio formats (including DSD/DSF/DFF, WavPack, TAK, TTA, CAF, AIFF, AC3, DTS) and 11 video containers.
-• Broadcast-calibrated EBU R128 (LUFS + LRA, EBU Tech 3341/3342 compliant), 8× 24-tap Kaiser True Peak, and per-channel L/R peak & clip diagnostics.
-• Stepless live bandpass sweep audition: resize all 4 edges/corners or drag frequency bands while playing without interrupting playback, plus selectable 12/24/48 dB/oct slopes, 200% (+6 dB) volume headroom, Click Auto-Play toggle, and half/double-time 0.1 BPM HUD.
-• 2D Slice & UX upgrades: L/R & M/S live modes, automatic ±3 dB target slope corridor, Peak Pin toggle, Ctrl+Wheel frequency zoom, playhead-locked live metering during playback, zero-flicker window resizing, 740 px compact layout with auto-hiding Inspector, and WASDX / V / G / Shift+Click / Ctrl+Arrows shortcuts.","Tonemap 1.1.4 — Vulkan GPU 加速、无级扫频听诊与全栈交互精修：
-• 新增 Vulkan Compute（VkFFT）硬件计算加速与像素级等价 CPU 回退，全曲体检单线程提速 1.68×（96 kHz 母带约 2 秒完成）。
-• 扩展至 9 套科学/母带色板（新增 Plasma、Turbo、Ice，GUI 与 CLI 全同步），原生离线直读 39 种专业/发烧/影院音频格式（含 DSD/DSF/DFF、WavPack、TAK、TTA、CAF、AIFF、AC3、DTS）及 11 种视频容器音轨。
-• 广播级 EBU R128 校准（LUFS + LRA，100% 通过 EBU Tech 3341/3342 测试）、8× 24 抽头 Kaiser 真峰值（dBTP）与 L/R 分声道削波诊断。
-• 实时无级扫频听诊：播放中拖拽选区四边四角缩放或上下平移频带绝不打断进度，实时扫频试听；新增 12/24/48 dB/oct 滚降、200%（+6 dB）分段音量、点击自动播放开关及半速/倍速双显 0.1 BPM 选区浮窗。
-• 2D 断面与交互大升级：L/R 与 M/S 模式、自动 ±3 dB 参考斜率走廊、峰值标注开关、Ctrl+滚轮缩频、播放期锁定实时表头、缩放窗口同帧重绘零闪烁、740 px 窄屏自动隐藏面板，以及 WASDX / V / G / Shift+点击钉住泛音 / Ctrl+方向键平移。","Tonemap 1.1.4 — Vulkan GPU 加速、無段掃頻聽診與全棧互動精修：
-• 新增 Vulkan Compute（VkFFT）硬體加速與像素級等價 CPU 回退，全曲健檢單執行緒提速 1.68×（96 kHz 母帶約 2 秒完成）。
-• 擴充至 9 套科學/母帶色板（新增 Plasma、Turbo、Ice，GUI 與 CLI 同步），原生離線直讀 39 種發燒/錄音室/影院音訊格式（含 DSD/DSF/DFF、WavPack、TAK、TTA、CAF、AIFF、AC3、DTS）與 11 種影音容器音軌。
-• 廣播級 EBU R128 校準（LUFS + LRA，通過 EBU Tech 3341/3342 測試）、8× 24 抽頭 Kaiser 真實峰值（dBTP）與 L/R 分聲道削波診斷。
-• 即時無段掃頻聽診：播放中拖曳選區四邊四角縮放或上下平移頻帶絕不中斷進度；新增 12/24/48 dB/oct 斜率、200%（+6 dB）分段音量、點擊自動播放開關與半速/倍速雙顯 0.1 BPM 選區浮窗。
-• 2D 斷面與體驗升級：L/R 與 M/S 模式、自動 ±3 dB 參考斜率走廊、峰值標註開關、Ctrl+滾輪縮頻、播放期鎖定即時表頭、縮放視窗零閃爍、740 px 窄窗自動收合面板，以及 WASDX / V / G / Shift+點擊釘住泛音 / Ctrl+方向鍵平移。","Tonemap 1.1.4 — Vulkan GPU 演算・無段階スウィープ試聴＆操作性大幅強化：
-• Vulkan Compute（VkFFT）ハードウェア高速化とピクセル完全一致 CPU フォールバックを搭載。全曲解析も 1.68× 高速化。
-• 9 種の科学／マスタリングカラーマップ（Plasma・Turbo・Ice 追加）に加え、39 種の音声形式（DSD/DSF/DFF・WavPack・TAK・TTA・CAF・AIFF・AC3・DTS 等）と 11 種の動画コンテナ音声にオフライン対応。
-• EBU Tech 3341/3342 準拠の EBU R128（LUFS＋LRA）、8× 24 タップ Kaiser True Peak、L/R 別クリップ診断を搭載。
-• 無段階リアルタイム帯域スウィープ：再生を止めずに選択範囲の四辺・四隅調整や帯域ドラッグ試聴が可能。12/24/48 dB/oct 傾斜、200%（+6 dB）音量、クリック自動再生トグル、0.1 BPM ハーフ／ダブル表示を追加。
-• 2D 断面 L/R・M/S モード、自動 ±3 dB 目標スロープ帯、ピークピン切替、Ctrl+ホイール縦ズーム、リサイズ時チラつき解消、740 px 狭幅自動収納、WASDX / V / G / Ctrl+矢印ショートカットを実装。","Tonemap 1.1.4 — Vulkan GPU 가속, 무단계 스윕 청취 및 전면 개선:
-• Vulkan Compute(VkFFT) 하드웨어 가속 및 픽셀 동일 CPU 폴백 추가, 전곡 음향 진단 속도 1.68× 향상.
-• 9종 컬러맵(Plasma·Turbo·Ice 추가, GUI/CLI 동기화) 및 39종 오디오 포맷(DSD/DSF/DFF·WavPack·TAK·TTA·CAF·AIFF·AC3·DTS 등) + 11종 영상 컨테이너 오디오 오프라인 네이티브 지원.
-• EBU Tech 3341/3342 준수 EBU R128(LUFS + LRA), 8× 24탭 Kaiser True Peak, L/R 채널별 클립 진단.
-• 무단계 실시간 대역 스윕 청취: 재생 중단 없이 선택 영역 네 변/모서리 조절 및 주파수 대역 드래그 청취, 12/24/48 dB/oct 슬로프, 200%(+6 dB) 볼륨, 클릭 자동 재생 토글, 0.1 BPM 하프/더블 HUD 추가.
-• 2D 단면 L/R·M/S 모드, 자동 ±3 dB 목표 기울기선, 피크 라벨 토글, Ctrl+휠 줌, 창 리사이즈 깜빡임 제거, 740 px 좁은 창 자동 패널 숨김, WASDX / V / G / Ctrl+화살표 단축키 개선.","Tonemap 1.1.4 — Vulkan-GPU-Compute, stufenloses Live-Sweeping & Studio-Feinschliff:
-• Hardware-Vulkan-Compute-Beschleunigung (VkFFT) mit pixelgenauem CPU-Fallback & 1,68× schnellerer Vollanalyse.
-• 9 Farbskalen (neu: Plasma, Turbo & Ice in GUI & CLI) sowie native Offline-Unterstützung für 39 Audioformate (inkl. DSD/DSF/DFF, WavPack, TAK, TTA, CAF, AIFF, AC3, DTS) und 11 Video-Container.
-• Rundfunkkalibriertes EBU R128 (LUFS + LRA nach EBU Tech 3341/3342), 8× 24-Tap-Kaiser-True-Peak und L/R-Kanal-Clipping-Diagnose.
-• Stufenloses Live-Bandpass-Sweeping: Auswahlkanten/-ecken unterbrechungsfrei anpassen oder Frequenzbänder live verschieben; 12/24/48 dB/Okt., 200 % (+6 dB) Lautstärke, Auto-Play-Schalter & 0,1-BPM-Doppeltempo-HUD.
-• 2D-Schnitt mit L/R- & M/S-Modi, automatischem ±3-dB-Zielkorridor, Peak-Marker-Schalter, Strg+Mausrad-Zoom, flackerfreier Fenstergröße, 740-px-Kompaktmodus sowie WASDX / V / G / Strg+Pfeiltasten.","Tonemap 1.1.4 — Vulkan GPU Compute, balayage passe-bande continu et finitions studio :
-• Accélération Vulkan Compute (VkFFT) avec repli CPU exact au pixel et audit complet 1,68× plus rapide.
-• 9 palettes (ajout de Plasma, Turbo et Ice dans GUI et CLI) et prise en charge native hors ligne de 39 formats audio (DSD/DSF/DFF, WavPack, TAK, TTA, CAF, AIFF, AC3, DTS…) et 11 conteneurs vidéo.
-• EBU R128 calibré (LUFS + LRA conformes EBU Tech 3341/3342), True Peak Kaiser 8× 24 taps et diagnostic d'écrêtage L/R par canal.
-• Balayage passe-bande continu : redimensionnez les 4 bords/coins ou déplacez la bande en lecture sans coupure ; pentes 12/24/48 dB/oct, volume 200 % (+6 dB), option lecture auto au clic et HUD 0,1 BPM demi/double-temps.
-• Coupe 2D L/R & M/S, couloir cible ±3 dB automatique, repère de pic, zoom Ctrl+Molette, redimensionnement sans scintillement, mode compact 740 px et raccourcis WASDX / V / G / Ctrl+Flèches.","Tonemap 1.1.4 — Vulkan GPU Compute, barrido pasa-banda continuo y mejoras de estudio:
-• Aceleración por hardware Vulkan Compute (VkFFT) con respaldo CPU exacto al píxel y auditoría 1,68× más rápida.
-• 9 paletas (nuevas Plasma, Turbo e Ice en GUI y CLI) y decodificación nativa sin conexión de 39 formatos de audio (incl. DSD/DSF/DFF, WavPack, TAK, TTA, CAF, AIFF, AC3, DTS) y 11 contenedores de vídeo.
-• EBU R128 calibrado (LUFS + LRA según EBU Tech 3341/3342), True Peak Kaiser 8× de 24 taps y recorte por canal L/R.
-• Barrido pasa-banda continuo en vivo: redimensiona bordes/esquinas o arrastra bandas sin cortar la reproducción; pendientes 12/24/48 dB/oct, volumen 200 % (+6 dB), auto-reproducción al clic y HUD 0,1 BPM mitad/doble.
-• Corte 2D L/R y M/S, corredor objetivo ±3 dB automático, etiqueta de pico, zoom Ctrl+Rueda, cambio de tamaño sin parpadeo, modo compacto de 740 px y atajos WASDX / V / G / Ctrl+Flechas."
+ReleaseNotes,3,文本,,"Tonemap 1.1.5 — Band-Isolated Vectorscope, Live Selection Tracking & Zero-Click Audio:
+• Bandpass-Linked Vectorscope: Alt+Drag any frequency band to inspect real-time isolated stereo phase, correlation & balance through the same 12/24/48 dB/oct Butterworth filter (works while playing or paused, with live BP badge).
+• Live Selection Drag Tracking: Dragging Ctrl or Alt selections updates playback loop bounds in real time without stopping inside-range playback, plus a 5 ms anti-click ramp on jumps and seeks.
+• Powered by Vulkan GPU Compute, 2D Reassigned VQT, 9 perceptual colormaps, 50+ audio/video formats, and AI-native CLI.","Tonemap 1.1.5 — 频带联动相位示波器、实时选区追踪与零爆音听诊：
+• 频带联动相位示波器：Alt+拖拽框选任意频段，相位示波器、相关性与左右平衡实时切换为同源 12/24/48 dB/oct 带通滤波后的单频段立体声相场，播放与暂停态均可实时扫频观察（附 BP 频段徽章）。
+• 实时选区追踪与零爆音：拖拽 Ctrl/Alt 选区时实时同步循环区间，选区内微调松手零打断零爆音，跳转与定位叠加 5ms 防爆音微淡入。
+• 内置 Vulkan GPU 加速、2D 重分配小波、9 套感知色板、50+ 影音格式与 AI 原生 CLI。","Tonemap 1.1.5 — 頻帶連動相位示波器、即時選區追蹤與零爆音聽診：
+• 頻帶連動相位示波器：Alt+拖曳框選任意頻段，相位示波器、相關性與左右平衡即時切換為同源 12/24/48 dB/oct 帶通濾波後的單頻段立體聲相場，播放與暫停皆可即時掃頻觀察（附 BP 徽章）。
+• 即時選區追蹤與零爆音：拖曳 Ctrl/Alt 選區時即時同步循環區間，選區內微調放開零中斷零爆音，跳轉與定位疊加 5ms 防爆音微淡入。
+• 內建 Vulkan GPU 加速、2D 重分配小波、9 套感知色板、50+ 影音格式與 AI 原生 CLI。","Tonemap 1.1.5 — 帯域連動ベクトルスコープ・選択範囲リアルタイム追従・クリックレス再生：
+• バンドパス連動ベクトルスコープ：Alt+ドラッグで選んだ任意帯域のステレオ位相・相関・バランスを同一の 12/24/48 dB/oct フィルタでリアルタイム表示（再生・一時停止両対応、BP バッジ表示）。
+• ドラッグ選択のリアルタイム追従：Ctrl/Alt 選択範囲の移動時にループ範囲を即時追従し、範囲内の微調整は無音断・クリックゼロ、ジャンプ時に 5ms アンチクリックフェードを適用。
+• Vulkan GPU 演算・2D 再配置 VQT・9 種カラーマップ・50+ 形式・AI ネイティブ CLI を搭載。","Tonemap 1.1.5 — 대역 연동 벡터스코프, 실시간 선택 추적 및 무클릭 오디오:
+• 밴드패스 연동 벡터스코프: Alt+드래그로 선택한 임의 주파수 대역의 스테레오 위상·상관도·밸런스를 동일한 12/24/48 dB/oct 필터로 실시간 분석(재생/일시정지 모두 지원, BP 배지 표시).
+• 실시간 선택 드래그 추적: Ctrl/Alt 선택 영역 이동 시 루프 구간을 즉시 반영하며, 구간 내 미세 조정 시 끊김과 팝 노이즈가 없고 점프 시 5ms 안티클릭 페이드를 적용했습니다.
+• Vulkan GPU 가속, 2D 재배치 VQT, 9종 컬러맵, 50+ 포맷, AI 네이티브 CLI 지원.","Tonemap 1.1.5 — Band-Vektorskop, Live-Auswahlverfolgung & klickfreies Audio:
+• Bandpass-gekoppeltes Vektorskop: Mit Alt+Ziehen beliebige Frequenzbänder isolieren und Phasenlage, Korrelation & Balance in Echtzeit über denselben 12/24/48-dB/Okt-Butterworth-Filter prüfen (mit BP-Badge).
+• Live-Auswahlverfolgung: Verschieben von Ctrl/Alt-Auswahlen aktualisiert den Loop-Bereich in Echtzeit ohne Abbruch im Bereich; 5-ms-Anti-Click-Rampe eliminiert Sprung-Knackser.
+• Mit Vulkan-GPU-Compute, 2D-VQT, 9 Farbskalen, 50+ Formaten und KI-nativer CLI.","Tonemap 1.1.5 — Vecteurscope passe-bande, suivi de sélection en direct et audio sans clic :
+• Vecteurscope lié au passe-bande : Alt+Glisser pour isoler une bande et observer en temps réel sa phase stéréo, corrélation et balance via le même filtre Butterworth 12/24/48 dB/oct (badge BP inclus).
+• Suivi en direct de sélection : Déplacer une sélection Ctrl/Alt met à jour la boucle sans coupure dans la zone, avec rampe anti-clic de 5 ms lors des sauts.
+• Propulsé par Vulkan GPU, VQT 2D, 9 palettes perceptuelles, 50+ formats et CLI native IA.","Tonemap 1.1.5 — Vectorscopio por banda, seguimiento en vivo y audio sin clics:
+• Vectorscopio ligado al pasa-banda: Alt+Arrastrar para aislar cualquier banda y ver en tiempo real fase estéreo, correlación y balance con el mismo filtro Butterworth de 12/24/48 dB/oct (con insignia BP).
+• Seguimiento en vivo al arrastrar: Mover selecciones Ctrl/Alt actualiza el bucle en tiempo real sin cortes dentro del rango, más rampa anti-clic de 5 ms en saltos.
+• Con Vulkan GPU, VQT 2D, 9 paletas perceptuales, 50+ formatos y CLI nativa para IA."
 Title,4,文本,,Tonemap,Tonemap,Tonemap,Tonemap,Tonemap,Tonemap,Tonemap,Tonemap
 ShortTitle,5,文本,,,,,,,,,
 SortTitle,6,文本,,,,,,,,,

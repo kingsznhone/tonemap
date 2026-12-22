@@ -1,0 +1,10 @@
+{
+  "identityName": "12345YourPublisher.Tonemap",
+  "publisher": "CN=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX",
+  "publisherDisplayName": "Your Publisher Display Name",
+  "pfn": "12345YourPublisher.Tonemap_xxxxxxxxxxxxx",
+  "storeId": "9XXXXXXXXXXX",
+  "storeUrl": "https://apps.microsoft.com/detail/9XXXXXXXXXXX",
+  "storeProtocolLink": "ms-windows-store://pdp/?productid=9XXXXXXXXXXX",
+  "msaAppId": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+}

@@ -37,3 +37,13 @@ test("slow playback responses remain usable and seeks discard stale samples", ()
   assert.equal(scopeResponseMatches(10, 50, 0.3, true), false);
   assert.equal(scopeResponseMatches(10, 2, 0.3, true), false);
 });
+
+test("bandpass filter changes immediately trigger a fresh scope request even while stationary", () => {
+  const gate = new ScopeSamplingGate();
+  assert.equal(gate.shouldRequest("a", 12, false, true, 0, ""), true);
+  assert.equal(gate.shouldRequest("a", 12, false, true, 10, ""), false);
+  assert.equal(gate.shouldRequest("a", 12, false, true, 12, "20-120-48"), true);
+  assert.equal(gate.shouldRequest("a", 12, false, true, 20, "20-120-48"), false);
+  assert.equal(gate.shouldRequest("a", 12, false, true, 22, "200-800-48"), true);
+  assert.equal(gate.shouldRequest("a", 12, false, true, 25, ""), true);
+});

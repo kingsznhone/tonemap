@@ -105,7 +105,10 @@ public:
     [[nodiscard]] std::vector<uint8_t> sample_stereo_scope(
         const std::string& doc_id,
         double time_sec,
-        uint32_t max_points = 16384);
+        uint32_t max_points = 16384,
+        double bp_low_hz = 0.0,
+        double bp_high_hz = 0.0,
+        uint32_t bp_slope_db = 24);
 
     /// Samples a lightweight real-time stereo RTA + level-meter snapshot centered at `time_sec`
     /// in a TMR1 binary payload: 48-byte header (L/R/Mid Peak+RMS, correlation, balance) plus
@@ -132,6 +135,7 @@ public:
     [[nodiscard]] PlaybackClockAnchor playback_pause(const std::string& doc_id);
     [[nodiscard]] PlaybackClockAnchor playback_seek(const std::string& doc_id, double time_sec);
     bool playback_set_loop_enabled(const std::string& doc_id, bool enabled);
+    [[nodiscard]] PlaybackClockAnchor playback_set_selection_range(const std::string& doc_id, double start_sec, double end_sec);
     bool playback_set_bandpass(const std::string& doc_id, bool enabled, double low_hz, double high_hz, uint32_t slope_db = 24);
     void playback_set_channel_mode(ChannelMode mode);
     void playback_set_volume(float gain);

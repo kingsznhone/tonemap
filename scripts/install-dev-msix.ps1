@@ -96,6 +96,9 @@ if ($Build -or -not (Test-Path $StageManifest)) {
     if ($IdentityName)         { $pkgArgs.IdentityName         = $IdentityName }
     if ($Publisher)            { $pkgArgs.Publisher            = $Publisher }
     if ($PublisherDisplayName) { $pkgArgs.PublisherDisplayName = $PublisherDisplayName }
+    if (-not (Test-Path (Join-Path $RepoRoot "packaging\msix\msstore.local.json")) -and -not $IdentityName) {
+        $pkgArgs.DevMsix = $true
+    }
     & (Join-Path $PSScriptRoot "package-windows.ps1") @pkgArgs
     if ($LASTEXITCODE -ne 0) { throw "package-windows.ps1 failed." }
 }

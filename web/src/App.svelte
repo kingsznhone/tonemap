@@ -485,6 +485,9 @@
   let lastLiveBpMs = 0;
   let lastLiveBpF0 = -1;
   let lastLiveBpF1 = -1;
+  let lastLiveSelMs = 0;
+  let lastLiveSelT0 = -1;
+  let lastLiveSelT1 = -1;
 
   function playOrSeek(timeSec?: number): void {
     if (!activeDoc || isDemoMode) return;
@@ -578,6 +581,10 @@
     if (!activeDoc || !soloBox) return;
     const docId = activeDoc.docId;
     soloBox = null;
+    lastLiveBpF0 = -1;
+    lastLiveBpF1 = -1;
+    lastLiveSelT0 = -1;
+    lastLiveSelT1 = -1;
     renderer?.setLoopRange(null);
     renderer?.setBandpassRange(null);
     if (!isDemoMode) {
@@ -957,20 +964,44 @@
         onSelectionPreview: (box, immediate) => {
           if (!activeDoc) return;
           soloBox = box;
-          if (!isDemoMode && box.hasFreqBand) {
+          if (!isDemoMode) {
+            const docId = activeDoc.docId;
             const nowMs = performance.now();
-            const freqMoved = Math.abs(box.f0 - lastLiveBpF0) > 0.5 || Math.abs(box.f1 - lastLiveBpF1) > 0.5;
-            if (immediate || (playing && freqMoved && nowMs - lastLiveBpMs >= 30)) {
-              lastLiveBpMs = nowMs;
-              lastLiveBpF0 = box.f0;
-              lastLiveBpF1 = box.f1;
-              void client.setBandpass(activeDoc.docId, true, box.f0, box.f1, bandpassSlopeDb).catch(() => {});
+            if (box.hasFreqBand) {
+              const freqMoved =
+                Math.abs(box.f0 - lastLiveBpF0) > 0.5 || Math.abs(box.f1 - lastLiveBpF1) > 0.5;
+              if (immediate || (playing && freqMoved && nowMs - lastLiveBpMs >= 30)) {
+                lastLiveBpMs = nowMs;
+                lastLiveBpF0 = box.f0;
+                lastLiveBpF1 = box.f1;
+                void client.setBandpass(docId, true, box.f0, box.f1, bandpassSlopeDb).catch(() => {});
+              }
+            }
+            if (playing) {
+              const timeMoved =
+                Math.abs(box.t0 - lastLiveSelT0) > 0.005 || Math.abs(box.t1 - lastLiveSelT1) > 0.005;
+              if (timeMoved && (immediate || nowMs - lastLiveSelMs >= 250)) {
+                lastLiveSelMs = nowMs;
+                lastLiveSelT0 = box.t0;
+                lastLiveSelT1 = box.t1;
+                const seq = ++playbackReqSeq;
+                void client
+                  .setSelectionRange(docId, box.t0, box.t1)
+                  .then((a) => {
+                    if (seq !== playbackReqSeq || activeDoc?.docId !== docId) return;
+                    playing = a.playing;
+                    renderer?.setPlaybackAnchor(a);
+                  })
+                  .catch(() => {});
+              }
             }
           }
         },
         onLoopBandSelect: (box, isEdit) => {
           if (!activeDoc) return;
           soloBox = box;
+          lastLiveSelT0 = box.t0;
+          lastLiveSelT1 = box.t1;
           liveMessage = box.hasFreqBand
             ? i18n.t("status.bandpassAnnounce", {
                 f0: formatFreqHz(box.f0),
@@ -999,18 +1030,15 @@
                 renderer?.setPlaybackAnchor(a);
               });
             } else if (playing) {
-              // Editing an active selection while playing: preserve current playhead seamlessly
-              // when it still falls inside [t0, t1]; only jump to t0 if it ended up outside.
-              const curT = renderer?.getPlayheadTime() ?? -1;
-              const insideNewRange = curT >= box.t0 && curT < box.t1;
+              // Editing an active selection while playing: update loop bounds atomically via
+              // setSelectionRange so releasing inside the active selection never triggers a
+              // re-anchor/filter-reset click, while still jumping to t0 if dragged outside.
               const seq = ++playbackReqSeq;
-              void client
-                .play(docId, insideNewRange ? undefined : box.t0, [box.t0, box.t1], loopEnabled)
-                .then((a) => {
-                  if (seq !== playbackReqSeq || activeDoc?.docId !== docId) return;
-                  playing = a.playing;
-                  renderer?.setPlaybackAnchor(a);
-                });
+              void client.setSelectionRange(docId, box.t0, box.t1).then((a) => {
+                if (seq !== playbackReqSeq || activeDoc?.docId !== docId) return;
+                playing = a.playing;
+                renderer?.setPlaybackAnchor(a);
+              });
             }
           }
         },
@@ -1346,7 +1374,7 @@
         {bandpassSlopeDb}
         {soloBox}
         getSampleTime={() => renderer?.getActiveSampleTime() ?? 0}
-        fetchScope={(id, t, sig) => frameCache.getScopeFrame(id, t, sig)}
+        fetchScope={(id, t, sig, bp) => frameCache.getScopeFrame(id, t, sig, bp)}
         onToneChange={handleToneChange}
         onResetTone={() => handleToneChange({ floorDb: -110, ceilingDb: 0, gamma: 1.0 })}
         onStftChange={handleStftChange}

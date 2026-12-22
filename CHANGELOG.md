@@ -1,0 +1,88 @@
+# Changelog
+
+All notable changes to **Tonemap** are documented in this file.  
+For candidate future ideas and unscheduled backlog items, see [docs/roadmap.md](./docs/roadmap.md).
+
+---
+
+## [1.1.5] - 2026-12-23
+
+### Added
+- **Bandpass-Linked Vectorscope**：相位示波器、相关性（Correlation）与左右平衡（Balance）实时跟随 `Alt+Drag` 频带选区与 `12 / 24 / 48 dB/oct` 斜率；基于共享 Butterworth 立体声带通滤波器（`core/include/tonemap/biquad.hpp`）自动按 `~3/fc` 预热稳态消除低频启动瞬态，播放与暂停态均可实时扫频观察，并在示波器顶部留白区居中显示 `BP <f0>–<f1>` 徽章。
+- **Live Selection Drag Tracking**：新增 `playback.setSelectionRange` 原子边界更新与前端 `250 ms` 节流，拖拽已有 `Ctrl` / `Alt` 选区时实时同步循环范围——播放头仍在选区内时零打断继续播，拖离播放头时自动跳入新区间起点。
+- **Global 5 ms Anti-Click Ramp**：音频回调在跳转、重锚及恢复播放时自动叠加 `5 ms` 线性微淡入，消除波形阶跃咔哒声；编辑已有选区松手直接走无锁 `setSelectionRange`，彻底消除区内松手爆音。
+- **Store Packaging Assets & Safe Identity Guard**：将 Microsoft Store 多语言截图（`packaging/store-shots/`）与 8 国语言商店文案（`packaging/store-listings.csv`）纳入版本控制；新增 `packaging/msix/msstore.local.example.json` 模板，改造 `scripts/package-windows.ps1` 在缺失商店身份时自动跳过 MSIX 并输出 Partner Center 恢复指引（提供 `-DevMsix` 供本地侧载测试）。
+
+### Fixed
+- 修复 `Alt+Drag` 将频带下界拖至 `0 Hz`（纯低通）时示波器误跳过带通滤波的边界条件。
+
+---
+
+## [1.1.4] - 2026-12-23
+
+### Added
+- **Interactive A-B Selection & Stepless Bandpass Sweep**：新增选区四边四角拖拽缩放、拖拽实时扫频带通听诊、不打断播放进度的无缝选区编辑，以及半速/倍速双显 `0.1 BPM` 选区测量浮窗。
+- **Zero-Flicker Resizing & Compact Layout**：窗口缩放同步同帧重绘零闪烁；支持最小 `740 px` 横向紧凑适配，`< 960 px` 时自动收起右侧控制面板，窄窗导入提示卡片严格居中。
+- **Playback, Metering & 2D Slice Controls**：
+  - `200% (+6 dB)` 分段增益音量滑块与点击自动播放开关（`clickAutoPlay`）；
+  - 播放期间锁定 2D 断面、相位示波器与导览 ST LUFS 跟随播放头（暂停态恢复悬停预览）；
+  - 2D 断面峰值标注开关（`showSlicePeakPin`）与 `Ctrl+滚轮` 独立纵向缩频；
+  - 导览条 `Ctrl+左键` 定位并平移视野、双击坐标轴分轴重置（取消绘图区误触双击重置）；
+  - 新增 `G` 网格开关、`Shift+Click` 钉住泛音与 `Esc` 泛音状态记忆、`Ctrl+方向键` 二维平移及 `← / →` 音频快退/快进；
+  - 电平表刻度防重叠，关于弹窗小屏支持滚动。
+
+### Fixed
+- 修复 AB 选区末尾 `400 ms` 预读缓冲导致的按 `Esc` / `R` 取消或切循环延迟与跳回 `0` 问题。
+- 修复开启选区循环后点击选区外导致播放指针瞬闪至选区外的问题。
+- 修复 STFT 粗 LOD 2D 重分配回退、畸形音频流解码防护，以及 Win32 `Alt` 焦点锁死 / 标题栏失焦 / WebView2 浏览器默认快捷键泄露。
+
+---
+
+## [1.1.3] - 2026-12-22
+
+### Added
+- **9 Perceptual / Mastering Colormaps**：新增 `Plasma`、`Turbo` 与 `Ice` 色板，GUI 与 CLI 全链路对齐共 9 套色板。
+- **50+ Audio & Video Containers**：零额外依赖扩展 FFmpeg 内置 39 种专业/发烧/影院音频扩展名及 11 种视频容器筛选，补齐 `wmalossless` / `als` / `dst` 无损编解码器识别。
+
+### Changed
+- 从 `vcpkg.json` 移除未使用的 `mp3lame` 依赖以精简静态构建。
+
+---
+
+## [1.1.2] - 2026-12-22
+
+### Performance
+- **1.68× Faster Full-Track Audio Audit**：全量音频体检单线程零精度损失提速（立体声 `4 → 2` FFT 频域线性复用、`TruePeakDetector` $O(1)$ 热区倒计时剪枝 + 镜像连续 FIR 环形缓冲、24-bit 全精度无分支 `fast_power_to_db`），96 kHz 4 分钟母带扫描由 `3.51 s` 降至 `2.09 s`。
+
+### Added
+- 新增 **`V`** 快捷键一键切换立体声声像彩色视图（同步全部 8 份语言包与快捷键面板）。
+- Wavelet 与 STFT 独立持久化「平滑 / 2D 重分配」锐化偏好。
+- 2D 频谱断面选择非零 Tilt 增益时自动联动显示竖直 `±3 dB` 目标参考走廊（精简冗余开关）。
+
+---
+
+## [1.1.1] - 2026-12-22
+
+### Fixed & Hardened
+- **Lifecycle & GPU Stability**：确定性 `Engine::shutdown()` 与宿主 `weak_ptr` 生命周期守卫；Vulkan 持久命令缓冲复用与 `3 s` 有限围栏超时；修复 `ensure_buf` `1.5×` 扩容；长音频 FLAC 尾部 sparse seek 校验与安全回退。
+- **Playback & Async Hygiene**：首次 `Alt+Drag` 带通保留与 `doc_id` 校验；慢 RPC 移出 WebView2 UI 线程 + `scope_worker` 过期帧丢弃；短文件早到 metrics 缓冲与全路径异步序列校验；`SharedFrameCache` 引用计数独立取消。
+- **Memory & Accuracy**：`TileManager` GPU VRAM + CPU 联合内存账本与 `512 MB` 硬上限；空闲 `rAF` 自动休眠；True Peak EOF FIR 延迟 flush 与完整三平台 CI 门禁。
+
+---
+
+## [1.1.0] - 2026-12-22
+
+### Added
+- **Vulkan GPU Compute Acceleration**：自动探测独显/核显并后台异步预热，新增 GPU Direct-FFT 稀疏粗 LOD 0/1 快路径。
+- **Default 2D-Reassigned Full-Band VQT**：全频段双边界 VQT + `72 BPO` + 2D 时频重分配默认开启。
+- **Spatial Monitoring & Broadcast Metering**：3 列空间声道监听矩阵与 `WASDX` 快捷键；底部对齐电平表与 2D 断面目标参考斜率线；EBU R128 LRA 与分声道峰值/削波统计。
+- **Acoustic Lab Calibration**：通过 **55/55 实验室声学校准**（含官方 EBU Tech 3341/3342 100% 合规与 8× 24 抽头 Kaiser True Peak）。
+- **CLI Alignment & Full-Stack Modularization**：桌面端、核心引擎与 CLI 全栈模块化重构并保持算法口径 100% 对齐。
+
+---
+
+## [1.0.0] - 2026-12-18
+
+### Added
+- 首个正式版本：基于 C++20 / FFmpeg / FFTW3 / WebView2 / WebGL2 的原生桌面端与独立 `tonemap` CLI。
+- 支持 SSWT / Wavelet / Multi-Res / STFT 多种时频变换、Hi-Res 无损鉴伪、实时李萨如矢量示波器与 `Alt+Drag` 频带独听。

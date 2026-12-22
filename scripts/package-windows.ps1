@@ -19,7 +19,8 @@ param(
     [string]$VcpkgRoot = "",
     [switch]$SkipWebBuild,
     [switch]$SkipCppBuild,
-    [switch]$SkipMsix
+    [switch]$SkipMsix,
+    [switch]$DevMsix
 )
 
 Set-StrictMode -Version Latest
@@ -37,9 +38,12 @@ if (-not $VcpkgRoot) {
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 
-# Resolve MSIX identity: explicit CLI params -> local git-ignored msstore.local.json -> dev defaults
+# Resolve MSIX identity: explicit CLI params -> local git-ignored msstore.local.json -> optional -DevMsix fallback
 $LocalStoreJson = Join-Path $RepoRoot "packaging\msix\msstore.local.json"
-if (-not $SkipMsix -and (Test-Path $LocalStoreJson)) {
+$MsixSkipReason = ""
+$DoMsix = -not $SkipMsix
+
+if ($DoMsix -and (Test-Path $LocalStoreJson)) {
     $storeCfg = Get-Content -Raw -Encoding UTF8 $LocalStoreJson | ConvertFrom-Json
     if (-not $IdentityName -and $storeCfg.PSObject.Properties["identityName"]) {
         $IdentityName = [string]$storeCfg.identityName
@@ -52,9 +56,57 @@ if (-not $SkipMsix -and (Test-Path $LocalStoreJson)) {
     }
     Write-Host "==> Loaded Microsoft Store identity from packaging/msix/msstore.local.json" -ForegroundColor Cyan
 }
-if (-not $IdentityName)         { $IdentityName         = "Tonemap.AudioSpectrogram" }
-if (-not $Publisher)            { $Publisher            = "CN=TonemapDev" }
-if (-not $PublisherDisplayName) { $PublisherDisplayName = "Tonemap" }
+
+$HasCompleteIdentity = (-not [string]::IsNullOrWhiteSpace($IdentityName)) `
+    -and (-not [string]::IsNullOrWhiteSpace($Publisher)) `
+    -and (-not [string]::IsNullOrWhiteSpace($PublisherDisplayName))
+$HasPlaceholderIdentity = ($IdentityName -match '12345YourPublisher') -or ($Publisher -match 'XXXXXXXX')
+
+if ($DoMsix -and (-not $HasCompleteIdentity -or $HasPlaceholderIdentity)) {
+    if ($DevMsix) {
+        if (-not $IdentityName)         { $IdentityName         = "Tonemap.AudioSpectrogram" }
+        if (-not $Publisher)            { $Publisher            = "CN=TonemapDev" }
+        if (-not $PublisherDisplayName) { $PublisherDisplayName = "Tonemap" }
+        Write-Host "==> Using local development MSIX identity (-DevMsix): $IdentityName ($Publisher)" -ForegroundColor Yellow
+    } else {
+        $DoMsix = $false
+        if (-not (Test-Path $LocalStoreJson)) {
+            $MsixSkipReason = "missing"
+        } else {
+            $MsixSkipReason = "incomplete"
+        }
+    }
+}
+
+function Show-MsStoreIdentityGuide([string]$Reason) {
+    Write-Host ""
+    if ($Reason -eq "incomplete") {
+        Write-Host "[WARN] Skipped MSIX packaging: packaging/msix/msstore.local.json is incomplete or still contains placeholders." -ForegroundColor Yellow
+    } else {
+        Write-Host "[WARN] Skipped MSIX packaging: packaging/msix/msstore.local.json was not found." -ForegroundColor Yellow
+    }
+    Write-Host "       Portable GUI & CLI executables were still built normally." -ForegroundColor DarkYellow
+    Write-Host ""
+    Write-Host "How to restore packaging/msix/msstore.local.json from Microsoft Partner Center:" -ForegroundColor Cyan
+    Write-Host "  1. Open Partner Center -> Apps and games -> Tonemap -> Product management -> Product Identity"
+    Write-Host "  2. Copy packaging/msix/msstore.local.example.json to packaging/msix/msstore.local.json"
+    Write-Host "  3. Fill in the 3 required fields (others are optional reference metadata):"
+    Write-Host ""
+    Write-Host @'
+  {
+    "identityName": "<Package/Identity/Name>",
+    "publisher": "<Package/Identity/Publisher, e.g. CN=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX>",
+    "publisherDisplayName": "<Package/Properties/PublisherDisplayName>",
+    "pfn": "<Optional: Package Family Name (PFN)>",
+    "storeId": "<Optional: Store ID, e.g. 9XXXXXXXXXXX>",
+    "storeUrl": "<Optional: https://apps.microsoft.com/detail/...>",
+    "storeProtocolLink": "<Optional: ms-windows-store://pdp/?productid=...>",
+    "msaAppId": "<Optional: App ID>"
+  }
+'@ -ForegroundColor Gray
+    Write-Host "Tip: To build an unsigned local dev MSIX for sideload testing without Store credentials, pass -DevMsix." -ForegroundColor DarkGray
+    Write-Host ""
+}
 
 $PrevEnvVersion = $env:TONEMAP_VERSION
 if (-not $Version) {
@@ -169,7 +221,7 @@ foreach ($pair in @(@($GuiExe, $PortableGuiOut), @($CliExe, $PortableCliOut))) {
 
 # 4. Stage & pack MSIX (contains tonemap-gui.exe + tonemap.exe + AppxManifest.xml + Assets/ + resources.pri)
 $MsixOut = Join-Path $DistDir "Tonemap-$Version-win64.msix"
-if (-not $SkipMsix) {
+if ($DoMsix) {
     Write-Host "==> [4/4] Packaging MSIX..." -ForegroundColor Cyan
     $AssetsDir = Join-Path $RepoRoot "packaging\msix\Assets"
     if (-not (Test-Path (Join-Path $AssetsDir "StoreLogo.png"))) {
@@ -208,12 +260,15 @@ if (-not $SkipMsix) {
 
     & $MakeAppx pack /d $StageDir /p $MsixOut /o
     if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed." }
-} else {
+} elseif ($SkipMsix) {
     Write-Host "==> [4/4] Skipping MSIX packaging (-SkipMsix)" -ForegroundColor Yellow
+} else {
+    Write-Host "==> [4/4] Skipping MSIX packaging (Microsoft Store identity not configured)" -ForegroundColor Yellow
+    Show-MsStoreIdentityGuide $MsixSkipReason
 }
 
 $artifacts = @($PortableGuiOut, $PortableCliOut)
-if (-not $SkipMsix) {
+if ($DoMsix) {
     $artifacts += $MsixOut
 }
 

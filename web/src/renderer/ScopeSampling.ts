@@ -4,18 +4,26 @@ export class ScopeSamplingGate {
   private timeSec = -1;
   private playing = false;
   private visible = false;
+  private filterKey = "";
   private lastRequestMs = -Infinity;
 
   invalidate(): void {
     this.docId = null;
   }
 
-  shouldRequest(docId: string, timeSec: number, playing: boolean, visible: boolean, nowMs: number): boolean {
+  shouldRequest(
+    docId: string,
+    timeSec: number,
+    playing: boolean,
+    visible: boolean,
+    nowMs: number,
+    filterKey = "",
+  ): boolean {
     if (!visible) {
       this.visible = false;
       return false;
     }
-    const changed = docId !== this.docId;
+    const changed = docId !== this.docId || filterKey !== this.filterKey;
     const moved = Math.abs(timeSec - this.timeSec) > 0.004;
     const needsFrame = changed || moved || playing !== this.playing || !this.visible;
     if (!needsFrame || (!changed && nowMs - this.lastRequestMs < (playing ? 16 : 33))) return false;
@@ -23,6 +31,7 @@ export class ScopeSamplingGate {
     this.timeSec = timeSec;
     this.playing = playing;
     this.visible = true;
+    this.filterKey = filterKey;
     this.lastRequestMs = nowMs;
     return true;
   }

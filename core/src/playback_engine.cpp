@@ -1,4 +1,5 @@
 #include "tonemap/playback_engine.hpp"
+#include "tonemap/biquad.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -39,54 +40,8 @@ double monotonic_ms() noexcept {
     return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
 }
 
-constexpr double kPi = 3.141592653589793238462643383279502884;
 constexpr size_t kRingCapacityFrames = 32768;  // Power of two
 constexpr size_t kRingMask = kRingCapacityFrames - 1;
-
-struct StereoBiquad {
-    float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f;
-    float a1 = 0.0f, a2 = 0.0f;
-    float z1[2] = {0.0f, 0.0f};
-    float z2[2] = {0.0f, 0.0f};
-
-    void reset() noexcept {
-        z1[0] = z1[1] = 0.0f;
-        z2[0] = z2[1] = 0.0f;
-    }
-
-    void set_highpass(double fs, double fc, double q) noexcept {
-        const double clamped = std::clamp(fc, 10.0, fs * 0.48);
-        const double w0 = 2.0 * kPi * clamped / fs;
-        const double cos_w = std::cos(w0);
-        const double alpha = std::sin(w0) / (2.0 * q);
-        const double a0 = 1.0 + alpha;
-        b0 = static_cast<float>(((1.0 + cos_w) * 0.5) / a0);
-        b1 = static_cast<float>((-(1.0 + cos_w)) / a0);
-        b2 = static_cast<float>(((1.0 + cos_w) * 0.5) / a0);
-        a1 = static_cast<float>((-2.0 * cos_w) / a0);
-        a2 = static_cast<float>((1.0 - alpha) / a0);
-    }
-
-    void set_lowpass(double fs, double fc, double q) noexcept {
-        const double clamped = std::clamp(fc, 20.0, fs * 0.48);
-        const double w0 = 2.0 * kPi * clamped / fs;
-        const double cos_w = std::cos(w0);
-        const double alpha = std::sin(w0) / (2.0 * q);
-        const double a0 = 1.0 + alpha;
-        b0 = static_cast<float>(((1.0 - cos_w) * 0.5) / a0);
-        b1 = static_cast<float>((1.0 - cos_w) / a0);
-        b2 = static_cast<float>(((1.0 - cos_w) * 0.5) / a0);
-        a1 = static_cast<float>((-2.0 * cos_w) / a0);
-        a2 = static_cast<float>((1.0 - alpha) / a0);
-    }
-
-    inline float process(int ch, float x) noexcept {
-        const float y = b0 * x + z1[ch];
-        z1[ch] = b1 * x - a1 * y + z2[ch];
-        z2[ch] = b2 * x - a2 * y;
-        return y;
-    }
-};
 
 struct RingSlot {
     float l = 0.0f;
@@ -127,13 +82,14 @@ struct PlaybackEngine::Impl {
     std::atomic<uint32_t> bp_slope_db{24};
     std::atomic<uint32_t> bp_version{0};
 
-    // Audio-thread-only filter & epoch state (2nd / 4th / 8th-order Butterworth = 12 / 24 / 48 dB/oct)
+    // Audio-thread-only filter, epoch & anti-click ramp state (2nd / 4th / 8th-order Butterworth)
     uint32_t audio_bp_version = 0;
     uint64_t audio_epoch = 0;
     bool audio_bp_active = false;
-    uint32_t audio_bp_stages = 2;
-    std::array<StereoBiquad, 4> hp{};
-    std::array<StereoBiquad, 4> lp{};
+    bool audio_was_playing = false;
+    uint32_t audio_fade_pos = 0;
+    uint32_t audio_fade_len = 0;
+    StereoBandpassFilter bp_filter{};
 
     // Feeder thread state (NEVER acquires ctrl_mutex -> strictly deadlock-free!)
     std::atomic<bool> feeder_stop{false};
@@ -160,11 +116,13 @@ struct PlaybackEngine::Impl {
             return;
         }
 
+        const uint32_t ramp_frames = std::max<uint32_t>(64u, pDevice->sampleRate / 200u);  // ~5 ms anti-click ramp
         const uint64_t cur_epoch = self->seek_epoch.load(std::memory_order_acquire);
         if (cur_epoch != self->audio_epoch) {
             self->audio_epoch = cur_epoch;
-            for (auto& s : self->hp) s.reset();
-            for (auto& s : self->lp) s.reset();
+            self->bp_filter.reset();
+            self->audio_fade_pos = 0;
+            self->audio_fade_len = ramp_frames;
         }
 
         // Check bandpass filter update (lock-free)
@@ -177,30 +135,9 @@ struct PlaybackEngine::Impl {
                 const double lo = self->bp_low_hz.load(std::memory_order_relaxed);
                 const double hi = self->bp_high_hz.load(std::memory_order_relaxed);
                 const uint32_t slope = self->bp_slope_db.load(std::memory_order_relaxed);
-                static constexpr double kQ12[1] = {0.70710678};
-                static constexpr double kQ24[2] = {0.54119610, 1.30656296};
-                static constexpr double kQ48[4] = {0.50979558, 0.60134489, 0.89997622, 2.56291545};
-                const double* qs = kQ24;
-                uint32_t stages = 2;
-                if (slope <= 12u) {
-                    qs = kQ12;
-                    stages = 1;
-                } else if (slope >= 48u) {
-                    qs = kQ48;
-                    stages = 4;
-                }
-                if (stages != self->audio_bp_stages) {
-                    for (auto& s : self->hp) s.reset();
-                    for (auto& s : self->lp) s.reset();
-                    self->audio_bp_stages = stages;
-                }
-                for (uint32_t k = 0; k < stages; ++k) {
-                    self->hp[k].set_highpass(fs, lo, qs[k]);
-                    self->lp[k].set_lowpass(fs, hi, qs[k]);
-                }
+                self->bp_filter.configure(fs, lo, hi, slope);
             } else {
-                for (auto& s : self->hp) s.reset();
-                for (auto& s : self->lp) s.reset();
+                self->bp_filter.reset();
             }
         }
 
@@ -213,8 +150,15 @@ struct PlaybackEngine::Impl {
 
         if (!self->playing.load(std::memory_order_acquire)) {
             self->ring_read.store(r, std::memory_order_release);
+            self->audio_was_playing = false;
             std::memset(out, 0, static_cast<size_t>(frameCount) * 2 * sizeof(float));
             return;
+        }
+
+        if (!self->audio_was_playing) {
+            self->audio_was_playing = true;
+            self->audio_fade_pos = 0;
+            self->audio_fade_len = ramp_frames;
         }
 
         const float gain = self->volume.load(std::memory_order_relaxed);
@@ -233,15 +177,7 @@ struct PlaybackEngine::Impl {
             float l = slot.l;
             float ri = slot.r;
             if (bp) {
-                const uint32_t stages = self->audio_bp_stages;
-                for (uint32_t k = 0; k < stages; ++k) {
-                    l = self->hp[k].process(0, l);
-                    ri = self->hp[k].process(1, ri);
-                }
-                for (uint32_t k = 0; k < stages; ++k) {
-                    l = self->lp[k].process(0, l);
-                    ri = self->lp[k].process(1, ri);
-                }
+                self->bp_filter.process_frame(l, ri);
             }
             float out_l = l;
             float out_r = ri;
@@ -271,8 +207,14 @@ struct PlaybackEngine::Impl {
                 default:
                     break;
             }
-            out[produced * 2 + 0] = out_l * gain;
-            out[produced * 2 + 1] = out_r * gain;
+            float ramp = 1.0f;
+            if (self->audio_fade_pos < self->audio_fade_len) {
+                ++self->audio_fade_pos;
+                ramp = static_cast<float>(self->audio_fade_pos) / static_cast<float>(self->audio_fade_len);
+            }
+            const float eff_gain = gain * ramp;
+            out[produced * 2 + 0] = out_l * eff_gain;
+            out[produced * 2 + 1] = out_r * eff_gain;
             last_pos = slot.sample_pos;
             advanced = true;
             ++r;
@@ -736,6 +678,37 @@ bool PlaybackEngine::set_loop_enabled(const std::string& doc_id, bool enabled) {
         impl_->reanchor_from_sample_locked(cur_pos, true);
     }
     return true;
+}
+
+PlaybackClockAnchor PlaybackEngine::set_selection_range(const std::string& doc_id, double start_sec, double end_sec) {
+    std::lock_guard<std::mutex> lock(impl_->ctrl_mutex);
+    if (impl_->active_doc_id != doc_id || !impl_->decoder || impl_->sample_rate == 0) {
+        return impl_->make_anchor_nolock(impl_->active_doc_id, impl_->sample_rate);
+    }
+    const uint32_t sr = impl_->sample_rate;
+    if (end_sec <= start_sec + 0.01) {
+        return impl_->make_anchor_nolock(doc_id, sr);
+    }
+
+    const int64_t new_s = std::max<int64_t>(0, static_cast<int64_t>(std::llround(start_sec * static_cast<double>(sr))));
+    const int64_t new_e = std::max<int64_t>(new_s + 1, static_cast<int64_t>(std::llround(end_sec * static_cast<double>(sr))));
+    impl_->loop_start_sample.store(new_s, std::memory_order_release);
+    impl_->loop_end_sample.store(new_e, std::memory_order_release);
+    impl_->has_selection.store(true, std::memory_order_release);
+
+    if (impl_->feeder_thread.joinable() && impl_->playing.load(std::memory_order_acquire)) {
+        const int64_t cur_pos = impl_->played_sample_pos.load(std::memory_order_acquire);
+        const bool outside = (cur_pos < new_s || cur_pos >= new_e);
+        if (outside) {
+            // Dragged selection moved completely away from current playhead: jump seamlessly into new range.
+            impl_->reanchor_from_sample_locked(new_s, true);
+        } else if (impl_->reached_eof.load(std::memory_order_acquire)) {
+            // Non-loop playback previously pre-buffered EOF at the old right edge; resume feeding forward.
+            impl_->reanchor_from_sample_locked(cur_pos, true);
+        }
+    }
+
+    return impl_->make_anchor_nolock(doc_id, sr);
 }
 
 bool PlaybackEngine::set_bandpass(const std::string& doc_id, bool enabled, double low_hz, double high_hz, uint32_t slope_db) {

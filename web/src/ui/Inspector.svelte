@@ -17,7 +17,7 @@
   import ShortcutsCard from "./cards/ShortcutsCard.svelte";
   import StftConfigCard from "./cards/StftConfigCard.svelte";
   import ToneMappingCard from "./cards/ToneMappingCard.svelte";
-  import Vectorscope from "./cards/Vectorscope.svelte";
+  import Vectorscope, { type ScopeBandpassFilter } from "./cards/Vectorscope.svelte";
   import type { ChannelMonitorTarget } from "./shortcuts";
 
   interface Props {
@@ -43,7 +43,12 @@
     bandpassSlopeDb: BandpassSlopeDb;
     soloBox: SelectionBox | null;
     getSampleTime: () => number;
-    fetchScope: (docId: string, timeSec: number, signal?: AbortSignal) => Promise<StereoScopeFrame | null>;
+    fetchScope: (
+      docId: string,
+      timeSec: number,
+      signal?: AbortSignal,
+      bandpass?: ScopeBandpassFilter | null,
+    ) => Promise<StereoScopeFrame | null>;
     onToneChange: (
       patch: Partial<{ colormap: ColormapId; floorDb: number; ceilingDb: number; gamma: number }>,
     ) => void;
@@ -99,6 +104,11 @@
   }: Props = $props();
 
   const isMonoDoc = $derived(Boolean(doc && doc.channels <= 1));
+  const scopeBandpassFilter = $derived<ScopeBandpassFilter | null>(
+    soloBox && soloBox.hasFreqBand
+      ? { lowHz: soloBox.f0, highHz: soloBox.f1, slopeDb: bandpassSlopeDb }
+      : null,
+  );
 </script>
 
 <aside
@@ -123,6 +133,7 @@
     {docId}
     {playing}
     collapsed={collapsedPanels.vectorscope}
+    bandpassFilter={scopeBandpassFilter}
     onToggleCollapse={() => onTogglePanelCollapse("vectorscope")}
     {getSampleTime}
     {fetchScope}

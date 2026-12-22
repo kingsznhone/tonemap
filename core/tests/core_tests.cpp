@@ -1617,6 +1617,43 @@ TEST_CASE("PlaybackEngine preserves armed bandpass on first play and rejects sta
     std::filesystem::remove(tmp, ec);
 }
 
+TEST_CASE("PlaybackEngine set_selection_range tracks live drag without stalling or leaving selection", "[playback]") {
+    const auto tmp = std::filesystem::temp_directory_path() / "tonemap_playback_live_drag_test.wav";
+    write_test_wav_16bit(tmp, 48000, 4.0, 440.0);
+    const auto u8 = tmp.u8string();
+    const std::string path_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+
+    auto dec = std::make_shared<tonemap::AudioDecoder>(16ULL * 1024 * 1024);
+    REQUIRE(dec->open(path_utf8));
+
+    tonemap::PlaybackEngine pb;
+    const auto a0 = pb.play("doc_drag", dec, 0.2, std::make_pair(0.0, 1.0), true);
+    if (a0.playing) {
+        // 1. Expanding selection while playhead is still inside keeps playing continuously without jumping to 0.
+        const auto a_in = pb.set_selection_range("doc_drag", 0.0, 2.0);
+        REQUIRE(a_in.playing);
+        REQUIRE(a_in.audio_time_sec >= 0.15);
+        REQUIRE(a_in.audio_time_sec < 2.0);
+
+        // 2. Dragging selection completely away from current playhead jumps into the new [2.5, 3.5] range.
+        const auto a_out = pb.set_selection_range("doc_drag", 2.5, 3.5);
+        REQUIRE(a_out.playing);
+        REQUIRE(a_out.audio_time_sec >= 2.45);
+        REQUIRE(a_out.audio_time_sec < 3.5);
+
+        // 3. Updating selection while paused must not auto-start playback.
+        const auto a_pause = pb.pause("doc_drag");
+        REQUIRE_FALSE(a_pause.playing);
+        const auto a_still_paused = pb.set_selection_range("doc_drag", 1.0, 2.0);
+        REQUIRE_FALSE(a_still_paused.playing);
+
+        pb.stop();
+    }
+
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
 TEST_CASE("PlaybackEngine clearing selection or toggling loop near selection end flushes speculative buffer without jumping to 0", "[playback]") {
     const auto tmp = std::filesystem::temp_directory_path() / "tonemap_playback_sel_flush_test.wav";
     write_test_wav_16bit(tmp, 48000, 4.0, 440.0);

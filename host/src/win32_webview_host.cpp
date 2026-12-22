@@ -168,6 +168,9 @@ std::optional<std::string> show_save_png_dialog(HWND owner, const std::string& d
 struct ParsedScopeUri {
     std::string doc_id;
     double time_sec = 0.0;
+    double bp_low_hz = 0.0;
+    double bp_high_hz = 0.0;
+    uint32_t bp_slope_db = 24;
 };
 
 struct ParsedRtaUri {
@@ -180,14 +183,35 @@ std::optional<ParsedScopeUri> parse_scope_uri(const std::string& uri) {
     constexpr std::string_view kPrefix = "tonemap://scope/";
     if (uri.rfind(kPrefix, 0) != 0) return std::nullopt;
     std::string rest = uri.substr(kPrefix.size());
+    std::string query;
     const size_t qpos = rest.find('?');
-    if (qpos != std::string::npos) rest.resize(qpos);
+    if (qpos != std::string::npos) {
+        query = rest.substr(qpos + 1);
+        rest.resize(qpos);
+    }
     const size_t slash = rest.find('/');
     if (slash == std::string::npos || slash == 0 || slash + 1 >= rest.size()) return std::nullopt;
     try {
         ParsedScopeUri out;
         out.doc_id = rest.substr(0, slash);
         out.time_sec = std::stod(rest.substr(slash + 1)) * 0.001;
+        if (!query.empty()) {
+            size_t pos = 0;
+            while (pos < query.size()) {
+                size_t amp = query.find('&', pos);
+                if (amp == std::string::npos) amp = query.size();
+                const std::string_view part(query.data() + pos, amp - pos);
+                const size_t eq = part.find('=');
+                if (eq != std::string_view::npos && eq + 1 < part.size()) {
+                    const std::string_view key = part.substr(0, eq);
+                    const std::string val(part.substr(eq + 1));
+                    if (key == "lo") out.bp_low_hz = std::stod(val);
+                    else if (key == "hi") out.bp_high_hz = std::stod(val);
+                    else if (key == "slope") out.bp_slope_db = static_cast<uint32_t>(std::stoul(val));
+                }
+                pos = amp + 1;
+            }
+        }
         return out;
     } catch (...) {
         return std::nullopt;
@@ -341,7 +365,13 @@ struct AppState : std::enable_shared_from_this<AppState> {
             std::vector<uint8_t> payload;
             if (seq == st->latest_scope_seq.load(std::memory_order_acquire)) {
                 try {
-                    payload = st->engine->sample_stereo_scope(parsed.doc_id, parsed.time_sec);
+                    payload = st->engine->sample_stereo_scope(
+                        parsed.doc_id,
+                        parsed.time_sec,
+                        16384u,
+                        parsed.bp_low_hz,
+                        parsed.bp_high_hz,
+                        parsed.bp_slope_db);
                 } catch (...) {
                     // Still complete the deferred request on the UI thread.
                 }

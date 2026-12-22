@@ -1,21 +1,41 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { StereoScopeFrame } from "../../bridge/protocol";
+  import { formatFreqHz, type StereoScopeFrame } from "../../bridge/protocol";
   import { i18n } from "../../i18n/i18n.svelte";
   import { ScopeSamplingGate, scopeResponseMatches } from "../../renderer/ScopeSampling";
   import { StereoScopeRenderer } from "../../renderer/StereoScopeRenderer";
   import SectionHeader from "./SectionHeader.svelte";
 
+  export interface ScopeBandpassFilter {
+    lowHz: number;
+    highHz: number;
+    slopeDb: number;
+  }
+
   interface Props {
     docId: string | null;
     playing: boolean;
     collapsed: boolean;
+    bandpassFilter?: ScopeBandpassFilter | null;
     onToggleCollapse: () => void;
     getSampleTime: () => number;
-    fetchScope: (docId: string, timeSec: number, signal?: AbortSignal) => Promise<StereoScopeFrame | null>;
+    fetchScope: (
+      docId: string,
+      timeSec: number,
+      signal?: AbortSignal,
+      bandpass?: ScopeBandpassFilter | null,
+    ) => Promise<StereoScopeFrame | null>;
   }
 
-  let { docId, playing, collapsed, onToggleCollapse, getSampleTime, fetchScope }: Props = $props();
+  let {
+    docId,
+    playing,
+    collapsed,
+    bandpassFilter = null,
+    onToggleCollapse,
+    getSampleTime,
+    fetchScope,
+  }: Props = $props();
 
   let canvasEl: HTMLCanvasElement;
   let correlation = $state<number | null>(null);
@@ -32,6 +52,7 @@
     let rafId = 0;
     const sampling = new ScopeSamplingGate();
     let lastDocId: string | null = null;
+    let lastFilterKey = "";
     let lastRenderedT = -1;
     let disposed = false;
     let inflight = false;
@@ -52,6 +73,7 @@
       if (!docId) {
         if (lastDocId !== null) {
           lastDocId = null;
+          lastFilterKey = "";
           correlation = null;
           balance = 0;
           sampling.invalidate();
@@ -61,21 +83,39 @@
       }
 
       const tSec = getSampleTime();
+      const bp = bandpassFilter;
+      const filterKey =
+        bp && bp.highHz > bp.lowHz ? `${Math.round(bp.lowHz)}-${Math.round(bp.highHz)}-${bp.slopeDb}` : "";
       const docChanged = docId !== lastDocId;
+      const filterChanged = filterKey !== lastFilterKey;
 
-      if (!inflight && sampling.shouldRequest(docId, tSec, playing, visible && !document.hidden, now)) {
+      if (
+        !inflight &&
+        sampling.shouldRequest(docId, tSec, playing, visible && !document.hidden, now, filterKey)
+      ) {
         lastDocId = docId;
+        lastFilterKey = filterKey;
         inflight = true;
         abortCtrl = new AbortController();
         const reqDoc = docId;
+        const reqFilterKey = filterKey;
         const requestedPlaying = playing;
         const requestedMs = performance.now();
-        const useFade = playing && !docChanged && Math.abs(tSec - lastRenderedT) < 0.1;
+        const useFade = playing && !docChanged && !filterChanged && Math.abs(tSec - lastRenderedT) < 0.1;
 
-        void fetchScope(reqDoc, tSec, abortCtrl.signal)
+        void fetchScope(reqDoc, tSec, abortCtrl.signal, bp)
           .then((frame) => {
             inflight = false;
             if (disposed || reqDoc !== docId) return;
+            const curBp = bandpassFilter;
+            const curKey =
+              curBp && curBp.highHz > curBp.lowHz
+                ? `${Math.round(curBp.lowHz)}-${Math.round(curBp.highHz)}-${curBp.slopeDb}`
+                : "";
+            if (curKey !== reqFilterKey) {
+              sampling.invalidate();
+              return;
+            }
             if (
               !scopeResponseMatches(
                 tSec,
@@ -88,12 +128,12 @@
               return;
             }
             if (frame) {
-              const alpha = playing ? 0.25 : 0.65;
+              const alpha = playing && !filterChanged ? 0.25 : 0.72;
               smoothCorr =
-                correlation === null
+                correlation === null || filterChanged
                   ? frame.correlation
                   : smoothCorr + (frame.correlation - smoothCorr) * alpha;
-              smoothBal = balance + (frame.balance - smoothBal) * alpha;
+              smoothBal = filterChanged ? frame.balance : balance + (frame.balance - smoothBal) * alpha;
               correlation = smoothCorr;
               balance = smoothBal;
               lastRenderedT = tSec;
@@ -155,10 +195,19 @@
 
   <div class={collapsed ? "hidden" : "flex flex-col gap-2"}>
     <div
-      class="w-full aspect-square max-h-46 mx-auto rounded-lg overflow-hidden border border-slate-400/15 bg-[#0b0e15]"
+      class="relative w-full py-6 rounded-lg overflow-hidden border border-slate-400/15 bg-[#0b0e15] flex items-center justify-center"
     >
-      <canvas bind:this={canvasEl} class="block w-full h-full" aria-label="Stereo Lissajous vectorscope"
-      ></canvas>
+      {#if bandpassFilter && bandpassFilter.highHz > bandpassFilter.lowHz}
+        <span
+          class="pointer-events-none absolute top-1.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded bg-cyan-950/90 border border-cyan-400/45 text-[10px] font-mono font-semibold text-cyan-200 leading-none whitespace-nowrap"
+        >
+          BP {formatFreqHz(bandpassFilter.lowHz)}–{formatFreqHz(bandpassFilter.highHz)}
+        </span>
+      {/if}
+      <div class="w-42 h-42 shrink-0">
+        <canvas bind:this={canvasEl} class="block w-full h-full" aria-label="Stereo Lissajous vectorscope"
+        ></canvas>
+      </div>
     </div>
 
     <!-- Phase correlation bar (-1 .. 0 .. +1) -->

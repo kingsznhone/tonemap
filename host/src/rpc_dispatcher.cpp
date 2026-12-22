@@ -336,6 +336,14 @@ std::optional<std::string> RpcDispatcher::handle_message(const std::string& json
             return make_ok(id, {{"ok", engine_.playback_set_loop_enabled(doc_id, enabled)}}).dump();
         }
 
+        if (method == "playback.setSelectionRange") {
+            const std::string doc_id = params.value("docId", "");
+            const double start_sec = params.value("startSec", 0.0);
+            const double end_sec = params.value("endSec", 0.0);
+            auto anchor = engine_.playback_set_selection_range(doc_id, start_sec, end_sec);
+            return make_ok(id, serialize_anchor(anchor)).dump();
+        }
+
         if (method == "playback.pause") {
             const std::string doc_id = params.value("docId", "");
             auto anchor = engine_.playback_pause(doc_id);

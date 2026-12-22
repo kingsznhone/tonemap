@@ -42,29 +42,12 @@
   1. `core_tests.cpp`（15 项）：16-bit dBFS 量化回环精度、`TMT1`/`TMT2` 序列化、STFT 窗函数与相干增益标定、28 级 LOD 金字塔（含 3 h / 24 h 超长音频与稀疏粗 LOD）、Engine 并发异步瓦片与取消、Multi-Res 交界平滑、采样率自适应窗长、全频段双边界 VQT（含 96 kHz 跨倍频程 `sr_oct` 单调性）、2D 重分配三引擎标定与跨瓦片无缝边界、Vulkan 硬件自动探测与 CPU/GPU 一致性；
   2. `stereo_scope_tests.cpp`（3 项）：`TMS1` 连续 PCM 采样与相关性/平衡计量、`TMR1` 56 字节 Header（含 `peakS`/`rmsS`）与 4 曲线标定；
   3. `host/tests/serial_worker_tests.cpp`（1 项）：Host 串行工作线程队列与生命周期校验。
-- **前端验证（`cd web`）**：`npm run format:check`、`npm run lint`、`npm run check`、`npm test`（**29/29** Node 单元测试）与 `npm run build` 全部零警告、零错误通过。
+- **前端验证（`cd web`）**：`npm run format:check`、`npm run lint`、`npm run check`、`npm test`（**33/33** Node 单元测试）与 `npm run build` 全部零警告、零错误通过。
 - **实验室声学校准套件（`python scripts/lab_calibration.py`）**：覆盖 ITU-R BS.1770-4 / EBU R128、Tech 3342 LRA、4× True Peak ISP、粉红/布朗谱斜率、Vulkan vs CPU 渲染像素一致性（`0.00` u8 MAE）、Hi-Res/伪无损鉴定及官方 EBU Tech 3341/3342 WAV 测试向量，完整 **55/55** 通过。
 
 ---
 
-## 5. 版本路线图（Roadmap）
+## 5. 变更记录与后续规划
 
-### Phase 1 — v1.0.0（已完成）
-- [x] `core`: FFmpeg 解码、FFTW3 四引擎瓦片金字塔（SSWT / Morlet Wavelet / Multi-Res / STFT）、`tonemap` CLI（`libpng` 无头 PNG 渲染 + JSON 体检）与 Catch2 单元测试
-- [x] `core`: `miniaudio` 低延迟播放、A-B 循环、巴特沃斯带通独听与音量控制
-- [x] `core`: 单趟全曲体检（LUFS / Short-Term LUFS / True Peak / TT-DR / 波形 / Side 频谱 / 削波定位 / Hi-Res 无损鉴定）
-- [x] `host`: Windows 原生 WebView2 宿主（`tonemap-gui`）、内嵌前端资源、自定义协议、原生拖放与外部浏览器链接处理
-- [x] `web`: Svelte 5 + Tailwind v4 + WebGL2 渲染器（6 套色板、Mel/线性/对数刻度、立体声声像着色、实时相位示波器、2D 断面 Tilt+冻结、48 px 合一导览轨、谐波游标、框选测量尺 HUD、sRGB 所见即所得 PNG 导出）
-- [x] 8 语种国际化与「关于 Tonemap」弹窗、统一版本控制（`VERSION` + `TONEMAP_VERSION`）、静态单 EXE / MSIX 打包与 Agent Skill
-
-### Phase 2 — v1.1.0 – v1.1.4（已完成，当前基准 `VERSION = 1.1.4`）
-- [x] **Vulkan Compute 硬件计算核心与异步预热**：`volk` 动态探测（独显 → 核显 → CPU FFTW3 兜底，拒绝软渲染与 Dozen）、`VkFFT` + 8 个内嵌 GLSL 450 着色器全引擎加速、`Engine::prewarm_compute_backend()` 启动异步预热、以及 **GPU Direct-FFT 稀疏粗 LOD 0/1 快路径**（`~10–25 ms/tile`）
-- [x] **全频段双边界 VQT 与 2D 时频重分配默认开启**：4 档单调 VQT（`0/6/12/20 Hz` + `sr_oct` 跨倍频程连续包络）、`48/72/96 BPO`（默认 `72`）、$Q \in \{12, 24, 36, 48\}$，完整覆盖 Wavelet / STFT / Multi-Res 2D 重分配与 Per-LOD 自适应窗长
-- [x] **广播级计量合规（55/55 实验室校准通过）**：ITU-R BS.1770-4 Stage 2 精确 `(1, -2, 1)` 分子、5.0/5.1 环绕加权、EBU Tech 3342 LRA、8× 24 抽头 Kaiser 多相 True Peak（含精确 Hölder L1 剪枝）、逐声道指标与削波声道掩码
-- [x] **立体声监听、实时表头与 2D 断面增强**：无锁声道监听路由与 `12/24/48 dB/oct` 多阶带通、`TMR1` 56 字节协议（含 Side 峰值/RMS）、`SharedFrameCache` 14 ms 帧去重、2D 断面目标参考斜率 `±3 dB` 走廊 / 静态峰值徽标 / 悬停读数
-- [x] **全面工程模块化与静态工具链升级**：C++ `dsp/`、`vulkan/`、`cli/` 编译单元拆分，前端 `ui/{chrome,cards,menus}/`、`slice_overlays.ts`、`frame_cache.ts` 分层，以及 `oxlint` v1.99 + `svelte-check` v4.8 (TS 7.1.2) + Prettier 严格流水线
-- [x] **9 套科学/母带色板与 FFmpeg 全生态音频扩展（v1.1.3）**：新增 `Plasma`、`Turbo` 与 `Ice` 色板并同步至 CLI 渲染；扩展至 39 种录音室/发烧/影院音频扩展名与 11 种主流影音容器筛选，补齐 `wmalossless` / `als` / `dst` 无损识别，并移除未使用的 `mp3lame` 编码器依赖
-- [x] **交互精修、零闪烁缩放与实时扫频听诊（v1.1.4）**：修复 AB 选区末尾 400ms 取消/循环切状态、STFT 粗 LOD 2D 重分配回退、异常流解码防护、Win32 Alt/标题栏焦点与浏览器快捷键隔离；新增 AB 选区四边四角缩放、拖拽实时扫频带通试听、半速/倍速双显 0.1 BPM 选区浮窗、缩放同帧重绘零闪烁、`740 px` 极窄适配与 `< 960 px` 自动收起右侧面板、`200% (+6 dB)` 分段音量滑块、点击自动播放开关、播放期锁定 2D 断面/ST 响度、2D 断面峰值标注开关与 `Ctrl+滚轮` 缩频、导览 `Ctrl+点击` 定位平移、双击坐标轴分轴重置，以及 `Ctrl+方向键` 二维平移 + 方向键音频快进/快退
-
-### 后续候选方向（不承诺版本号）
-潜在的演进方向与功能备忘（A/B 对比与盲听、5.1/7.1 多声道控制面、批量质检、实时回环监听、macOS / Linux 桌面宿主等，视后续需求按需推进）统一记录于 [**后续规划备忘录（roadmap.md）**](./roadmap.md)。
+- 已发布的各版本变更记录统一维护于根目录 [**CHANGELOG.md**](../CHANGELOG.md)。
+- 后续候选演进方向与待办构想统一维护于 [**docs/roadmap.md**](./roadmap.md)（不承诺版本号或排期）。

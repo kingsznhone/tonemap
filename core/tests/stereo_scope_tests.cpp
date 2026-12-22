@@ -24,13 +24,19 @@ struct ScopeFixture {
     ScopeFixture(uint32_t sr, const std::string& mode) : sample_rate(sr) {
         path = std::filesystem::temp_directory_path() /
             ("tonemap_scope_" + std::to_string(sr) + "_" + mode + ".wav");
-        const uint32_t count = sr / 10u;
+        const uint32_t count = (mode == "dualband") ? (sr / 2u) : (sr / 10u);
         pcm.resize(static_cast<size_t>(count) * 2u);
         uint32_t random = 42u;
         for (uint32_t i = 0; i < count; ++i) {
             const double phase = kTwoPi * (mode == "high" ? 8000.0 : 1000.0) * i / sr;
             double l = 0.9 * std::sin(phase);
             double r = l;
+            if (mode == "dualband") {
+                const double low = 0.45 * std::sin(kTwoPi * 100.0 * i / sr);
+                const double high = 0.45 * std::sin(kTwoPi * 4000.0 * i / sr);
+                l = low + high;
+                r = low - high;  // 100 Hz mono in-phase (+1), 4 kHz anti-phase (-1)
+            }
             if (mode == "anti") r = -l;
             if (mode == "quadrature") r = 0.9 * std::cos(phase);
             if (mode == "left") r = 0.0;
@@ -136,6 +142,31 @@ TEST_CASE("Stereo scope metering matches known stereo signals", "[scope]") {
         REQUIRE(bal == Catch::Approx(mode == "left" ? -1.0f : 0.0f).margin(mode == "noise" ? 0.1 : 0.001));
         REQUIRE(engine.close_document(meta->doc_id));
     }
+}
+
+TEST_CASE("Stereo scope bandpass filtering isolates per-band phase correlation", "[scope]") {
+    ScopeFixture fixture(48000, "dualband");
+    tonemap::Engine engine;
+    const auto meta = engine.open_document(fixture.utf8_path(), nullptr, false);
+    REQUIRE(meta.has_value());
+
+    // Unfiltered composite (equal-energy +1 low band and -1 high band) cancels near 0.0 correlation.
+    const auto full = engine.sample_stereo_scope(meta->doc_id, 0.30);
+    REQUIRE(field<float>(full, 8) == Catch::Approx(0.0f).margin(0.05));
+
+    // Bandpass around 100 Hz isolates the mono in-phase low band (+1.0 correlation).
+    const auto low_band = engine.sample_stereo_scope(meta->doc_id, 0.30, 16384, 50.0, 250.0, 48);
+    REQUIRE(field<float>(low_band, 8) > 0.97f);
+
+    // Low-pass from 0 Hz (dragged to bottom edge) must still apply filtering.
+    const auto low_from_zero = engine.sample_stereo_scope(meta->doc_id, 0.30, 16384, 0.0, 250.0, 48);
+    REQUIRE(field<float>(low_from_zero, 8) > 0.97f);
+
+    // Bandpass around 4 kHz isolates the anti-phase high band (-1.0 correlation).
+    const auto high_band = engine.sample_stereo_scope(meta->doc_id, 0.30, 16384, 2000.0, 8000.0, 48);
+    REQUIRE(field<float>(high_band, 8) < -0.97f);
+
+    REQUIRE(engine.close_document(meta->doc_id));
 }
 
 TEST_CASE("Stereo RTA TMR1 returns calibrated L/R/M/S spectra and meter-only header", "[rta]") {
