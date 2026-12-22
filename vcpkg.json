@@ -30,8 +30,7 @@
         "avformat",
         "swresample",
         "opus",
-        "vorbis",
-        "mp3lame"
+        "vorbis"
       ]
     }
   ]

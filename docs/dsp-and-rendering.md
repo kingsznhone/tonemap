@@ -54,7 +54,7 @@
 
 ## 4. WebGL2 Tone Mapping、2D 断面覆盖层与辅助视图
 
-- **标准模式（`TMT1`）**：双线性解码 16-bit dBFS（支持 `Linear` / `Log` / 紧凑 `Mel` 三种瓦片纵轴）并配合 `dFdy` 纵向多点峰值抗闪烁采样，做 `[floorDb, ceilingDb]` 归一化与 `pow(t, gamma)`，查 256×1 1D LUT 色板（默认 `inferno`，`floorDb = -110`，`ceilingDb = 0`，`gamma = 1.0`）。
+- **标准模式（`TMT1`）**：双线性解码 16-bit dBFS（支持 `Linear` / `Log` / 紧凑 `Mel` 三种瓦片纵轴）并配合 `dFdy` 纵向多点峰值抗闪烁采样，做 `[floorDb, ceilingDb]` 归一化与 `pow(t, gamma)`，查 9 套 256×1 1D LUT 色板（`inferno` / `magma` / `plasma` / `rx_classic` / `viridis` / `turbo` / `ice` / `sox` / `grayscale`，默认 `inferno`，`floorDb = -110`，`ceilingDb = 0`，`gamma = 1.0`）。
 - **立体声声像模式（`TMT2`）**：由 `B` 通道声像值实时插值（WebGL2 着色器与图例使用感知加权曲线 $\lvert\text{pan}\rvert^{0.72}$ 插值 **左青蓝 `#1accfa` ↔ 中金黄 `#fab829` ↔ 右品红 `#fa478f`** 与高光白炽；CLI 无头渲染 `cli_png_render.cpp` 对齐 Tailwind 色标 `#22d3ee / #fbbf24 / #ec4899`）。
 - **响应式时间轴**：覆盖 `1 ms` 至 `24 h+` 步进梯度，`>= 1 小时` 自动切换 `H:MM:SS` 格式，结合实测文本像素宽度防重叠碰撞。
 - **2D 断面图与分析覆盖层（`slice_layer.ts` + `slice_overlays.ts`）**：

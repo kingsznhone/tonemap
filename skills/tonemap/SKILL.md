@@ -60,7 +60,7 @@ Key options (all optional except `-o`):
 - `--vqt-gamma <Hz>`: `0–40` (default `12`; Full-Band Dual-Bounded VQT aggressiveness: `0` = Constant-Q, `6` = Mild, `12` = Balanced, `20` = Aggressive)
 - `--cpu`: force CPU FFTW3 backend (skip Vulkan GPU auto-probe)
 - `--scale`: `mel` (default) | `linear` | `log`
-- `--palette`: `inferno` (default) | `magma` | `rx_classic` | `viridis` | `sox` | `grayscale`
+- `--palette`: `inferno` (default) | `magma` | `plasma` | `rx_classic` | `viridis` | `turbo` | `ice` | `sox` | `grayscale`
 - `--channel`: `mono` (default) | `stereo_pan` | `mid` | `side` | `left` | `right`
 - `--width <px>` / `--height <px>`: default `1280` × `600` (range `128–4096` × `64–2160`)
 - `--floor <dB>` / `--ceiling <dB>` / `--gamma <val>`: default `-110` / `0` / `1.0`
@@ -78,7 +78,7 @@ tonemap open [file ...]
 
 - Prefer `--json` (or `--pretty`) for reliable parsing.
 - For directories or multi-file batches, write directly to a file with `-o <report.json>` and read that file to avoid stdout truncation.
-- Directory scans match 16 audio extensions (`.flac .wav .mp3 .m4a .aac .opus .ogg .wv .ape .tak .dsf .dff .aiff .aif .wma .mka`); add `-r` for subdirectories.
+- Directory scans match 39 audio extensions (`.flac .wav .mp3 .m4a .m4b .aac .adts .opus .ogg .oga .wv .ape .tak .tta .shn .mpc .dsf .dff .aiff .aif .aifc .caf .w64 .rf64 .au .snd .alac .ac3 .eac3 .dts .thd .mlp .mp2 .m2a .wma .amr .oma .ra .mka`); add `-r` for subdirectories.
 - When visual evidence helps, render a focused PNG crop (time/frequency/mode/channel) with `tonemap render` and inspect the image directly.
 - Treat `authenticity.verdict` as advisory alongside raw numbers and spectrogram visuals.
 - Exit codes: `0` = ok, `1` = runtime/file error, `2` = invalid arguments.

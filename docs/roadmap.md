@@ -1,6 +1,6 @@
 # Tonemap 后续规划备忘录（Roadmap & Backlog）
 
-本文档用于记录 Tonemap 在 **v1.1.2** 之后的潜在演进方向与功能想法。  
+本文档用于记录 Tonemap 在 **v1.1.3** 之后的潜在演进方向与功能想法。  
 **说明**：以下条目均为候选规划与工程备忘，不承诺具体发布版本号或排期，未来将视实际使用需求、架构契合度与社区反馈按需筛选落地。
 
 ---
@@ -70,4 +70,5 @@
 - **v1.0.0**：C++20 / FFmpeg / FFTW3 / WebView2 / WebGL2 桌面端与 `tonemap` CLI、SSWT / Wavelet / Multi-Res / STFT、Hi-Res 无损鉴伪、矢量示波器与带通独听。
 - **v1.1.0**：Vulkan Compute 自动探测与异步预热、GPU Direct-FFT 稀疏粗 LOD 0/1 快路径、全频段双边界 VQT + 72 BPO + 2D 时频重分配默认开启、3 列空间声道监听矩阵与 `WASDX` 快捷键、底部对齐电平表与 2D 断面目标参考斜率线、EBU R128 LRA 与分声道峰值/削波、**55/55 实验室声学校准（含官方 EBU Tech 3341/3342 100% 合规与 8× 24 抽头 Kaiser True Peak）**、CLI 对齐以及全栈模块化重构。
 - **v1.1.1**：全栈稳定性与审计加固——确定性 `Engine::shutdown()` 与宿主 `weak_ptr` 生命周期守卫、Vulkan 持久命令缓冲复用与 3 s 有限围栏超时、`ensure_buf` 1.5× 扩容修复、长音频 FLAC 尾部 sparse seek 校验与安全回退、首次 `Alt+Drag` 带通保留与 `doc_id` 校验、慢 RPC 移出 WebView2 UI 线程 + `scope_worker` 过期帧丢弃、短文件早到 metrics 缓冲与全路径异步序列校验、`SharedFrameCache` 引用计数独立取消、TileManager 联合内存账本与 512 MB 硬上限、空闲 rAF 自动休眠、True Peak EOF FIR 延迟 flush 与完整 CI 门禁。
-- **v1.1.2（当前版本）**：全量音频体检单线程零损失提速 **1.68×**（立体声 4→2 FFT 频域线性复用、`TruePeakDetector` $O(1)$ 热区倒计时剪枝 + 镜像连续 FIR 环形缓冲、24-bit 全精度无分支 `fast_power_to_db`，96 kHz 4 分钟母带扫描由 `3.51 s` 降至 `2.09 s`）、新增 **`V`** 快捷键一键切换声像视图（同步全部 8 份语言包与快捷键面板）、Wavelet 与 STFT 独立持久化「平滑 / 2D 重分配」锐化偏好、2D 频谱断面非零 Tilt 增益自动联动竖直 `±3 dB` 参考走廊（精简冗余菜单）。
+- **v1.1.2**：全量音频体检单线程零损失提速 **1.68×**（立体声 4→2 FFT 频域线性复用、`TruePeakDetector` $O(1)$ 热区倒计时剪枝 + 镜像连续 FIR 环形缓冲、24-bit 全精度无分支 `fast_power_to_db`，96 kHz 4 分钟母带扫描由 `3.51 s` 降至 `2.09 s`）、新增 **`V`** 快捷键一键切换声像视图（同步全部 8 份语言包与快捷键面板）、Wavelet 与 STFT 独立持久化「平滑 / 2D 重分配」锐化偏好、2D 频谱断面非零 Tilt 增益自动联动竖直 `±3 dB` 参考走廊（精简冗余菜单）。
+- **v1.1.3（当前版本）**：新增 `RX Classic`、`Ice` 与 `SoX` 共 9 套色板（前后端与 CLI 全链路对齐）；零成本扩展 FFmpeg 内置 39 种专业/发烧/影院音频扩展名及 11 种视频/媒体容器筛选，补齐 `wmalossless` / `als` / `dst` 无损编解码器识别，并从 `vcpkg.json` 移除未使用的 `mp3lame` 编码器依赖。

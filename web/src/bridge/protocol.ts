@@ -49,7 +49,8 @@ export type ChannelMode = "mono_mix" | "left" | "right" | "mid" | "side" | "chan
 
 export type FrequencyScale = "linear" | "log" | "mel";
 
-export type ColormapId = "inferno" | "magma" | "rx_classic" | "viridis" | "sox" | "grayscale";
+export type ColormapId =
+  "inferno" | "magma" | "plasma" | "rx_classic" | "viridis" | "turbo" | "ice" | "sox" | "grayscale";
 
 export interface SpectrogramConfig {
   streamIndex: number;

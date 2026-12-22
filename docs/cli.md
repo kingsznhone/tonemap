@@ -18,14 +18,14 @@ Verify installation and inspect the auto-probed compute backend:
 
 ```bash
 tonemap version
-# Example output: Tonemap 1.1.2
+# Example output: Tonemap 1.1.3
 
 tonemap version --pretty
 ```
 
 ```json
 {
-  "version": "1.1.2",
+  "version": "1.1.3",
   "backend": {
     "kind": "vulkan_discrete",
     "device": "NVIDIA GeForce RTX 4080",
@@ -50,7 +50,7 @@ tonemap <command> [options] <arguments>
 | :--- | :--- | :--- |
 | `analyze` | Full mastering audit: loudness (LUFS, EBU R128 LRA), 4× true peak, per-channel peaks & clips, DR, clipping timestamps & channels, Hi-Res/lossless check, 8-band spectral stats, low-end Mid/Side balance | ~50–500 ms / track |
 | `info` | Fast header-only container and stream metadata probe (no PCM decode) | `< 5 ms` / track |
-| `render` | Headless spectrogram PNG renderer (`libpng`, 4 engines / 2D reassignment ON by default / 3 scales / 6 palettes / 6 channel modes / time & frequency crops) | ~0.3–1.5 s / image |
+| `render` | Headless spectrogram PNG renderer (`libpng`, 4 engines / 2D reassignment ON by default / 3 scales / 9 palettes / 6 channel modes / time & frequency crops) | ~0.3–1.5 s / image |
 | `open` | Launch the desktop GUI (`tonemap-gui`) from the terminal on Windows | Instant |
 | `skill` | Print or export the bundled official Agent Skill (`SKILL.md`) offline | `< 1 ms` |
 | `version` | Print version string, or version + auto-probed compute backend with `--json` / `--pretty` (aliases: `--version` / `-V`) | `< 1 ms` |
@@ -70,9 +70,9 @@ Error payload conventions:
 
 ### Supported Directory Scan Extensions
 
-When given a directory, `info` and `analyze` automatically match these 16 audio extensions (case-insensitive):
+When given a directory, `info` and `analyze` automatically match these 39 audio extensions (case-insensitive):
 
-`.flac` `.wav` `.mp3` `.m4a` `.aac` `.opus` `.ogg` `.wv` `.ape` `.tak` `.dsf` `.dff` `.aiff` `.aif` `.wma` `.mka`
+`.flac` `.wav` `.mp3` `.m4a` `.m4b` `.aac` `.adts` `.opus` `.ogg` `.oga` `.wv` `.ape` `.tak` `.tta` `.shn` `.mpc` `.dsf` `.dff` `.aiff` `.aif` `.aifc` `.caf` `.w64` `.rf64` `.au` `.snd` `.alac` `.ac3` `.eac3` `.dts` `.thd` `.mlp` `.mp2` `.m2a` `.wma` `.amr` `.oma` `.ra` `.mka`
 
 ---
 
@@ -109,7 +109,7 @@ tonemap info ./album -r --pretty -o inventory.json
 
 ```json
 {
-  "version": "1.1.2",
+  "version": "1.1.3",
   "command": "info",
   "count": 1,
   "results": [
@@ -264,7 +264,7 @@ tonemap render <file> -o <out.png> [options]
 | `--vqt-gamma <Hz>` | `0` – `40` | `12` | Full-band dual-bounded VQT aggressiveness (`0` = Off / Constant-Q, `6` = Mild, `12` = Balanced, `20` = Aggressive) |
 | `--cpu` | Flag | Off | Force CPU FFTW3 backend (skip Vulkan GPU auto-probe) |
 | `--scale <name>` | `mel` \| `linear` (`lin`) \| `log` | `mel` | Vertical frequency scale |
-| `--palette <name>` | `inferno` \| `magma` \| `rx_classic` (`rx`) \| `viridis` \| `sox` \| `grayscale` (`gray`) | `inferno` | Color palette |
+| `--palette <name>` | `inferno` \| `magma` \| `plasma` \| `rx_classic` (`rx`) \| `viridis` \| `turbo` \| `ice` \| `sox` \| `grayscale` (`gray`) | `inferno` | Color palette |
 | `--channel <name>` | `mono` (`mono_mix`) \| `stereo_pan` (`pan`) \| `mid` \| `side` \| `left` (`l`) \| `right` (`r`) | `mono` | Channel / soundstage rendering mode (`stereo_pan` maps L/C/R to cyan/gold/magenta) |
 | `--width <px>` | `128` – `4096` | `1280` | Image width in pixels |
 | `--height <px>` | `64` – `2160` | `600` | Image height in pixels |
@@ -296,7 +296,7 @@ tonemap render mix.wav -o chorus_pan.png --channel stereo_pan --bpo 96 --wavelet
 ```json
 {
   "ok": true,
-  "version": "1.1.2",
+  "version": "1.1.3",
   "command": "render",
   "input": "D:\\audio\\Studio_Master_96kHz.flac",
   "output": "spec.png",

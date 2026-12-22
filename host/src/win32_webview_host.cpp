@@ -104,8 +104,13 @@ std::vector<std::string> show_open_audio_dialog(HWND owner, bool multiple) {
     dlg->SetOptions(opts);
 
     static const COMDLG_FILTERSPEC kFilters[] = {
-        {L"Audio Files", L"*.flac;*.wav;*.mp3;*.m4a;*.aac;*.opus;*.ogg;*.wv;*.ape;*.tak;*.dsf;*.dff;*.aiff;*.aif;*.wma;*.mka"},
-        {L"Video / Containers", L"*.mp4;*.mkv;*.mov;*.webm;*.avi"},
+        {L"Audio Files",
+         L"*.flac;*.wav;*.mp3;*.m4a;*.m4b;*.aac;*.adts;*.opus;*.ogg;*.oga;"
+         L"*.wv;*.ape;*.tak;*.tta;*.shn;*.mpc;*.dsf;*.dff;*.aiff;*.aif;*.aifc;"
+         L"*.caf;*.w64;*.rf64;*.au;*.snd;*.alac;*.ac3;*.eac3;*.dts;*.thd;*.mlp;"
+         L"*.mp2;*.m2a;*.wma;*.amr;*.oma;*.ra;*.mka"},
+        {L"Video / Containers",
+         L"*.mp4;*.mkv;*.mov;*.webm;*.avi;*.ts;*.m2ts;*.flv;*.vob;*.m4v;*.wmv"},
         {L"All Files", L"*.*"},
     };
     dlg->SetFileTypes(static_cast<UINT>(std::size(kFilters)), kFilters);

@@ -13,7 +13,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/kingsznhone/tonemap/releases"><img src="https://img.shields.io/badge/version-v1.1.2-f59e0b?style=flat-square" alt="Version v1.1.2" /></a>
+    <a href="https://github.com/kingsznhone/tonemap/releases"><img src="https://img.shields.io/badge/version-v1.1.3-f59e0b?style=flat-square" alt="Version v1.1.3" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-10b981?style=flat-square" alt="License GPLv3" /></a>
     <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0284c7?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11" />
     <img src="https://img.shields.io/badge/Linux-x64%20CLI-475569?style=flat-square&logo=linux&logoColor=white" alt="Linux x64 CLI" />
@@ -64,7 +64,7 @@
   - **2D Reassigned Variable-Q Wavelet (VQT + 2D Reassignment, default)**: Full-band dual-bounded VQT with continuous per-octave `sr_oct` transitions and 4 monotonic tiers (`0` Off / `6` Mild / `12` Balanced [default] / `20` Aggressive), configurable pitch grid (`48 / 72 [default] / 96 BPO`), Q presets (`12 / 24 [default] / 36 / 48`), close-zoom LOD 8–9 (`~0.24 ms`) with `±45 ms` physical-time halo, and **2D Time-Frequency Reassignment** (ON by default for Wavelet, switchable to Smooth Morlet and persisted independently from STFT).
   - **Symmetric STFT Family**: Includes **3-Band Relative Multi-Resolution STFT** (`<750 Hz: 2×`, `750 Hz–3 kHz: 1×`, `>3 kHz: ½×`) and **Classic STFT** — with **Per-LOD zoom-adaptive windowing** & **Auger–Flandrin 2D Reassignment** (Smooth by default for STFT, persisted independently from Wavelet), sample-rate-normalized defaults, `128–32768` window sizes, up to **`8×` zero-padding (`262144` FFT)** via compact 2048-row Mel tiles, and 5 window functions.
 - **Zero-Latency WebGL2 GPU Tonemapping & Multi-Hour Recording Ready**
-  - Map-grade smooth zooming at 60–240 fps (auto-sleeping at 0% GPU render when idle) with bounded LRU caches (**1 GB C++ tile cache + 512 MB PCM cache + 512 MB WebGL2 tile budget**) and seamless cross-tile boundary stitching; adjust `Floor`, `Ceiling`, `Gamma`, and 6 scientific colormaps with zero recomputation latency, and export WYSIWYG high-resolution PNG spectrograms.
+  - Map-grade smooth zooming at 60–240 fps (auto-sleeping at 0% GPU render when idle) with bounded LRU caches (**1 GB C++ tile cache + 512 MB PCM cache + 512 MB WebGL2 tile budget**) and seamless cross-tile boundary stitching; adjust `Floor`, `Ceiling`, `Gamma`, and 9 scientific & mastering colormaps (Inferno, Magma, Plasma, RX Classic, Viridis, Turbo, Ice, SoX, Grayscale) with zero recomputation latency, and export WYSIWYG high-resolution PNG spectrograms.
   - Engineered for **multi-hour recordings** (3 h – 24 h+): 28-level LOD pyramid, persistent random-access seek decoder, Direct-FFT coarse-LOD fast paths (`< 0.5 MB` RAM/tile), and a responsive `H:MM:SS` time ruler with collision-free ticks.
   - Instant switching between **Mel / Linear / Log** frequency scales (`1 / 2 / 3`), piano pitch grid, and interactive **Harmonic Overtone Cursor** (`H` toggle, `Ctrl+H` 12-TET semitone snap, `Shift+H` pin for `½f` and `2f–8f`).
 - **Mastering-Grade Spatial Matrix, Bottom Meter Dock & 2D Spectrum Slice**
@@ -79,7 +79,7 @@
   - Full mastering ergonomics: `%` ↔ `dB` volume toggle, `R` loop toggle, `← / →` timeline pan (`Shift+←/→` fine pan), and an automatic measurement HUD showing `Δt`, frequency, BPM, and musical intervals (semitones / octaves).
 - **8 Languages · Full Format Support · 100% Offline**
   - Built-in **English, 简体中文, 繁體中文, 日本語, 한국어, Deutsch, Français, Español** with automatic OS language detection.
-  - Supports virtually all major lossless and lossy audio formats (FLAC, WAV, ALAC, APE, MP3, AAC, Opus, OGG, WV, and more) completely offline with zero telemetry.
+  - Supports virtually all studio, audiophile, cinema, and consumer audio formats via FFmpeg (FLAC, WAV, AIFF, CAF, W64/RF64, ALAC, APE, WV, TAK, TTA, SHN, DSF/DFF, AC3/EAC3, DTS, TrueHD/MLP, MP3, AAC, Opus, OGG, WMA, and major video/media containers — 39 audio extensions) completely offline with zero telemetry.
 
 ---
 

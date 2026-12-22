@@ -18,14 +18,14 @@
 
 ```bash
 tonemap version
-# 输出示例：Tonemap 1.1.2
+# 输出示例：Tonemap 1.1.3
 
 tonemap version --pretty
 ```
 
 ```json
 {
-  "version": "1.1.2",
+  "version": "1.1.3",
   "backend": {
     "kind": "vulkan_discrete",
     "device": "NVIDIA GeForce RTX 4080",
@@ -50,7 +50,7 @@ tonemap <command> [options] <arguments>
 | :--- | :--- | :--- |
 | `analyze` | 全曲母带体检：响度（LUFS / EBU R128 LRA）、4× 真峰值、分声道峰值与削波、动态范围、削波时间戳与声道标注、真假 Hi-Res/无损鉴定、8 频段谱均值/峰值、低频 Mid/Side 平衡 | ~50–500 ms / 曲 |
 | `info` | 极速容器与音轨元数据探测（仅解析文件头，不解码音频） | `< 5 ms` / 曲 |
-| `render` | 无头渲染高精度频谱图 PNG（`libpng` 压缩，支持 4 引擎 / 默认开启 2D 重分配 / 3 纵轴 / 6 色板 / 6 声道模式 / 局部时空裁剪） | ~0.3–1.5 s / 图 |
+| `render` | 无头渲染高精度频谱图 PNG（`libpng` 压缩，支持 4 引擎 / 默认开启 2D 重分配 / 3 纵轴 / 9 色板 / 6 声道模式 / 局部时空裁剪） | ~0.3–1.5 s / 图 |
 | `open` | 在 Windows 终端拉起桌面端 `tonemap-gui`（可附带音频文件路径） | 即时 |
 | `skill` | 离线打印或导出内嵌的官方 Agent Skill（`SKILL.md`） | `< 1 ms` |
 | `version` | 输出版本号；加 `--json` / `--pretty` 同步输出自动探测的计算后端（别名 `--version` / `-V`） | `< 1 ms` |
@@ -70,9 +70,9 @@ tonemap <command> [options] <arguments>
 
 ### 目录扫描支持的音频扩展名
 
-当向 `info` 或 `analyze` 传入目录时，CLI 自动匹配以下 16 种音频格式（大小写不敏感）：
+当向 `info` 或 `analyze` 传入目录时，CLI 自动匹配以下 39 种音频格式（大小写不敏感）：
 
-`.flac` `.wav` `.mp3` `.m4a` `.aac` `.opus` `.ogg` `.wv` `.ape` `.tak` `.dsf` `.dff` `.aiff` `.aif` `.wma` `.mka`
+`.flac` `.wav` `.mp3` `.m4a` `.m4b` `.aac` `.adts` `.opus` `.ogg` `.oga` `.wv` `.ape` `.tak` `.tta` `.shn` `.mpc` `.dsf` `.dff` `.aiff` `.aif` `.aifc` `.caf` `.w64` `.rf64` `.au` `.snd` `.alac` `.ac3` `.eac3` `.dts` `.thd` `.mlp` `.mp2` `.m2a` `.wma` `.amr` `.oma` `.ra` `.mka`
 
 ---
 
@@ -109,7 +109,7 @@ tonemap info ./album -r --pretty -o inventory.json
 
 ```json
 {
-  "version": "1.1.2",
+  "version": "1.1.3",
   "command": "info",
   "count": 1,
   "results": [
@@ -264,7 +264,7 @@ tonemap render <file> -o <out.png> [options]
 | `--vqt-gamma <Hz>` | `0` – `40` | `12` | 全频带双界 VQT 激进档位（`0` = 关闭/恒 Q、`6` = 温和、`12` = 均衡、`20` = 激进） |
 | `--cpu` | 开关 | 关 | 强制使用 CPU FFTW3 后端（跳过 Vulkan GPU 自动探测） |
 | `--scale <name>` | `mel` \| `linear` (`lin`) \| `log` | `mel` | 纵轴频率刻度 |
-| `--palette <name>` | `inferno` \| `magma` \| `rx_classic` (`rx`) \| `viridis` \| `sox` \| `grayscale` (`gray`) | `inferno` | 色调映射色板 |
+| `--palette <name>` | `inferno` \| `magma` \| `plasma` \| `rx_classic` (`rx`) \| `viridis` \| `turbo` \| `ice` \| `sox` \| `grayscale` (`gray`) | `inferno` | 色调映射色板 |
 | `--channel <name>` | `mono` (`mono_mix`) \| `stereo_pan` (`pan`) \| `mid` \| `side` \| `left` (`l`) \| `right` (`r`) | `mono` | 声道/声像渲染模式（`stereo_pan` 采用左青/中金/右品红着色） |
 | `--width <px>` | `128` – `4096` | `1280` | 输出图像宽度（像素） |
 | `--height <px>` | `64` – `2160` | `600` | 输出图像高度（像素） |
@@ -296,7 +296,7 @@ tonemap render mix.wav -o chorus_pan.png --channel stereo_pan --bpo 96 --wavelet
 ```json
 {
   "ok": true,
-  "version": "1.1.2",
+  "version": "1.1.3",
   "command": "render",
   "input": "D:\\audio\\Studio_Master_96kHz.flac",
   "output": "spec.png",

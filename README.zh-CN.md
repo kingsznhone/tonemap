@@ -13,7 +13,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/kingsznhone/tonemap/releases"><img src="https://img.shields.io/badge/version-v1.1.2-f59e0b?style=flat-square" alt="Version v1.1.2" /></a>
+    <a href="https://github.com/kingsznhone/tonemap/releases"><img src="https://img.shields.io/badge/version-v1.1.3-f59e0b?style=flat-square" alt="Version v1.1.3" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-10b981?style=flat-square" alt="License GPLv3" /></a>
     <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0284c7?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11" />
     <img src="https://img.shields.io/badge/Linux-x64%20CLI-475569?style=flat-square&logo=linux&logoColor=white" alt="Linux x64 CLI" />
@@ -64,7 +64,7 @@
   - **2D 时频重分配变 Q 小波（VQT + 2D 重分配，默认开启）**：采用每八度连续 `sr_oct` 过渡的全频带双界 VQT 与 4 档单调收敛预设（`0` 关闭 / `6` 温和 / `12` 均衡 [默认] / `20` 激进），支持音高网格 `48 / 72 [默认] / 96 BPO`、Q 值预设 `12 / 24 [默认] / 36 / 48`、`~0.24 ms` 近景 LOD 8–9 与 `±45 ms` 物理时间 Halo，默认开启 **2D 时频重分配**（可切换「平滑」，且与 STFT 引擎各自独立持久化记忆）；
   - **对称 STFT 系列**：内置 **三段相对窗长多分辨率 STFT**（`<750 Hz: 2×`、`750 Hz–3 kHz: 1×`、`>3 kHz: ½×`）与 **经典 STFT**——支持 **Per-LOD 缩放自适应窗长** 与 **Auger–Flandrin 2D 时频重分配**（STFT 默认「平滑」，与小波独立存储），按采样率自动归一化，支持 `128–32768` 窗长、最高 **`8×` 零填充（262144 点 FFT）** 紧凑 2048 行 Mel 瓦片与 5 种窗函数。
 - **WebGL2 GPU 实时色调映射 & 超长多小时录播原生支持**
-  - 60–240 fps 地图级无级缩放（静止空闲时自动休眠至 `0%` GPU 渲染），配备分层有界 LRU 缓存（**1 GB C++ 瓦片缓存 + 512 MB PCM 缓存 + 512 MB WebGL2 瓦片账本**）与跨瓦片水平无缝拼接；拖动 `Floor` / `Ceiling` / `Gamma` 或切换 6 套科学色板零重算延迟，所见即所得导出高清 PNG；
+  - 60–240 fps 地图级无级缩放（静止空闲时自动休眠至 `0%` GPU 渲染），配备分层有界 LRU 缓存（**1 GB C++ 瓦片缓存 + 512 MB PCM 缓存 + 512 MB WebGL2 瓦片账本**）与跨瓦片水平无缝拼接；拖动 `Floor` / `Ceiling` / `Gamma` 或切换 9 套科学与母带色板（Inferno / Magma / Plasma / RX Classic / Viridis / Turbo / Ice / SoX / Grayscale）零重算延迟，所见即所得导出高清 PNG；
   - 专为 **3–24 小时超长音频** 优化：28 级 LOD 金字塔、独立持久化随机 Seek 解码器、Direct-FFT 粗 LOD 快路径（单块内存 `< 0.5 MB`），配套响应式 `H:MM:SS` 防重叠时间标尺；
   - 一键切换 **Mel / 线性 / 对数** 频率刻度（`1 / 2 / 3`），支持钢琴音高网格与 **谐波泛音游标**（`H` 开关、`Ctrl+H` 十二平均律半音吸附、`Shift+H` 图钉锁定 `½f` 与 `2f–8f`）。
 - **母带级空间声道矩阵、底部电平停靠栏与 2D 频谱断面**
@@ -79,7 +79,7 @@
   - 完整母带操作手感：`%` ↔ `dB` 音量显示切换、`R` 循环开关、`← / →` 时间轴平移（`Shift+←/→` 微调），框选自动呼出精密测量尺 HUD（实时换算 `Δt`、频率、BPM 与半音/八度音程）。
 - **8 种语言 · 全格式 · 100% 本地离线**
   - 内置 **简体中文 / 繁體中文 / English / 日本語 / 한국어 / Deutsch / Français / Español**，启动自动跟随系统语言；
-  - 原生支持 FLAC、WAV、ALAC、APE、MP3、AAC、Opus、OGG、WV 等几乎全部主流音频格式，零数据上传。
+  - 基于 FFmpeg 原生覆盖录音室、发烧母带、影院与消费级全生态音频格式（FLAC、WAV、AIFF、CAF、W64/RF64、ALAC、APE、WV、TAK、TTA、SHN、DSF/DFF、AC3/EAC3、DTS、TrueHD/MLP、MP3、AAC、Opus、OGG、WMA 等 39 种音频扩展名及主流影音容器），零数据上传。
 
 ---
 

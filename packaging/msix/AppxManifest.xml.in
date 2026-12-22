@@ -72,17 +72,40 @@
               <uap:FileType>.wav</uap:FileType>
               <uap:FileType>.mp3</uap:FileType>
               <uap:FileType>.m4a</uap:FileType>
+              <uap:FileType>.m4b</uap:FileType>
               <uap:FileType>.aac</uap:FileType>
+              <uap:FileType>.adts</uap:FileType>
               <uap:FileType>.opus</uap:FileType>
               <uap:FileType>.ogg</uap:FileType>
+              <uap:FileType>.oga</uap:FileType>
               <uap:FileType>.wv</uap:FileType>
               <uap:FileType>.ape</uap:FileType>
               <uap:FileType>.tak</uap:FileType>
+              <uap:FileType>.tta</uap:FileType>
+              <uap:FileType>.shn</uap:FileType>
+              <uap:FileType>.mpc</uap:FileType>
               <uap:FileType>.dsf</uap:FileType>
               <uap:FileType>.dff</uap:FileType>
               <uap:FileType>.aiff</uap:FileType>
               <uap:FileType>.aif</uap:FileType>
+              <uap:FileType>.aifc</uap:FileType>
+              <uap:FileType>.caf</uap:FileType>
+              <uap:FileType>.w64</uap:FileType>
+              <uap:FileType>.rf64</uap:FileType>
+              <uap:FileType>.au</uap:FileType>
+              <uap:FileType>.snd</uap:FileType>
+              <uap:FileType>.alac</uap:FileType>
+              <uap:FileType>.ac3</uap:FileType>
+              <uap:FileType>.eac3</uap:FileType>
+              <uap:FileType>.dts</uap:FileType>
+              <uap:FileType>.thd</uap:FileType>
+              <uap:FileType>.mlp</uap:FileType>
+              <uap:FileType>.mp2</uap:FileType>
+              <uap:FileType>.m2a</uap:FileType>
               <uap:FileType>.wma</uap:FileType>
+              <uap:FileType>.amr</uap:FileType>
+              <uap:FileType>.oma</uap:FileType>
+              <uap:FileType>.ra</uap:FileType>
               <uap:FileType>.mka</uap:FileType>
             </uap:SupportedFileTypes>
           </uap:FileTypeAssociation>

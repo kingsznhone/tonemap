@@ -121,7 +121,7 @@ void print_usage() {
         << "  --vqt-gamma <Hz>           Full-band dual-bounded VQT aggressiveness 0..40 (default: 12; 0=Off, 6=Mild, 12=Balanced, 20=Aggressive)\n"
         << "  --cpu                      Force CPU FFTW3 backend (disable Vulkan GPU auto-probe)\n"
         << "  --scale <name>             mel (default) | linear | log\n"
-        << "  --palette <name>           inferno (default) | magma | rx_classic | viridis | sox | grayscale\n"
+        << "  --palette <name>           inferno (default) | magma | plasma | rx_classic | viridis | turbo | ice | sox | grayscale\n"
         << "  --channel <name>           mono (default) | stereo_pan | mid | side | left | right\n"
         << "  --width <px>               Output width in pixels (default: 1280)\n"
         << "  --height <px>              Output height in pixels (default: 600)\n"
@@ -141,8 +141,12 @@ bool has_audio_extension(const std::filesystem::path& p) {
         return static_cast<char>(std::tolower(c));
     });
     static const std::vector<std::string> kExts = {
-        ".flac", ".wav", ".mp3", ".m4a", ".aac", ".opus", ".ogg",
-        ".wv", ".ape", ".tak", ".dsf", ".dff", ".aiff", ".aif", ".wma", ".mka",
+        ".flac", ".wav", ".mp3", ".m4a", ".m4b", ".aac", ".adts",
+        ".opus", ".ogg", ".oga", ".wv", ".ape", ".tak", ".tta",
+        ".shn", ".mpc", ".dsf", ".dff", ".aiff", ".aif", ".aifc",
+        ".caf", ".w64", ".rf64", ".au", ".snd", ".alac", ".ac3",
+        ".eac3", ".dts", ".thd", ".mlp", ".mp2", ".m2a", ".wma",
+        ".amr", ".oma", ".ra", ".mka",
     };
     return std::find(kExts.begin(), kExts.end(), ext) != kExts.end();
 }

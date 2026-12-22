@@ -213,7 +213,8 @@ bool is_lossless_codec_name(std::string codec) {
     if (codec.rfind("dsd_", 0) == 0) return true;
     return codec == "flac" || codec == "alac" || codec == "wavpack" ||
            codec == "ape" || codec == "tak" || codec == "tta" ||
-           codec == "mlp" || codec == "truehd" || codec == "shorten";
+           codec == "mlp" || codec == "truehd" || codec == "shorten" ||
+           codec == "wmalossless" || codec == "als" || codec == "dst";
 }
 
 double percentile_of_range(const std::vector<float>& vals, size_t lo, size_t hi, double p) {

@@ -120,8 +120,11 @@ export const DEFAULT_PREFS: PersistedPrefs = {
 const VALID_COLORMAPS = new Set<ColormapId>([
   "inferno",
   "magma",
+  "plasma",
   "rx_classic",
   "viridis",
+  "turbo",
+  "ice",
   "sox",
   "grayscale",
 ]);
