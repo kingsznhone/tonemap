@@ -1,6 +1,6 @@
 # Tonemap 系统架构设计
 
-本文档记录 **Tonemap**（v1.1.1 模块化架构）实际落地的三层跨平台架构、模块目录布局、线程模型、资源 LRU 生命周期、统一版本控制与打包分发方案。
+本文档记录 **Tonemap**（v1.1.2 模块化架构）实际落地的三层跨平台架构、模块目录布局、线程模型、资源 LRU 生命周期、统一版本控制与打包分发方案。
 
 ---
 
@@ -85,7 +85,7 @@
 1. **Core 缓存**：
    - `AudioDecoder` 默认维护 `512 MB` PCM 分块 LRU；当多小时音频总 PCM 超过 `512 MB` 且请求短窗口（`<= 65536` 样本）时直接走持久化 Seek 窗口直读，避免为取一帧硬解 10 秒块或冲垮 LRU；
    - `Engine` 维护 **`1 GB`（`1024 MB`）** 瓦片 LRU，Key 为 **`(doc_id, config_hash, lod, tile_x)`**（改回历史配置可直接命中旧瓦片）；色板、Floor/Ceiling/Gamma、Mel/Lin/Log 切换均不触发后端重算。
-2. **WebGL2 GPU 显存池（上限 `1 GB` / `1024 MB`）**：
+2. **WebGL2 前端瓦片池（联合显存 + CPU 账本硬上限 `512 MB`）**：
    - `TileManager` 维护纹理 LRU，**严格保护 `lod === 0` 概览瓦片、播放头预取 `playheadKeys` 与当前在屏 `visibleKeys` 不被驱逐**，并限制并发请求上限（`MAX_CONCURRENT_FETCHES = 6`）与淘汰时显式调用 `gl.deleteTexture`；
    - 每张瓦片保留轻量 CPU 视图（`Uint16Array` / `Uint8Array`），用于 0 延迟十字准星 `dBFS` / 声像读数与 2D 断面跨瓦片插值采样。
 
@@ -94,7 +94,7 @@
 ## 5. 统一版本控制与打包分发
 
 ### 5.1 单一版本源（`VERSION` + `TONEMAP_VERSION`）
-- 仓库根目录 [`VERSION`](../VERSION) 保存基准 SemVer（当前 `1.1.1`），构建时可通过环境变量 `TONEMAP_VERSION` 覆盖（自动剥离可选前导 `v`）。
+- 仓库根目录 [`VERSION`](../VERSION) 保存基准 SemVer（当前 `1.1.2`），构建时可通过环境变量 `TONEMAP_VERSION` 覆盖（自动剥离可选前导 `v`）。
 - **C++ 侧**（`CMakeLists.txt` → `TONEMAP_VERSION_STRING` + `host/resources/tonemap.rc.in`）：同时注入 `tonemap version` 与 Windows `tonemap-gui.exe` `VS_VERSION_INFO`。
 - **Node / Vite 侧**（`web/vite.config.ts` → `__APP_VERSION__`）：自动注入前端 `AboutDialog.svelte`。
 - **打包脚本与 CI**（`scripts/package-windows.ps1`、`scripts/install-dev-msix.ps1`、`cmake/ci-triplets/`、`test.yml` & `release.yml`）：测试（三平台）与打包（Windows + Linux）拆分且共享 vcpkg Release-only 二进制缓存，全平台统一 `1` 天 Artifact 保留；发布 GitHub Release 时自动提取 Tag SemVer 注入全链路，`release.yml` 在 Windows 上通过 `-SkipMsix` 产出便携双 EXE，并同步产出 Linux CLI 压缩包自动挂载至 Release；微软商店 `.msix` 仅在本地通过 `scripts/package-windows.ps1`（自动读取 git 忽略的 `packaging/msix/msstore.local.json`）打包；外部 Agent 可通过 `tonemap skill` 或 [`skills/tonemap/SKILL.md`](../skills/tonemap/SKILL.md) 获取官方 Skill。

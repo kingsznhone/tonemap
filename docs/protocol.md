@@ -51,7 +51,7 @@ interface SpectrogramConfig {
   zeroPadFactor: 1 | 2 | 4 | 8;       // 线性总 FFT 上限 262144（>= 8192 自动输出 2048 行紧凑 Mel 瓦片）
   adaptiveWindow?: boolean;           // Per-LOD 缩放自适应 STFT / Multi-Res 窗长（GUI 默认 true）
   adaptiveBias?: AdaptiveBias;        // "balanced" | "transient" | "frequency"
-  reassigned2d?: boolean;             // 2D 时频重分配（GUI 默认 true；STFT / Multi-Res / Wavelet 全支持）
+  reassigned2d?: boolean;             // 2D 时频重分配（STFT / Multi-Res / Wavelet 全支持；GUI 按引擎独立记忆：Wavelet 默认 true，STFT 默认 false）
   windowFn: WindowFunction;
   kaiserBeta?: number;                // 0.5..20.0，默认 8.6
   overlapRatio: number;               // 0.5 ~ 0.9375

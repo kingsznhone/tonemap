@@ -58,8 +58,8 @@
 - **立体声声像模式（`TMT2`）**：由 `B` 通道声像值实时插值（WebGL2 着色器与图例使用感知加权曲线 $\lvert\text{pan}\rvert^{0.72}$ 插值 **左青蓝 `#1accfa` ↔ 中金黄 `#fab829` ↔ 右品红 `#fa478f`** 与高光白炽；CLI 无头渲染 `cli_png_render.cpp` 对齐 Tailwind 色标 `#22d3ee / #fbbf24 / #ec4899`）。
 - **响应式时间轴**：覆盖 `1 ms` 至 `24 h+` 步进梯度，`>= 1 小时` 自动切换 `H:MM:SS` 格式，结合实测文本像素宽度防重叠碰撞。
 - **2D 断面图与分析覆盖层（`slice_layer.ts` + `slice_overlays.ts`）**：
-  - 支持 `0 / +3 / +4.5 dB/oct @ 1 kHz` Tilt 倾斜校准、实时 RTA 弹道平滑（14 ms Attack / 85 ms Release）、Peak / Avg / Side / L / R 曲线与跨曲绝对频率冻结快照（Freeze）；
-  - **目标参考斜率走廊（`drawRefSlopeOverlay`）**：自动锚定曲目 `500 Hz – 2 kHz` 平均能量（`computeRefSlopeAnchorDb`），并与当前 Tilt 叠加联动（`effSlope = refSlopeDbPerOct + tiltDbPerOct`），绘制紫色虚线目标中轴、半透明 **`±3 dB`** 音色平衡走廊以及右上角 `REF <slope>/oct ±3dB` 徽标；
+  - 支持 `0 / +1.5 / +3 / +4.5 / +6 / +7.5 dB/oct @ 1 kHz` Tilt 倾斜校准、实时 RTA 弹道平滑（14 ms Attack / 85 ms Release）、Peak / Avg / Side / L / R 曲线与跨曲绝对频率冻结快照（Freeze）；
+  - **自动目标参考斜率走廊（`drawRefSlopeOverlay`）**：只要选择任意非零 Tilt 增益（`tiltDbPerOct > 0`），自动以 `refSlopeDbPerOct = -tiltDbPerOct` 锚定曲目 `500 Hz – 2 kHz` 平均能量（`computeRefSlopeAnchorDb`），绘制竖直紫色虚线目标中轴、半透明 **`±3 dB`** 音色平衡走廊以及右上角 `REF -<tilt>/oct ±3dB` 徽标（`0 dB` 时保持纯净无参考线）；
   - **静态峰值徽标（`drawPeakAnnotation`）**：在可视频段（`≥ 20 Hz`）内自动检索主/次活动曲线最高峰并标注金色圆点与紧凑 `Hz · dB` 标签；
   - **断面悬停十字读数（`drawSliceHoverOverlay`）**：悬停时绘制虚线十字准星、曲线交点高亮圆与自适应避让浮窗，实时显示频率、12-TET 音高记号、曲线原始 `dBFS` 与光标读数。
 - **48 px 合一导览轨（`waveform_strip.ts`）**：在 `all / wave / lufs / spec` 四种模式下融合频谱缩略图、Peak/RMS 波形、EBU R128 短期 LUFS 曲线（含 `-14 LUFS` 基准线）与支持左右声道掩码区分的可点击飞跃削波红钉，背景几何离屏缓存避免逐帧重绘。
@@ -77,8 +77,9 @@
    - **双门控积分**：400 ms 重叠窗（4×100 ms 子块）经 `-70 LUFS` 绝对门与 `-10 LU` 相对门两级筛选计算 `integratedLufs`，同步输出 3 秒滑窗 `shortTermLufs` 曲线。
 2. **EBU Tech 3342 响度范围（`loudnessRangeLu` / LRA）**：
    - 基于 3.0 秒滑动响度块（100 ms 步进），经 `-70 LUFS` 绝对门与 **`-20 LU` 相对门**筛选后，按线性插值分位数计算 `P95 − P10`（单位 `LU`）。
-3. **8× 多相 Kaiser True Peak、逐声道指标与 TT-DR**：
-   - 24 抽头 Kaiser 窗（$\beta = 6.5$）Sinc 8× 多相 FIR 插值器（7 个分数相位 `1/8 .. 7/8`）配合环形缓冲与精确 Hölder L1 上界剪枝（不损失任何精度的同时在真实音乐上跳过 >90% 亚峰值计算），精准捕获采样间峰值（ISP，实测官方 EBU Tech 3341 `seq-3341-15..18` 全部 `0.00 dBTP`、`seq-3341-19` `+3.01 dBTP`，全部 9 项误差 `≤ 0.13 dBTP`）；
+3. **8× 多相 Kaiser True Peak、逐声道指标、TT-DR 与单线程零损失加速**：
+   - 24 抽头 Kaiser 窗（$\beta = 6.5$）Sinc 8× 多相 FIR 插值器（7 个分数相位 `1/8 .. 7/8`），配合 **$O(1)$ 热区倒计时 Hölder $L_1$ 精确剪枝**（`hot_countdown[ch]`）、**双倍镜像连续环形缓冲**（`2 * kTaps`，消除内层回绕分支以利 SIMD 向量化）及 **EOF 12 样本半延迟冲洗（`flush()`）**，精准捕获采样间峰值（ISP，实测官方 EBU Tech 3341 `seq-3341-15..18` 全部 `0.00 dBTP`、`seq-3341-19` `+3.01 dBTP`，全部 9 项误差 `≤ 0.13 dBTP`）；
+   - 立体声 50% 重叠包络 FFT 利用 DFT 线性性仅对 `L / R` 执行 2 次 R2C FFT 并在复频域直接推导 `Mid = ½(L+R)` 与 `Side = ½(L−R)`（4 次降至 2 次），叠加 24-bit IEEE-754 全精度无分支 `fast_power_to_db`（最大误差 `< 1e-6 dB`），将 4 分钟 96 kHz 母带单线程体检压至 **`~2.09 s`**（不与首屏瓦片争抢多核）；
    - 输出全局与每声道 `channelMetrics[]`（`truePeakDbfs`、`samplePeakDbfs`、`clippedSamples`）、TT-DR 动态范围、以及带声道位掩码（`clippedChannelMasks[]`：`1=L, 2=R, 3=L+R`）的 100 ms 合并削波瞬态时间戳。
 4. **Hi-Res / 无损提示性鉴定**：
    - 识别原生有损编码（`lossy_native`）、低采样率窄带 `< 44.1 kHz`（`low_sample_rate`）、24-bit 量化网格低 16 位活跃度探针捕获 16-bit 补零伪装（`suspect_padded_bits`），以及 2048 点平滑峰值包络砖墙低通与 `24–42 kHz` 超声能量检测，输出 `verified_hires` / `verified_lossless` / `suspect_upsampled` / `suspect_transcode` / `inconclusive`。

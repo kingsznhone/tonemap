@@ -1,8 +1,8 @@
-# 本地性能检查与 v1.1.0 优化记录
+# 本地性能检查与 v1.1.0 – v1.1.2 优化记录
 
 ## 范围
 
-本文档汇总 Tonemap 在 v1.1.0 周期内完成的核心性能优化、本地微基准实测结果及当前验证基线，涵盖 Vulkan 计算管线、FFmpeg 解码、切曲资源回收、前后端帧去重、Canvas2D 离屏缓存与瓦片并发取消。所有优化均保持既有计量公式、采样精度与 CPU/GPU 数值一致性不变。
+本文档汇总 Tonemap 在 v1.1.0 – v1.1.2 周期内完成的核心性能优化、本地微基准实测结果及当前验证基线，涵盖 Vulkan 计算管线、FFmpeg 解码、单线程音频体检算法提速、切曲资源回收、前后端帧去重、Canvas2D 离屏缓存与空闲休眠。所有优化均保持既有计量公式、采样精度与 CPU/GPU 数值一致性不变。
 
 实测数据采样于 Windows（本机 i9-12950HX、Release 静态构建），用于定位与验证具体热点开销，不直接等同于所有低配机型的整机帧率。
 
@@ -22,6 +22,9 @@
 | **全曲导览与示波器重绘** | 播放期间每帧重画波形/LUFS/削波标记及示波器刻度网格 | 导览轨与示波器刻度均缓存至离屏背景层，播放帧仅绘制动态播放头、悬停线与实时轨迹 | 已完成 |
 | **隐藏断面与过期瓦片竞争** | 隐藏的 2D 断面持续预取最精细瓦片；晚到的已取消瓦片覆盖新请求 | 按可视尺寸自动暂停隐藏断面绘制与精细预取；通过 `tile.setViewport` 单向通知实时中止过期在途瓦片，前端校验请求实例防止迟到响应污染新表项 | 已完成 |
 | **编译增量与工程模块化** | 巨型单文件导致单点改动触发全量重编与职责耦合 | 将 C++ 拆分为 `dsp/`、`vulkan/`、`cli/` 独立编译单元，前端拆分为 `ui/{chrome,cards,menus}/`、`slice_overlays.ts` 与 `frame_cache.ts` | 已完成 |
+| **静止空闲 GPU/rAF 功耗（v1.1.1）** | 静止无交互时 `requestAnimationFrame` 持续空转占用合成资源 | `SpectrogramRenderer` 在非播放且静止状态下自动停止 `rAF` 循环（`0%` 空闲渲染），任何输入/缩放/瓦片到达瞬间经 `ensureLoopRunning()` 零延迟唤醒 | 已完成 |
+| **Vulkan 持久命令缓冲（v1.1.1）** | 每次 GPU 提交都申请/释放命令缓冲 | `VulkanContext` 复用单一持久 `VkCommandBuffer` + 3 秒有限围栏超时（5000 次提交仅 1 句柄、内存增量 `< 0.2 MB`） | 已完成 |
+| **全量音频体检耗时（v1.1.2）** | 4 分钟 96 kHz 母带单线程体检耗时 `3.51 s`（4 路独立 FFT + 24 抽头逐样扫描 + 亿次标量 `log10f`） | `core/src/audio_metrics.cpp` 实施立体声 4→2 FFT 频域线性复用、`TruePeakDetector` $O(1)$ 热区倒计时剪枝 + 双倍镜像连续 FIR 缓冲、24-bit 全精度无分支 `fast_power_to_db`，实测降至 **`2.09 s`（提速 1.68×，读数逐位一致）** | 已完成 |
 
 ---
 
@@ -65,10 +68,10 @@ cmake --build --preset release --target tonemap_scope_benchmark
 
 ## 3. 当前验证基线与观测边界
 
-- **C++ Catch2 单元测试**：`ctest --test-dir build/release --output-on-failure` 共 **19/19** 通过（`core_tests` 15 项 + `stereo_scope_tests` 3 项 + `serial_worker_tests` 1 项）。
-- **Web 前端静态检查与测试**：`oxlint --deny-warnings`、`svelte-check`（TS 7.1.2）、`prettier --check`、`npm test`（**29/29** 项）与 `npm run build` 全部通过。
+- **C++ Catch2 单元测试**：`ctest --test-dir build/release --output-on-failure` 共 **24/24** 通过（涵盖 2D 重分配、VQT、稀疏长音频、确定性停机、Vulkan/CPU 一致性、EOF True Peak flush、RPC 异步分发与 `scope_worker`）。
+- **Web 前端静态检查与测试**：`oxlint --deny-warnings`、`svelte-check`（TS 7.1.2）、`npm test`（**32/32** 项）与 `npm run build` 全部通过。
 - **实验室声学与 GPU/CPU 一致性校准**：`python scripts/lab_calibration.py` 共 **55/55** 通过（含 Vulkan GPU vs CPU 2D-VQT PNG 像素级 **`0.00` u8 MAE** 一致性及官方 EBU Tech 3341/3342 WAV 向量）。
 
 **观测边界说明**：
-- 界面帧率指示器统计的是 `requestAnimationFrame` 回调频率，空闲时也会贴近显示器刷新率，不能直接代表实际 GPU 重绘耗时；
+- 自 v1.1.1 起空闲静止时 `requestAnimationFrame` 自动休眠（GPU 重绘 `0%`），活跃缩放/播放时状态栏帧率反映真实交互刷新率；
 - 跨代低配核显长期压力曲线与多小时无损/压缩混排极限压力测试仍建议在后续 macOS / Linux 桌面宿主合入阶段补充跨平台对照数据。
