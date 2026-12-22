@@ -85,6 +85,7 @@
   let showSliceLeft = $state(initialPrefs.showSliceLeft);
   let showSliceRight = $state(initialPrefs.showSliceRight);
   let showSlicePeakPin = $state(initialPrefs.showSlicePeakPin);
+  let showSliceCorrStrip = $state(initialPrefs.showSliceCorrStrip);
   let sliceLiveMode = $state<SliceLiveMode>(initialPrefs.sliceLiveMode);
   let showOverview = $state(initialPrefs.showOverview);
   let overviewMode = $state<OverviewMode>(initialPrefs.overviewMode);
@@ -223,6 +224,7 @@
       showSliceLeft,
       showSliceRight,
       showSlicePeakPin,
+      showSliceCorrStrip,
       sliceLiveMode,
       sliceTilt,
       volumePct,
@@ -753,6 +755,11 @@
     renderer?.updateParams({ showSlicePeakPin });
   }
 
+  function toggleSliceCorrStrip(): void {
+    showSliceCorrStrip = !showSliceCorrStrip;
+    renderer?.updateParams({ showSliceCorrStrip });
+  }
+
   function setSliceLiveMode(mode: SliceLiveMode): void {
     sliceLiveMode = mode;
     renderer?.updateParams({ sliceLiveMode: mode });
@@ -1064,6 +1071,7 @@
       showSliceLeft,
       showSliceRight,
       showSlicePeakPin,
+      showSliceCorrStrip,
       sliceLiveMode,
       sliceTilt,
       overviewMode,
@@ -1417,6 +1425,7 @@
     showLeft={showSliceLeft}
     showRight={showSliceRight}
     showPeakPin={showSlicePeakPin}
+    showCorrStrip={showSliceCorrStrip}
     tilt={sliceTilt}
     frozen={sliceFrozen}
     onSetLiveMode={setSliceLiveMode}
@@ -1427,6 +1436,7 @@
     onToggleLeft={toggleSliceLeft}
     onToggleRight={toggleSliceRight}
     onTogglePeakPin={toggleSlicePeakPin}
+    onToggleCorrStrip={toggleSliceCorrStrip}
     onSetTilt={setSliceTilt}
     onToggleFreeze={handleToggleSliceFreeze}
   />

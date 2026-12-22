@@ -3,6 +3,7 @@ import type { PlotRect } from "./axis_drawing";
 import {
   type SliceActiveCurveData,
   applyTiltDb,
+  drawCorrelationStrip,
   drawPeakAnnotation,
   drawRefSlopeOverlay,
   drawSliceHoverOverlay,
@@ -46,12 +47,15 @@ export class SliceLayer {
   private readonly rawBufB = new Float32Array(65536);
   private readonly smoothBuf = new Float32Array(65536);
   private readonly smoothBufB = new Float32Array(65536);
+  private readonly corrSmoothBuf = new Float32Array(8192);
   private readonly peakComboBuf = new Float32Array(16384);
   private smoothBins = 0;
   private smoothBinsB = 0;
+  private corrSmoothBins = 0;
   private lastLiveMode: SliceLiveMode = "single";
   private lastBgLiveMode: SliceLiveMode = "single";
   private lastBgChannelMode: ChannelMode = "mono_mix";
+  private lastBgHasCorrStrip = false;
   private lastLiveBins = 0;
   private lastLiveHasSecondary = false;
   private lastLiveAxisMeta: TileAxisMeta | undefined = undefined;
@@ -90,6 +94,7 @@ export class SliceLayer {
   resetSmoothing(): void {
     this.smoothBins = 0;
     this.smoothBinsB = 0;
+    this.corrSmoothBins = 0;
     this.lastLiveBins = 0;
     this.lastLiveHasSecondary = false;
   }
@@ -175,15 +180,35 @@ export class SliceLayer {
     pointerPlotY: number,
     dtSec: number,
     showPeakPin = true,
+    showCorrStrip = true,
+    isStereoDoc = false,
   ): void {
-    if (liveMode !== this.lastBgLiveMode || channelMode !== this.lastBgChannelMode) {
+    const hasCorrStrip = hasDoc && showCorrStrip && isStereoDoc;
+    if (
+      liveMode !== this.lastBgLiveMode ||
+      channelMode !== this.lastBgChannelMode ||
+      hasCorrStrip !== this.lastBgHasCorrStrip
+    ) {
       this.lastBgLiveMode = liveMode;
       this.lastBgChannelMode = channelMode;
+      this.lastBgHasCorrStrip = hasCorrStrip;
       this.bgDirty = true;
     }
     if (this.bgDirty) {
       this.bgDirty = false;
-      this.rebuildBg(plot, dpr, viewport, metrics, floorDb, ceilingDb, curves, liveMode, channelMode, hasDoc);
+      this.rebuildBg(
+        plot,
+        dpr,
+        viewport,
+        metrics,
+        floorDb,
+        ceilingDb,
+        curves,
+        liveMode,
+        channelMode,
+        hasDoc,
+        hasCorrStrip,
+      );
     }
 
     const ctx = this.ctx;
@@ -200,7 +225,10 @@ export class SliceLayer {
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const padX = 8;
-    const innerW = Math.max(10, cw - padX * 2);
+    const corrStripW = 8;
+    const corrStripGap = 5;
+    const corrReserve = hasCorrStrip ? corrStripW + corrStripGap : 0;
+    const innerW = Math.max(10, cw - padX * 2 - corrReserve);
     const spanDb = Math.max(1, ceilingDb - floorDb);
     const dbToX = (db: number): number => padX + Math.min(1, Math.max(0, (db - floorDb) / spanDb)) * innerW;
 
@@ -468,7 +496,33 @@ export class SliceLayer {
       ctx.stroke();
     }
 
-    // 2D Slice direct hover crosshair & readout pill (Freq · Pitch · dBFS)
+    // Smooth per-frequency stereo phase correlation spectrum when active
+    let corrData: ArrayLike<number> | null = null;
+    let corrBins = 0;
+    let corrNyq = viewport.nyquistHz;
+    if (hasCorrStrip && rtaFrame?.corrSpectrum && rtaFrame.bins > 1) {
+      const n = Math.min(rtaFrame.bins, rtaFrame.corrSpectrum.length, this.corrSmoothBuf.length);
+      corrBins = n;
+      corrNyq = Math.max(1, rtaFrame.nyquistHz || viewport.nyquistHz);
+      if (isPlaying && !hovering) {
+        const alpha = 1.0 - Math.exp(-dtSec / 0.045);
+        if (this.corrSmoothBins !== n) {
+          this.corrSmoothBuf.set(rtaFrame.corrSpectrum.subarray(0, n));
+          this.corrSmoothBins = n;
+        } else {
+          for (let i = 0; i < n; i++) {
+            const prev = this.corrSmoothBuf[i]!;
+            this.corrSmoothBuf[i] = prev + (rtaFrame.corrSpectrum[i]! - prev) * alpha;
+          }
+        }
+        corrData = this.corrSmoothBuf;
+      } else {
+        this.corrSmoothBins = 0;
+        corrData = rtaFrame.corrSpectrum;
+      }
+    }
+
+    // 2D Slice direct hover crosshair & readout pill (Freq · Pitch · dBFS · φ)
     if (this.sliceHover) {
       drawSliceHoverOverlay(ctx, {
         plot,
@@ -481,10 +535,33 @@ export class SliceLayer {
         hover: this.sliceHover,
         curves: activeCurves,
         dbToX,
+        corrData,
+        corrBins,
+        corrNyquistHz: corrNyq,
       });
     }
 
     ctx.restore();
+
+    // Per-frequency stereo phase correlation heatmap strip aligned 1:1 along the right edge
+    if (hasCorrStrip) {
+      const stripX = padX + innerW + corrStripGap;
+      const stripHoverY = this.sliceHover ? this.sliceHover.y : hovering ? plot.y + pointerPlotY : null;
+      drawCorrelationStrip(ctx, {
+        plot,
+        stripX,
+        stripW: corrStripW,
+        viewport,
+        floorDb,
+        corrData,
+        energyA: rtaFrame?.leftDb ?? rtaFrame?.midDb ?? null,
+        energyB: rtaFrame?.rightDb ?? null,
+        bins: corrBins,
+        nyquistHz: corrNyq,
+        hoverY: stripHoverY,
+      });
+    }
+
     ctx.restore();
   }
 
@@ -499,6 +576,7 @@ export class SliceLayer {
     liveMode: SliceLiveMode,
     channelMode: ChannelMode,
     hasDoc: boolean,
+    hasCorrStrip: boolean,
   ): void {
     const ctx = this.bgCtx;
     const cw = this.canvas.width / dpr;
@@ -515,7 +593,8 @@ export class SliceLayer {
     }
 
     const padX = 8;
-    const innerW = Math.max(10, cw - padX * 2);
+    const corrReserve = hasCorrStrip ? 13 : 0;
+    const innerW = Math.max(10, cw - padX * 2 - corrReserve);
     const spanDb = Math.max(1, ceilingDb - floorDb);
     const dbToX = (db: number): number => padX + Math.min(1, Math.max(0, (db - floorDb) / spanDb)) * innerW;
 

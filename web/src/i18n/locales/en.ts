@@ -226,6 +226,7 @@ export const EN_DICT = {
   "lbl.volume": "Volume",
   "lbl.clickAutoPlay": "Auto-Play on Click",
   "slice.peakPin": "Peak Frequency Pin",
+  "slice.corrStrip": "Phase Correlation Strip",
   "bandpass.hint": "Alt+Drag on spectrum for A-B Loop & Bandpass Solo",
   "bandpass.exit": "Exit Solo (Esc)",
   "bandpass.exitShort": "Exit (Esc)",

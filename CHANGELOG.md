@@ -8,6 +8,7 @@ For candidate future ideas and unscheduled backlog items, see [docs/roadmap.md](
 ## [1.1.5] - 2026-12-23
 
 ### Added
+- **Per-Frequency Phase Correlation Strip**：在 2D 频谱断面最右侧新增与纵轴 1:1 像素对齐的 `8 px` 全频段相位相关性色带（`φ`，绿 `+1` → 黄 `0` → 警示红 `-1`，静音区自动平滑淡出，支持右键菜单开关与 8 国语言）；底层改用 `2-FFT` 复数线性复用同时输出 `Mid/Side/Left/Right` 与分数倍频程局部交叉谱相关性（比旧 4-FFT 快 2×），并在 2D 断面悬停浮窗中实时联动读出鼠标所在频率的 `φ` 相关性数值。
 - **Bandpass-Linked Vectorscope**：相位示波器、相关性（Correlation）与左右平衡（Balance）实时跟随 `Alt+Drag` 频带选区与 `12 / 24 / 48 dB/oct` 斜率；基于共享 Butterworth 立体声带通滤波器（`core/include/tonemap/biquad.hpp`）自动按 `~3/fc` 预热稳态消除低频启动瞬态，播放与暂停态均可实时扫频观察，并在示波器顶部留白区居中显示 `BP <f0>–<f1>` 徽章。
 - **Live Selection Drag Tracking**：新增 `playback.setSelectionRange` 原子边界更新与前端 `250 ms` 节流，拖拽已有 `Ctrl` / `Alt` 选区时实时同步循环范围——播放头仍在选区内时零打断继续播，拖离播放头时自动跳入新区间起点。
 - **Global 5 ms Anti-Click Ramp**：音频回调在跳转、重锚及恢复播放时自动叠加 `5 ms` 线性微淡入，消除波形阶跃咔哒声；编辑已有选区松手直接走无锁 `setSelectionRange`，彻底消除区内松手爆音。

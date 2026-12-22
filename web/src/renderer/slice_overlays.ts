@@ -40,6 +40,20 @@ export interface PeakAnnotationParams {
   dbToX: (db: number) => number;
 }
 
+export interface CorrelationStripParams {
+  plot: PlotRect;
+  stripX: number;
+  stripW: number;
+  viewport: Viewport;
+  floorDb: number;
+  corrData: ArrayLike<number> | null;
+  energyA: ArrayLike<number> | null;
+  energyB: ArrayLike<number> | null;
+  bins: number;
+  nyquistHz: number;
+  hoverY?: number | null;
+}
+
 export interface SliceHoverOverlayParams {
   plot: PlotRect;
   padX: number;
@@ -51,6 +65,9 @@ export interface SliceHoverOverlayParams {
   hover: { x: number; y: number };
   curves: SliceActiveCurveData | null;
   dbToX: (db: number) => number;
+  corrData?: ArrayLike<number> | null;
+  corrBins?: number;
+  corrNyquistHz?: number;
 }
 
 /** Applies 1 kHz-anchored slope tilt calibration when active and above the noise floor sentinel. */
@@ -304,9 +321,113 @@ export function drawPeakAnnotation(ctx: CanvasRenderingContext2D, params: PeakAn
   ctx.fillText(pkLabel, bx + 4, by + boxH * 0.5 + 0.5);
 }
 
+/** Linearly samples a linear-axis correlation spectrum [-1, +1] at `hz`. */
+export function sampleLinearSpectrum(data: ArrayLike<number>, len: number, hz: number, nyq: number): number {
+  if (len <= 1 || hz < 0 || hz > nyq) return 0;
+  const binF = Math.min(len - 1, Math.max(0, (hz / nyq) * (len - 1)));
+  const b0 = Math.floor(binF);
+  const b1 = Math.min(len - 1, b0 + 1);
+  const frac = binF - b0;
+  return (data[b0] ?? 0) * (1 - frac) + (data[b1] ?? 0) * frac;
+}
+
+/** Draws a vertical per-frequency stereo phase correlation heatmap strip aligned 1:1 with plot Y. */
+export function drawCorrelationStrip(ctx: CanvasRenderingContext2D, params: CorrelationStripParams): void {
+  const { plot, stripX, stripW, viewport, floorDb, corrData, energyA, energyB, bins, nyquistHz, hoverY } =
+    params;
+  if (plot.h < 12 || stripW < 4) return;
+
+  ctx.save();
+  // Dark recessed track
+  ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
+  ctx.beginPath();
+  ctx.roundRect(stripX, plot.y, stripW, plot.h, 3);
+  ctx.fill();
+
+  if (corrData && bins > 1) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(stripX + 0.5, plot.y + 0.5, stripW - 1, plot.h - 1, 2.5);
+    ctx.clip();
+
+    const stepPx = 2;
+    const nyq = Math.max(1, nyquistHz);
+    const minVisibleDb = floorDb + 8;
+
+    for (let py = 0; py < plot.h; py += stepPx) {
+      const hz = viewport.screenYToFreq(py + stepPx * 0.5, plot.h);
+      if (hz < 0 || hz > nyq) continue;
+
+      let db = -160;
+      if (energyA) db = Math.max(db, sampleLinearSpectrum(energyA, bins, hz, nyq));
+      if (energyB) db = Math.max(db, sampleLinearSpectrum(energyB, bins, hz, nyq));
+      const energyAlpha = Math.min(1, Math.max(0, (db - minVisibleDb) / 22));
+      if (energyAlpha <= 0.02) continue;
+
+      const r = Math.min(1, Math.max(-1, sampleLinearSpectrum(corrData, bins, hz, nyq)));
+      let red: number;
+      let grn: number;
+      let blu: number;
+      if (r >= 0) {
+        // 0.0 amber (#f59e0b) -> +1.0 emerald (#10b981)
+        const t = r;
+        red = Math.round(245 + (16 - 245) * t);
+        grn = Math.round(158 + (185 - 158) * t);
+        blu = Math.round(11 + (129 - 11) * t);
+      } else {
+        // 0.0 amber (#f59e0b) -> -1.0 rose-red (#f43f5e)
+        const t = -r;
+        red = Math.round(245 + (244 - 245) * t);
+        grn = Math.round(158 + (63 - 158) * t);
+        blu = Math.round(11 + (94 - 11) * t);
+      }
+      ctx.fillStyle = `rgba(${red}, ${grn}, ${blu}, ${(0.18 + 0.8 * energyAlpha).toFixed(3)})`;
+      ctx.fillRect(stripX, plot.y + py, stripW, stepPx + 0.5);
+    }
+    ctx.restore();
+  }
+
+  // Crisp subtle outline
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.24)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(stripX + 0.5, plot.y + 0.5, stripW - 1, plot.h - 1, 2.5);
+  ctx.stroke();
+
+  // Hover indicator bar across the strip
+  if (hoverY !== undefined && hoverY !== null && hoverY >= plot.y && hoverY <= plot.y + plot.h) {
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillRect(stripX - 1, hoverY - 1, stripW + 2, 2);
+  }
+
+  // Tiny phase symbol header above the strip
+  if (plot.y >= 11) {
+    ctx.font = "600 9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.fillStyle = "rgba(148, 163, 184, 0.72)";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    ctx.fillText("φ", stripX + stripW * 0.5, plot.y - 2);
+  }
+  ctx.restore();
+}
+
 /** Draws the direct 2D slice hover crosshair, curve intersection dot, and floating readout pill. */
 export function drawSliceHoverOverlay(ctx: CanvasRenderingContext2D, params: SliceHoverOverlayParams): void {
-  const { plot, padX, innerW, floorDb, spanDb, viewport, tiltDbPerOct, hover, curves, dbToX } = params;
+  const {
+    plot,
+    padX,
+    innerW,
+    floorDb,
+    spanDb,
+    viewport,
+    tiltDbPerOct,
+    hover,
+    curves,
+    dbToX,
+    corrData,
+    corrBins,
+    corrNyquistHz,
+  } = params;
   if (hover.y < plot.y || hover.y > plot.y + plot.h) return;
 
   const hy = hover.y;
@@ -324,6 +445,11 @@ export function drawSliceHoverOverlay(ctx: CanvasRenderingContext2D, params: Sli
       curveRawDb = raw;
       curveX = dbToX(applyTiltDb(raw, hoverHz, tiltDbPerOct));
     }
+  }
+
+  let hoverCorr: number | null = null;
+  if (corrData && corrBins && corrBins > 1 && corrNyquistHz && corrNyquistHz > 0) {
+    hoverCorr = Math.min(1, Math.max(-1, sampleLinearSpectrum(corrData, corrBins, hoverHz, corrNyquistHz)));
   }
 
   // Crosshair lines
@@ -350,11 +476,15 @@ export function drawSliceHoverOverlay(ctx: CanvasRenderingContext2D, params: Sli
   }
 
   // Floating readout card placed away from cursor vertically
+  const corrStr = hoverCorr !== null ? `  φ ${hoverCorr >= 0 ? "+" : ""}${hoverCorr.toFixed(2)}` : "";
   const line1 = `${formatFreqHz(hoverHz)}  ${pitch}`;
+  const line2Base = curveRawDb !== null ? `${curveRawDb.toFixed(1)} dB` : `${cursorDb.toFixed(0)} dB`;
   const line2 =
-    curveRawDb !== null
-      ? `${curveRawDb.toFixed(1)} dBFS  (${cursorDb.toFixed(0)} dB)`
-      : `${cursorDb.toFixed(1)} dBFS`;
+    hoverCorr !== null
+      ? `${line2Base}${corrStr}`
+      : curveRawDb !== null
+        ? `${curveRawDb.toFixed(1)} dBFS  (${cursorDb.toFixed(0)} dB)`
+        : `${cursorDb.toFixed(1)} dBFS`;
   ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
   const w1 = ctx.measureText(line1).width;
   ctx.font = "500 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
@@ -379,7 +509,15 @@ export function drawSliceHoverOverlay(ctx: CanvasRenderingContext2D, params: Sli
   ctx.fillStyle = "#e0f2fe";
   ctx.fillText(line1, cardX + 6, cardY + 4);
   ctx.font = "500 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-  ctx.fillStyle = "#cbd5e1";
-  ctx.fillText(line2, cardX + 6, cardY + 17);
+  if (hoverCorr !== null) {
+    ctx.fillStyle = "#cbd5e1";
+    ctx.fillText(line2Base, cardX + 6, cardY + 17);
+    const baseW = ctx.measureText(line2Base).width;
+    ctx.fillStyle = hoverCorr < -0.2 ? "#fb7185" : hoverCorr < 0.2 ? "#fbbf24" : "#34d399";
+    ctx.fillText(corrStr, cardX + 6 + baseW, cardY + 17);
+  } else {
+    ctx.fillStyle = "#cbd5e1";
+    ctx.fillText(line2, cardX + 6, cardY + 17);
+  }
   ctx.restore();
 }

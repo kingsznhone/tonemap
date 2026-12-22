@@ -225,6 +225,7 @@ export const ZH_CN_DICT: Record<TranslationKey, string> = {
   "lbl.volume": "音量",
   "lbl.clickAutoPlay": "点击自动播放",
   "slice.peakPin": "频率峰值标注",
+  "slice.corrStrip": "相位相关性色带",
   "bandpass.hint": "按住 Alt 框选频谱区域，即可 A-B 循环并带通独听该频段",
   "bandpass.exit": "退出独听 (Esc)",
   "bandpass.exitShort": "退出 (Esc)",

@@ -225,6 +225,7 @@ export const KO_DICT: Record<TranslationKey, string> = {
   "lbl.volume": "볼륨",
   "lbl.clickAutoPlay": "클릭 시 자동 재생",
   "slice.peakPin": "피크 주파수 표시",
+  "slice.corrStrip": "주파수별 위상 상관 바",
   "bandpass.hint": "스펙트럼에서 Alt+드래그로 A-B 루프 및 대역통과 솔로 재생",
   "bandpass.exit": "솔로 종료 (Esc)",
   "bandpass.exitShort": "종료 (Esc)",

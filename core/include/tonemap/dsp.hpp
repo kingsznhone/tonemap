@@ -25,6 +25,23 @@ struct WindowData {
     size_t sample_count,
     const SpectrogramConfig& config);
 
+struct StereoRtaSpectra {
+    std::vector<float> mid_db;
+    std::vector<float> side_db;
+    std::vector<float> left_db;
+    std::vector<float> right_db;
+    /// Per-bin smoothed real cross-spectral correlation in [-1.0, +1.0] (length = fft_size/2 + 1).
+    std::vector<float> corr;
+};
+
+/// Computes calibrated Mid/Side/Left/Right dBFS spectra plus per-bin stereo phase correlation
+/// using only 2 R2C FFTs via complex linearity (2x faster than 4 separate FFTs).
+[[nodiscard]] StereoRtaSpectra compute_stereo_rta_spectra(
+    const float* left_samples,
+    const float* right_samples,
+    size_t sample_count,
+    const SpectrogramConfig& config);
+
 /// Plans the 1D time-axis LOD pyramid from LOD 0 (overview, 1..4 tiles of width 512)
 /// up to LOD_max (finest hop_min).
 [[nodiscard]] std::vector<LodInfo> build_lod_pyramid(

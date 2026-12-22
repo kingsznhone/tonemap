@@ -225,6 +225,7 @@ export const JA_DICT: Record<TranslationKey, string> = {
   "lbl.volume": "音量",
   "lbl.clickAutoPlay": "クリックで自動再生",
   "slice.peakPin": "ピーク周波数ラベル",
+  "slice.corrStrip": "帯域位相相関バー",
   "bandpass.hint": "スペクトログラム上で Alt+ドラッグすると A-B ループ & バンドパス・ソロ再生",
   "bandpass.exit": "ソロを終了 (Esc)",
   "bandpass.exitShort": "終了 (Esc)",

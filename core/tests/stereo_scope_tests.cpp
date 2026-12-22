@@ -190,12 +190,13 @@ TEST_CASE("Stereo RTA TMR1 returns calibrated L/R/M/S spectra and meter-only hea
     REQUIRE(field<float>(meter, 48) == Catch::Approx(0.45f).margin(0.02f));  // peakS = 0.5*(L-0)
     REQUIRE(field<float>(meter, 52) == Catch::Approx(0.45f / std::sqrt(2.0f)).margin(0.02f));  // rmsS
 
-    // 2. Full stereo RTA returns 4 curves (Mid, Side, Left, Right) x 2049 uint16 bins.
+    // 2. Full stereo RTA returns 4 curves (Mid, Side, Left, Right) x 2049 uint16 bins + 2049 uint8 corr bins.
     const auto rta = engine.sample_stereo_rta(meta->doc_id, 0.05, false);
     const uint32_t bins = 2049u;
-    REQUIRE(rta.size() == 56u + 4u * bins * 2u);
+    REQUIRE(rta.size() == 56u + 4u * bins * 2u + bins);
     REQUIRE(std::memcmp(rta.data(), "TMR1", 4) == 0);
-    REQUIRE(field<uint32_t>(rta, 4) == (tonemap::kRtaFlagStereo | tonemap::kRtaFlagHasSpectrum | tonemap::kRtaFlagHasSideMeter));
+    REQUIRE(field<uint32_t>(rta, 4) ==
+        (tonemap::kRtaFlagStereo | tonemap::kRtaFlagHasSpectrum | tonemap::kRtaFlagHasSideMeter | tonemap::kRtaFlagHasCorr));
     REQUIRE(field<uint32_t>(rta, 8) == bins);
 
     // 1000 Hz at 48 kHz / 4096-pt FFT -> bin ~85
@@ -252,6 +253,27 @@ TEST_CASE("Stereo RTA TMR1 returns calibrated L/R/M/S spectra and meter-only hea
     REQUIRE(metrics->channel_metrics[1].sample_peak_dbfs < -120.0);
     REQUIRE(metrics->channel_metrics[1].true_peak_dbfs < -120.0);
     REQUIRE(metrics->loudness_range_lu >= 0.0);
+
+    REQUIRE(engine.close_document(meta->doc_id));
+}
+
+TEST_CASE("Stereo RTA per-frequency correlation strip separates in-phase low band from anti-phase high band", "[rta]") {
+    ScopeFixture fixture(48000, "dualband");
+    tonemap::Engine engine;
+    const auto meta = engine.open_document(fixture.utf8_path(), nullptr, false);
+    REQUIRE(meta.has_value());
+
+    const auto rta = engine.sample_stereo_rta(meta->doc_id, 0.25, false);
+    const uint32_t bins = 2049u;
+    REQUIRE(rta.size() == 56u + 4u * bins * 2u + bins);
+    const size_t corr_base = 56u + 4u * bins * 2u;
+
+    const uint32_t bin_100 = static_cast<uint32_t>(std::lround(100.0 * 4096.0 / 48000.0));
+    const uint32_t bin_4k = static_cast<uint32_t>(std::lround(4000.0 * 4096.0 / 48000.0));
+    const float corr_100 = static_cast<float>(rta[corr_base + bin_100]) / 127.5f - 1.0f;
+    const float corr_4k = static_cast<float>(rta[corr_base + bin_4k]) / 127.5f - 1.0f;
+    REQUIRE(corr_100 > 0.95f);
+    REQUIRE(corr_4k < -0.95f);
 
     REQUIRE(engine.close_document(meta->doc_id));
 }

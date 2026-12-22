@@ -42,6 +42,7 @@ export interface ToneMapParams {
   showSliceLeft: boolean;
   showSliceRight: boolean;
   showSlicePeakPin: boolean;
+  showSliceCorrStrip: boolean;
   sliceLiveMode: SliceLiveMode;
   channelMode: ChannelMode;
   stereoPanMode: boolean;
@@ -143,6 +144,7 @@ export class SpectrogramRenderer {
     showSliceLeft: false,
     showSliceRight: false,
     showSlicePeakPin: true,
+    showSliceCorrStrip: true,
     sliceLiveMode: "single",
     channelMode: "mono_mix",
     stereoPanMode: false,
@@ -1068,6 +1070,8 @@ export class SpectrogramRenderer {
         this.pointerPlotY,
         dtSec,
         this.params.showSlicePeakPin,
+        this.params.showSliceCorrStrip,
+        Boolean(this.doc && this.doc.channels >= 2),
       );
 
     this.drawOverview(plot, hasDoc, sampleT);

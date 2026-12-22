@@ -105,6 +105,105 @@ std::vector<float> compute_spectrum_db(
     return db;
 }
 
+StereoRtaSpectra compute_stereo_rta_spectra(
+    const float* left_samples,
+    const float* right_samples,
+    size_t sample_count,
+    const SpectrogramConfig& raw_config) {
+    const SpectrogramConfig cfg = sanitize_config(raw_config);
+    const uint32_t fft_size = cfg.fft_size();
+    const uint32_t bins = cfg.num_bins();
+
+    const WindowData win = make_window(cfg.window_fn, cfg.window_size, cfg.kaiser_beta);
+    fftwf_plan plan = detail::FftPlanCache::instance().get_r2c(fft_size);
+    auto& bufs = detail::thread_fft_buffers();
+    bufs.ensure(fft_size);
+
+    const uint32_t win_len = static_cast<uint32_t>(win.weights.size());
+    const size_t copy_len = std::min<size_t>(sample_count, win_len);
+
+    // 1. Left channel R2C FFT
+    for (size_t i = 0; i < copy_len; ++i) {
+        bufs.in[i] = left_samples[i] * win.weights[i];
+    }
+    if (copy_len < fft_size) {
+        std::memset(bufs.in + copy_len, 0, (fft_size - copy_len) * sizeof(float));
+    }
+    fftwf_execute_dft_r2c(plan, bufs.in, bufs.out);
+    std::vector<std::array<float, 2>> spec_l(bins);
+    for (uint32_t k = 0; k < bins; ++k) {
+        spec_l[k] = {bufs.out[k][0], bufs.out[k][1]};
+    }
+
+    // 2. Right channel R2C FFT
+    for (size_t i = 0; i < copy_len; ++i) {
+        bufs.in[i] = right_samples[i] * win.weights[i];
+    }
+    if (copy_len < fft_size) {
+        std::memset(bufs.in + copy_len, 0, (fft_size - copy_len) * sizeof(float));
+    }
+    fftwf_execute_dft_r2c(plan, bufs.in, bufs.out);
+
+    StereoRtaSpectra out;
+    out.mid_db.resize(bins, kDbMin);
+    out.side_db.resize(bins, kDbMin);
+    out.left_db.resize(bins, kDbMin);
+    out.right_db.resize(bins, kDbMin);
+    out.corr.resize(bins, 0.0f);
+
+    const float inv_gc = static_cast<float>(1.0 / std::max(win.coherent_gain, 1e-12));
+    const float inv_gc_two = 2.0f * inv_gc;
+
+    std::vector<double> pref_ll(static_cast<size_t>(bins) + 1u, 0.0);
+    std::vector<double> pref_rr(static_cast<size_t>(bins) + 1u, 0.0);
+    std::vector<double> pref_re_lr(static_cast<size_t>(bins) + 1u, 0.0);
+
+    for (uint32_t k = 0; k < bins; ++k) {
+        const float scale = (k == 0 || (bins > 1 && k + 1 == bins)) ? inv_gc : inv_gc_two;
+        const float l_re = spec_l[k][0];
+        const float l_im = spec_l[k][1];
+        const float r_re = bufs.out[k][0];
+        const float r_im = bufs.out[k][1];
+        const float m_re = 0.5f * (l_re + r_re);
+        const float m_im = 0.5f * (l_im + r_im);
+        const float s_re = 0.5f * (l_re - r_re);
+        const float s_im = 0.5f * (l_im - r_im);
+
+        const float ll = l_re * l_re + l_im * l_im;
+        const float rr = r_re * r_re + r_im * r_im;
+        const float mm = m_re * m_re + m_im * m_im;
+        const float ss = s_re * s_re + s_im * s_im;
+
+        out.left_db[k] = 20.0f * std::log10(std::max(std::sqrt(ll) * scale, detail::kMinLinearAmp));
+        out.right_db[k] = 20.0f * std::log10(std::max(std::sqrt(rr) * scale, detail::kMinLinearAmp));
+        out.mid_db[k] = 20.0f * std::log10(std::max(std::sqrt(mm) * scale, detail::kMinLinearAmp));
+        out.side_db[k] = 20.0f * std::log10(std::max(std::sqrt(ss) * scale, detail::kMinLinearAmp));
+
+        pref_ll[k + 1] = pref_ll[k] + static_cast<double>(ll);
+        pref_rr[k + 1] = pref_rr[k] + static_cast<double>(rr);
+        pref_re_lr[k + 1] = pref_re_lr[k] + (static_cast<double>(l_re) * r_re + static_cast<double>(l_im) * r_im);
+    }
+
+    // Per-bin real cross-spectral correlation aggregated over a fractional-octave neighborhood
+    // (3 bins at low frequencies, widening to ~+/- 1/18 oct at high frequencies for noise stability).
+    for (uint32_t k = 0; k < bins; ++k) {
+        const uint32_t half_w = std::max<uint32_t>(1u, k / 24u);
+        const uint32_t lo = (k > half_w) ? (k - half_w) : 0u;
+        const uint32_t hi = std::min<uint32_t>(bins - 1u, k + half_w);
+        const double s_ll = pref_ll[hi + 1] - pref_ll[lo];
+        const double s_rr = pref_rr[hi + 1] - pref_rr[lo];
+        const double s_lr = pref_re_lr[hi + 1] - pref_re_lr[lo];
+        const double denom = std::sqrt(s_ll * s_rr);
+        if (denom > 1e-12) {
+            out.corr[k] = static_cast<float>(std::clamp(s_lr / denom, -1.0, 1.0));
+        } else {
+            out.corr[k] = 0.0f;
+        }
+    }
+
+    return out;
+}
+
 std::vector<LodInfo> build_lod_pyramid(
     int64_t total_samples,
     uint32_t sample_rate,

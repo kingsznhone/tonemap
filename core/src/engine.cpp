@@ -757,6 +757,7 @@ std::vector<uint8_t> Engine::sample_stereo_rta(
     std::vector<float> side_spec;
     std::vector<float> left_spec;
     std::vector<float> right_spec;
+    std::vector<float> corr_spec;
 
     if (!meter_only) {
         flags |= kRtaFlagHasSpectrum;
@@ -767,24 +768,22 @@ std::vector<uint8_t> Engine::sample_stereo_rta(
         bins = rta_cfg.num_bins();
 
         const size_t rta_offset = (static_cast<size_t>(read_frames) - static_cast<size_t>(rta_window)) / 2u;
-        std::vector<float> mid_buf(rta_window, 0.0f);
         if (is_stereo) {
-            std::vector<float> side_buf(rta_window, 0.0f);
+            flags |= kRtaFlagHasCorr;
             std::vector<float> left_buf(rta_window, 0.0f);
             std::vector<float> right_buf(rta_window, 0.0f);
             for (uint32_t i = 0; i < rta_window; ++i) {
-                const float l = interleaved[(rta_offset + i) * 2u];
-                const float r = interleaved[(rta_offset + i) * 2u + 1u];
-                left_buf[i] = l;
-                right_buf[i] = r;
-                mid_buf[i] = 0.5f * (l + r);
-                side_buf[i] = 0.5f * (l - r);
+                left_buf[i] = interleaved[(rta_offset + i) * 2u];
+                right_buf[i] = interleaved[(rta_offset + i) * 2u + 1u];
             }
-            mid_spec = dsp::compute_spectrum_db(mid_buf.data(), rta_window, rta_cfg);
-            side_spec = dsp::compute_spectrum_db(side_buf.data(), rta_window, rta_cfg);
-            left_spec = dsp::compute_spectrum_db(left_buf.data(), rta_window, rta_cfg);
-            right_spec = dsp::compute_spectrum_db(right_buf.data(), rta_window, rta_cfg);
+            auto spectra = dsp::compute_stereo_rta_spectra(left_buf.data(), right_buf.data(), rta_window, rta_cfg);
+            mid_spec = std::move(spectra.mid_db);
+            side_spec = std::move(spectra.side_db);
+            left_spec = std::move(spectra.left_db);
+            right_spec = std::move(spectra.right_db);
+            corr_spec = std::move(spectra.corr);
         } else {
+            std::vector<float> mid_buf(rta_window, 0.0f);
             for (uint32_t i = 0; i < rta_window; ++i) {
                 mid_buf[i] = interleaved[(rta_offset + i) * 2u];
             }
@@ -793,8 +792,9 @@ std::vector<uint8_t> Engine::sample_stereo_rta(
     }
 
     const size_t curve_count = meter_only ? 0u : (is_stereo ? 4u : 1u);
+    const size_t corr_bytes = (!meter_only && is_stereo) ? static_cast<size_t>(bins) : 0u;
     std::vector<uint8_t> out;
-    out.reserve(56u + curve_count * static_cast<size_t>(bins) * 2u);
+    out.reserve(56u + curve_count * static_cast<size_t>(bins) * 2u + corr_bytes);
     out.insert(out.end(), kRtaMagic.begin(), kRtaMagic.end());
     append_le_u32(out, flags);
     append_le_u32(out, bins);
@@ -821,6 +821,11 @@ std::vector<uint8_t> Engine::sample_stereo_rta(
             append_curve(side_spec);
             append_curve(left_spec);
             append_curve(right_spec);
+            for (uint32_t k = 0; k < bins; ++k) {
+                const float r = k < corr_spec.size() ? corr_spec[k] : 0.0f;
+                const int q = std::clamp(static_cast<int>(std::lround((r + 1.0f) * 127.5f)), 0, 255);
+                out.push_back(static_cast<uint8_t>(q));
+            }
         }
     }
     return out;

@@ -226,6 +226,8 @@ export interface StereoRtaFrame {
   sideDb?: Float32Array;
   leftDb?: Float32Array;
   rightDb?: Float32Array;
+  /** Per-bin real cross-spectral correlation in [-1, +1] when stereo spectrum is present. */
+  corrSpectrum?: Float32Array;
 }
 
 export function parseRtaBuffer(buffer: ArrayBuffer): StereoRtaFrame | null {
@@ -238,6 +240,7 @@ export function parseRtaBuffer(buffer: ArrayBuffer): StereoRtaFrame | null {
   const isStereo = (flags & 0x01) !== 0;
   const hasSpectrum = (flags & 0x02) !== 0;
   const hasSideMeter = (flags & 0x04) !== 0;
+  const hasCorr = (flags & 0x08) !== 0;
   const headerBytes = hasSideMeter ? 56 : 48;
   if (buffer.byteLength < headerBytes) return null;
 
@@ -290,6 +293,14 @@ export function parseRtaBuffer(buffer: ArrayBuffer): StereoRtaFrame | null {
       out.sideDb = decodeCurve(1);
       out.leftDb = decodeCurve(2);
       out.rightDb = decodeCurve(3);
+      if (hasCorr && buffer.byteLength >= expected + bins) {
+        const corr = new Float32Array(bins);
+        const bytes = new Uint8Array(buffer, expected, bins);
+        for (let i = 0; i < bins; i++) {
+          corr[i] = bytes[i]! / 127.5 - 1.0;
+        }
+        out.corrSpectrum = corr;
+      }
     }
   }
 

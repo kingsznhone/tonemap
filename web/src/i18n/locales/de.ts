@@ -228,6 +228,7 @@ export const DE_DICT: Record<TranslationKey, string> = {
   "lbl.volume": "Lautstärke",
   "lbl.clickAutoPlay": "Auto-Play bei Klick",
   "slice.peakPin": "Peak-Frequenz-Marker",
+  "slice.corrStrip": "Phasenkorrelationsleiste",
   "bandpass.hint": "Alt+Ziehen im Spektrum für A-B-Loop & Bandpass-Solo",
   "bandpass.exit": "Solo beenden (Esc)",
   "bandpass.exitShort": "Beenden (Esc)",

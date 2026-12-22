@@ -229,6 +229,7 @@ export const ES_DICT: Record<TranslationKey, string> = {
   "lbl.volume": "Volumen",
   "lbl.clickAutoPlay": "Auto-reproducir al clic",
   "slice.peakPin": "Etiqueta de pico de frecuencia",
+  "slice.corrStrip": "Banda de correlación",
   "bandpass.hint": "Alt+Arrastrar sobre el espectro para bucle A-B y solo pasa-banda",
   "bandpass.exit": "Salir de solo (Esc)",
   "bandpass.exitShort": "Salir (Esc)",

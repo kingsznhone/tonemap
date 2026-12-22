@@ -19,6 +19,7 @@
     showLeft: boolean;
     showRight: boolean;
     showPeakPin: boolean;
+    showCorrStrip: boolean;
     tilt: SliceTilt;
     frozen: boolean;
     onSetLiveMode: (mode: SliceLiveMode) => void;
@@ -29,6 +30,7 @@
     onToggleLeft: () => void;
     onToggleRight: () => void;
     onTogglePeakPin: () => void;
+    onToggleCorrStrip: () => void;
     onSetTilt: (tilt: SliceTilt) => void;
     onToggleFreeze: () => void;
   }
@@ -46,6 +48,7 @@
     showLeft,
     showRight,
     showPeakPin,
+    showCorrStrip,
     tilt,
     frozen,
     onSetLiveMode,
@@ -56,6 +59,7 @@
     onToggleLeft,
     onToggleRight,
     onTogglePeakPin,
+    onToggleCorrStrip,
     onSetTilt,
     onToggleFreeze,
   }: Props = $props();
@@ -314,6 +318,26 @@
         {showPeakPin ? "✓" : ""}
       </span>
     </button>
+
+    {#if isStereo}
+      <button
+        type="button"
+        role="menuitemcheckbox"
+        aria-checked={showCorrStrip}
+        class={itemCls}
+        onclick={onToggleCorrStrip}
+      >
+        <span class="inline-flex items-center gap-2">
+          <span
+            class={`w-2 h-2 rounded-full bg-gradient-to-b from-emerald-400 via-amber-400 to-rose-500 ${showCorrStrip ? "" : "opacity-30"}`}
+          ></span>
+          <span>{i18n.t("slice.corrStrip")}</span>
+        </span>
+        <span class={`font-mono text-[11px] ${showCorrStrip ? "text-emerald-300" : "text-slate-500"}`}>
+          {showCorrStrip ? "✓" : ""}
+        </span>
+      </button>
+    {/if}
 
     <button
       type="button"

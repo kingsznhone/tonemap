@@ -228,6 +228,7 @@ export const FR_DICT: Record<TranslationKey, string> = {
   "lbl.volume": "Volume",
   "lbl.clickAutoPlay": "Lecture auto au clic",
   "slice.peakPin": "Repère de pic fréquentiel",
+  "slice.corrStrip": "Bande de corrélation",
   "bandpass.hint": "Alt+Glisser sur le spectre pour boucle A-B et solo passe-bande",
   "bandpass.exit": "Quitter le solo (Esc)",
   "bandpass.exitShort": "Quitter (Esc)",
