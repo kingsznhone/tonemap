@@ -2,6 +2,9 @@
   <img src="./web/src/assets/tonemap-icon.png" alt="Tonemap" width="112" height="112" />
   <h1>Tonemap</h1>
   <p>
+    <em>See what sound actually looks like.</em>
+  </p>
+  <p>
     <strong>High-Performance GPU Audio Spectrogram, Mastering Analyzer &amp; AI-Ready Acoustic CLI</strong>
   </p>
 

@@ -2,6 +2,9 @@
   <img src="./web/src/assets/tonemap-icon.png" alt="Tonemap" width="112" height="112" />
   <h1>Tonemap</h1>
   <p>
+    <em>See what sound actually looks like.</em>
+  </p>
+  <p>
     <strong>新一代高性能 GPU 音频频谱、母带分析与 AI 声学命令行工具</strong>
   </p>
 
