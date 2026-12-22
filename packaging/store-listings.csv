@@ -1,0 +1,726 @@
+﻿Field,ID,Type (类型),default,en-us,zh-cn,zh-tw,ja-jp,ko-kr,de-de,fr-fr,es-es
+Description,2,文本,,"See what sound actually looks like.
+
+Tonemap is a next-generation, GPU-accelerated audio spectrogram and mastering analysis tool built for audio engineers, mastering studios, audiophiles, and acoustic researchers.
+
+Powered natively by C++20, FFmpeg, Vulkan Compute (VkFFT), FFTW3, and WebGL2, Tonemap leaves sluggish, pixelated legacy spectrogram tools behind—delivering map-grade smooth zooming, 60–240 fps zero-flicker interaction, and laboratory-calibrated acoustic precision, running 100% offline on your local machine.
+
+[Vulkan GPU Compute & Four High-Precision Engines]
+• Hardware Vulkan Compute acceleration (VkFFT) with automatic pixel-exact (0.00 MAE) CPU FFTW3 fallback.
+• Synchrosqueezed & 2D Reassigned Wavelet (VQT, up to 96 BPO): Locks complex Morlet energy to 1-pixel harmonic filaments and crisp transients across the full spectrum.
+• Constant-Q Complex Morlet Wavelet: Logarithmic octave-proportional resolution balancing sub-bass pitch clarity with high-frequency transient detail.
+• Adaptive Multi-Resolution STFT & Classic STFT: 128–32768 window lengths, 1×/2×/4×/8× zero padding, 5 classic window functions, and independent 2D time-frequency sharpening.
+
+[Real-Time WebGL2 GPU Tonemapping & Harmonic Analysis]
+• Adjust Floor, Ceiling, Gamma, and 9 scientific & mastering colormaps (Inferno, Magma, Plasma, RX Classic, Viridis, Turbo, Ice, SoX, Grayscale) at zero recomputation latency, and export WYSIWYG PNG spectrograms.
+• Switch between Mel, Linear, and Logarithmic scales (1 / 2 / 3), toggle the coordinate grid (G), and overlay the interactive Harmonic Ruler (H) with 12-TET semitone snap (Ctrl+H) and click-to-pin overtones (Shift+H / Shift+Click).
+
+[Mastering Stereo Field, Phase & 2D Spectrum Cross-Section]
+• Stereo Pan Coloring (V): Visualize left, center, and right soundstage energy distribution directly through hue.
+• Live Lissajous Vectorscope, phase correlation meter, bottom-aligned stereo level meter, and 3-column WASDX channel monitor (Mix / Left / Right / Mid / Side).
+• Real-time 2D Spectrum Slice: L/R & M/S live modes, Peak/Avg/Side/L/R envelopes, Tilt slope compensation (0 to +7.5 dB/oct) with automatic ±3 dB tonal-balance target corridor, peak frequency pin, Ctrl+Wheel frequency zoom, and cross-track Freeze comparison.
+
+[Unified Overview Rail & Broadcast-Calibrated Track Health]
+• Top overview rail combines spectrogram preview, Peak/RMS waveform, EBU R128 short-term loudness (3s window), and per-channel clipping pins—wheel-zoom, Ctrl+Click to seek and pan, or click any clip pin to jump straight to distortion transients.
+• Fast single-pass track audit: Broadcast-calibrated EBU R128 Integrated Loudness (LUFS) & Loudness Range (LRA, EBU Tech 3341/3342 compliant), 8× 24-tap Kaiser True Peak (dBTP), per-channel L/R peaks & clips, TT-DR dynamic range, and advisory Hi-Res/lossless authenticity checks.
+
+[Interactive Auditioning & Stepless Live Bandpass Sweep]
+• Low-latency playback engine with 200% (+6 dB) segmented volume headroom, optional Click Auto-Play mode, A-B loop selection, and selectable 12 / 24 / 48 dB/oct Butterworth bandpass solo.
+• Drag any edge or corner of a selection (Ctrl/Alt) to resize seamlessly without interrupting playback, or drag the bandpass box up and down to sweep frequencies live like an acoustic stethoscope.
+• Live selection HUD calculates exact duration, frequency span, musical intervals, and half-time / double-time 0.1 BPM tempo pairs on the fly.
+
+[AI-Native CLI & Universal 50-Format Offline Support]
+• Installation registers the tonemap CLI in PATH with structured JSON analysis (analyze / info), headless GPU PNG rendering (render), and built-in Agent Skill export (tonemap skill) for AI coding assistants and CI pipelines.
+• Built-in 8-language UI with native offline decoding across 39 studio, audiophile, and cinema audio formats (FLAC, WAV, ALAC, APE, WavPack, DSD/DSF/DFF, AIFF, CAF, TAK, TTA, AC3, DTS, MP3, AAC, Opus, OGG, and more) plus 11 video container audio tracks.","看见声音真正的模样。
+
+Tonemap 是一款为音频工程师、母带制作人、音乐发烧友与声音研究者打造的新一代高性能 GPU 音频频谱与母带分析工具。
+
+基于 C++20、FFmpeg、Vulkan Compute（VkFFT）、FFTW3 与 WebGL2 原生构建，Tonemap 彻底告别传统频谱软件的卡顿与马赛克，带来地图级丝滑缩放、60–240 fps 零闪烁实时交互与实验室标定级声学精度，100% 离线运行于本地设备。
+
+【Vulkan GPU 硬件计算与四大高精度引擎】
+• 内置 Vulkan Compute（VkFFT）硬件计算加速，无 GPU 时自动无缝回退至像素级等价（0.00 MAE）的 CPU FFTW3 引擎。
+• 同步压缩与 2D 重分配小波（VQT，最高 96 BPO）：将复 Morlet 小波能量精准收束至 1 像素级锐利谐波细丝与清晰瞬态。
+• 恒 Q 复 Morlet 小波：八度等比对数分辨率，兼顾极低频音高辨识与高频瞬态响应。
+• 自适应多分辨率 STFT 与经典 STFT：支持 128–32768 窗长、1×/2×/4×/8× 零填充、5 种经典窗函数，以及独立记忆的 2D 时频锐化。
+
+【WebGL2 GPU 实时色调映射与谐波泛音标尺】
+• 零重算延迟调节动态下限（Floor）、上限（Ceiling）、Gamma 与 9 套科学/母带色板（Inferno、Magma、Plasma、RX Classic、Viridis、Turbo、Ice、SoX、Grayscale），支持所见即所得导出高清 PNG。
+• 一键切换 Mel / 线性 / 对数刻度（1 / 2 / 3）、坐标网格（G）与谐波泛音标尺（H），支持十二平均律半音吸附（Ctrl+H）与钉住参考泛音列（Shift+H / Shift+点击）。
+
+【母带级声场、相位与 2D 实时频谱断面】
+• 立体声声像彩色视图（V 键一键切换）：以色相直观透视左/中/右声场能量分布。
+• 实时李萨如相位示波器、相位相关性表、底部对齐立体声电平表，以及 WASDX 三列空间声道监听矩阵（混音 / 左 / 右 / Mid / Side）。
+• 实时 2D 频谱断面：支持 L/R 与 M/S 双曲线模式、峰值/均值/Side/L/R 包络、0 至 +7.5 dB/oct Tilt 斜率补偿与自动 ±3 dB 参考目标斜率走廊、频率峰值标注开关、Ctrl+滚轮垂直缩频及跨曲冻结对比（Freeze）。
+
+【全曲综合导览轨与广播级声学体检】
+• 顶部导览轨融合频谱缩略图、Peak/RMS 波形、EBU R128 短期响度与削波红钉；支持滚轮缩放、放大态 Ctrl+点击定位平移，点击任意削波红钉即可一键飞跃锁定失真瞬间。
+• 极速单趟全曲体检：通过 EBU Tech 3341/3342 标定的积分响度（LUFS）与响度范围（LRA）、8× 24 抽头 Kaiser 真实峰值（dBTP）、L/R 分声道峰值与削波统计、TT-DR 动态范围，以及 Hi-Res 与真假无损提示性鉴定。
+
+【无级扫频带通听诊与精密选区测量】
+• 低延迟音频引擎：支持 200%（+6 dB）分段增益滑块、可选「点击自动播放」开关、A-B 循环与 12 / 24 / 48 dB/oct 巴特沃斯带通独听。
+• 实时无级扫频听诊：按住 Ctrl/Alt 拖拽已有选区的四边四角或整体平移，播放中绝不打断进度，上下拖动频带即可像听诊器一样实时扫频试听。
+• 选区悬浮测量尺实时输出精确时长、频带宽度、音程（半音/八度）以及半速/倍速双显 0.1 BPM 速度估算。
+
+【AI 原生命令行（CLI）与全格式离线直读】
+• 安装后自动注册 tonemap CLI 至系统 PATH，支持毫秒级元数据探测（info）、结构化 JSON 体检报告（analyze）、无头 GPU 渲染高清 PNG（render）与内置官方 Agent Skill 导出（tonemap skill）。
+• 内置 8 种界面语言，离线原生直读 39 种发烧无损/录音室/影院音频格式（FLAC、WAV、ALAC、APE、WavPack、DSD/DSF/DFF、AIFF、CAF、TAK、TTA、AC3、DTS、MP3、AAC、Opus、OGG 等）与 11 种主流视频容器音轨。","看見聲音真正的模樣。
+
+Tonemap 是一款為音訊工程師、母帶後期製作人、音樂發燒友與聲學研究者打造的新一代高效能 GPU 音訊頻譜與母帶分析工具。
+
+以 C++20、FFmpeg、Vulkan Compute（VkFFT）、FFTW3 與 WebGL2 原生打造，Tonemap 徹底告別傳統頻譜軟體的卡頓與馬賽克，帶來地圖級絲滑縮放、60–240 fps 零閃爍即時互動與實驗室標定級聲學精度，100% 離線執行於本機裝置。
+
+【Vulkan GPU 硬體計算與四大高精度引擎】
+• 內建 Vulkan Compute（VkFFT）硬體加速，無 GPU 時自動無縫回退至像素級等價（0.00 MAE）的 CPU FFTW3 引擎。
+• 同步壓縮與 2D 重分配小波（VQT，最高 96 BPO）：將複 Morlet 小波能量精準收束至 1 像素級銳利諧波細絲與清晰暫態。
+• 恆 Q 複 Morlet 小波：八度等比對數解析度，兼顧極低頻音高辨識與高頻暫態響應。
+• 自適應多解析度 STFT 與經典 STFT：支援 128–32768 視窗長度、1×/2×/4×/8× 補零、5 種經典窗函數，以及獨立記憶的 2D 時頻銳化。
+
+【WebGL2 GPU 即時色調映射與諧波泛音標尺】
+• 零重算延遲調整動態下限（Floor）、上限（Ceiling）、Gamma 與 9 套科學/母帶色板（Inferno、Magma、Plasma、RX Classic、Viridis、Turbo、Ice、SoX、Grayscale），支援所見即所得匯出高畫質 PNG。
+• 一鍵切換 Mel / 線性 / 對數刻度（1 / 2 / 3）、座標格線（G）與諧波泛音標尺（H），支援十二平均律半音吸附（Ctrl+H）與釘住參考泛音列（Shift+H / Shift+點擊）。
+
+【母帶級音場、相位與 2D 即時頻譜斷面】
+• 立體聲聲像彩色視圖（V 鍵一鍵切換）：以色相直覺透視左/中/右音場能量分布。
+• 即時李薩如相位示波器、相位相關度表、底部對齊立體聲電平表，以及 WASDX 三欄空間聲道監聽矩陣（混音 / 左 / 右 / Mid / Side）。
+• 即時 2D 頻譜斷面：支援 L/R 與 M/S 雙曲線模式、峰值/均值/Side/L/R 包絡、0 至 +7.5 dB/oct Tilt 斜率補償與自動 ±3 dB 參考目標斜率走廊、頻率峰值標註開關、Ctrl+滾輪垂直縮頻及跨曲凍結對照（Freeze）。
+
+【全曲綜合導覽軌與廣播級聲學健檢】
+• 頂部導覽軌融合頻譜縮圖、Peak/RMS 波形、EBU R128 短期響度與削波紅釘；支援滾輪縮放、放大態 Ctrl+點擊定位平移，點擊任意削波標記即可一鍵跳轉鎖定失真瞬間。
+• 極速單趟全曲健檢：符合 EBU Tech 3341/3342 標定的積分響度（LUFS）與響度範圍（LRA）、8× 24 抽頭 Kaiser 真實峰值（dBTP）、L/R 分聲道峰值與削波統計、TT-DR 動態範圍，以及 Hi-Res 與真假無損提示性鑑定。
+
+【無段掃頻帶通聽診與精密選區量測】
+• 低延遲音訊引擎：支援 200%（+6 dB）分段增益滑桿、可選「點擊自動播放」開關、A-B 循環與 12 / 24 / 48 dB/oct 巴特沃斯帶通獨聽。
+• 即時無段掃頻聽診：按住 Ctrl/Alt 拖曳已有選區的四邊四角或整體平移，播放中絕不中斷進度，上下拖動頻帶即可像聽診器般即時掃頻試聽。
+• 選區懸浮量測尺即時輸出精確時長、頻帶寬度、音程（半音/八度）以及半速/倍速雙顯 0.1 BPM 速度估算。
+
+【AI 原生命令列（CLI）與全格式離線直讀】
+• 安裝後自動註冊 tonemap CLI 至系統 PATH，支援毫秒級中繼資料探測（info）、結構化 JSON 健檢報告（analyze）、無頭 GPU 渲染高畫質 PNG（render）與內建官方 Agent Skill 匯出（tonemap skill）。
+• 內建 8 種介面語言，離線原生直讀 39 種發燒無損/錄音室/影院音訊格式（FLAC、WAV、ALAC、APE、WavPack、DSD/DSF/DFF、AIFF、CAF、TAK、TTA、AC3、DTS、MP3、AAC、Opus、OGG 等）與 11 種主流影音容器音軌。","音の本当の姿を、その目で。
+
+Tonemap は、オーディオエンジニア、マスタリング担当者、オーディオファイル、音響研究者のための次世代高性能 GPU オーディオスペクトログラム＆マスタリング解析ツールです。
+
+C++20・FFmpeg・Vulkan Compute（VkFFT）・FFTW3・WebGL2 でネイティブ構築。従来の重いスペクトログラムソフトを一掃し、地図のように滑らかなズーム、60〜240 fps のチラつきゼロ操作、研究室レベルの音響精度を 100% オフラインで実現します。
+
+【Vulkan GPU 演算＆4 つの高精度解析エンジン】
+• Vulkan Compute（VkFFT）によるハードウェア高速化と、ピクセル完全一致（0.00 MAE）の CPU FFTW3 自動フォールバックを搭載。
+• シンクロスクイージング／2D 再配分ウェーブレット（VQT、最大 96 BPO）：複素 Morlet エネルギーを 1 ピクセル級の鋭い倍音と鮮明なトランジェントに収束。
+• 定 Q 複素 Morlet ウェーブレット：低域のピッチ精度と高域トランジェントを両立する対数解像度。
+• 適応型マルチ解像度 STFT＆クラシック STFT：128〜32768 窓長、1×/2×/4×/8× ゼロパディング、5 種の窓関数、独立記憶の 2D シャープ化に対応。
+
+【WebGL2 GPU リアルタイムトーンマッピング＆倍音ルーラー】
+• Floor・Ceiling・Gamma と 9 種類の科学／マスタリングカラーマップ（Inferno・Magma・Plasma・RX Classic・Viridis・Turbo・Ice・SoX・Grayscale）を再計算ゼロで調整し、そのまま高精細 PNG を出力可能。
+• Mel／リニア／対数スケール（1/2/3）、グリッド表示（G）、倍音ルーラー（H）を搭載。12 平均律半音スナップ（Ctrl+H）と固定ピン（Shift+H / Shift+クリック）に対応。
+
+【マスタリング品質のステレオ音場・位相・2D スペクトル断面】
+• ステレオパン着色ビュー（V キー）：左・中央・右の音場エネルギー分布を色相で可視化。
+• リアルタイムリサジュー位相スコープ、相関メーター、ステレオレベルメーター、WASDX チャンネル監視マトリクス（Mix / L / R / Mid / Side）。
+• リアルタイム 2D スペクトル断面：L/R・M/S モード、ピーク/平均/Side/L/R エンベロープ、Tilt 補正（0〜+7.5 dB/oct）＋自動 ±3 dB 目標スロープ帯、ピーク周波数ピン切替、Ctrl+ホイール縦ズーム、フリーズ比較を搭載。
+
+【統合オーバービュー＆放送規格準拠の全曲解析】
+• オーバービューにスペクトル縮図・波形・EBU R128 短期ラウドネス・クリッピングピンを統合。拡大時の Ctrl+クリック位置移動やピン即ジャンプに対応。
+• 高速単パス全曲診断：EBU Tech 3341/3342 準拠の統合 LUFS・LRA、8× 24 タップ Kaiser True Peak（dBTP）、L/R 個別クリップ統計、TT-DR、ハイレゾ／ロスレス簡易判定を出力。
+
+【シームレス帯域スウィープ試聴＆高精度計測】
+• 200%（+6 dB）段階ボリューム、クリック自動再生オン／オフ、A-B ループ、12/24/48 dB/oct バターワース帯域通過ソロを搭載。
+• 再生を止めずに選択範囲の四辺・四隅をリサイズ、または上下ドラッグで帯域をリアルタイム無段階スウィープ試聴可能。
+• 選択 HUD が時間差・周波数帯・音程および 0.1 BPM のハーフ／ダブルタイム組を即座に算出。
+
+【AI ネイティブ CLI＆50 形式オフラインネイティブ対応】
+• インストール時に tonemap CLI を PATH 自動登録。JSON 解析（analyze / info）、ヘッドレス GPU PNG 出力（render）、AI エージェント向け公式 SKILL.md 出力（tonemap skill）を内蔵。
+• 8 言語 UI に対応し、39 種のロスレス／ハイレゾ／シネマ音声（FLAC・WAV・ALAC・APE・WavPack・DSD/DSF/DFF・AIFF・CAF・TAK・TTA・AC3・DTS 等）＋11 種の動画コンテナ音声を完全オフラインでネイティブ読込。","소리의 진짜 모습을 눈으로 확인하세요.
+
+Tonemap은 오디오 엔지니어, 마스터링 스튜디오, 오디오파일 및 음향 연구자를 위한 차세대 고성능 GPU 오디오 스펙트로그램 및 마스터링 분석 도구입니다.
+
+C++20, FFmpeg, Vulkan Compute(VkFFT), FFTW3, WebGL2로 네이티브 구축되어 기존 스펙트로그램 소프트웨어의 버벅임과 뭉개짐을 없애고, 지도처럼 부드러운 줌, 60–240 fps 깜빡임 없는 인터랙션, 실험실 교정급 음향 정밀도를 100% 오프라인으로 제공합니다.
+
+[Vulkan GPU 연산 및 4가지 고정밀 엔진]
+• Vulkan Compute(VkFFT) 하드웨어 가속과 픽셀 단위 동일(0.00 MAE) CPU FFTW3 자동 폴백 지원.
+• 동기압축 및 2D 재배치 웨이블릿(VQT, 최대 96 BPO): 복소 Morlet 에너지를 1픽셀 수준의 선명한 배음과 트랜지언트로 집중.
+• 정Q 복소 Morlet 웨이블릿: 저역 음정 분해능과 고역 과도응답을 균형 있게 표현하는 로그 해상도.
+• 적응형 다중 해상도 STFT 및 클래식 STFT: 128–32768 윈도우, 1×/2×/4×/8× 제로 패딩, 5종 윈도우 함수, 독립 2D 샤프닝 설정.
+
+[WebGL2 GPU 실시간 톤매핑 및 배음 눈금자]
+• Floor, Ceiling, Gamma 및 9종 과학·마스터링 컬러맵(Inferno, Magma, Plasma, RX Classic, Viridis, Turbo, Ice, SoX, Grayscale)을 재계산 지연 없이 실시간 조절하고 고해상도 PNG로 내보내기.
+• Mel/선형/로그 스케일(1/2/3), 좌표 격자(G), 배음 눈금자(H) 지원—12평균율 반음 스냅(Ctrl+H) 및 클릭 고정(Shift+H / Shift+클릭) 제공.
+
+[마스터링 스테레오 음장, 위상 및 2D 스펙트럼 단면]
+• 스테레오 팬 컬러 뷰(V): 좌·중앙·우 음장 에너지 분포를 색상으로 직관적으로 시각화.
+• 실시간 리사주 위상 스코프, 위상 상관도 미터, 하단 정렬 스테레오 레벨 미터, WASDX 3열 채널 모니터(Mix / L / R / Mid / Side).
+• 실시간 2D 스펙트럼 단면: L/R 및 M/S 모드, 피크/평균/Side/L/R 포락선, Tilt 보정(0~+7.5 dB/oct) 및 자동 ±3 dB 목표 기울기 기준선, 피크 주파수 라벨 토글, Ctrl+휠 수직 줌, 트랙 간 프리즈 비교.
+
+[통합 오버뷰 레일 및 방송 규격 음향 진단]
+• 상단 오버뷰에 스펙트로그램, Peak/RMS 파형, EBU R128 단기 라우드니스, 클리핑 핀을 통합. 확대 상태 Ctrl+클릭 이동·재생 및 클리핑 지점 즉시 점프 지원.
+• 고속 단일 패스 전곡 분석: EBU Tech 3341/3342 준수 통합 LUFS 및 LRA, 8× 24탭 Kaiser True Peak(dBTP), L/R 채널별 피크/클립 통계, TT-DR, 하이레스/무손실 진위 참고 판별.
+
+[무단계 실시간 대역 스윕 청취 및 정밀 측정]
+• 200%(+6 dB) 분할 볼륨 헤드룸, 클릭 자동 재생 토글, A-B 구간 반복, 12/24/48 dB/oct 버터워스 대역통과 솔로 지원.
+• 재생 중단 없이 선택 영역의 네 변과 모서리를 조절하거나, 대역통과 박스를 위아래로 드래그해 실시간 무단계 스윕 청취 가능.
+• 선택 HUD가 시간차, 주파수 대역, 음정 및 0.1 BPM 하프/더블타임 페어를 실시간 표시.
+
+[AI 네이티브 CLI 및 50종 포맷 오프라인 네이티브 디코딩]
+• 설치 시 tonemap CLI를 PATH에 자동 등록하며 구조화 JSON 분석(analyze / info), 헤드리스 GPU PNG 렌더링(render), 공식 Agent Skill 내보내기(tonemap skill)를 내장.
+• 8개 언어 UI와 39종 무손실/하이레스/시네마 오디오(FLAC, WAV, ALAC, APE, WavPack, DSD/DSF/DFF, AIFF, CAF, TAK, TTA, AC3, DTS 등) 및 11종 영상 컨테이너 오디오 트랙 완전 오프라인 지원.","Sehen, wie Klang wirklich aussieht.
+
+Tonemap ist ein hochleistungsfähiger, GPU-beschleunigter Audiospektrogramm- und Mastering-Analyzer für Toningenieure, Mastering-Studios, Audiophile und Akustikforscher.
+
+Nativ entwickelt mit C++20, FFmpeg, Vulkan Compute (VkFFT), FFTW3 und WebGL2 ersetzt Tonemap träge, verpixelte Legacy-Tools durch kartenflüssiges Zoomen, flackerfreie 60–240 fps Interaktion und laborkalibrierte Präzision – 100 % offline auf Ihrem PC.
+
+[Vulkan-GPU-Compute & vier Hochpräzisions-Engines]
+• Hardware-Vulkan-Compute-Beschleunigung (VkFFT) mit automatischem, pixelgenauem (0,00 MAE) CPU-FFTW3-Fallback.
+• Synchrosqueezed & 2D-Reassigned Wavelet (VQT, bis 96 BPO): Bündelt komplexe Morlet-Energie auf 1-Pixel-scharfe Obertonlinien und knackige Transienten.
+• Constant-Q Komplex-Morlet-Wavelet: Logarithmische Oktavauflösung für tiefe Tonhöhenpräzision und klare Höhen-Transienten.
+• Adaptives Multi-Resolution-STFT & klassisches STFT: 128–32768 Fenstergrößen, 1×/2×/4×/8× Zero-Padding, 5 Fensterfunktionen und unabhängige 2D-Schärfung.
+
+[Echtzeit-WebGL2-Tonemapping & Obertonlineal]
+• Floor, Ceiling, Gamma und 9 wissenschaftliche/Mastering-Farbskalen (Inferno, Magma, Plasma, RX Classic, Viridis, Turbo, Ice, SoX, Grayscale) latenzfrei anpassen und als WYSIWYG-PNG exportieren.
+• Mel-, Linear- und Log-Skala (1/2/3), Koordinatenraster (G) und Obertonlineal (H) mit 12-TET-Halbtonraster (Ctrl+H) und Fixierung per Klick (Shift+H / Shift+Klick).
+
+[Mastering-Stereofeld, Phase & 2D-Spektrumschnitt]
+• Stereo-Pan-Farbansicht (Taste V): Zeigt Links-, Mitte- und Rechts-Energieverteilung direkt über Farbtöne.
+• Live-Lissajous-Phasenoszilloskop, Korrelationsmesser, Stereo-Pegelmesser und 3-Spalten-WASDX-Kanalmatrix (Mix / L / R / Mid / Side).
+• Live-2D-Spektrumschnitt: L/R- & M/S-Modi, Peak-/Avg-/Side-/L/R-Hüllkurven, Tilt-Kompensation (0 bis +7,5 dB/Okt.) mit automatischem ±3-dB-Zielkorridor, Peak-Marker-Schalter, Ctrl+Mausrad-Zoom und Freeze-Vergleich.
+
+[Übersichtsleiste & rundfunkkalibrierte Vollanalyse]
+• Die obere Übersicht vereint Spektrogramm, Peak/RMS-Wellenform, EBU-R128-Kurzzeit-LUFS und Clipping-Marker – inkl. Strg+Klick-Positionierung im Zoom und Direkt-Sprung zu Clipping-Spitzen.
+• Schnelle Ein-Pass-Analyse: EBU-Tech-3341/3342-konforme LUFS & LRA, 8× 24-Tap-Kaiser-True-Peak (dBTP), getrennte L/R-Peaks & Clips, TT-DR-Dynamik sowie Hi-Res-/Lossless-Prüfung.
+
+[Stufenloses Live-Bandpass-Sweeping & Präzisionsmessung]
+• Latenzarme Wiedergabe mit 200 % (+6 dB) Lautstärkereserve, optionalem Auto-Play bei Klick, A-B-Loop und wählbarem 12/24/48 dB/Okt.-Butterworth-Bandpass-Solo.
+• Kanten und Ecken einer Auswahl (Strg/Alt) unterbrechungsfrei anpassen oder das Bandpass-Fenster stufenlos vertikal verschieben, um Frequenzen live abzuhören.
+• Auswahl-HUD berechnet Dauer, Frequenzspanne, Intervalle sowie 0,1-BPM-Halb-/Doppeltempo-Paare in Echtzeit.
+
+[KI-native CLI & 50 Formate nativ offline]
+• Automatische PATH-Registrierung der tonemap-CLI mit JSON-Analysen (analyze / info), Headless-GPU-PNG-Rendering (render) und integriertem Agent Skill (tonemap skill).
+• 8-sprachige Oberfläche mit nativer Offline-Dekodierung für 39 Audioformate (FLAC, WAV, ALAC, APE, WavPack, DSD/DSF/DFF, AIFF, CAF, TAK, TTA, AC3, DTS, MP3, AAC, Opus, OGG u. v. m.) sowie 11 Video-Container-Tonspuren.","Voyez à quoi ressemble vraiment le son.
+
+Tonemap est un analyseur de spectrogramme audio et de mastering haute performance accéléré par GPU, conçu pour les ingénieurs du son, studios de mastering, audiophiles et acousticiens.
+
+Développé nativement en C++20, FFmpeg, Vulkan Compute (VkFFT), FFTW3 et WebGL2, Tonemap remplace les outils lents et pixelisés par un zoom fluide à 60–240 ips sans scintillement et une précision calibrée en laboratoire, 100 % hors ligne.
+
+[Vulkan GPU Compute & quatre moteurs haute précision]
+• Accélération matérielle Vulkan Compute (VkFFT) avec repli CPU FFTW3 automatique exact au pixel près (0,00 MAE).
+• Ondelettes synchro-compressées et réassignées 2D (VQT jusqu'à 96 BPO) : concentre l'énergie Morlet en filaments harmoniques d'un pixel et transitoires nets.
+• Ondelette de Morlet à Q constant : résolution logarithmique par octave alliant précision des graves et netteté des aigus.
+• STFT multi-résolution adaptative & STFT classique : fenêtres 128–32768, zero-padding 1×/2×/4×/8×, 5 fenêtres classiques et affinement 2D indépendant.
+
+[Tone Mapping GPU WebGL2 & Règle d'Harmoniques]
+• Ajustez Floor, Ceiling, Gamma et 9 palettes scientifiques/mastering (Inferno, Magma, Plasma, RX Classic, Viridis, Turbo, Ice, SoX, Grayscale) sans latence et exportez des PNG haute résolution.
+• Échelles Mel, linéaire et logarithmique (1/2/3), grille de coordonnées (G) et règle d'harmoniques (H) avec aimant demi-ton 12-TET (Ctrl+H) et épinglage direct (Shift+H / Shift+Clic).
+
+[Champ stéréo, phase & coupe spectrale 2D]
+• Vue Stereo Pan (touche V) : visualise la répartition gauche/centre/droite par teinte de couleur.
+• Oscilloscope de Lissajous, corrélateur de phase, vu-mètre stéréo et matrice de canaux WASDX (Mix / G / D / Mid / Side).
+• Coupe spectrale 2D en direct : modes L/R & M/S, enveloppes Crête/Moyenne/Side/L/R, compensation Tilt (0 à +7,5 dB/oct) avec couloir cible ±3 dB automatique, repère de pic, zoom Ctrl+Molette et comparaison Freeze.
+
+[Rail d'aperçu unifié & audit calibré broadcast]
+• Le rail supérieur combine spectrogramme, forme d'onde Peak/RMS, sonie court terme EBU R128 et marqueurs d'écrêtage, avec Ctrl+Clic en mode zoom et saut direct aux crêtes écrêtées.
+• Audit complet rapide : LUFS intégré & LRA conformes EBU Tech 3341/3342, True Peak Kaiser 8× 24 coefficients (dBTP), crêtes/clips L/R séparés, dynamique TT-DR et vérification Hi-Res/Lossless.
+
+[Balayage passe-bande continu & mesure de précision]
+• Moteur de lecture faible latence avec réserve de volume 200 % (+6 dB), option lecture auto au clic, boucle A-B et solo passe-bande Butterworth 12/24/48 dB/oct.
+• Redimensionnez bords et coins (Ctrl/Alt) sans interrompre la lecture ou faites glisser la bande verticalement pour balayer les fréquences en continu comme un stéthoscope acoustique.
+• La règle HUD affiche durée, bande, intervalles musicaux et tempo 0,1 BPM demi/double-temps en direct.
+
+[CLI native IA & 50 formats décodés hors ligne]
+• Enregistrement automatique de la CLI tonemap dans le PATH : JSON structuré (analyze / info), rendu PNG GPU sans tête (render) et Agent Skill intégré (tonemap skill).
+• Interface en 8 langues et décodage natif hors ligne de 39 formats audio (FLAC, WAV, ALAC, APE, WavPack, DSD/DSF/DFF, AIFF, CAF, TAK, TTA, AC3, DTS, MP3, AAC, Opus, OGG…) plus 11 conteneurs vidéo.","Ve cómo es realmente el sonido.
+
+Tonemap es un analizador de espectrogramas y masterización acelerado por GPU de nueva generación para ingenieros de sonido, estudios de masterización, audiófilos e investigadores acústicos.
+
+Construido de forma nativa con C++20, FFmpeg, Vulkan Compute (VkFFT), FFTW3 y WebGL2, Tonemap deja atrás las herramientas lentas y pixeladas con zoom fluido de 60–240 fps sin parpadeo y precisión calibrada en laboratorio, 100 % sin conexión.
+
+[Vulkan GPU Compute y cuatro motores de alta precisión]
+• Aceleración por hardware Vulkan Compute (VkFFT) con respaldo automático CPU FFTW3 idéntico al píxel (0,00 MAE).
+• Wavelet Synchrosqueezed y reasignación 2D (VQT hasta 96 BPO): concentra la energía Morlet en filamentos armónicos de 1 píxel y transitorios nítidos.
+• Wavelet complejo de Morlet Q-constante: resolución logarítmica por octava que equilibra precisión en graves y respuesta en agudos.
+• STFT multirresolución adaptativa y STFT clásica: ventanas de 128–32768, zero-padding 1×/2×/4×/8×, 5 funciones de ventana y nitidez 2D independiente.
+
+[Mapeo tonal WebGL2 en GPU y regla de armónicos]
+• Ajusta Floor, Ceiling, Gamma y 9 paletas científicas/mastering (Inferno, Magma, Plasma, RX Classic, Viridis, Turbo, Ice, SoX, Grayscale) sin latencia y exporta PNG de alta resolución.
+• Escalas Mel, lineal y logarítmica (1/2/3), cuadrícula (G) y regla armónica (H) con ajuste a semitonos 12-TET (Ctrl+H) y fijación por clic (Shift+H / Shift+Clic).
+
+[Campo estéreo, fase y corte espectral 2D]
+• Vista Stereo Pan (tecla V): visualiza la energía izquierda, centro y derecha mediante color.
+• Osciloscopio Lissajous en vivo, medidor de correlación, vúmetro estéreo y matriz de canales WASDX (Mix / I / D / Mid / Side).
+• Corte espectral 2D en directo: modos L/R y M/S, envolventes Pico/Media/Side/L/R, compensación Tilt (0 a +7,5 dB/oct) con corredor objetivo ±3 dB automático, etiqueta de pico, zoom Ctrl+Rueda y comparación Freeze.
+
+[Carril unificado y auditoría calibrada broadcast]
+• Combina espectrograma, onda Peak/RMS, sonoridad a corto plazo EBU R128 y marcadores de recorte; incluye Ctrl+Clic con zoom y salto instantáneo a recortes.
+• Auditoría rápida de una sola pasada: LUFS integrado y LRA conformes a EBU Tech 3341/3342, True Peak Kaiser 8× de 24 taps (dBTP), picos/recortes por canal L/R, rango dinámico TT-DR y verificación Hi-Res/Lossless.
+
+[Barrido pasa-banda continuo en vivo y medición precisa]
+• Reproducción de baja latencia con margen de volumen 200 % (+6 dB), interruptor de auto-reproducción al clic, bucle A-B y solo pasa-banda Butterworth de 12/24/48 dB/oct.
+• Ajusta bordes y esquinas (Ctrl/Alt) sin cortar la reproducción o desliza la banda verticalmente para barrer frecuencias en vivo como un estetoscopio acústico.
+• HUD de selección con duración, ancho de banda, intervalos musicales y pares de tempo 0,1 BPM a mitad/doble velocidad.
+
+[CLI nativa para IA y 50 formatos sin conexión]
+• Registra automáticamente la CLI tonemap en PATH con análisis JSON (analyze / info), renderizado PNG GPU sin interfaz (render) y Agent Skill integrado (tonemap skill).
+• Interfaz en 8 idiomas con decodificación nativa sin conexión de 39 formatos de audio (FLAC, WAV, ALAC, APE, WavPack, DSD/DSF/DFF, AIFF, CAF, TAK, TTA, AC3, DTS, MP3, AAC, Opus, OGG y más) y 11 contenedores de vídeo."
+ReleaseNotes,3,文本,,"Tonemap 1.1.4 — Vulkan GPU Compute, Stepless Bandpass Sweep & Studio Polish:
+• Vulkan Compute GPU acceleration (VkFFT) with automatic pixel-exact CPU fallback & 1.68× faster full-track health scans.
+• 9 scientific & mastering colormaps (added Plasma, Turbo & Ice across GUI and CLI) plus native offline support for 39 audio formats (including DSD/DSF/DFF, WavPack, TAK, TTA, CAF, AIFF, AC3, DTS) and 11 video containers.
+• Broadcast-calibrated EBU R128 (LUFS + LRA, EBU Tech 3341/3342 compliant), 8× 24-tap Kaiser True Peak, and per-channel L/R peak & clip diagnostics.
+• Stepless live bandpass sweep audition: resize all 4 edges/corners or drag frequency bands while playing without interrupting playback, plus selectable 12/24/48 dB/oct slopes, 200% (+6 dB) volume headroom, Click Auto-Play toggle, and half/double-time 0.1 BPM HUD.
+• 2D Slice & UX upgrades: L/R & M/S live modes, automatic ±3 dB target slope corridor, Peak Pin toggle, Ctrl+Wheel frequency zoom, playhead-locked live metering during playback, zero-flicker window resizing, 740 px compact layout with auto-hiding Inspector, and WASDX / V / G / Shift+Click / Ctrl+Arrows shortcuts.","Tonemap 1.1.4 — Vulkan GPU 加速、无级扫频听诊与全栈交互精修：
+• 新增 Vulkan Compute（VkFFT）硬件计算加速与像素级等价 CPU 回退，全曲体检单线程提速 1.68×（96 kHz 母带约 2 秒完成）。
+• 扩展至 9 套科学/母带色板（新增 Plasma、Turbo、Ice，GUI 与 CLI 全同步），原生离线直读 39 种专业/发烧/影院音频格式（含 DSD/DSF/DFF、WavPack、TAK、TTA、CAF、AIFF、AC3、DTS）及 11 种视频容器音轨。
+• 广播级 EBU R128 校准（LUFS + LRA，100% 通过 EBU Tech 3341/3342 测试）、8× 24 抽头 Kaiser 真峰值（dBTP）与 L/R 分声道削波诊断。
+• 实时无级扫频听诊：播放中拖拽选区四边四角缩放或上下平移频带绝不打断进度，实时扫频试听；新增 12/24/48 dB/oct 滚降、200%（+6 dB）分段音量、点击自动播放开关及半速/倍速双显 0.1 BPM 选区浮窗。
+• 2D 断面与交互大升级：L/R 与 M/S 模式、自动 ±3 dB 参考斜率走廊、峰值标注开关、Ctrl+滚轮缩频、播放期锁定实时表头、缩放窗口同帧重绘零闪烁、740 px 窄屏自动隐藏面板，以及 WASDX / V / G / Shift+点击钉住泛音 / Ctrl+方向键平移。","Tonemap 1.1.4 — Vulkan GPU 加速、無段掃頻聽診與全棧互動精修：
+• 新增 Vulkan Compute（VkFFT）硬體加速與像素級等價 CPU 回退，全曲健檢單執行緒提速 1.68×（96 kHz 母帶約 2 秒完成）。
+• 擴充至 9 套科學/母帶色板（新增 Plasma、Turbo、Ice，GUI 與 CLI 同步），原生離線直讀 39 種發燒/錄音室/影院音訊格式（含 DSD/DSF/DFF、WavPack、TAK、TTA、CAF、AIFF、AC3、DTS）與 11 種影音容器音軌。
+• 廣播級 EBU R128 校準（LUFS + LRA，通過 EBU Tech 3341/3342 測試）、8× 24 抽頭 Kaiser 真實峰值（dBTP）與 L/R 分聲道削波診斷。
+• 即時無段掃頻聽診：播放中拖曳選區四邊四角縮放或上下平移頻帶絕不中斷進度；新增 12/24/48 dB/oct 斜率、200%（+6 dB）分段音量、點擊自動播放開關與半速/倍速雙顯 0.1 BPM 選區浮窗。
+• 2D 斷面與體驗升級：L/R 與 M/S 模式、自動 ±3 dB 參考斜率走廊、峰值標註開關、Ctrl+滾輪縮頻、播放期鎖定即時表頭、縮放視窗零閃爍、740 px 窄窗自動收合面板，以及 WASDX / V / G / Shift+點擊釘住泛音 / Ctrl+方向鍵平移。","Tonemap 1.1.4 — Vulkan GPU 演算・無段階スウィープ試聴＆操作性大幅強化：
+• Vulkan Compute（VkFFT）ハードウェア高速化とピクセル完全一致 CPU フォールバックを搭載。全曲解析も 1.68× 高速化。
+• 9 種の科学／マスタリングカラーマップ（Plasma・Turbo・Ice 追加）に加え、39 種の音声形式（DSD/DSF/DFF・WavPack・TAK・TTA・CAF・AIFF・AC3・DTS 等）と 11 種の動画コンテナ音声にオフライン対応。
+• EBU Tech 3341/3342 準拠の EBU R128（LUFS＋LRA）、8× 24 タップ Kaiser True Peak、L/R 別クリップ診断を搭載。
+• 無段階リアルタイム帯域スウィープ：再生を止めずに選択範囲の四辺・四隅調整や帯域ドラッグ試聴が可能。12/24/48 dB/oct 傾斜、200%（+6 dB）音量、クリック自動再生トグル、0.1 BPM ハーフ／ダブル表示を追加。
+• 2D 断面 L/R・M/S モード、自動 ±3 dB 目標スロープ帯、ピークピン切替、Ctrl+ホイール縦ズーム、リサイズ時チラつき解消、740 px 狭幅自動収納、WASDX / V / G / Ctrl+矢印ショートカットを実装。","Tonemap 1.1.4 — Vulkan GPU 가속, 무단계 스윕 청취 및 전면 개선:
+• Vulkan Compute(VkFFT) 하드웨어 가속 및 픽셀 동일 CPU 폴백 추가, 전곡 음향 진단 속도 1.68× 향상.
+• 9종 컬러맵(Plasma·Turbo·Ice 추가, GUI/CLI 동기화) 및 39종 오디오 포맷(DSD/DSF/DFF·WavPack·TAK·TTA·CAF·AIFF·AC3·DTS 등) + 11종 영상 컨테이너 오디오 오프라인 네이티브 지원.
+• EBU Tech 3341/3342 준수 EBU R128(LUFS + LRA), 8× 24탭 Kaiser True Peak, L/R 채널별 클립 진단.
+• 무단계 실시간 대역 스윕 청취: 재생 중단 없이 선택 영역 네 변/모서리 조절 및 주파수 대역 드래그 청취, 12/24/48 dB/oct 슬로프, 200%(+6 dB) 볼륨, 클릭 자동 재생 토글, 0.1 BPM 하프/더블 HUD 추가.
+• 2D 단면 L/R·M/S 모드, 자동 ±3 dB 목표 기울기선, 피크 라벨 토글, Ctrl+휠 줌, 창 리사이즈 깜빡임 제거, 740 px 좁은 창 자동 패널 숨김, WASDX / V / G / Ctrl+화살표 단축키 개선.","Tonemap 1.1.4 — Vulkan-GPU-Compute, stufenloses Live-Sweeping & Studio-Feinschliff:
+• Hardware-Vulkan-Compute-Beschleunigung (VkFFT) mit pixelgenauem CPU-Fallback & 1,68× schnellerer Vollanalyse.
+• 9 Farbskalen (neu: Plasma, Turbo & Ice in GUI & CLI) sowie native Offline-Unterstützung für 39 Audioformate (inkl. DSD/DSF/DFF, WavPack, TAK, TTA, CAF, AIFF, AC3, DTS) und 11 Video-Container.
+• Rundfunkkalibriertes EBU R128 (LUFS + LRA nach EBU Tech 3341/3342), 8× 24-Tap-Kaiser-True-Peak und L/R-Kanal-Clipping-Diagnose.
+• Stufenloses Live-Bandpass-Sweeping: Auswahlkanten/-ecken unterbrechungsfrei anpassen oder Frequenzbänder live verschieben; 12/24/48 dB/Okt., 200 % (+6 dB) Lautstärke, Auto-Play-Schalter & 0,1-BPM-Doppeltempo-HUD.
+• 2D-Schnitt mit L/R- & M/S-Modi, automatischem ±3-dB-Zielkorridor, Peak-Marker-Schalter, Strg+Mausrad-Zoom, flackerfreier Fenstergröße, 740-px-Kompaktmodus sowie WASDX / V / G / Strg+Pfeiltasten.","Tonemap 1.1.4 — Vulkan GPU Compute, balayage passe-bande continu et finitions studio :
+• Accélération Vulkan Compute (VkFFT) avec repli CPU exact au pixel et audit complet 1,68× plus rapide.
+• 9 palettes (ajout de Plasma, Turbo et Ice dans GUI et CLI) et prise en charge native hors ligne de 39 formats audio (DSD/DSF/DFF, WavPack, TAK, TTA, CAF, AIFF, AC3, DTS…) et 11 conteneurs vidéo.
+• EBU R128 calibré (LUFS + LRA conformes EBU Tech 3341/3342), True Peak Kaiser 8× 24 taps et diagnostic d'écrêtage L/R par canal.
+• Balayage passe-bande continu : redimensionnez les 4 bords/coins ou déplacez la bande en lecture sans coupure ; pentes 12/24/48 dB/oct, volume 200 % (+6 dB), option lecture auto au clic et HUD 0,1 BPM demi/double-temps.
+• Coupe 2D L/R & M/S, couloir cible ±3 dB automatique, repère de pic, zoom Ctrl+Molette, redimensionnement sans scintillement, mode compact 740 px et raccourcis WASDX / V / G / Ctrl+Flèches.","Tonemap 1.1.4 — Vulkan GPU Compute, barrido pasa-banda continuo y mejoras de estudio:
+• Aceleración por hardware Vulkan Compute (VkFFT) con respaldo CPU exacto al píxel y auditoría 1,68× más rápida.
+• 9 paletas (nuevas Plasma, Turbo e Ice en GUI y CLI) y decodificación nativa sin conexión de 39 formatos de audio (incl. DSD/DSF/DFF, WavPack, TAK, TTA, CAF, AIFF, AC3, DTS) y 11 contenedores de vídeo.
+• EBU R128 calibrado (LUFS + LRA según EBU Tech 3341/3342), True Peak Kaiser 8× de 24 taps y recorte por canal L/R.
+• Barrido pasa-banda continuo en vivo: redimensiona bordes/esquinas o arrastra bandas sin cortar la reproducción; pendientes 12/24/48 dB/oct, volumen 200 % (+6 dB), auto-reproducción al clic y HUD 0,1 BPM mitad/doble.
+• Corte 2D L/R y M/S, corredor objetivo ±3 dB automático, etiqueta de pico, zoom Ctrl+Rueda, cambio de tamaño sin parpadeo, modo compacto de 740 px y atajos WASDX / V / G / Ctrl+Flechas."
+Title,4,文本,,Tonemap,Tonemap,Tonemap,Tonemap,Tonemap,Tonemap,Tonemap,Tonemap
+ShortTitle,5,文本,,,,,,,,,
+SortTitle,6,文本,,,,,,,,,
+VoiceTitle,7,文本,,,,,,,,,
+ShortDescription,8,文本,,"See what sound actually looks like. Vulkan GPU spectrogram & mastering analyzer with 2D-reassigned VQT, 9 palettes, EBU R128/8× True Peak, stepless live bandpass sweep, 50-format decoding, and AI-native CLI.",看见声音真正的模样。Vulkan GPU 加速音频频谱与母带分析工具，集 2D 重分配小波、9 套色板、EBU R128 与 8× 真峰值、无级扫频听诊、50 种影音格式直读与 AI 原生 CLI 于一体。,看見聲音真正的模樣。Vulkan GPU 加速音訊頻譜與母帶分析工具，整合 2D 重分配小波、9 套色板、EBU R128 與 8× 真實峰值、無段掃頻聽診、50 種影音格式直讀與 AI 原生 CLI。,音の本当の姿を可視化。Vulkan GPU 加速スペクトログラム＆マスタリング解析。2D再配分VQT、9色板、EBU R128＆8×True Peak、無段階帯域スウィープ、50形式対応、AIネイティブCLI内蔵。,"소리의 진짜 모습을 보세요. Vulkan GPU 스펙트로그램·마스터링 분석기: 2D 재배치 VQT, 9종 컬러맵, EBU R128·8× True Peak, 무단계 실시간 대역 스윕, 50종 포맷 디코딩 및 AI 네이티브 CLI 내장.","Sehen, wie Klang wirklich aussieht. Vulkan-GPU-Spektrogramm- & Mastering-Analyzer mit 2D-VQT, 9 Farbskalen, EBU R128/8× True Peak, stufenlosem Bandpass-Sweep, 50 Formaten und KI-nativer CLI.","Voyez à quoi ressemble vraiment le son. Spectrogramme & analyseur mastering Vulkan GPU : VQT 2D, 9 palettes, EBU R128/True Peak 8×, balayage passe-bande continu, 50 formats et CLI native IA.","Ve cómo es realmente el sonido. Analizador GPU Vulkan de espectrogramas y masterización: VQT 2D, 9 paletas, EBU R128/True Peak 8×, barrido pasa-banda continuo, 50 formatos y CLI nativa IA."
+DevStudio,9,文本,,KingsZNHONE,KingsZNHONE,KingsZNHONE,KingsZNHONE,KingsZNHONE,KingsZNHONE,KingsZNHONE,KingsZNHONE
+CopyrightTrademarkInformation,12,文本,,© 2026 KingsZNHONE,© 2026 KingsZNHONE,© 2026 KingsZNHONE,© 2026 KingsZNHONE,© 2026 KingsZNHONE,© 2026 KingsZNHONE,© 2026 KingsZNHONE,© 2026 KingsZNHONE
+AdditionalLicenseTerms,13,文本,,Tonemap is released as open-source software under the GNU General Public License v3.0 (GPLv3). Purchasing Tonemap on the Microsoft Store supports ongoing development and provides automatic updates plus one-click PATH integration for the tonemap CLI. Source code and third-party license notices: https://github.com/kingsznhone/tonemap,Tonemap 基于 GNU General Public License v3.0 (GPLv3) 开源协议发布。在 Microsoft Store 购买本应用即支持项目的持续开发，并享有自动更新与一键命令行集成体验。源代码与开源组件声明请访问：https://github.com/kingsznhone/tonemap,Tonemap 依據 GNU General Public License v3.0 (GPLv3) 開源授權條款發布。透過 Microsoft Store 購買本應用即可支持專案持續開發，並享有自動更新與自動註冊命令列工具的便利體驗。原始碼與開源元件聲明請見：https://github.com/kingsznhone/tonemap,Tonemap は GNU General Public License v3.0 (GPLv3) に基づくオープンソースソフトウェアです。Microsoft Store でのご購入は継続的な開発への支援となり、自動アップデートおよび CLI の自動 PATH 登録をご利用いただけます。ソースコードおよびサードパーティライセンス表記：https://github.com/kingsznhone/tonemap,Tonemap은 GNU General Public License v3.0 (GPLv3) 오픈소스 라이선스로 배포됩니다. Microsoft Store에서 구매하시면 지속적인 개발을 후원할 수 있으며 자동 업데이트와 CLI 자동 PATH 등록 기능을 이용할 수 있습니다. 소스 코드 및 오픈소스 라이선스 안내: https://github.com/kingsznhone/tonemap,Tonemap ist Open-Source-Software unter der GNU General Public License v3.0 (GPLv3). Mit dem Kauf im Microsoft Store unterstützen Sie die Weiterentwicklung und erhalten automatische Updates sowie eine vorkonfigurierte PATH-Integration der tonemap-CLI. Quellcode und Lizenzhinweise: https://github.com/kingsznhone/tonemap,Tonemap est un logiciel libre distribué sous licence GNU General Public License v3.0 (GPLv3). L'achat sur le Microsoft Store soutient le développement continu et offre les mises à jour automatiques ainsi que l'intégration automatique de la CLI tonemap dans le PATH. Code source et licences tierces : https://github.com/kingsznhone/tonemap,Tonemap es software de código abierto publicado bajo la licencia GNU General Public License v3.0 (GPLv3). Comprar Tonemap en Microsoft Store apoya su desarrollo continuo y ofrece actualizaciones automáticas junto con la integración directa de la CLI tonemap en el PATH. Código fuente y licencias: https://github.com/kingsznhone/tonemap
+DesktopScreenshot1,100,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot2,101,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot3,102,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot4,103,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot5,104,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot6,105,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot7,106,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot8,107,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot9,108,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot10,109,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot11,110,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot12,111,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot13,112,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot14,113,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot15,114,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot16,115,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot17,116,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot18,117,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot19,118,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot20,119,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot21,120,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot22,121,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot23,122,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot24,123,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot25,124,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot26,125,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot27,126,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot28,127,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot29,128,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshot30,129,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+DesktopScreenshotCaption1,150,文本,,,,,,,,,
+DesktopScreenshotCaption2,151,文本,,,,,,,,,
+DesktopScreenshotCaption3,152,文本,,,,,,,,,
+DesktopScreenshotCaption4,153,文本,,,,,,,,,
+DesktopScreenshotCaption5,154,文本,,,,,,,,,
+DesktopScreenshotCaption6,155,文本,,,,,,,,,
+DesktopScreenshotCaption7,156,文本,,,,,,,,,
+DesktopScreenshotCaption8,157,文本,,,,,,,,,
+DesktopScreenshotCaption9,158,文本,,,,,,,,,
+DesktopScreenshotCaption10,159,文本,,,,,,,,,
+DesktopScreenshotCaption11,160,文本,,,,,,,,,
+DesktopScreenshotCaption12,161,文本,,,,,,,,,
+DesktopScreenshotCaption13,162,文本,,,,,,,,,
+DesktopScreenshotCaption14,163,文本,,,,,,,,,
+DesktopScreenshotCaption15,164,文本,,,,,,,,,
+DesktopScreenshotCaption16,165,文本,,,,,,,,,
+DesktopScreenshotCaption17,166,文本,,,,,,,,,
+DesktopScreenshotCaption18,167,文本,,,,,,,,,
+DesktopScreenshotCaption19,168,文本,,,,,,,,,
+DesktopScreenshotCaption20,169,文本,,,,,,,,,
+DesktopScreenshotCaption21,170,文本,,,,,,,,,
+DesktopScreenshotCaption22,171,文本,,,,,,,,,
+DesktopScreenshotCaption23,172,文本,,,,,,,,,
+DesktopScreenshotCaption24,173,文本,,,,,,,,,
+DesktopScreenshotCaption25,174,文本,,,,,,,,,
+DesktopScreenshotCaption26,175,文本,,,,,,,,,
+DesktopScreenshotCaption27,176,文本,,,,,,,,,
+DesktopScreenshotCaption28,177,文本,,,,,,,,,
+DesktopScreenshotCaption29,178,文本,,,,,,,,,
+DesktopScreenshotCaption30,179,文本,,,,,,,,,
+MobileScreenshot1,200,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot2,201,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot3,202,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot4,203,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot5,204,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot6,205,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot7,206,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot8,207,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot9,208,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot10,209,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot11,210,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot12,211,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot13,212,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot14,213,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot15,214,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot16,215,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot17,216,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot18,217,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot19,218,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot20,219,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot21,220,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot22,221,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot23,222,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot24,223,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot25,224,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot26,225,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot27,226,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot28,227,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot29,228,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshot30,229,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+MobileScreenshotCaption1,250,文本,,,,,,,,,
+MobileScreenshotCaption2,251,文本,,,,,,,,,
+MobileScreenshotCaption3,252,文本,,,,,,,,,
+MobileScreenshotCaption4,253,文本,,,,,,,,,
+MobileScreenshotCaption5,254,文本,,,,,,,,,
+MobileScreenshotCaption6,255,文本,,,,,,,,,
+MobileScreenshotCaption7,256,文本,,,,,,,,,
+MobileScreenshotCaption8,257,文本,,,,,,,,,
+MobileScreenshotCaption9,258,文本,,,,,,,,,
+MobileScreenshotCaption10,259,文本,,,,,,,,,
+MobileScreenshotCaption11,260,文本,,,,,,,,,
+MobileScreenshotCaption12,261,文本,,,,,,,,,
+MobileScreenshotCaption13,262,文本,,,,,,,,,
+MobileScreenshotCaption14,263,文本,,,,,,,,,
+MobileScreenshotCaption15,264,文本,,,,,,,,,
+MobileScreenshotCaption16,265,文本,,,,,,,,,
+MobileScreenshotCaption17,266,文本,,,,,,,,,
+MobileScreenshotCaption18,267,文本,,,,,,,,,
+MobileScreenshotCaption19,268,文本,,,,,,,,,
+MobileScreenshotCaption20,269,文本,,,,,,,,,
+MobileScreenshotCaption21,270,文本,,,,,,,,,
+MobileScreenshotCaption22,271,文本,,,,,,,,,
+MobileScreenshotCaption23,272,文本,,,,,,,,,
+MobileScreenshotCaption24,273,文本,,,,,,,,,
+MobileScreenshotCaption25,274,文本,,,,,,,,,
+MobileScreenshotCaption26,275,文本,,,,,,,,,
+MobileScreenshotCaption27,276,文本,,,,,,,,,
+MobileScreenshotCaption28,277,文本,,,,,,,,,
+MobileScreenshotCaption29,278,文本,,,,,,,,,
+MobileScreenshotCaption30,279,文本,,,,,,,,,
+XboxScreenshot1,300,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot2,301,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot3,302,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot4,303,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot5,304,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot6,305,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot7,306,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot8,307,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot9,308,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot10,309,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot11,310,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot12,311,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot13,312,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot14,313,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot15,314,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot16,315,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot17,316,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot18,317,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot19,318,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot20,319,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot21,320,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot22,321,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot23,322,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot24,323,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot25,324,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot26,325,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot27,326,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot28,327,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot29,328,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshot30,329,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxScreenshotCaption1,350,文本,,,,,,,,,
+XboxScreenshotCaption2,351,文本,,,,,,,,,
+XboxScreenshotCaption3,352,文本,,,,,,,,,
+XboxScreenshotCaption4,353,文本,,,,,,,,,
+XboxScreenshotCaption5,354,文本,,,,,,,,,
+XboxScreenshotCaption6,355,文本,,,,,,,,,
+XboxScreenshotCaption7,356,文本,,,,,,,,,
+XboxScreenshotCaption8,357,文本,,,,,,,,,
+XboxScreenshotCaption9,358,文本,,,,,,,,,
+XboxScreenshotCaption10,359,文本,,,,,,,,,
+XboxScreenshotCaption11,360,文本,,,,,,,,,
+XboxScreenshotCaption12,361,文本,,,,,,,,,
+XboxScreenshotCaption13,362,文本,,,,,,,,,
+XboxScreenshotCaption14,363,文本,,,,,,,,,
+XboxScreenshotCaption15,364,文本,,,,,,,,,
+XboxScreenshotCaption16,365,文本,,,,,,,,,
+XboxScreenshotCaption17,366,文本,,,,,,,,,
+XboxScreenshotCaption18,367,文本,,,,,,,,,
+XboxScreenshotCaption19,368,文本,,,,,,,,,
+XboxScreenshotCaption20,369,文本,,,,,,,,,
+XboxScreenshotCaption21,370,文本,,,,,,,,,
+XboxScreenshotCaption22,371,文本,,,,,,,,,
+XboxScreenshotCaption23,372,文本,,,,,,,,,
+XboxScreenshotCaption24,373,文本,,,,,,,,,
+XboxScreenshotCaption25,374,文本,,,,,,,,,
+XboxScreenshotCaption26,375,文本,,,,,,,,,
+XboxScreenshotCaption27,376,文本,,,,,,,,,
+XboxScreenshotCaption28,377,文本,,,,,,,,,
+XboxScreenshotCaption29,378,文本,,,,,,,,,
+XboxScreenshotCaption30,379,文本,,,,,,,,,
+HolographicScreenshot1,400,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot2,401,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot3,402,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot4,403,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot5,404,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot6,405,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot7,406,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot8,407,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot9,408,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot10,409,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot11,410,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot12,411,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot13,412,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot14,413,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot15,414,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot16,415,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot17,416,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot18,417,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot19,418,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot20,419,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot21,420,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot22,421,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot23,422,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot24,423,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot25,424,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot26,425,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot27,426,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot28,427,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot29,428,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshot30,429,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+HolographicScreenshotCaption1,450,文本,,,,,,,,,
+HolographicScreenshotCaption2,451,文本,,,,,,,,,
+HolographicScreenshotCaption3,452,文本,,,,,,,,,
+HolographicScreenshotCaption4,453,文本,,,,,,,,,
+HolographicScreenshotCaption5,454,文本,,,,,,,,,
+HolographicScreenshotCaption6,455,文本,,,,,,,,,
+HolographicScreenshotCaption7,456,文本,,,,,,,,,
+HolographicScreenshotCaption8,457,文本,,,,,,,,,
+HolographicScreenshotCaption9,458,文本,,,,,,,,,
+HolographicScreenshotCaption10,459,文本,,,,,,,,,
+HolographicScreenshotCaption11,460,文本,,,,,,,,,
+HolographicScreenshotCaption12,461,文本,,,,,,,,,
+HolographicScreenshotCaption13,462,文本,,,,,,,,,
+HolographicScreenshotCaption14,463,文本,,,,,,,,,
+HolographicScreenshotCaption15,464,文本,,,,,,,,,
+HolographicScreenshotCaption16,465,文本,,,,,,,,,
+HolographicScreenshotCaption17,466,文本,,,,,,,,,
+HolographicScreenshotCaption18,467,文本,,,,,,,,,
+HolographicScreenshotCaption19,468,文本,,,,,,,,,
+HolographicScreenshotCaption20,469,文本,,,,,,,,,
+HolographicScreenshotCaption21,470,文本,,,,,,,,,
+HolographicScreenshotCaption22,471,文本,,,,,,,,,
+HolographicScreenshotCaption23,472,文本,,,,,,,,,
+HolographicScreenshotCaption24,473,文本,,,,,,,,,
+HolographicScreenshotCaption25,474,文本,,,,,,,,,
+HolographicScreenshotCaption26,475,文本,,,,,,,,,
+HolographicScreenshotCaption27,476,文本,,,,,,,,,
+HolographicScreenshotCaption28,477,文本,,,,,,,,,
+HolographicScreenshotCaption29,478,文本,,,,,,,,,
+HolographicScreenshotCaption30,479,文本,,,,,,,,,
+SurfaceHubScreenshot11,510,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+SurfaceHubScreenshot12,511,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+SurfaceHubScreenshot13,512,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+SurfaceHubScreenshot14,513,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+SurfaceHubScreenshot15,514,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+SurfaceHubScreenshot16,515,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+SurfaceHubScreenshot17,516,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+SurfaceHubScreenshot18,517,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+SurfaceHubScreenshot19,518,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+SurfaceHubScreenshot20,519,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+SurfaceHubScreenshot21,520,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+SurfaceHubScreenshot22,521,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+SurfaceHubScreenshot23,522,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+SurfaceHubScreenshot24,523,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+SurfaceHubScreenshot25,524,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+SurfaceHubScreenshot26,525,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+SurfaceHubScreenshot27,526,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+SurfaceHubScreenshot28,527,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+SurfaceHubScreenshot29,528,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+SurfaceHubScreenshot30,529,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+SurfaceHubScreenshotCaption11,560,文本,,,,,,,,,
+SurfaceHubScreenshotCaption12,561,文本,,,,,,,,,
+SurfaceHubScreenshotCaption13,562,文本,,,,,,,,,
+SurfaceHubScreenshotCaption14,563,文本,,,,,,,,,
+SurfaceHubScreenshotCaption15,564,文本,,,,,,,,,
+SurfaceHubScreenshotCaption16,565,文本,,,,,,,,,
+SurfaceHubScreenshotCaption17,566,文本,,,,,,,,,
+SurfaceHubScreenshotCaption18,567,文本,,,,,,,,,
+SurfaceHubScreenshotCaption19,568,文本,,,,,,,,,
+SurfaceHubScreenshotCaption20,569,文本,,,,,,,,,
+SurfaceHubScreenshotCaption21,570,文本,,,,,,,,,
+SurfaceHubScreenshotCaption22,571,文本,,,,,,,,,
+SurfaceHubScreenshotCaption23,572,文本,,,,,,,,,
+SurfaceHubScreenshotCaption24,573,文本,,,,,,,,,
+SurfaceHubScreenshotCaption25,574,文本,,,,,,,,,
+SurfaceHubScreenshotCaption26,575,文本,,,,,,,,,
+SurfaceHubScreenshotCaption27,576,文本,,,,,,,,,
+SurfaceHubScreenshotCaption28,577,文本,,,,,,,,,
+SurfaceHubScreenshotCaption29,578,文本,,,,,,,,,
+SurfaceHubScreenshotCaption30,579,文本,,,,,,,,,
+StoreLogo720x1080,600,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+StoreLogo1080x1080,601,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+StoreLogo300x300,602,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+OverrideLogosForWin10,603,True/False,,False,False,False,False,False,False,False,False
+StoreLogoOverride150x150,604,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+StoreLogoOverride71x71,605,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+PromoImage1920x1080,606,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+PromoImage2400x1200,607,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxBrandedKeyArt584x800,608,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxTitledHero1920x1080,609,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+XboxFeaturedPromo1080x1080,610,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+OptionalPromo358x358,611,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+OptionalPromo1000x800,612,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+OptionalPromo414x180,613,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+Feature1,700,文本,,"Vulkan Compute GPU acceleration (VkFFT) with pixel-exact CPU fallback across 4 engines: 2D-Reassigned VQT, Morlet Wavelet, Multi-Res STFT & STFT",Vulkan Compute（VkFFT）GPU 硬件加速与像素级等价 CPU 回退，驱动 2D 重分配小波、Morlet 小波、多分辨率与经典 STFT 四大引擎,Vulkan Compute（VkFFT）GPU 硬體加速與像素級等價 CPU 回退，驅動 2D 重分配小波、Morlet 小波、多解析度與經典 STFT 四大引擎,Vulkan Compute（VkFFT）GPU 高速化＆ピクセル一致 CPU フォールバック：2D 再配分 VQT・Morlet・マルチ解像度 STFT・STFT,"Vulkan Compute(VkFFT) GPU 가속 및 픽셀 동일 CPU 폴백 기반 4종 엔진: 2D 재배치 VQT, Morlet 웨이블릿, 다중 해상도 STFT, STFT","Vulkan-Compute-GPU-Beschleunigung (VkFFT) mit pixelgenauem CPU-Fallback für 2D-VQT, Morlet-Wavelet, Multi-Res-STFT & STFT","Accélération Vulkan Compute (VkFFT) et repli CPU exact pour 4 moteurs : VQT réassigné 2D, Morlet, STFT multi-résolution et STFT","Aceleración GPU Vulkan Compute (VkFFT) y respaldo CPU exacto en 4 motores: VQT reasignado 2D, Morlet, STFT multirresolución y STFT"
+Feature2,701,文本,,"Zero-flicker 60–240 fps WebGL2 GPU tonemapping with live Floor, Ceiling, Gamma, and 9 scientific & mastering colormaps",WebGL2 GPU 60–240 fps 零闪烁缩放与实时色调映射，零重算延迟调节动态范围、Gamma 与 9 套科学/母带色板,WebGL2 GPU 60–240 fps 零閃爍縮放與即時色調映射，零重算延遲調整動態範圍、Gamma 與 9 套科學/母帶色板,60〜240 fps チラつきゼロの WebGL2 GPU トーンマッピング：ダイナミックレンジ・Gamma・9 種の科学／マスタリング色板を即時調整,"60–240 fps 깜빡임 없는 WebGL2 GPU 톤매핑: 다이내믹 레인지, Gamma 및 9종 과학·마스터링 컬러맵 무지연 조절","Flackerfreies 60–240 fps WebGL2-GPU-Tonemapping für Floor, Ceiling, Gamma und 9 wissenschaftliche/Mastering-Farbskalen","Tone mapping GPU WebGL2 à 60–240 ips sans scintillement : Floor, Ceiling, Gamma et 9 palettes scientifiques/mastering","Mapeo tonal WebGL2 en GPU a 60–240 fps sin parpadeo con Floor, Ceiling, Gamma y 9 paletas científicas/mastering en vivo"
+Feature3,702,文本,,"Mastering stereo tools: Stereo Pan view (V), live Lissajous phase vectorscope, correlation meter, and 3-column WASDX channel monitor",母带级声场工具：V 键声像彩色视图、实时李萨如相位示波器、相关性表与 WASDX 三列空间声道监听矩阵,母帶級音場工具：V 鍵聲像彩色視圖、即時李薩如相位示波器、相關度表與 WASDX 三欄空間聲道監聽矩陣,マスタリング音場ツール：V キー・ステレオパン着色、リアルタイムリサジュー位相スコープ、相関計、WASDX チャンネル監視,"마스터링 음장 도구: V 키 스테레오 팬 뷰, 실시간 리사주 위상 스코프, 상관도 미터 및 WASDX 3열 채널 모니터","Mastering-Stereotools: Stereo-Pan-Ansicht (V), Live-Lissajous-Phasenoszilloskop, Korrelationsmesser & WASDX-Kanalmatrix","Outils stéréo de mastering : vue Stereo Pan (V), oscilloscope Lissajous, corrélation de phase et matrice WASDX","Herramientas estéreo de masterización: vista Stereo Pan (V), osciloscopio Lissajous, correlación de fase y matriz WASDX"
+Feature4,703,文本,,"Broadcast-calibrated EBU R128 audit (EBU Tech 3341/3342): Integrated/Short-Term LUFS, LRA, 8× 24-tap True Peak, TT-DR & L/R clip pins",广播级 EBU R128 校准体检（通过 EBU Tech 3341/3342）：积分/短期 LUFS、LRA、8× 24 抽头真峰值、TT-DR 与 L/R 削波钉定位,廣播級 EBU R128 校準健檢（通過 EBU Tech 3341/3342）：積分/短期 LUFS、LRA、8× 24 抽頭真實峰值、TT-DR 與 L/R 削波釘定位,EBU Tech 3341/3342 準拠 EBU R128 解析：統合/短期 LUFS、LRA、8× 24 タップ True Peak、TT-DR、L/R 別クリッピングピン,"EBU Tech 3341/3342 준수 EBU R128 분석: 통합/단기 LUFS, LRA, 8× 24탭 True Peak, TT-DR 및 L/R 채널별 클리핑 핀","Rundfunkkalibriertes EBU R128 (Tech 3341/3342): LUFS, LRA, 8× 24-Tap-True-Peak, TT-DR & L/R-Clipping-Marker","Audit EBU R128 calibré (Tech 3341/3342) : LUFS intégré/court terme, LRA, True Peak 8× 24 taps, TT-DR et repères L/R","Auditoría EBU R128 calibrada (Tech 3341/3342): LUFS, LRA, True Peak 8× de 24 taps, dinámica TT-DR y marcadores L/R"
+Feature5,704,文本,,"Hi-Res & lossless authenticity checks: measured bandwidth, brickwall cutoff detection, effective bit depth & ultrasonic peak scan",Hi-Res 与真假无损提示性鉴定：实测频响带宽、砖墙切频识别、有效位深量化检测与超声峰值分析,Hi-Res 與真假無損提示性鑑定：實測頻寬、磚牆切頻辨識、有效位元深度量化檢測與超音波峰值分析,ハイレゾ／ロスレス簡易判定：実測帯域幅、ブリックウォール遮断検出、実効ビット深度、超音波ピーク解析,"하이레스 및 무손실 진위 참고 판별: 실측 대역폭, 브릭월 컷오프 탐지, 유효 비트 심도 및 초음파 피크 분석","Hi-Res- & Lossless-Prüfung: reale Bandbreite, Brickwall-Cutoff-Erkennung, effektive Bittiefe & Ultraschallanalyse","Vérification Hi-Res et Lossless : bande passante mesurée, coupure brickwall, bits effectifs et pics ultrasonores","Verificación Hi-Res y Lossless: ancho de banda real, detección brickwall, bits efectivos y análisis ultrasónico"
+Feature6,705,文本,,"Stepless live bandpass sweep (12/24/48 dB/oct), seamless selection resizing, 200% (+6 dB) volume, 0.1 BPM HUD & Harmonic Ruler (H)",无级实时扫频带通听诊（12/24/48 dB/oct）、不断播选区缩放、200%（+6 dB）音量、半/倍速 0.1 BPM 浮窗与谐波泛音标尺（H）,無段即時掃頻帶通聽診（12/24/48 dB/oct）、不斷播選區縮放、200%（+6 dB）音量、半/倍速 0.1 BPM 浮窗與諧波泛音標尺（H）,無段階帯域スウィープ試聴（12/24/48 dB/oct）、途切れない選択編集、200%（+6 dB）音量、0.1 BPM HUD＆倍音ルーラー（H）,"무단계 실시간 대역 스윕(12/24/48 dB/oct), 끊김 없는 선택 편집, 200%(+6 dB) 볼륨, 0.1 BPM HUD 및 배음 눈금자(H)","Stufenloses Live-Bandpass-Sweeping (12/24/48 dB/Okt.), unterbrechungsfreie Auswahlbearbeitung, 200 % Volumen, 0,1-BPM-HUD & Obertonlineal","Balayage passe-bande continu (12/24/48 dB/oct), édition sans coupure, volume 200 % (+6 dB), HUD 0,1 BPM et règle harmonique (H)","Barrido pasa-banda continuo (12/24/48 dB/oct), edición sin cortes, volumen 200 % (+6 dB), HUD 0,1 BPM y regla armónica (H)"
+Feature7,706,文本,,"Live 2D spectrum slice: L/R & M/S modes, Peak/Avg/Side/L/R envelopes, Tilt (+7.5 dB/oct) with auto ±3 dB slope corridor & Freeze",实时 2D 频谱断面：L/R 与 M/S 模式、峰值/均值/Side/L/R 包络、Tilt 斜率补偿与自动 ±3 dB 目标走廊及跨曲冻结对比,即時 2D 頻譜斷面：L/R 與 M/S 模式、峰值/均值/Side/L/R 包絡、Tilt 斜率補償與自動 ±3 dB 目標走廊及跨曲凍結對照,リアルタイム 2D スペクトル断面：L/R・M/S モード、各種エンベロープ、Tilt 補正＋自動 ±3 dB 目標スロープ帯＆フリーズ比較,"실시간 2D 스펙트럼 단면: L/R·M/S 모드, 피크/평균/Side/L/R 포락선, Tilt 보정 및 자동 ±3 dB 목표 기준선, 프리즈 비교","Live-2D-Spektrumschnitt: L/R- & M/S-Modi, Peak/Avg/Side/L/R-Hüllkurven, Tilt (+7,5 dB/Okt.) mit ±3-dB-Zielkorridor & Freeze","Coupe spectrale 2D : modes L/R & M/S, enveloppes Crête/Moy/Side/L/R, Tilt (+7,5 dB/oct) avec couloir ±3 dB auto et Freeze","Corte espectral 2D en vivo: modos L/R y M/S, envolventes Pico/Media/Side/L/R, Tilt (+7,5 dB/oct) con corredor ±3 dB y Freeze"
+Feature8,707,文本,,"AI-native tonemap CLI (analyze / info / render / skill): structured JSON reports, headless GPU PNG renders & embedded Agent Skill",AI 原生 tonemap CLI（analyze / info / render / skill）：毫秒级结构化 JSON 体检、无头 GPU 高清出图与内置官方 Agent Skill,AI 原生 tonemap CLI（analyze / info / render / skill）：毫秒級結構化 JSON 健檢、無頭 GPU 高畫質出圖與內建官方 Agent Skill,AI ネイティブ tonemap CLI（analyze / info / render / skill）：構造化 JSON 解析・ヘッドレス GPU PNG 描画・公式 Agent Skill 内蔵,"AI 네이티브 tonemap CLI(analyze / info / render / skill): 구조화 JSON 분석, 헤드리스 GPU PNG 렌더링 및 내장 Agent Skill","KI-native tonemap-CLI (analyze / info / render / skill): JSON-Berichte, Headless-GPU-PNG-Rendering & integrierter Agent Skill","CLI tonemap native IA (analyze / info / render / skill) : rapports JSON, rendu PNG GPU sans tête et Agent Skill intégré","CLI tonemap nativa IA (analyze / info / render / skill): informes JSON, renderizado PNG GPU sin interfaz y Agent Skill"
+Feature9,708,文本,,"100% offline native decoding for 39 audio formats (FLAC, WAV, ALAC, DSD/DSF/DFF, WavPack, APE, AIFF, CAF, AC3, DTS…) & 11 video containers",100% 离线原生直读 39 种无损/发烧/影院音频格式（FLAC、WAV、ALAC、DSD/DSF/DFF、WavPack、APE、AIFF、CAF、DTS 等）与 11 种视频音轨,100% 離線原生直讀 39 種無損/發燒/影院音訊格式（FLAC、WAV、ALAC、DSD/DSF/DFF、WavPack、APE、AIFF、CAF、DTS 等）與 11 種影音軌,39 種の音声形式（FLAC・WAV・ALAC・DSD/DSF/DFF・WavPack・APE・AIFF・CAF・AC3・DTS 等）＋11 種の動画音声を完全オフライン直読,"39종 오디오 포맷(FLAC, WAV, ALAC, DSD/DSF/DFF, WavPack, APE, AIFF, CAF, AC3, DTS 등) 및 11종 영상 트랙 100% 오프라인 지원","100 % Offline-Dekodierung für 39 Audioformate (FLAC, WAV, ALAC, DSD/DSF/DFF, WavPack, APE, AIFF, CAF, AC3, DTS…) & 11 Video-Container","Décodage natif 100 % hors ligne de 39 formats audio (FLAC, WAV, ALAC, DSD/DSF/DFF, WavPack, APE, AIFF, CAF, DTS…) et 11 conteneurs vidéo","Decodificación nativa 100 % offline de 39 formatos de audio (FLAC, WAV, ALAC, DSD/DSF/DFF, WavPack, APE, AIFF, CAF, DTS…) y 11 vídeos"
+Feature10,709,文本,,,,,,,,,
+Feature11,710,文本,,,,,,,,,
+Feature12,711,文本,,,,,,,,,
+Feature13,712,文本,,,,,,,,,
+Feature14,713,文本,,,,,,,,,
+Feature15,714,文本,,,,,,,,,
+Feature16,715,文本,,,,,,,,,
+Feature17,716,文本,,,,,,,,,
+Feature18,717,文本,,,,,,,,,
+Feature19,718,文本,,,,,,,,,
+Feature20,719,文本,,,,,,,,,
+MinimumHardwareReq1,800,文本,,,,,,,,,
+MinimumHardwareReq2,801,文本,,,,,,,,,
+MinimumHardwareReq3,802,文本,,,,,,,,,
+MinimumHardwareReq4,803,文本,,,,,,,,,
+MinimumHardwareReq5,804,文本,,,,,,,,,
+MinimumHardwareReq6,805,文本,,,,,,,,,
+MinimumHardwareReq7,806,文本,,,,,,,,,
+MinimumHardwareReq8,807,文本,,,,,,,,,
+MinimumHardwareReq9,808,文本,,,,,,,,,
+MinimumHardwareReq10,809,文本,,,,,,,,,
+MinimumHardwareReq11,810,文本,,,,,,,,,
+RecommendedHardwareReq1,850,文本,,,,,,,,,
+RecommendedHardwareReq2,851,文本,,,,,,,,,
+RecommendedHardwareReq3,852,文本,,,,,,,,,
+RecommendedHardwareReq4,853,文本,,,,,,,,,
+RecommendedHardwareReq5,854,文本,,,,,,,,,
+RecommendedHardwareReq6,855,文本,,,,,,,,,
+RecommendedHardwareReq7,856,文本,,,,,,,,,
+RecommendedHardwareReq8,857,文本,,,,,,,,,
+RecommendedHardwareReq9,858,文本,,,,,,,,,
+RecommendedHardwareReq10,859,文本,,,,,,,,,
+RecommendedHardwareReq11,860,文本,,,,,,,,,
+SearchTerm1,900,文本,,Audio Spectrogram,音频频谱分析,音訊頻譜分析,スペクトログラム,오디오 스펙트로그램,Audiospektrogramm,Spectrogramme audio,Espectrograma audio
+SearchTerm2,901,文本,,Spectrum Analyzer,频谱图,頻譜圖,周波数解析,주파수 분석기,Spektrumanalysator,Analyseur spectre,Analizador espectro
+SearchTerm3,902,文本,,Lossless Audio Check,无损音乐检测,無損音訊檢測,ロスレス判定,무손실 음원 확인,Lossless Prüfung,Test audio Lossless,Verificar Lossless
+SearchTerm4,903,文本,,Hi-Res,Hi-Res,Hi-Res,Hi-Res,Hi-Res,Hi-Res,Hi-Res,Hi-Res
+SearchTerm5,904,文本,,LUFS Loudness Meter,响度计 LUFS,響度計 LUFS,LUFS ラウドネス,LUFS 라우드니스,LUFS Lautheit,Sonie LUFS,Medidor LUFS
+SearchTerm6,905,文本,,Mastering Analyzer,母带分析,母帶分析,マスタリング解析,마스터링 분석,Mastering Analyse,Analyse mastering,Análisis master
+SearchTerm7,906,文本,,AI Audio Analysis,AI 音频分析,AI 音訊分析,AI 音声解析,AI 오디오 분석,KI Audioanalyse,Analyse audio IA,Análisis audio IA
+TrailerToPlayAtTopOfListing,999,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+Trailer1,1000,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+Trailer2,1001,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+Trailer3,1002,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+Trailer4,1003,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+Trailer5,1004,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+Trailer6,1005,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+Trailer7,1006,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+Trailer8,1007,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+Trailer9,1008,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+Trailer10,1009,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+Trailer11,1010,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+Trailer12,1011,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+Trailer13,1012,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+Trailer14,1013,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+Trailer15,1014,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerTitle1,1020,文本,,,,,,,,,
+TrailerTitle2,1021,文本,,,,,,,,,
+TrailerTitle3,1022,文本,,,,,,,,,
+TrailerTitle4,1023,文本,,,,,,,,,
+TrailerTitle5,1024,文本,,,,,,,,,
+TrailerTitle6,1025,文本,,,,,,,,,
+TrailerTitle7,1026,文本,,,,,,,,,
+TrailerTitle8,1027,文本,,,,,,,,,
+TrailerTitle9,1028,文本,,,,,,,,,
+TrailerTitle10,1029,文本,,,,,,,,,
+TrailerTitle11,1030,文本,,,,,,,,,
+TrailerTitle12,1031,文本,,,,,,,,,
+TrailerTitle13,1032,文本,,,,,,,,,
+TrailerTitle14,1033,文本,,,,,,,,,
+TrailerTitle15,1034,文本,,,,,,,,,
+TrailerThumbnail1,1040,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerThumbnail2,1041,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerThumbnail3,1042,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerThumbnail4,1043,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerThumbnail5,1044,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerThumbnail6,1045,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerThumbnail7,1046,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerThumbnail8,1047,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerThumbnail9,1048,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerThumbnail10,1049,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerThumbnail11,1050,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerThumbnail12,1051,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerThumbnail13,1052,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerThumbnail14,1053,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerThumbnail15,1054,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerClosedCaption1,1055,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerClosedCaption2,1056,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerClosedCaption3,1057,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerClosedCaption4,1058,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerClosedCaption5,1059,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerClosedCaption6,1060,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerClosedCaption7,1061,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerClosedCaption8,1062,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerClosedCaption9,1063,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerClosedCaption10,1064,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerClosedCaption11,1065,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerClosedCaption12,1066,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerClosedCaption13,1067,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerClosedCaption14,1068,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerClosedCaption15,1069,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerAudioDescription1,1070,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerAudioDescription2,1071,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerAudioDescription3,1072,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerAudioDescription4,1073,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerAudioDescription5,1074,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerAudioDescription6,1075,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerAudioDescription7,1076,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerAudioDescription8,1077,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerAudioDescription9,1078,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerAudioDescription10,1079,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerAudioDescription11,1080,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerAudioDescription12,1081,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerAudioDescription13,1082,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerAudioDescription14,1083,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
+TrailerAudioDescription15,1084,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
