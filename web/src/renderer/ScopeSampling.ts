@@ -26,7 +26,7 @@ export class ScopeSamplingGate {
     const changed = docId !== this.docId || filterKey !== this.filterKey;
     const moved = Math.abs(timeSec - this.timeSec) > 0.004;
     const needsFrame = changed || moved || playing !== this.playing || !this.visible;
-    if (!needsFrame || (!changed && nowMs - this.lastRequestMs < (playing ? 16 : 33))) return false;
+    if (!needsFrame || (!changed && nowMs - this.lastRequestMs < (playing ? 8 : 33))) return false;
     this.docId = docId;
     this.timeSec = timeSec;
     this.playing = playing;

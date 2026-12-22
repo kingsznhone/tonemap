@@ -170,6 +170,26 @@ struct DirectKernCache {
     std::vector<float> tukey;
 };
 
+struct ResidentPcmKey {
+    uint64_t decoder_id = 0;
+    uint32_t stream_index = 0;
+    uint8_t channel_mode = 0;  // StereoPan normalized to MonoMix
+    uint32_t channel_index = 0;
+    bool operator==(const ResidentPcmKey& o) const noexcept {
+        return decoder_id == o.decoder_id && stream_index == o.stream_index &&
+            channel_mode == o.channel_mode && channel_index == o.channel_index;
+    }
+};
+
+struct ResidentPcmEntry {
+    ResidentPcmKey key{};
+    GpuBuf buf{};
+    size_t sample_count = 0;
+    uint64_t last_used = 0;
+};
+
+inline constexpr VkDeviceSize kMaxResidentGpuPcmBudgetBytes = 512ULL * 1024ULL * 1024ULL;  // 512 MB VRAM LRU cap
+
 class VulkanContext {
 public:
     VulkanContext();
@@ -204,6 +224,24 @@ public:
     CachedFftPlan& get_r2c_plan(uint32_t fft_size, uint32_t batch_count, uint32_t slot, const GpuBuf& buf);
     void record_r2c(VkCommandBuffer cmd, CachedFftPlan& plan);
     void readback_tile_u16(uint32_t width, uint32_t out_rows, RenderedTile& out_tile) const;
+
+    /// Ensures the full track PCM for `(decoder, channel_mode, channel_index)` is resident in
+    /// the multi-entry VRAM PCM LRU cache (up to min(512 MB, 25% device-local VRAM)).
+    /// Must be called OUTSIDE `submit_mutex()` so CPU decoding never blocks GPU submissions.
+    [[nodiscard]] bool ensure_resident_pcm(
+        AudioDecoder& decoder,
+        const SpectrogramConfig& cfg,
+        const std::function<bool()>& is_cancelled,
+        size_t& out_sample_count);
+
+    /// Looks up the resident PCM buffer while holding `submit_mutex()`. Returns nullptr on miss.
+    [[nodiscard]] const GpuBuf* find_resident_pcm_locked(
+        const AudioDecoder& decoder,
+        const SpectrogramConfig& cfg,
+        size_t& out_sample_count) noexcept;
+
+    /// Frees resident PCM LRU entries belonging to `decoder_id` (or all entries when 0).
+    void invalidate_resident_pcm(uint64_t decoder_id = 0) noexcept;
 
     // Reusable pipelines, persistent grow-only buffers, and Direct-FFT Morlet kernel cache
     // (must only be accessed while holding submit_mutex()).
@@ -262,6 +300,11 @@ private:
     bool glslang_inited_ = false;
 
     std::mutex submit_mutex_;
+    std::mutex pcm_upload_mutex_;
+    std::vector<ResidentPcmEntry> resident_pcm_lru_;
+    VkDeviceSize resident_pcm_budget_bytes_ = kMaxResidentGpuPcmBudgetBytes;
+    VkDeviceSize resident_pcm_used_bytes_ = 0;
+    uint64_t resident_pcm_clock_ = 0;
     uint64_t fft_lru_clock_ = 0;
     std::unordered_map<PlanKey, std::unique_ptr<CachedFftPlan, CachedFftPlanDeleter>, PlanKeyHash> fft_plans_;
 };

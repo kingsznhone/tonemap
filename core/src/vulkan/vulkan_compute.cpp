@@ -10,6 +10,8 @@ ComputeBackendInfo backend_info() {
 
 void prewarm() {}
 
+void invalidate_pcm_cache(uint64_t) noexcept {}
+
 void set_enabled(bool) noexcept {}
 bool is_enabled() noexcept { return false; }
 
@@ -39,6 +41,14 @@ ComputeBackendInfo backend_info() {
 void prewarm() {
     if (!detail::VulkanContext::is_enabled()) return;
     detail::get_context().prewarm();
+}
+
+void invalidate_pcm_cache(uint64_t decoder_id) noexcept {
+    if (!detail::VulkanContext::is_enabled()) return;
+    auto& ctx = detail::get_context();
+    if (ctx.ready()) {
+        ctx.invalidate_resident_pcm(decoder_id);
+    }
 }
 
 void set_enabled(bool enabled) noexcept {

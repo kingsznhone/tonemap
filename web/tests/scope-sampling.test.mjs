@@ -27,7 +27,7 @@ test("scope request frequency is bounded on high-refresh displays", () => {
   let requests = 0;
   for (let i = 0; i < 240; i++)
     requests += Number(gate.shouldRequest("a", i / 240, true, true, (i * 1000) / 240));
-  assert.equal(requests, 60);
+  assert.equal(requests, 120);
 });
 
 test("slow playback responses remain usable and seeks discard stale samples", () => {

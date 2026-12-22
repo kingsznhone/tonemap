@@ -59,17 +59,24 @@ DispatchResult run_stft_smooth(
     const int64_t first_center = static_cast<int64_t>(col_start) * step_samples;
     const int64_t last_center = static_cast<int64_t>(col_start + width - 1u) * step_samples +
         (sub_frames > 1u ? step_samples : 0);
-    const int64_t read_start = first_center - half_win;
+    int64_t read_start = first_center - half_win;
     const int64_t read_end = last_center + static_cast<int64_t>(win_len) - half_win;
     const size_t read_count = static_cast<size_t>(std::max<int64_t>(win_len, read_end - read_start));
-    if (read_count > kMaxGpuPcmSamples) return DispatchResult::FallbackCpu;
 
     if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
+    size_t resident_samples = 0;
+    const bool use_resident = ctx.ensure_resident_pcm(decoder, cfg, is_cancelled, resident_samples);
+    if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
 
-    // Decode PCM & prepare tiny CPU metadata outside GPU lock
+    // Decode PCM only on VRAM cache miss; otherwise bind resident VRAM buffer directly.
     std::vector<float> pcm;
-    decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, pcm);
-    if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
+    if (use_resident) {
+        read_start = 0;
+    } else {
+        if (read_count > kMaxGpuPcmSamples) return DispatchResult::FallbackCpu;
+        decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, pcm);
+        if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
+    }
 
     const WindowData win = make_window(cfg.window_fn, win_len, cfg.kaiser_beta);
     const bool use_mel = (info.freq_axis == FreqAxisMapping::Mel);
@@ -105,15 +112,24 @@ DispatchResult run_stft_smooth(
     if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
     if (!ctx.ready()) return DispatchResult::FallbackCpu;
 
+    const GpuBuf* pcm_buf = nullptr;
+    size_t pcm_samples = pcm.size();
+    if (use_resident) {
+        pcm_buf = ctx.find_resident_pcm_locked(decoder, cfg, pcm_samples);
+        if (pcm_buf == nullptr) return DispatchResult::FallbackCpu;
+    } else {
+        pcm_buf = &ctx.bufs.pcm;
+    }
+
     const uint32_t out_half_w = (width + 1u) / 2u;
     const VkDeviceSize out_bytes = static_cast<VkDeviceSize>(out_half_w) * out_rows * sizeof(uint32_t);
     const VkDeviceSize stg_need =
-        pcm.size() * sizeof(float) + win.weights.size() * sizeof(float) +
+        (use_resident ? 0u : pcm.size() * sizeof(float)) + win.weights.size() * sizeof(float) +
         starts.size() * sizeof(int32_t) + mel_gpu.size() * sizeof(MelRowSpanGpu) + 256u;
 
     ctx.ensure_staging_in(stg_need);
     ctx.ensure_staging_out(out_bytes);
-    ctx.ensure_device_buf(ctx.bufs.pcm, pcm.size() * sizeof(float));
+    if (!use_resident) ctx.ensure_device_buf(ctx.bufs.pcm, pcm.size() * sizeof(float));
     ctx.ensure_device_buf(ctx.bufs.win, win.weights.size() * sizeof(float));
     ctx.ensure_device_buf(ctx.bufs.starts, starts.size() * sizeof(int32_t));
     if (use_mel) ctx.ensure_device_buf(ctx.bufs.mel_lut, mel_gpu.size() * sizeof(MelRowSpanGpu));
@@ -133,7 +149,7 @@ DispatchResult run_stft_smooth(
         VkCommandBuffer cmd = ctx.begin_cmd();
         if (col_base == 0) {
             VkDeviceSize cur = 0;
-            ctx.upload_buf(cmd, ctx.bufs.pcm, pcm.data(), pcm.size() * sizeof(float), cur);
+            if (!use_resident) ctx.upload_buf(cmd, ctx.bufs.pcm, pcm.data(), pcm.size() * sizeof(float), cur);
             ctx.upload_buf(cmd, ctx.bufs.win, win.weights.data(), win.weights.size() * sizeof(float), cur);
             ctx.upload_buf(cmd, ctx.bufs.starts, starts.data(), starts.size() * sizeof(int32_t), cur);
             if (use_mel) ctx.upload_buf(cmd, ctx.bufs.mel_lut, mel_gpu.data(), mel_gpu.size() * sizeof(MelRowSpanGpu), cur);
@@ -143,8 +159,8 @@ DispatchResult run_stft_smooth(
         // Window + zero-pad
         {
             struct Pc { uint32_t numFfts, winLen, fftSize, pcmLen, centerBase; } pc{
-                num_ffts, win_len, fft_size, static_cast<uint32_t>(pcm.size()), col_base * sub_frames};
-            VkDescriptorSet ds = ctx.alloc_ds(ctx.pipes.stft_win, {&ctx.bufs.pcm, &ctx.bufs.win, &ctx.bufs.starts, &ctx.bufs.fft_0});
+                num_ffts, win_len, fft_size, static_cast<uint32_t>(pcm_samples), col_base * sub_frames};
+            VkDescriptorSet ds = ctx.alloc_ds(ctx.pipes.stft_win, {pcm_buf, &ctx.bufs.win, &ctx.bufs.starts, &ctx.bufs.fft_0});
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.pipe);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.layout, 0, 1, &ds, 0, nullptr);
             vkCmdPushConstants(cmd, ctx.pipes.stft_win.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
@@ -231,10 +247,9 @@ DispatchResult run_stft_reassigned(
     const int64_t first_center = static_cast<int64_t>(col_start) * step_samples;
     const int64_t halo_first = (static_cast<int64_t>(col_start) - halo) * step_samples;
     const int64_t halo_last = (static_cast<int64_t>(col_start + width - 1u) + halo) * step_samples;
-    const int64_t read_start = halo_first - half_win;
+    int64_t read_start = halo_first - half_win;
     const int64_t read_end = halo_last + static_cast<int64_t>(win_len) - half_win;
     const size_t read_count = static_cast<size_t>(std::max<int64_t>(win_len, read_end - read_start));
-    if (read_count > kMaxGpuPcmSamples) return DispatchResult::FallbackCpu;
 
     // Guard sq/raw accumulator buffer size (width * bins * 4 bytes <= 128 MB -> up to 65536 FFT = 67 MB)
     const VkDeviceSize grid_bytes = static_cast<VkDeviceSize>(width) * bins * sizeof(float);
@@ -243,9 +258,18 @@ DispatchResult run_stft_reassigned(
     }
 
     if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
-    std::vector<float> pcm;
-    decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, pcm);
+    size_t resident_samples = 0;
+    const bool use_resident = ctx.ensure_resident_pcm(decoder, cfg, is_cancelled, resident_samples);
     if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
+
+    std::vector<float> pcm;
+    if (use_resident) {
+        read_start = 0;
+    } else {
+        if (read_count > kMaxGpuPcmSamples) return DispatchResult::FallbackCpu;
+        decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, pcm);
+        if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
+    }
 
     const ReassignWindowSet rwin = make_reassign_windows(cfg.window_fn, win_len, fft_size, cfg.kaiser_beta);
     const bool use_mel = (info.freq_axis == FreqAxisMapping::Mel);
@@ -276,16 +300,25 @@ DispatchResult run_stft_reassigned(
     if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
     if (!ctx.ready()) return DispatchResult::FallbackCpu;
 
+    const GpuBuf* pcm_buf = nullptr;
+    size_t pcm_samples = pcm.size();
+    if (use_resident) {
+        pcm_buf = ctx.find_resident_pcm_locked(decoder, cfg, pcm_samples);
+        if (pcm_buf == nullptr) return DispatchResult::FallbackCpu;
+    } else {
+        pcm_buf = &ctx.bufs.pcm;
+    }
+
     const uint32_t out_half_w = (width + 1u) / 2u;
     const VkDeviceSize out_bytes = static_cast<VkDeviceSize>(out_half_w) * out_rows * sizeof(uint32_t);
     const VkDeviceSize stg_need =
-        pcm.size() * sizeof(float) + 3u * win_len * sizeof(float) +
+        (use_resident ? 0u : pcm.size() * sizeof(float)) + 3u * win_len * sizeof(float) +
         starts.size() * sizeof(int32_t) + mel_gpu.size() * sizeof(MelRowSpanGpu) +
         inv_e.size() * sizeof(float) + 256u;
 
     ctx.ensure_staging_in(stg_need);
     ctx.ensure_staging_out(out_bytes);
-    ctx.ensure_device_buf(ctx.bufs.pcm, pcm.size() * sizeof(float));
+    if (!use_resident) ctx.ensure_device_buf(ctx.bufs.pcm, pcm.size() * sizeof(float));
     ctx.ensure_device_buf(ctx.bufs.win, win_len * sizeof(float));
     ctx.ensure_device_buf(ctx.bufs.win_dg, win_len * sizeof(float));
     ctx.ensure_device_buf(ctx.bufs.win_tg, win_len * sizeof(float));
@@ -320,7 +353,7 @@ DispatchResult run_stft_reassigned(
         VkCommandBuffer cmd = ctx.begin_cmd();
         if (c_base == 0) {
             VkDeviceSize cur = 0;
-            ctx.upload_buf(cmd, ctx.bufs.pcm, pcm.data(), pcm.size() * sizeof(float), cur);
+            if (!use_resident) ctx.upload_buf(cmd, ctx.bufs.pcm, pcm.data(), pcm.size() * sizeof(float), cur);
             ctx.upload_buf(cmd, ctx.bufs.win, rwin.base.weights.data(), win_len * sizeof(float), cur);
             ctx.upload_buf(cmd, ctx.bufs.win_dg, rwin.deriv.data(), win_len * sizeof(float), cur);
             ctx.upload_buf(cmd, ctx.bufs.win_tg, rwin.ramp.data(), win_len * sizeof(float), cur);
@@ -334,14 +367,14 @@ DispatchResult run_stft_reassigned(
 
         // Pack 3 windows (g, dg, tg)
         struct WinPc { uint32_t numFfts, winLen, fftSize, pcmLen, centerBase; } wpc{
-            bcols, win_len, fft_size, static_cast<uint32_t>(pcm.size()), c_base};
+            bcols, win_len, fft_size, static_cast<uint32_t>(pcm_samples), c_base};
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.pipe);
         vkCmdPushConstants(cmd, ctx.pipes.stft_win.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(wpc), &wpc);
         const uint32_t wg_win = (bcols * fft_size + 255u) / 256u;
         const GpuBuf* wins[3] = {&ctx.bufs.win, &ctx.bufs.win_dg, &ctx.bufs.win_tg};
         GpuBuf* ffts[3] = {&ctx.bufs.fft_0, &ctx.bufs.fft_1, &ctx.bufs.fft_2};
         for (int w = 0; w < 3; ++w) {
-            VkDescriptorSet ds = ctx.alloc_ds(ctx.pipes.stft_win, {&ctx.bufs.pcm, wins[w], &ctx.bufs.starts, ffts[w]});
+            VkDescriptorSet ds = ctx.alloc_ds(ctx.pipes.stft_win, {pcm_buf, wins[w], &ctx.bufs.starts, ffts[w]});
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.layout, 0, 1, &ds, 0, nullptr);
             vkCmdDispatch(cmd, wg_win, 1, 1);
         }
@@ -442,15 +475,23 @@ DispatchResult run_multires_smooth(
     const int64_t first_center = static_cast<int64_t>(col_start) * step_samples;
     const int64_t last_center = static_cast<int64_t>(col_start + width - 1u) * step_samples +
         (sub_frames > 1u ? step_samples : 0);
-    const int64_t read_start = first_center - half_max;
+    int64_t read_start = first_center - half_max;
     const int64_t read_end = last_center + static_cast<int64_t>(max_win) - half_max;
     const size_t read_count = static_cast<size_t>(std::max<int64_t>(max_win, read_end - read_start));
-    if (read_count > kMaxGpuPcmSamples) return DispatchResult::FallbackCpu;
 
     if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
-    std::vector<float> pcm;
-    decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, pcm);
+    size_t resident_samples = 0;
+    const bool use_resident = ctx.ensure_resident_pcm(decoder, cfg, is_cancelled, resident_samples);
     if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
+
+    std::vector<float> pcm;
+    if (use_resident) {
+        read_start = 0;
+    } else {
+        if (read_count > kMaxGpuPcmSamples) return DispatchResult::FallbackCpu;
+        decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, pcm);
+        if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
+    }
 
     std::array<WindowData, 3> wins;
     for (size_t b = 0; b < 3; ++b) {
@@ -523,10 +564,19 @@ DispatchResult run_multires_smooth(
     if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
     if (!ctx.ready()) return DispatchResult::FallbackCpu;
 
+    const GpuBuf* pcm_buf = nullptr;
+    size_t pcm_samples = pcm.size();
+    if (use_resident) {
+        pcm_buf = ctx.find_resident_pcm_locked(decoder, cfg, pcm_samples);
+        if (pcm_buf == nullptr) return DispatchResult::FallbackCpu;
+    } else {
+        pcm_buf = &ctx.bufs.pcm;
+    }
+
     const uint32_t out_half_w = (width + 1u) / 2u;
     const VkDeviceSize out_bytes = static_cast<VkDeviceSize>(out_half_w) * out_rows * sizeof(uint32_t);
     const VkDeviceSize stg_need =
-        pcm.size() * sizeof(float) +
+        (use_resident ? 0u : pcm.size() * sizeof(float)) +
         (band_wins[0] + band_wins[1] + band_wins[2]) * sizeof(float) +
         3u * total_ffts * sizeof(int32_t) +
         mel_all.size() * sizeof(MelRowSpanGpu) +
@@ -534,7 +584,7 @@ DispatchResult run_multires_smooth(
 
     ctx.ensure_staging_in(stg_need);
     ctx.ensure_staging_out(out_bytes);
-    ctx.ensure_device_buf(ctx.bufs.pcm, pcm.size() * sizeof(float));
+    if (!use_resident) ctx.ensure_device_buf(ctx.bufs.pcm, pcm.size() * sizeof(float));
     ctx.ensure_device_buf(ctx.bufs.win, band_wins[0] * sizeof(float));
     ctx.ensure_device_buf(ctx.bufs.win_dg, band_wins[1] * sizeof(float));
     ctx.ensure_device_buf(ctx.bufs.win_tg, band_wins[2] * sizeof(float));
@@ -569,7 +619,7 @@ DispatchResult run_multires_smooth(
         VkCommandBuffer cmd = ctx.begin_cmd();
         if (col_base == 0) {
             VkDeviceSize cur = 0;
-            ctx.upload_buf(cmd, ctx.bufs.pcm, pcm.data(), pcm.size() * sizeof(float), cur);
+            if (!use_resident) ctx.upload_buf(cmd, ctx.bufs.pcm, pcm.data(), pcm.size() * sizeof(float), cur);
             ctx.upload_buf(cmd, ctx.bufs.win, wins[0].weights.data(), band_wins[0] * sizeof(float), cur);
             ctx.upload_buf(cmd, ctx.bufs.win_dg, wins[1].weights.data(), band_wins[1] * sizeof(float), cur);
             ctx.upload_buf(cmd, ctx.bufs.win_tg, wins[2].weights.data(), band_wins[2] * sizeof(float), cur);
@@ -582,9 +632,9 @@ DispatchResult run_multires_smooth(
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.pipe);
         for (uint32_t b = 0; b < 3; ++b) {
             struct Pc { uint32_t numFfts, winLen, fftSize, pcmLen, centerBase; } pc{
-                num_ffts, band_wins[b], band_ffts[b], static_cast<uint32_t>(pcm.size()),
+                num_ffts, band_wins[b], band_ffts[b], static_cast<uint32_t>(pcm_samples),
                 b * total_ffts + col_base * sub_frames};
-            VkDescriptorSet ds = ctx.alloc_ds(ctx.pipes.stft_win, {&ctx.bufs.pcm, win_bufs[b], &ctx.bufs.starts, fft_bufs[b]});
+            VkDescriptorSet ds = ctx.alloc_ds(ctx.pipes.stft_win, {pcm_buf, win_bufs[b], &ctx.bufs.starts, fft_bufs[b]});
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.layout, 0, 1, &ds, 0, nullptr);
             vkCmdPushConstants(cmd, ctx.pipes.stft_win.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
             vkCmdDispatch(cmd, (num_ffts * band_ffts[b] + 255u) / 256u, 1, 1);
@@ -677,18 +727,26 @@ DispatchResult run_multires_reassigned(
     const int64_t first_center = static_cast<int64_t>(col_start) * step_samples;
     const int64_t halo_first = (static_cast<int64_t>(col_start) - halo) * step_samples;
     const int64_t halo_last = (static_cast<int64_t>(col_start + width - 1u) + halo) * step_samples;
-    const int64_t read_start = halo_first - half_max;
+    int64_t read_start = halo_first - half_max;
     const int64_t read_end = halo_last + static_cast<int64_t>(max_win) - half_max;
     const size_t read_count = static_cast<size_t>(std::max<int64_t>(max_win, read_end - read_start));
-    if (read_count > kMaxGpuPcmSamples) return DispatchResult::FallbackCpu;
 
     const VkDeviceSize grid_bytes = static_cast<VkDeviceSize>(width) * bins * sizeof(float);
     if (grid_bytes > 160ULL * 1024u * 1024u) return DispatchResult::FallbackCpu;
 
     if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
-    std::vector<float> pcm;
-    decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, pcm);
+    size_t resident_samples = 0;
+    const bool use_resident = ctx.ensure_resident_pcm(decoder, cfg, is_cancelled, resident_samples);
     if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
+
+    std::vector<float> pcm;
+    if (use_resident) {
+        read_start = 0;
+    } else {
+        if (read_count > kMaxGpuPcmSamples) return DispatchResult::FallbackCpu;
+        decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, pcm);
+        if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
+    }
 
     std::array<ReassignWindowSet, 3> rwins;
     std::array<std::vector<float>, 3> band_w;
@@ -732,20 +790,30 @@ DispatchResult run_multires_reassigned(
     if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
     if (!ctx.ready()) return DispatchResult::FallbackCpu;
 
-    ctx.ensure_staging_in(std::max<VkDeviceSize>(pcm.size() * sizeof(float) + 256u * 1024u, 2ULL * 1024u * 1024u));
+    const GpuBuf* pcm_buf = nullptr;
+    size_t pcm_samples = pcm.size();
+    if (use_resident) {
+        pcm_buf = ctx.find_resident_pcm_locked(decoder, cfg, pcm_samples);
+        if (pcm_buf == nullptr) return DispatchResult::FallbackCpu;
+    } else {
+        pcm_buf = &ctx.bufs.pcm;
+    }
+
+    ctx.ensure_staging_in(std::max<VkDeviceSize>(
+        (use_resident ? 0u : pcm.size() * sizeof(float)) + 256u * 1024u, 2ULL * 1024u * 1024u));
     ctx.ensure_staging_out(out_bytes);
-    ctx.ensure_device_buf(ctx.bufs.pcm, pcm.size() * sizeof(float));
+    if (!use_resident) ctx.ensure_device_buf(ctx.bufs.pcm, pcm.size() * sizeof(float));
     ctx.ensure_device_buf(ctx.bufs.sq, grid_bytes);
     ctx.ensure_device_buf(ctx.bufs.raw, grid_bytes);
     ctx.ensure_device_buf(ctx.bufs.out_q, out_bytes);
     if (use_mel) ctx.ensure_device_buf(ctx.bufs.mel_lut, mel_gpu.size() * sizeof(MelRowSpanGpu));
     else ctx.ensure_device_buf(ctx.bufs.inv_e, inv_e.size() * sizeof(float));
 
-    // Upload PCM + clear grids once
+    // Upload PCM (only if not resident) + clear grids once
     {
         VkCommandBuffer cmd = ctx.begin_cmd();
         VkDeviceSize cur = 0;
-        ctx.upload_buf(cmd, ctx.bufs.pcm, pcm.data(), pcm.size() * sizeof(float), cur);
+        if (!use_resident) ctx.upload_buf(cmd, ctx.bufs.pcm, pcm.data(), pcm.size() * sizeof(float), cur);
         if (use_mel) ctx.upload_buf(cmd, ctx.bufs.mel_lut, mel_gpu.data(), mel_gpu.size() * sizeof(MelRowSpanGpu), cur);
         else ctx.upload_buf(cmd, ctx.bufs.inv_e, inv_e.data(), inv_e.size() * sizeof(float), cur);
         vkCmdFillBuffer(cmd, ctx.bufs.sq.buf, 0, grid_bytes, 0u);
@@ -814,14 +882,14 @@ DispatchResult run_multires_reassigned(
             }
 
             struct WinPc { uint32_t numFfts, winLen, fftSize, pcmLen, centerBase; } wpc{
-                bcols, wlen, bfft, static_cast<uint32_t>(pcm.size()), c_base};
+                bcols, wlen, bfft, static_cast<uint32_t>(pcm_samples), c_base};
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.pipe);
             vkCmdPushConstants(cmd, ctx.pipes.stft_win.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(wpc), &wpc);
             const uint32_t wg_win = (bcols * bfft + 255u) / 256u;
             const GpuBuf* wins[3] = {&ctx.bufs.win, &ctx.bufs.win_dg, &ctx.bufs.win_tg};
             GpuBuf* ffts[3] = {&ctx.bufs.fft_0, &ctx.bufs.fft_1, &ctx.bufs.fft_2};
             for (int w = 0; w < 3; ++w) {
-                VkDescriptorSet ds = ctx.alloc_ds(ctx.pipes.stft_win, {&ctx.bufs.pcm, wins[w], &ctx.bufs.starts, ffts[w]});
+                VkDescriptorSet ds = ctx.alloc_ds(ctx.pipes.stft_win, {pcm_buf, wins[w], &ctx.bufs.starts, ffts[w]});
                 vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.layout, 0, 1, &ds, 0, nullptr);
                 vkCmdDispatch(cmd, wg_win, 1, 1);
             }

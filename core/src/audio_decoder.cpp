@@ -336,8 +336,14 @@ struct AudioDecoder::Impl {
     }
 };
 
+namespace {
+std::atomic<uint64_t> g_next_decoder_instance_id{1};
+}
+
 AudioDecoder::AudioDecoder(size_t max_cache_bytes)
-    : impl_(std::make_unique<Impl>()), max_cache_bytes_(max_cache_bytes) {}
+    : impl_(std::make_unique<Impl>()),
+      instance_id_(g_next_decoder_instance_id.fetch_add(1, std::memory_order_relaxed)),
+      max_cache_bytes_(max_cache_bytes) {}
 
 AudioDecoder::~AudioDecoder() = default;
 

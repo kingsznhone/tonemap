@@ -425,6 +425,9 @@ void VulkanContext::teardown() noexcept {
         destroy_buf(bufs.stg_in);
         destroy_buf(bufs.stg_out);
         destroy_buf(bufs.pcm);
+        for (auto& entry : resident_pcm_lru_) destroy_buf(entry.buf);
+        resident_pcm_lru_.clear();
+        resident_pcm_used_bytes_ = 0;
         destroy_buf(bufs.win);
         destroy_buf(bufs.win_dg);
         destroy_buf(bufs.win_tg);
@@ -759,6 +762,173 @@ void VulkanContext::readback_tile_u16(uint32_t width, uint32_t out_rows, Rendere
                 static_cast<size_t>(width) * sizeof(uint16_t));
         }
     }
+}
+
+namespace {
+ResidentPcmKey make_resident_pcm_key(const AudioDecoder& decoder, const SpectrogramConfig& cfg) noexcept {
+    const ChannelMode norm_mode =
+        (cfg.channel_mode == ChannelMode::StereoPan) ? ChannelMode::MonoMix : cfg.channel_mode;
+    return ResidentPcmKey{
+        decoder.instance_id(),
+        decoder.active_stream_index(),
+        static_cast<uint8_t>(norm_mode),
+        (norm_mode == ChannelMode::ChannelIndex) ? cfg.channel_index : 0u,
+    };
+}
+
+VkDeviceSize compute_vram_pcm_budget(const VkPhysicalDeviceMemoryProperties& props) noexcept {
+    VkDeviceSize max_dev_local = 0;
+    for (uint32_t i = 0; i < props.memoryHeapCount; ++i) {
+        if ((props.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0) {
+            max_dev_local = std::max(max_dev_local, props.memoryHeaps[i].size);
+        }
+    }
+    if (max_dev_local == 0) return 128ULL * 1024ULL * 1024ULL;
+    // Cap at 512 MB and never exceed 25% of device-local VRAM so small/integrated GPUs stay safe.
+    return std::min<VkDeviceSize>(kMaxResidentGpuPcmBudgetBytes, max_dev_local / 4u);
+}
+}  // namespace
+
+const GpuBuf* VulkanContext::find_resident_pcm_locked(
+    const AudioDecoder& decoder,
+    const SpectrogramConfig& cfg,
+    size_t& out_sample_count) noexcept {
+    const ResidentPcmKey key = make_resident_pcm_key(decoder, cfg);
+    for (auto& entry : resident_pcm_lru_) {
+        if (entry.key == key && entry.buf.buf != VK_NULL_HANDLE && entry.sample_count > 0) {
+            entry.last_used = ++resident_pcm_clock_;
+            out_sample_count = entry.sample_count;
+            return &entry.buf;
+        }
+    }
+    return nullptr;
+}
+
+void VulkanContext::invalidate_resident_pcm(uint64_t decoder_id) noexcept {
+    std::lock_guard<std::mutex> slock(submit_mutex_);
+    if (resident_pcm_lru_.empty()) return;
+    auto it = resident_pcm_lru_.begin();
+    while (it != resident_pcm_lru_.end()) {
+        if (decoder_id == 0 || it->key.decoder_id == decoder_id) {
+            if (it->buf.size <= resident_pcm_used_bytes_) {
+                resident_pcm_used_bytes_ -= it->buf.size;
+            } else {
+                resident_pcm_used_bytes_ = 0;
+            }
+            if (device_ != VK_NULL_HANDLE) {
+                destroy_buf(it->buf);
+            }
+            it = resident_pcm_lru_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+bool VulkanContext::ensure_resident_pcm(
+    AudioDecoder& decoder,
+    const SpectrogramConfig& cfg,
+    const std::function<bool()>& is_cancelled,
+    size_t& out_sample_count) {
+    if (!ready() || decoder.exceeds_pcm_cache()) return false;
+
+    const VkDeviceSize budget = compute_vram_pcm_budget(mem_props_);
+    const uint64_t max_samples = static_cast<uint64_t>(budget / sizeof(float));
+    const int64_t est_total = decoder.total_samples();
+    if (est_total <= 0 || static_cast<uint64_t>(est_total) > max_samples) {
+        return false;
+    }
+
+    const ResidentPcmKey key = make_resident_pcm_key(decoder, cfg);
+
+    // Fast path: already resident in VRAM LRU (zero decoding, zero PCIe traffic).
+    {
+        std::lock_guard<std::mutex> slock(submit_mutex_);
+        if (find_resident_pcm_locked(decoder, cfg, out_sample_count) != nullptr) {
+            return true;
+        }
+    }
+
+    // Serialize cold full-track decode + upload across worker threads.
+    std::lock_guard<std::mutex> ulock(pcm_upload_mutex_);
+    if (is_cancelled && is_cancelled()) return false;
+
+    {
+        std::lock_guard<std::mutex> slock(submit_mutex_);
+        if (find_resident_pcm_locked(decoder, cfg, out_sample_count) != nullptr) {
+            return true;
+        }
+    }
+
+    const int64_t read_n = decoder.total_samples();
+    if (read_n <= 0 || static_cast<uint64_t>(read_n) > max_samples) return false;
+
+    std::vector<float> full_pcm;
+    decoder.read_mono(0, static_cast<size_t>(read_n), cfg.channel_mode, cfg.channel_index, full_pcm);
+    if (is_cancelled && is_cancelled()) return false;
+
+    // Handle VBR containers whose exact total_samples() grew slightly upon reaching EOF.
+    const int64_t exact_total = decoder.total_samples();
+    if (exact_total > read_n) {
+        if (static_cast<uint64_t>(exact_total) > max_samples) return false;
+        std::vector<float> tail;
+        decoder.read_mono(read_n, static_cast<size_t>(exact_total - read_n), cfg.channel_mode, cfg.channel_index, tail);
+        if (is_cancelled && is_cancelled()) return false;
+        full_pcm.insert(full_pcm.end(), tail.begin(), tail.end());
+    }
+
+    if (full_pcm.empty() || full_pcm.size() > max_samples) return false;
+
+    const VkDeviceSize total_bytes = full_pcm.size() * sizeof(float);
+    std::lock_guard<std::mutex> slock(submit_mutex_);
+    if (!ready() || (is_cancelled && is_cancelled())) return false;
+
+    resident_pcm_budget_bytes_ = budget;
+    // Evict least-recently-used entries until the new track/channel fits inside the VRAM budget.
+    while (!resident_pcm_lru_.empty() && resident_pcm_used_bytes_ + total_bytes > resident_pcm_budget_bytes_) {
+        auto victim = std::min_element(
+            resident_pcm_lru_.begin(),
+            resident_pcm_lru_.end(),
+            [](const ResidentPcmEntry& a, const ResidentPcmEntry& b) { return a.last_used < b.last_used; });
+        if (victim->buf.size <= resident_pcm_used_bytes_) {
+            resident_pcm_used_bytes_ -= victim->buf.size;
+        } else {
+            resident_pcm_used_bytes_ = 0;
+        }
+        destroy_buf(victim->buf);
+        resident_pcm_lru_.erase(victim);
+    }
+
+    ResidentPcmEntry entry{};
+    entry.key = key;
+    entry.sample_count = full_pcm.size();
+    entry.last_used = ++resident_pcm_clock_;
+
+    constexpr VkDeviceSize kUploadChunkBytes = 16ULL * 1024ULL * 1024ULL;
+    const VkDeviceSize stg_chunk = std::min(total_bytes, kUploadChunkBytes);
+    ensure_staging_in(stg_chunk);
+    ensure_device_buf(entry.buf, total_bytes);
+
+    try {
+        VkDeviceSize offset = 0;
+        while (offset < total_bytes) {
+            const VkDeviceSize chunk = std::min(kUploadChunkBytes, total_bytes - offset);
+            std::memcpy(bufs.stg_in.mapped, reinterpret_cast<const uint8_t*>(full_pcm.data()) + offset, static_cast<size_t>(chunk));
+            VkCommandBuffer cmd = begin_cmd();
+            VkBufferCopy cp{0, offset, chunk};
+            vkCmdCopyBuffer(cmd, bufs.stg_in.buf, entry.buf.buf, 1, &cp);
+            submit_wait(cmd);
+            offset += chunk;
+        }
+    } catch (...) {
+        destroy_buf(entry.buf);
+        throw;
+    }
+
+    resident_pcm_used_bytes_ += entry.buf.size;
+    resident_pcm_lru_.push_back(std::move(entry));
+    out_sample_count = full_pcm.size();
+    return true;
 }
 
 VulkanContext& get_context() {

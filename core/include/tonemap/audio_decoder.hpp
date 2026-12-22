@@ -45,6 +45,7 @@ public:
     [[nodiscard]] bool select_stream(uint32_t stream_index, std::string* error_out = nullptr);
 
     [[nodiscard]] const AudioDocumentMeta& meta() const noexcept { return meta_; }
+    [[nodiscard]] uint64_t instance_id() const noexcept { return instance_id_; }
     [[nodiscard]] uint32_t sample_rate() const noexcept { return sample_rate_; }
     [[nodiscard]] uint32_t channels() const noexcept { return channels_; }
     [[nodiscard]] uint32_t active_stream_index() const noexcept {
@@ -93,6 +94,7 @@ private:
     void evict_if_needed_locked();
 
     AudioDocumentMeta meta_{};
+    uint64_t instance_id_ = 0;
     uint32_t sample_rate_ = 0;
     uint32_t channels_ = 0;
     uint32_t chunk_samples_ = 0;

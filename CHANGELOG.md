@@ -8,6 +8,7 @@ For candidate future ideas and unscheduled backlog items, see [docs/roadmap.md](
 ## [1.1.5] - 2026-12-23
 
 ### Added
+- **512 MB Multi-Entry VRAM PCM LRU Cache & 120 Hz Scope Sampling**：新增 Vulkan 设备端整曲 PCM 常驻 LRU 缓存（预算 `min(512 MB, 25% 显存)`，支持 `W/A/S/D/X` 多声道同时常驻显存，按 `≤ 16 MB` 分段上传控制主机内存，关闭文档自动回收），全部 6 条 GPU 路径（STFT / Multi-Res / Wavelet / 2D 重分配）命中后 PCIe 上行流量归零；相位示波器播放态采样上限提升至 `120 Hz`（`8 ms`）以更好适配高刷显示器。
 - **Per-Frequency Phase Correlation Strip**：在 2D 频谱断面最右侧新增与纵轴 1:1 像素对齐的 `8 px` 全频段相位相关性色带（`φ`，绿 `+1` → 黄 `0` → 警示红 `-1`，静音区自动平滑淡出，支持右键菜单开关与 8 国语言）；底层改用 `2-FFT` 复数线性复用同时输出 `Mid/Side/Left/Right` 与分数倍频程局部交叉谱相关性（比旧 4-FFT 快 2×），并在 2D 断面悬停浮窗中实时联动读出鼠标所在频率的 `φ` 相关性数值。
 - **Bandpass-Linked Vectorscope**：相位示波器、相关性（Correlation）与左右平衡（Balance）实时跟随 `Alt+Drag` 频带选区与 `12 / 24 / 48 dB/oct` 斜率；基于共享 Butterworth 立体声带通滤波器（`core/include/tonemap/biquad.hpp`）自动按 `~3/fc` 预热稳态消除低频启动瞬态，播放与暂停态均可实时扫频观察，并在示波器顶部留白区居中显示 `BP <f0>–<f1>` 徽章。
 - **Live Selection Drag Tracking**：新增 `playback.setSelectionRange` 原子边界更新与前端 `250 ms` 节流，拖拽已有 `Ctrl` / `Alt` 选区时实时同步循环范围——播放头仍在选区内时零打断继续播，拖离播放头时自动跳入新区间起点。

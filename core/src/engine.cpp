@@ -568,6 +568,9 @@ bool Engine::close_document(const std::string& doc_id) {
     if (doc->metrics_thread.joinable()) {
         doc->metrics_thread.join();
     }
+    if (doc->decoder) {
+        dsp::vk::invalidate_pcm_cache(doc->decoder->instance_id());
+    }
     impl_->tile_cache.evict_document(doc_id);
     return true;
 }

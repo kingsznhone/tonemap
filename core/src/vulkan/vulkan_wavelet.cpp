@@ -80,19 +80,36 @@ DispatchResult run_morlet_direct_fft(
     const uint32_t chunk_cols = std::max(1u, std::min(width, max_chunk_ffts / coarse_subs));
 
     // Gather PCM outside GPU lock:
-    // - Normal songs (<= 48 MB tile span): ONE direct batch read uploaded ONCE to bufs.oct[0] (ZERO 64 MB repacking!)
+    // - Preferred: full-track VRAM resident PCM LRU (0-byte upload, 0 CPU decode on cache hit!)
+    // - Fallback (normal songs <= 48 MB tile span): ONE direct batch upload to bufs.oct[0]
     // - Multi-hour recordings (> 48 MB span): sparse per-column reads packed compactly.
     const int64_t span_first = p.first_center - static_cast<int64_t>(half_fft);
     const int64_t span_last = static_cast<int64_t>(col_start + width - 1u) * step_samples +
         (coarse_subs > 1u ? step_samples : 0) + static_cast<int64_t>(half_fft);
     const size_t span_samples = static_cast<size_t>(std::max<int64_t>(n_fft, span_last - span_first));
-    const bool direct_pcm_upload = !decoder.exceeds_pcm_cache() && (span_samples <= kMaxGpuPcmSamples);
+
+    size_t resident_samples = 0;
+    const bool use_resident = ctx.ensure_resident_pcm(decoder, cfg, is_cancelled, resident_samples);
+    if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
+    const bool direct_pcm_upload = !use_resident && !decoder.exceeds_pcm_cache() && (span_samples <= kMaxGpuPcmSamples);
 
     std::vector<float> full_pcm;
     std::vector<int32_t> all_centers(virtual_w, 0);
     std::vector<float> packed_frames;
 
-    if (direct_pcm_upload) {
+    if (use_resident) {
+        for (uint32_t x = 0; x < width; ++x) {
+            const int64_t col_center = static_cast<int64_t>(col_start + x) * step_samples;
+            for (uint32_t s = 0; s < coarse_subs; ++s) {
+                const int64_t center = (coarse_subs == 1u)
+                    ? col_center
+                    : (col_center + static_cast<int64_t>(std::llround(
+                          ((static_cast<double>(s) + 0.5) / static_cast<double>(coarse_subs) - 0.5) *
+                          static_cast<double>(step_samples))));
+                all_centers[x * coarse_subs + s] = static_cast<int32_t>(center);
+            }
+        }
+    } else if (direct_pcm_upload) {
         decoder.read_mono(span_first, span_samples, cfg.channel_mode, cfg.channel_index, full_pcm);
         if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
         for (uint32_t x = 0; x < width; ++x) {
@@ -177,9 +194,20 @@ DispatchResult run_morlet_direct_fft(
         ctx.dir_kern.key = dkey;
     }
 
-    const VkDeviceSize pcm_upload_bytes = direct_pcm_upload
-        ? (full_pcm.size() * sizeof(float))
-        : (static_cast<VkDeviceSize>(max_b_ffts) * n_fft * sizeof(float));
+    const GpuBuf* pcm_buf = nullptr;
+    size_t pcm_samples = full_pcm.size();
+    if (use_resident) {
+        pcm_buf = ctx.find_resident_pcm_locked(decoder, cfg, pcm_samples);
+        if (pcm_buf == nullptr) return DispatchResult::FallbackCpu;
+    } else {
+        pcm_buf = &ctx.bufs.oct[0];
+    }
+
+    const VkDeviceSize pcm_upload_bytes = use_resident
+        ? 0u
+        : (direct_pcm_upload
+               ? (full_pcm.size() * sizeof(float))
+               : (static_cast<VkDeviceSize>(max_b_ffts) * n_fft * sizeof(float)));
     const VkDeviceSize meta_bytes =
         ctx.dir_kern.tukey.size() * sizeof(float) + inv_e.size() * sizeof(float) +
         ctx.dir_kern.metas.size() * sizeof(MorletKernMetaGpu) + ctx.dir_kern.weights.size() * sizeof(float) +
@@ -187,7 +215,7 @@ DispatchResult run_morlet_direct_fft(
 
     ctx.ensure_staging_in(pcm_upload_bytes + meta_bytes);
     ctx.ensure_staging_out(out_bytes);
-    ctx.ensure_device_buf(ctx.bufs.oct[0], pcm_upload_bytes);
+    if (!use_resident) ctx.ensure_device_buf(ctx.bufs.oct[0], pcm_upload_bytes);
     ctx.ensure_device_buf(ctx.bufs.tukey, ctx.dir_kern.tukey.size() * sizeof(float));
     ctx.ensure_device_buf(ctx.bufs.inv_e, inv_e.size() * sizeof(float));
     ctx.ensure_device_buf(ctx.bufs.kern_meta, ctx.dir_kern.metas.size() * sizeof(MorletKernMetaGpu));
@@ -223,13 +251,13 @@ DispatchResult run_morlet_direct_fft(
             ctx.upload_buf(cmd, ctx.bufs.col_to_fft, chunk_col_to_fft.data(), chunk_col_to_fft.size() * sizeof(uint32_t), cur);
             if (direct_pcm_upload) {
                 ctx.upload_buf(cmd, ctx.bufs.oct[0], full_pcm.data(), full_pcm.size() * sizeof(float), cur);
-            } else {
+            } else if (!use_resident) {
                 ctx.upload_buf(cmd, ctx.bufs.starts, chunk_centers.data(), chunk_centers.size() * sizeof(int32_t), cur);
             }
             vkCmdFillBuffer(cmd, ctx.bufs.sq.buf, 0, grid_bytes, 0u);
             vkCmdFillBuffer(cmd, ctx.bufs.raw.buf, 0, grid_bytes, 0u);
         }
-        if (direct_pcm_upload) {
+        if (use_resident || direct_pcm_upload) {
             ctx.upload_buf(cmd, ctx.bufs.starts, all_centers.data() + col_base * coarse_subs, b_ffts * sizeof(int32_t), cur);
         } else {
             const float* chunk_src = packed_frames.data() + static_cast<size_t>(col_base * coarse_subs) * n_fft;
@@ -238,13 +266,13 @@ DispatchResult run_morlet_direct_fft(
         VulkanContext::barrier_compute(cmd);
 
         {
-            const uint32_t pcm_len_u = direct_pcm_upload
-                ? static_cast<uint32_t>(full_pcm.size())
+            const uint32_t pcm_len_u = (use_resident || direct_pcm_upload)
+                ? static_cast<uint32_t>(pcm_samples)
                 : (b_ffts * n_fft);
             struct MPc { uint32_t numFfts, nOct, halfN, pcmLen; } mpc{b_ffts, n_fft, half_fft, pcm_len_u};
             VkDescriptorSet ds = ctx.alloc_ds(
                 ctx.pipes.morlet_win,
-                {&ctx.bufs.oct[0], &ctx.bufs.starts, &ctx.bufs.tukey, &ctx.bufs.fft_0});
+                {pcm_buf, &ctx.bufs.starts, &ctx.bufs.tukey, &ctx.bufs.fft_0});
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.morlet_win.pipe);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.morlet_win.layout, 0, 1, &ds, 0, nullptr);
             vkCmdPushConstants(cmd, ctx.pipes.morlet_win.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(mpc), &mpc);
@@ -500,9 +528,15 @@ DispatchResult run_morlet(
 
     if (read_count > kMaxGpuPcmSamples) return DispatchResult::FallbackCpu;
 
-    std::vector<float> pcm;
-    decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, pcm);
+    size_t resident_samples = 0;
+    const bool use_resident = ctx.ensure_resident_pcm(decoder, cfg, is_cancelled, resident_samples);
     if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
+
+    std::vector<float> pcm;
+    if (!use_resident) {
+        decoder.read_mono(read_start, read_count, cfg.channel_mode, cfg.channel_index, pcm);
+        if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
+    }
 
     const std::vector<float> tukey = make_tukey_window_shared(n_oct, 0.25);
     const uint32_t virtual_width = width * sub_frames;
@@ -571,8 +605,15 @@ DispatchResult run_morlet(
     if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
     if (!ctx.ready()) return DispatchResult::FallbackCpu;
 
+    const GpuBuf* resident_buf = nullptr;
+    if (use_resident) {
+        resident_buf = ctx.find_resident_pcm_locked(decoder, cfg, resident_samples);
+        if (resident_buf == nullptr) return DispatchResult::FallbackCpu;
+    }
+
+    const size_t oct0_samples = use_resident ? read_count : pcm.size();
     const VkDeviceSize max_stg = std::max<VkDeviceSize>(
-        pcm.size() * sizeof(float) + tukey.size() * sizeof(float) + inv_e.size() * sizeof(float) + 256u,
+        (use_resident ? 0u : pcm.size() * sizeof(float)) + tukey.size() * sizeof(float) + inv_e.size() * sizeof(float) + 256u,
         max_unique_ffts * sizeof(int32_t) + max_col_to_fft * sizeof(uint32_t) +
             max_kern_metas * sizeof(MorletKernMetaGpu) + 2u * max_kern_w * sizeof(float) + 512u);
 
@@ -593,18 +634,37 @@ DispatchResult run_morlet(
     ctx.ensure_device_buf(ctx.bufs.fft_0, static_cast<VkDeviceSize>(max_fft_batch) * (n_oct + 2u) * sizeof(float));
 
     std::vector<uint32_t> oct_lens(num_octaves);
-    oct_lens[0] = static_cast<uint32_t>(pcm.size());
-    ctx.ensure_device_buf(ctx.bufs.oct[0], pcm.size() * sizeof(float));
+    oct_lens[0] = static_cast<uint32_t>(oct0_samples);
+    ctx.ensure_device_buf(ctx.bufs.oct[0], oct0_samples * sizeof(float));
     for (uint32_t o = 1; o < num_octaves; ++o) {
         oct_lens[o] = (oct_lens[o - 1] + 1u) / 2u;
         ctx.ensure_device_buf(ctx.bufs.oct[o], static_cast<VkDeviceSize>(oct_lens[o]) * sizeof(float));
     }
 
-    // Step A: upload PCM + tukey + inv_e, clear grids, run GPU 31-tap FIR octave decimation pyramid
+    // Step A: populate oct[0] (VRAM-to-VRAM copy if resident, else PCIe upload), upload tukey + inv_e,
+    // clear grids, and run GPU 31-tap FIR octave decimation pyramid.
     {
         VkCommandBuffer cmd = ctx.begin_cmd();
         VkDeviceSize cur = 0;
-        ctx.upload_buf(cmd, ctx.bufs.oct[0], pcm.data(), pcm.size() * sizeof(float), cur);
+        if (use_resident && resident_buf != nullptr) {
+            const int64_t res_n = static_cast<int64_t>(resident_samples);
+            const int64_t req_end = read_start + static_cast<int64_t>(oct0_samples);
+            const int64_t ov_beg = std::max<int64_t>(0, read_start);
+            const int64_t ov_end = std::min<int64_t>(res_n, req_end);
+            if (ov_beg > read_start || ov_end < req_end) {
+                vkCmdFillBuffer(cmd, ctx.bufs.oct[0].buf, 0, oct0_samples * sizeof(float), 0u);
+                VulkanContext::barrier_compute(cmd);
+            }
+            if (ov_end > ov_beg) {
+                VkBufferCopy cp{};
+                cp.srcOffset = static_cast<VkDeviceSize>(ov_beg) * sizeof(float);
+                cp.dstOffset = static_cast<VkDeviceSize>(ov_beg - read_start) * sizeof(float);
+                cp.size = static_cast<VkDeviceSize>(ov_end - ov_beg) * sizeof(float);
+                vkCmdCopyBuffer(cmd, resident_buf->buf, ctx.bufs.oct[0].buf, 1, &cp);
+            }
+        } else {
+            ctx.upload_buf(cmd, ctx.bufs.oct[0], pcm.data(), pcm.size() * sizeof(float), cur);
+        }
         ctx.upload_buf(cmd, ctx.bufs.tukey, tukey.data(), tukey.size() * sizeof(float), cur);
         ctx.upload_buf(cmd, ctx.bufs.inv_e, inv_e.data(), inv_e.size() * sizeof(float), cur);
         vkCmdFillBuffer(cmd, ctx.bufs.sq.buf, 0, grid_bytes, 0u);
