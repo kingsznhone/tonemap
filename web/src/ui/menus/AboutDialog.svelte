@@ -82,7 +82,7 @@
   id="about-dialog"
   {...{ closedby: "any" } as Record<string, string>}
   aria-labelledby="about-title"
-  class="m-auto w-[min(92vw,440px)] p-0 rounded-xl border border-slate-400/25 bg-[#121621] text-slate-100 shadow-2xl overflow-hidden"
+  class="m-auto w-[min(92vw,440px)] max-h-[90vh] p-0 rounded-xl border border-slate-400/25 bg-[#121621] text-slate-100 shadow-2xl overflow-y-auto scroller"
 >
   <div class="p-5">
     <!-- Brand Header -->

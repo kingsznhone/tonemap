@@ -150,8 +150,10 @@ test("parsePrefsJson validates bounds, preserves stereo_pan, and resets isolated
       sliceTilt: 6,
       sliceLiveMode: "lr",
       loopEnabled: true,
-      volumePct: 80,
+      volumePct: 190,
       volumeUnit: "db",
+      clickAutoPlay: false,
+      showSlicePeakPin: false,
       bandpassSlopeDb: 48,
       meterFollowChannel: false,
       meterRangeDb: 96,
@@ -164,8 +166,10 @@ test("parsePrefsJson validates bounds, preserves stereo_pan, and resets isolated
   assert.equal(restored.sliceTilt, 6);
   assert.equal(restored.sliceLiveMode, "lr");
   assert.equal(restored.loopEnabled, true);
-  assert.equal(restored.volumePct, 80);
+  assert.equal(restored.volumePct, 190);
   assert.equal(restored.volumeUnit, "db");
+  assert.equal(restored.clickAutoPlay, false);
+  assert.equal(restored.showSlicePeakPin, false);
   assert.equal(restored.bandpassSlopeDb, 48);
   assert.equal(restored.meterFollowChannel, false);
   assert.equal(restored.meterRangeDb, 96);
@@ -200,9 +204,12 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
   let harmonics = 0;
   let harmonicSnaps = 0;
   let harmonicPins = 0;
+  let grids = 0;
   let stereoPans = 0;
   const channels = [];
   const pans = [];
+  const freqPans = [];
+  const seeks = [];
   const noop = () => {};
   const handler = createShortcutHandler({
     onEscape: () => false,
@@ -227,6 +234,12 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
     onPanTime: (f) => {
       pans.push(f);
     },
+    onPanFreq: (f) => {
+      freqPans.push(f);
+    },
+    onSeekDelta: (d) => {
+      seeks.push(d);
+    },
     onToggleHarmonics: () => {
       harmonics++;
     },
@@ -235,6 +248,9 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
     },
     onPinHarmonics: () => {
       harmonicPins++;
+    },
+    onToggleGrid: () => {
+      grids++;
     },
     onZoomTime: noop,
     onZoomFreq: () => {
@@ -373,7 +389,35 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
   assert.equal(exports, 1);
   assert.equal(channels.length, 5);
 
-  // Left/Right arrows pan timeline (Shift = fine nudge)
+  // Ctrl+Arrows pan 2D view (+Shift fine); bare Left/Right seek audio (±5s, +Shift ±1s)
+  for (const [key, shiftKey] of [
+    ["ArrowLeft", false],
+    ["ArrowRight", false],
+    ["ArrowLeft", true],
+    ["ArrowRight", true],
+    ["ArrowUp", false],
+    ["ArrowDown", false],
+    ["ArrowUp", true],
+    ["ArrowDown", true],
+  ]) {
+    prevented = false;
+    handler({
+      target: null,
+      ctrlKey: true,
+      metaKey: false,
+      altKey: false,
+      shiftKey,
+      key,
+      code: key,
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    assert.equal(prevented, true);
+  }
+  assert.deepEqual(pans, [-0.15, 0.15, -0.03, 0.03]);
+  assert.deepEqual(freqPans, [0.15, -0.15, 0.03, -0.03]);
+
   for (const [key, shiftKey] of [
     ["ArrowLeft", false],
     ["ArrowRight", false],
@@ -395,7 +439,7 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
     });
     assert.equal(prevented, true);
   }
-  assert.deepEqual(pans, [-0.18, 0.18, -0.05, 0.05]);
+  assert.deepEqual(seeks, [-5, 5, -1, 1]);
 
   // H = toggle harmonics, Ctrl+H = toggle semitone snap, Shift+H = pin harmonic ruler
   handler({
@@ -431,4 +475,36 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
   assert.equal(harmonics, 1);
   assert.equal(harmonicSnaps, 1);
   assert.equal(harmonicPins, 1);
+
+  // G toggles coordinate grid; bare Alt calls preventDefault to avoid WebView2 menu-focus trap
+  prevented = false;
+  handler({
+    target: null,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    key: "g",
+    code: "KeyG",
+    preventDefault: () => {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, true);
+  assert.equal(grids, 1);
+
+  prevented = false;
+  handler({
+    target: null,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: true,
+    shiftKey: false,
+    key: "Alt",
+    code: "AltLeft",
+    preventDefault: () => {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, true);
 });

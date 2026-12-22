@@ -41,17 +41,7 @@
     }
   });
 
-  const badgeText = $derived(
-    isReassigned2d
-      ? i18n.t("mode.reassigned2d.badge")
-      : isWaveletFamily
-        ? i18n.t("mode.wavelet.badge")
-        : isMultiRes
-          ? i18n.t("mode.multires.badge")
-          : isAdaptive
-            ? i18n.t("mode.stftAuto.badge")
-            : i18n.t("mode.stft.badge"),
-  );
+  const badgeText = $derived(isWaveletFamily ? i18n.t("mode.wavelet.badge") : i18n.t("mode.stft.badge"));
 
   const displayWin = $derived(isAdaptive ? activeWindowSize || stft.windowSize : stft.windowSize);
   const bandLo = $derived(Math.min(displayWin * 2, MAX_WINDOW_SIZE));
@@ -114,15 +104,9 @@
       {#snippet badge()}
         <span
           class={`text-[11px] font-semibold px-2 py-0.5 rounded border ${
-            isReassigned2d
+            isWaveletFamily
               ? "border-violet-400/55 bg-violet-500/20 text-violet-200"
-              : isWaveletFamily
-                ? "border-sky-400/45 bg-sky-400/15 text-sky-200"
-                : isMultiRes
-                  ? "border-emerald-400/45 bg-emerald-400/15 text-emerald-200"
-                  : isAdaptive
-                    ? "border-cyan-400/45 bg-cyan-400/15 text-cyan-200"
-                    : "border-slate-400/20 bg-elevated text-slate-400"
+              : "border-sky-400/45 bg-sky-400/15 text-sky-200"
           }`}
         >
           {badgeText}

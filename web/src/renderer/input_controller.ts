@@ -12,13 +12,17 @@ interface InputHost {
   onPointerHover(plotX: number, plotY: number): void;
   onPointerLeave(): void;
   onSeekClick(timeSec: number): void;
-  onSelectionMovePreview(box: SelectionBox): void;
-  onLoopBandSelect(box: SelectionBox): void;
+  onShiftClick?(freqHz: number): void;
+  onSelectionMovePreview(box: SelectionBox, immediate?: boolean): void;
+  onLoopBandSelect(box: SelectionBox, isEdit: boolean): void;
   onRightClick(clientX: number, clientY: number, plotX: number, plotY: number): void;
   onZoomToSelection(): void;
-  onResetZoom(): void;
+  onResetTimeZoom(): void;
+  onResetFreqZoom(): void;
   onDirty(): void;
 }
+
+type SelectionHit = "none" | "move" | "n" | "s" | "e" | "w" | "nw" | "ne" | "sw" | "se";
 
 /**
  * Handles all mouse/pointer/wheel gestures on the spectrogram & axis canvases.
@@ -28,8 +32,16 @@ export class InputController {
   private readonly host: InputHost;
 
   private dragMode:
-    "none" | "pan" | "pan_time" | "pan_freq" | "box_zoom" | "loop_band" | "time_select" | "move_selection" =
-    "none";
+    | "none"
+    | "pan"
+    | "pan_time"
+    | "pan_freq"
+    | "box_zoom"
+    | "loop_band"
+    | "time_select"
+    | "move_selection"
+    | "resize_selection" = "none";
+  private resizeHandle: SelectionHit = "none";
   private dragStartX = 0;
   private dragStartY = 0;
   private dragCurX = 0;
@@ -52,6 +64,7 @@ export class InputController {
     startY: 0,
     curX: 0,
     curY: 0,
+    editSelection: null,
   };
 
   constructor(overlay: HTMLCanvasElement, host: InputHost) {
@@ -62,10 +75,11 @@ export class InputController {
 
   cancelActiveDrag(): boolean {
     if (this.dragMode === "none") return false;
-    if (this.dragMode === "move_selection" && this.moveOrigSel) {
-      this.host.onSelectionMovePreview(this.moveOrigSel);
+    if ((this.dragMode === "move_selection" || this.dragMode === "resize_selection") && this.moveOrigSel) {
+      this.host.onSelectionMovePreview(this.moveOrigSel, true);
     }
     this.dragMode = "none";
+    this.resizeHandle = "none";
     this.moveOrigSel = null;
     this.moveCurSel = null;
     this.dragMoved = false;
@@ -84,12 +98,91 @@ export class InputController {
     this.dragVisual.startY = this.dragStartY;
     this.dragVisual.curX = this.dragCurX;
     this.dragVisual.curY = this.dragCurY;
+    this.dragVisual.editSelection =
+      this.dragMoved &&
+      (this.dragMode === "move_selection" || this.dragMode === "resize_selection") &&
+      this.moveCurSel
+        ? this.moveCurSel
+        : null;
   }
 
-  private isInsideSelection(sel: SelectionBox, t: number, hz: number): boolean {
-    if (t < sel.t0 || t > sel.t1) return false;
-    if (!sel.hasFreqBand) return true;
-    return hz >= sel.f0 && hz <= sel.f1;
+  private hitTestSelection(sel: SelectionBox, mx: number, my: number, plot: PlotRect): SelectionHit {
+    const vp = this.host.getViewport();
+    const x0 = vp.timeToPlotX(sel.t0, plot.w);
+    const x1 = vp.timeToPlotX(sel.t1, plot.w);
+    const y0 = sel.hasFreqBand ? vp.freqToPlotY(sel.f1, plot.h) : 0;
+    const y1 = sel.hasFreqBand ? vp.freqToPlotY(sel.f0, plot.h) : plot.h;
+    const pad = 8;
+
+    if (mx < x0 - pad || mx > x1 + pad || my < y0 - pad || my > y1 + pad) {
+      return "none";
+    }
+    const nearW = Math.abs(mx - x0) <= pad;
+    const nearE = Math.abs(mx - x1) <= pad;
+    const nearN = sel.hasFreqBand && Math.abs(my - y0) <= pad;
+    const nearS = sel.hasFreqBand && Math.abs(my - y1) <= pad;
+
+    if (nearN && nearW) return "nw";
+    if (nearN && nearE) return "ne";
+    if (nearS && nearW) return "sw";
+    if (nearS && nearE) return "se";
+    if (nearN) return "n";
+    if (nearS) return "s";
+    if (nearW) return "w";
+    if (nearE) return "e";
+    if (mx >= x0 && mx <= x1 && my >= y0 && my <= y1) return "move";
+    return "none";
+  }
+
+  private static cursorForHit(hit: SelectionHit): string {
+    switch (hit) {
+      case "nw":
+      case "se":
+        return "nwse-resize";
+      case "ne":
+      case "sw":
+        return "nesw-resize";
+      case "n":
+      case "s":
+        return "ns-resize";
+      case "e":
+      case "w":
+        return "ew-resize";
+      case "move":
+        return "grab";
+      default:
+        return "crosshair";
+    }
+  }
+
+  private computeResizedSelection(curT: number, curHz: number): SelectionBox | null {
+    const orig = this.moveOrigSel;
+    if (!orig) return null;
+    const vp = this.host.getViewport();
+    const h = this.resizeHandle;
+    const minDt = 0.015;
+    const minDf = 20;
+
+    let t0 = orig.t0;
+    let t1 = orig.t1;
+    let f0 = orig.f0;
+    let f1 = orig.f1;
+
+    if (h === "w" || h === "nw" || h === "sw") {
+      t0 = Math.max(0, Math.min(orig.t1 - minDt, curT));
+    }
+    if (h === "e" || h === "ne" || h === "se") {
+      t1 = Math.min(vp.durationSec, Math.max(orig.t0 + minDt, curT));
+    }
+    if (orig.hasFreqBand) {
+      if (h === "n" || h === "nw" || h === "ne") {
+        f1 = Math.min(vp.nyquistHz, Math.max(orig.f0 + minDf, curHz));
+      }
+      if (h === "s" || h === "sw" || h === "se") {
+        f0 = Math.max(20, Math.min(orig.f1 - minDf, curHz));
+      }
+    }
+    return { t0, t1, f0, f1, hasFreqBand: orig.hasFreqBand };
   }
 
   private computeMovedSelection(curT: number, curHz: number): SelectionBox | null {
@@ -129,6 +222,10 @@ export class InputController {
       this.overlay.style.cursor = "grabbing";
       return;
     }
+    if (this.dragMode === "resize_selection") {
+      this.overlay.style.cursor = InputController.cursorForHit(this.resizeHandle);
+      return;
+    }
     if (!this.host.hasDocument()) {
       this.overlay.style.cursor = "crosshair";
       return;
@@ -146,9 +243,9 @@ export class InputController {
     if (altOrCtrl && mx >= 0 && mx <= plot.w && my >= 0 && my <= plot.h) {
       const sel = this.host.getActiveSelection();
       if (sel) {
-        const vp = this.host.getViewport();
-        if (this.isInsideSelection(sel, vp.plotXToTime(mx, plot.w), vp.screenYToFreq(my, plot.h))) {
-          this.overlay.style.cursor = "grab";
+        const hit = this.hitTestSelection(sel, mx, my, plot);
+        if (hit !== "none") {
+          this.overlay.style.cursor = InputController.cursorForHit(hit);
           return;
         }
       }
@@ -228,8 +325,10 @@ export class InputController {
         const sel = this.host.getActiveSelection();
         const clickT = vp.plotXToTime(mx, plot.w);
         const clickHz = vp.screenYToFreq(my, plot.h);
-        if (sel && this.isInsideSelection(sel, clickT, clickHz)) {
-          this.dragMode = "move_selection";
+        const hit = sel ? this.hitTestSelection(sel, mx, my, plot) : "none";
+        if (sel && hit !== "none") {
+          this.dragMode = hit === "move" ? "move_selection" : "resize_selection";
+          this.resizeHandle = hit;
           this.moveOrigSel = { ...sel };
           this.moveCurSel = { ...sel };
           this.moveStartTime = clickT;
@@ -305,15 +404,18 @@ export class InputController {
                 plot.h,
               );
             this.host.onViewportChanged();
-          } else if (this.dragMode === "move_selection") {
+          } else if (this.dragMode === "move_selection" || this.dragMode === "resize_selection") {
             const vp = this.host.getViewport();
-            const movedBox = this.computeMovedSelection(
-              vp.plotXToTime(this.dragCurX, plot.w),
-              vp.screenYToFreq(this.dragCurY, plot.h),
-            );
-            if (movedBox) {
-              this.moveCurSel = movedBox;
-              this.host.onSelectionMovePreview(movedBox);
+            const curT = vp.plotXToTime(this.dragCurX, plot.w);
+            const curHz = vp.screenYToFreq(this.dragCurY, plot.h);
+            const nextBox =
+              this.dragMode === "move_selection"
+                ? this.computeMovedSelection(curT, curHz)
+                : this.computeResizedSelection(curT, curHz);
+            if (nextBox) {
+              this.moveCurSel = nextBox;
+              this.syncDragVisual();
+              this.host.onSelectionMovePreview(nextBox);
             }
           }
         }
@@ -343,6 +445,7 @@ export class InputController {
       const moved = this.dragMoved;
       const movedSelection = this.moveCurSel;
       this.dragMode = "none";
+      this.resizeHandle = "none";
       this.moveOrigSel = null;
       this.moveCurSel = null;
       this.dragMoved = false;
@@ -361,8 +464,13 @@ export class InputController {
         return;
       }
 
-      if (moved && mode === "move_selection" && movedSelection) {
-        this.host.onLoopBandSelect(movedSelection);
+      if (!moved && mode === "box_zoom") {
+        this.host.onShiftClick?.(vp.screenYToFreq(this.dragStartY, plot.h));
+        return;
+      }
+
+      if (moved && (mode === "move_selection" || mode === "resize_selection") && movedSelection) {
+        this.host.onLoopBandSelect(movedSelection, true);
         this.host.onDirty();
         return;
       }
@@ -373,7 +481,7 @@ export class InputController {
         if (x1 - x0 > 6) {
           const t0 = vp.plotXToTime(x0, plot.w);
           const t1 = vp.plotXToTime(x1, plot.w);
-          this.host.onLoopBandSelect({ t0, t1, f0: 0, f1: vp.nyquistHz, hasFreqBand: false });
+          this.host.onLoopBandSelect({ t0, t1, f0: 0, f1: vp.nyquistHz, hasFreqBand: false }, false);
         }
         this.host.onDirty();
         return;
@@ -397,7 +505,7 @@ export class InputController {
             vp.clamp();
             this.host.onViewportChanged();
           } else {
-            this.host.onLoopBandSelect({ t0, t1, f0: fLo, f1: fHi, hasFreqBand: true });
+            this.host.onLoopBandSelect({ t0, t1, f0: fLo, f1: fHi, hasFreqBand: true }, false);
           }
         }
       }
@@ -406,31 +514,39 @@ export class InputController {
 
     el.addEventListener("pointerleave", () => this.host.onPointerLeave());
     el.addEventListener("dblclick", (ev: MouseEvent) => {
+      if (!this.host.hasDocument()) return;
+      const rect = el.getBoundingClientRect();
+      const plot = this.host.getPlotRect();
+      const mx = ev.clientX - rect.left - plot.x;
+      const my = ev.clientY - rect.top - plot.y;
+
+      // Double-clicking an axis resets only that axis (full 2D reset lives on the Overview strip / 0 key)
+      if (mx < 0 && mx >= -plot.x && my >= 0 && my <= plot.h) {
+        this.host.onResetFreqZoom();
+        return;
+      }
+      if (my > plot.h && mx >= 0 && mx <= plot.w) {
+        this.host.onResetTimeZoom();
+        return;
+      }
+
       const sel = this.host.getActiveSelection();
-      if (sel && this.host.hasDocument()) {
-        const rect = el.getBoundingClientRect();
-        const plot = this.host.getPlotRect();
-        const mx = ev.clientX - rect.left - plot.x;
-        const my = ev.clientY - rect.top - plot.y;
+      if (sel && mx >= 0 && mx <= plot.w && my >= 0 && my <= plot.h) {
         const vp = this.host.getViewport();
-        if (mx >= 0 && mx <= plot.w && my >= 0 && my <= plot.h) {
-          const x0 = vp.timeToPlotX(sel.t0, plot.w);
-          const x1 = vp.timeToPlotX(sel.t1, plot.w);
-          const pad = 10;
-          const inX = mx >= Math.min(x0, x1) - pad && mx <= Math.max(x0, x1) + pad;
-          let inY = true;
-          if (sel.hasFreqBand) {
-            const y0 = vp.freqToPlotY(sel.f1, plot.h);
-            const y1 = vp.freqToPlotY(sel.f0, plot.h);
-            inY = my >= Math.min(y0, y1) - pad && my <= Math.max(y0, y1) + pad;
-          }
-          if (inX && inY) {
-            this.host.onZoomToSelection();
-            return;
-          }
+        const x0 = vp.timeToPlotX(sel.t0, plot.w);
+        const x1 = vp.timeToPlotX(sel.t1, plot.w);
+        const pad = 10;
+        const inX = mx >= Math.min(x0, x1) - pad && mx <= Math.max(x0, x1) + pad;
+        let inY = true;
+        if (sel.hasFreqBand) {
+          const y0 = vp.freqToPlotY(sel.f1, plot.h);
+          const y1 = vp.freqToPlotY(sel.f0, plot.h);
+          inY = my >= Math.min(y0, y1) - pad && my <= Math.max(y0, y1) + pad;
+        }
+        if (inX && inY) {
+          this.host.onZoomToSelection();
         }
       }
-      this.host.onResetZoom();
     });
     el.addEventListener("contextmenu", (ev: MouseEvent) => ev.preventDefault());
   }

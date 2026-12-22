@@ -39,6 +39,7 @@
     collapsedPanels: CollapsedPanels;
     volumePct: number;
     volumeUnit: VolumeUnit;
+    clickAutoPlay: boolean;
     bandpassSlopeDb: BandpassSlopeDb;
     soloBox: SelectionBox | null;
     getSampleTime: () => number;
@@ -54,6 +55,7 @@
     onJumpClip: (delta: -1 | 1) => void;
     onVolumeChange: (pct: number) => void;
     onToggleVolumeUnit: () => void;
+    onToggleClickAutoPlay: () => void;
     onSetBandpassSlope: (slope: BandpassSlopeDb) => void;
     onExitSolo: () => void;
   }
@@ -77,6 +79,7 @@
     collapsedPanels,
     volumePct,
     volumeUnit,
+    clickAutoPlay,
     bandpassSlopeDb,
     soloBox,
     getSampleTime,
@@ -90,6 +93,7 @@
     onJumpClip,
     onVolumeChange,
     onToggleVolumeUnit,
+    onToggleClickAutoPlay,
     onSetBandpassSlope,
     onExitSolo,
   }: Props = $props();
@@ -140,11 +144,13 @@
     collapsed={collapsedPanels.playback}
     {volumePct}
     {volumeUnit}
+    {clickAutoPlay}
     {bandpassSlopeDb}
     {soloBox}
     onToggleCollapse={() => onTogglePanelCollapse("playback")}
     {onVolumeChange}
     {onToggleVolumeUnit}
+    {onToggleClickAutoPlay}
     {onSetBandpassSlope}
     {onExitSolo}
   />

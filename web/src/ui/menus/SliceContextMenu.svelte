@@ -18,6 +18,7 @@
     showSide: boolean;
     showLeft: boolean;
     showRight: boolean;
+    showPeakPin: boolean;
     tilt: SliceTilt;
     frozen: boolean;
     onSetLiveMode: (mode: SliceLiveMode) => void;
@@ -27,6 +28,7 @@
     onToggleSide: () => void;
     onToggleLeft: () => void;
     onToggleRight: () => void;
+    onTogglePeakPin: () => void;
     onSetTilt: (tilt: SliceTilt) => void;
     onToggleFreeze: () => void;
   }
@@ -43,6 +45,7 @@
     showSide,
     showLeft,
     showRight,
+    showPeakPin,
     tilt,
     frozen,
     onSetLiveMode,
@@ -52,6 +55,7 @@
     onToggleSide,
     onToggleLeft,
     onToggleRight,
+    onTogglePeakPin,
     onSetTilt,
     onToggleFreeze,
   }: Props = $props();
@@ -63,7 +67,7 @@
     if (!menuEl || !anchorEl) return;
 
     const menuW = 216;
-    const menuH = 405;
+    const menuH = 440;
     const left = Math.max(8, Math.min(clientX, window.innerWidth - menuW - 8));
     const top = Math.max(8, Math.min(clientY, window.innerHeight - menuH - 8));
 
@@ -297,6 +301,19 @@
     </div>
 
     <div role="separator" class={sepCls}></div>
+
+    <button
+      type="button"
+      role="menuitemcheckbox"
+      aria-checked={showPeakPin}
+      class={itemCls}
+      onclick={onTogglePeakPin}
+    >
+      <span>{i18n.t("slice.peakPin")}</span>
+      <span class={`font-mono text-[11px] ${showPeakPin ? "text-amber-300" : "text-slate-500"}`}>
+        {showPeakPin ? "✓" : ""}
+      </span>
+    </button>
 
     <button
       type="button"

@@ -84,6 +84,7 @@
   let showSliceSide = $state(initialPrefs.showSliceSide);
   let showSliceLeft = $state(initialPrefs.showSliceLeft);
   let showSliceRight = $state(initialPrefs.showSliceRight);
+  let showSlicePeakPin = $state(initialPrefs.showSlicePeakPin);
   let sliceLiveMode = $state<SliceLiveMode>(initialPrefs.sliceLiveMode);
   let showOverview = $state(initialPrefs.showOverview);
   let overviewMode = $state<OverviewMode>(initialPrefs.overviewMode);
@@ -93,9 +94,13 @@
   let clipIdx = $state(-1);
   let showSlice = $state(initialPrefs.showSlice);
   let showInspector = $state(initialPrefs.showInspector);
+  let inspectorAutoHidden = false;
+  let lastWindowWidth = typeof window !== "undefined" ? window.innerWidth : 1440;
+  const INSPECTOR_AUTO_HIDE_PX = 960;
   let collapsedPanels = $state<CollapsedPanels>({ ...initialPrefs.collapsedPanels });
   let volumePct = $state(initialPrefs.volumePct);
   let volumeUnit = $state<VolumeUnit>(initialPrefs.volumeUnit);
+  let clickAutoPlay = $state(initialPrefs.clickAutoPlay);
   let bandpassSlopeDb = $state<BandpassSlopeDb>(initialPrefs.bandpassSlopeDb);
   let meterFollowChannel = $state(initialPrefs.meterFollowChannel);
   let meterRangeDb = $state<MeterRangeDb>(initialPrefs.meterRangeDb);
@@ -209,7 +214,7 @@
       overviewMode,
       showOverviewClips,
       showSlice,
-      showInspector,
+      showInspector: showInspector || inspectorAutoHidden,
       collapsedPanels: { ...collapsedPanels },
       showEnvelope,
       showSlicePeak,
@@ -217,10 +222,12 @@
       showSliceSide,
       showSliceLeft,
       showSliceRight,
+      showSlicePeakPin,
       sliceLiveMode,
       sliceTilt,
       volumePct,
       volumeUnit,
+      clickAutoPlay,
       bandpassSlopeDb,
       meterFollowChannel,
       meterRangeDb,
@@ -291,6 +298,7 @@
     const reqSeq = ++openReqSeq;
     ++configReqSeq;
     ++playbackReqSeq;
+    pendingSeekSec = null;
     openingDocId = null;
     pendingMetricsByDoc.clear();
     pendingProgressByDoc.clear();
@@ -380,6 +388,7 @@
     ++openReqSeq;
     ++configReqSeq;
     ++playbackReqSeq;
+    pendingSeekSec = null;
     openingDocId = null;
     pendingMetricsByDoc.clear();
     pendingProgressByDoc.clear();
@@ -472,11 +481,16 @@
   }
 
   let playbackReqSeq = 0;
+  let pendingSeekSec: number | null = null;
+  let lastLiveBpMs = 0;
+  let lastLiveBpF0 = -1;
+  let lastLiveBpF1 = -1;
 
   function playOrSeek(timeSec?: number): void {
     if (!activeDoc || isDemoMode) return;
     const docId = activeDoc.docId;
     const seq = ++playbackReqSeq;
+    pendingSeekSec = null;
     const loopRange: [number, number] | null = soloBox ? [soloBox.t0, soloBox.t1] : null;
     // Always invoke playback.play so clicking anywhere after natural EOF reliably resumes audio!
     void client.play(docId, timeSec, loopRange, loopEnabled).then((a) => {
@@ -484,6 +498,46 @@
       playing = a.playing;
       renderer?.setPlaybackAnchor(a);
     });
+  }
+
+  function seekOnly(timeSec: number): void {
+    if (!activeDoc) return;
+    let t = Math.max(0, Math.min(activeDoc.durationSec, timeSec));
+    if (soloBox && loopEnabled && (t < soloBox.t0 || t >= soloBox.t1)) {
+      t = soloBox.t0;
+    }
+    renderer?.setPlayheadTime(t);
+    pendingSeekSec = t;
+    if (!isDemoMode && client.isNativeHost) {
+      const docId = activeDoc.docId;
+      void client.seek(docId, t).catch(() => {});
+    }
+  }
+
+  function handleSeekAction(timeSec: number): void {
+    if (!activeDoc) return;
+    if (playing || clickAutoPlay) {
+      playOrSeek(timeSec);
+    } else {
+      seekOnly(timeSec);
+    }
+  }
+
+  function seekByDelta(deltaSec: number): void {
+    if (!activeDoc || !renderer) return;
+    const cur = renderer.getPlayheadTime();
+    let target = cur + deltaSec;
+    if (soloBox && loopEnabled && soloBox.t1 > soloBox.t0) {
+      const span = soloBox.t1 - soloBox.t0;
+      target = soloBox.t0 + ((((target - soloBox.t0) % span) + span) % span);
+    } else {
+      target = Math.max(0, Math.min(activeDoc.durationSec, target));
+    }
+    if (playing) {
+      playOrSeek(target);
+    } else {
+      seekOnly(target);
+    }
   }
 
   function toggleOverviewClips(): void {
@@ -514,7 +568,9 @@
       playing = a.playing;
       renderer?.setPlaybackAnchor(a);
     } else {
-      playOrSeek(undefined);
+      const startT = pendingSeekSec ?? undefined;
+      pendingSeekSec = null;
+      playOrSeek(startT);
     }
   }
 
@@ -545,9 +601,19 @@
     }
   }
 
+  let harmonicsBeforePin: boolean | null = null;
+
+  function toggleGrid(): void {
+    showGrid = !showGrid;
+    renderer?.updateParams({ showGrid });
+  }
+
   function toggleHarmonics(): void {
     showHarmonics = !showHarmonics;
-    if (!showHarmonics) pinnedHarmonicHz = null;
+    if (!showHarmonics) {
+      pinnedHarmonicHz = null;
+      harmonicsBeforePin = null;
+    }
     renderer?.updateParams({ showHarmonics });
     liveMessage = i18n.t(showHarmonics ? "status.harmonicsOn" : "status.harmonicsOff");
   }
@@ -563,12 +629,24 @@
 
   function pinHarmonic(explicitHz?: number): void {
     if (!activeDoc || !renderer) return;
+    const wasPinned = pinnedHarmonicHz !== null;
+    if (!wasPinned) {
+      harmonicsBeforePin = showHarmonics;
+    }
     if (!showHarmonics) {
       showHarmonics = true;
       renderer.updateParams({ showHarmonics: true });
     }
     const pinned = renderer.togglePinHarmonic(explicitHz);
     pinnedHarmonicHz = pinned;
+    if (pinned === null && harmonicsBeforePin !== null) {
+      const restore = harmonicsBeforePin;
+      harmonicsBeforePin = null;
+      if (showHarmonics !== restore) {
+        showHarmonics = restore;
+        renderer.updateParams({ showHarmonics: restore });
+      }
+    }
     liveMessage =
       pinned !== null
         ? i18n.t("status.harmonicPinned", { freq: formatFreqHz(pinned) })
@@ -578,6 +656,14 @@
   function clearPinnedHarmonic(): void {
     if (renderer?.clearPinnedHarmonic()) {
       pinnedHarmonicHz = null;
+      if (harmonicsBeforePin !== null) {
+        const restore = harmonicsBeforePin;
+        harmonicsBeforePin = null;
+        if (showHarmonics !== restore) {
+          showHarmonics = restore;
+          renderer.updateParams({ showHarmonics: restore });
+        }
+      }
       liveMessage = i18n.t("status.harmonicUnpinned");
     }
   }
@@ -655,6 +741,11 @@
     syncSliceCurves();
   }
 
+  function toggleSlicePeakPin(): void {
+    showSlicePeakPin = !showSlicePeakPin;
+    renderer?.updateParams({ showSlicePeakPin });
+  }
+
   function setSliceLiveMode(mode: SliceLiveMode): void {
     sliceLiveMode = mode;
     renderer?.updateParams({ sliceLiveMode: mode });
@@ -717,7 +808,7 @@
     }
   }
 
-  function handleOverviewClickAt(clientX: number): void {
+  function handleOverviewClickAt(clientX: number, ctrlKey: boolean): void {
     if (!renderer) return;
     const hit = renderer.hitTestOverview(clientX);
     if (!hit) return;
@@ -734,8 +825,11 @@
       }
     } else if (renderer.isTimeZoomed()) {
       renderer.panOverviewToClientX(clientX);
+      if (ctrlKey) {
+        handleSeekAction(hit.timeSec);
+      }
     } else {
-      playOrSeek(hit.timeSec);
+      handleSeekAction(hit.timeSec);
     }
   }
 
@@ -854,15 +948,29 @@
             inflightCount: d.inflightCount,
           };
         },
-        onSeekClick: (tSec) => playOrSeek(tSec),
-        onLoopBandSelect: (box) => {
-          if (!activeDoc) return;
-          const hadSelection = soloBox !== null;
-          soloBox = box;
-          if (!hadSelection) {
-            loopEnabled = true;
-            renderer?.setLoopEnabled(true);
+        onSeekClick: (tSec) => handleSeekAction(tSec),
+        onShiftClick: (freqHz) => {
+          if (showHarmonics && freqHz >= 20) {
+            pinHarmonic(freqHz);
           }
+        },
+        onSelectionPreview: (box, immediate) => {
+          if (!activeDoc) return;
+          soloBox = box;
+          if (!isDemoMode && box.hasFreqBand) {
+            const nowMs = performance.now();
+            const freqMoved = Math.abs(box.f0 - lastLiveBpF0) > 0.5 || Math.abs(box.f1 - lastLiveBpF1) > 0.5;
+            if (immediate || (playing && freqMoved && nowMs - lastLiveBpMs >= 30)) {
+              lastLiveBpMs = nowMs;
+              lastLiveBpF0 = box.f0;
+              lastLiveBpF1 = box.f1;
+              void client.setBandpass(activeDoc.docId, true, box.f0, box.f1, bandpassSlopeDb).catch(() => {});
+            }
+          }
+        },
+        onLoopBandSelect: (box, isEdit) => {
+          if (!activeDoc) return;
+          soloBox = box;
           liveMessage = box.hasFreqBand
             ? i18n.t("status.bandpassAnnounce", {
                 f0: formatFreqHz(box.f0),
@@ -874,18 +982,36 @@
               });
           if (!isDemoMode) {
             const docId = activeDoc.docId;
-            const seq = ++playbackReqSeq;
             if (box.hasFreqBand) {
+              lastLiveBpF0 = box.f0;
+              lastLiveBpF1 = box.f1;
               void client.setBandpass(docId, true, box.f0, box.f1, bandpassSlopeDb).catch(() => {});
             } else {
+              lastLiveBpF0 = -1;
+              lastLiveBpF1 = -1;
               void client.setBandpass(docId, false, 20, 20000, bandpassSlopeDb).catch(() => {});
             }
-            const nextLoop = !hadSelection ? true : loopEnabled;
-            void client.play(docId, box.t0, [box.t0, box.t1], nextLoop).then((a) => {
-              if (seq !== playbackReqSeq || activeDoc?.docId !== docId) return;
-              playing = a.playing;
-              renderer?.setPlaybackAnchor(a);
-            });
+            if (!isEdit) {
+              const seq = ++playbackReqSeq;
+              void client.play(docId, box.t0, [box.t0, box.t1], loopEnabled).then((a) => {
+                if (seq !== playbackReqSeq || activeDoc?.docId !== docId) return;
+                playing = a.playing;
+                renderer?.setPlaybackAnchor(a);
+              });
+            } else if (playing) {
+              // Editing an active selection while playing: preserve current playhead seamlessly
+              // when it still falls inside [t0, t1]; only jump to t0 if it ended up outside.
+              const curT = renderer?.getPlayheadTime() ?? -1;
+              const insideNewRange = curT >= box.t0 && curT < box.t1;
+              const seq = ++playbackReqSeq;
+              void client
+                .play(docId, insideNewRange ? undefined : box.t0, [box.t0, box.t1], loopEnabled)
+                .then((a) => {
+                  if (seq !== playbackReqSeq || activeDoc?.docId !== docId) return;
+                  playing = a.playing;
+                  renderer?.setPlaybackAnchor(a);
+                });
+            }
           }
         },
         onContextMenu: (cx, cy, snap) => contextMenu.openAt(cx, cy, snap),
@@ -909,6 +1035,7 @@
       showSliceSide,
       showSliceLeft,
       showSliceRight,
+      showSlicePeakPin,
       sliceLiveMode,
       sliceTilt,
       overviewMode,
@@ -1003,13 +1130,36 @@
       onSelectChannelMonitor: selectChannelMonitor,
       onToggleStereoPan: toggleStereoPan,
       onPanTime: (fraction) => renderer?.panTimeByFraction(fraction),
+      onPanFreq: (fraction) => renderer?.panFreqByFraction(fraction),
+      onSeekDelta: seekByDelta,
       onToggleHarmonics: toggleHarmonics,
       onToggleHarmonicSnap: toggleHarmonicSnap,
       onPinHarmonics: () => pinHarmonic(),
+      onToggleGrid: toggleGrid,
       onZoomTime: (f) => renderer?.zoomTimeBy(f),
       onZoomFreq: (f) => renderer?.zoomFreqBy(f),
       onResetZoom: () => renderer?.resetZoom(),
     });
+
+    const syncResponsiveInspector = () => {
+      const w = window.innerWidth;
+      if (w < INSPECTOR_AUTO_HIDE_PX && lastWindowWidth >= INSPECTOR_AUTO_HIDE_PX) {
+        if (showInspector) {
+          inspectorAutoHidden = true;
+          showInspector = false;
+        }
+      } else if (w >= INSPECTOR_AUTO_HIDE_PX && lastWindowWidth < INSPECTOR_AUTO_HIDE_PX) {
+        if (inspectorAutoHidden) {
+          inspectorAutoHidden = false;
+          showInspector = true;
+        }
+      }
+      lastWindowWidth = w;
+    };
+    if (window.innerWidth < INSPECTOR_AUTO_HIDE_PX && showInspector) {
+      inspectorAutoHidden = true;
+      showInspector = false;
+    }
 
     window.addEventListener("contextmenu", onContextMenu);
     window.addEventListener("dragenter", onDragEnter);
@@ -1017,6 +1167,7 @@
     window.addEventListener("dragleave", onDragLeave);
     window.addEventListener("drop", onDrop);
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", syncResponsiveInspector);
 
     const ro = new ResizeObserver(() => renderer?.resize());
     ro.observe(dropZoneEl);
@@ -1032,6 +1183,7 @@
       window.removeEventListener("dragleave", onDragLeave);
       window.removeEventListener("drop", onDrop);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", syncResponsiveInspector);
       ro.disconnect();
       frameCache.clear();
       renderer?.destroy();
@@ -1064,10 +1216,7 @@
     onToggleStereoPan={toggleStereoPan}
     onToggleHarmonics={toggleHarmonics}
     onToggleHarmonicSnap={toggleHarmonicSnap}
-    onToggleGrid={() => {
-      showGrid = !showGrid;
-      renderer?.updateParams({ showGrid });
-    }}
+    onToggleGrid={toggleGrid}
     onToggleWaveStrip={() => {
       showOverview = !showOverview;
     }}
@@ -1075,6 +1224,7 @@
       showSlice = !showSlice;
     }}
     onToggleInspector={() => {
+      inspectorAutoHidden = false;
       showInspector = !showInspector;
     }}
     onSelectLocale={() => {
@@ -1143,6 +1293,7 @@
           onContextMenu={(cx, cy) => sliceContextMenu.openAt(cx, cy)}
           onPointerMove={(x, y) => renderer?.setSliceHover(x, y)}
           onPointerLeave={() => renderer?.clearSliceHover()}
+          onFreqWheel={(cy, dy) => renderer?.zoomFreqAtClientY(cy, dy)}
         />
       </div>
 
@@ -1155,16 +1306,6 @@
         rangeDb={meterRangeDb}
         {playing}
         {showSlice}
-        {isStereoDoc}
-        {hasSideSpectrum}
-        {hasLrSpectrum}
-        {sliceLiveMode}
-        {showEnvelope}
-        {showSlicePeak}
-        {showSliceAvg}
-        {showSliceSide}
-        {showSliceLeft}
-        {showSliceRight}
         {sliceTilt}
         {sliceFrozen}
         getSampleTime={() => renderer?.getPlayheadTime() ?? 0}
@@ -1201,6 +1342,7 @@
         {collapsedPanels}
         {volumePct}
         {volumeUnit}
+        {clickAutoPlay}
         {bandpassSlopeDb}
         {soloBox}
         getSampleTime={() => renderer?.getActiveSampleTime() ?? 0}
@@ -1218,6 +1360,9 @@
         }}
         onToggleVolumeUnit={() => {
           volumeUnit = volumeUnit === "pct" ? "db" : "pct";
+        }}
+        onToggleClickAutoPlay={() => {
+          clickAutoPlay = !clickAutoPlay;
         }}
         onSetBandpassSlope={setBandpassSlope}
         onExitSolo={clearLoopAndSolo}
@@ -1243,6 +1388,7 @@
     showSide={showSliceSide}
     showLeft={showSliceLeft}
     showRight={showSliceRight}
+    showPeakPin={showSlicePeakPin}
     tilt={sliceTilt}
     frozen={sliceFrozen}
     onSetLiveMode={setSliceLiveMode}
@@ -1252,6 +1398,7 @@
     onToggleSide={toggleSliceSide}
     onToggleLeft={toggleSliceLeft}
     onToggleRight={toggleSliceRight}
+    onTogglePeakPin={toggleSlicePeakPin}
     onSetTilt={setSliceTilt}
     onToggleFreeze={handleToggleSliceFreeze}
   />

@@ -49,25 +49,27 @@
 </script>
 
 <footer
-  class="flex items-center justify-between px-3.5 text-[12.5px] bg-surface border-t border-slate-400/15 text-slate-400"
+  class="flex items-center justify-between gap-3 px-3.5 text-[12.5px] bg-surface border-t border-slate-400/15 text-slate-400 overflow-hidden"
 >
-  <div class="flex items-center gap-3 min-w-0">
-    <span class="font-mono whitespace-nowrap">{cursorText}</span>
-    <p role="status" class="m-0 text-amber-200 truncate">{liveMessage}</p>
+  <div class="flex items-center gap-3 min-w-0 flex-1 overflow-hidden">
+    <span class="font-mono truncate shrink-0 max-w-full">{cursorText}</span>
+    {#if liveMessage}
+      <p role="status" class="m-0 text-amber-200 truncate min-w-0">{liveMessage}</p>
+    {/if}
   </div>
   <div class="flex items-center gap-2 shrink-0 font-mono">
     {#if backendBadge}
       <span
-        class={`px-1.5 py-0.5 rounded border text-[11px] leading-none ${backendBadge.cls}`}
+        class={`hidden xl:inline-flex px-1.5 py-0.5 rounded border text-[11px] leading-none ${backendBadge.cls}`}
         title={backendBadge.title}
       >
         {backendBadge.short}
       </span>
-      <span class="opacity-35">|</span>
+      <span class="hidden xl:inline opacity-35">|</span>
     {/if}
     <span>LOD {diag.targetLod}{diag.inflightCount > 0 ? ` (${diag.inflightCount}…)` : ""}</span>
-    <span class="opacity-35">|</span>
-    <span>{diag.vramMb.toFixed(1)} MB ({diag.cachedTiles})</span>
+    <span class="hidden lg:inline opacity-35">|</span>
+    <span class="hidden lg:inline">{diag.vramMb.toFixed(1)} MB ({diag.cachedTiles})</span>
     <span class="opacity-35">|</span>
     <span>{diag.fps} fps</span>
   </div>

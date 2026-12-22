@@ -563,13 +563,38 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
             const UINT dpi = GetDpiForWindow(hwnd);
             const float scale = (dpi > 0 ? static_cast<float>(dpi) : 96.0f) / 96.0f;
-            mmi->ptMinTrackSize.x = static_cast<LONG>(860.0f * scale);
+            mmi->ptMinTrackSize.x = static_cast<LONG>(740.0f * scale);
             mmi->ptMinTrackSize.y = static_cast<LONG>(540.0f * scale);
             return 0;
         }
+        case WM_ERASEBKGND:
+            if (state && state->controller) return 1;
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
         case WM_SIZE:
             if (state) state->resize_webview();
             return 0;
+        case WM_SETFOCUS:
+            if (state && state->controller) {
+                state->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            }
+            return 0;
+        case WM_ACTIVATE:
+            if (LOWORD(wparam) != WA_INACTIVE && state && state->controller) {
+                state->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            }
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
+        case WM_EXITSIZEMOVE:
+            if (state && state->controller) {
+                state->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            }
+            return 0;
+        case WM_SYSCOMMAND:
+            // Suppress bare Alt key system-menu activation so pressing Alt on the canvas
+            // never traps keyboard/pointer focus until the next mouse click.
+            if ((wparam & 0xFFF0) == SC_KEYMENU) {
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
         case kWmAppDispatch:
             if (state) state->drain_ui_tasks();
             return 0;
@@ -639,7 +664,6 @@ int run_native_host(Engine& engine, const HostOptions& options) {
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
-    wc.style = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc = &wnd_proc;
     wc.hInstance = hinst;
     wc.hIcon = icon_big;
@@ -675,7 +699,7 @@ int run_native_host(Engine& engine, const HostOptions& options) {
         WS_EX_ACCEPTFILES,
         kClassName,
         wtitle.c_str(),
-        WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+        WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN,
         win_x, win_y,
         win_w, win_h,
         nullptr, nullptr, wc.hInstance, state.get());
@@ -791,7 +815,12 @@ int run_native_host(Engine& engine, const HostOptions& options) {
                                 settings->put_AreDefaultContextMenusEnabled(FALSE);
                                 settings->put_IsStatusBarEnabled(FALSE);
                                 settings->put_IsZoomControlEnabled(FALSE);
-                                settings->put_AreDevToolsEnabled(TRUE);
+                                settings->put_AreDevToolsEnabled(raw_state->options.dev_url.empty() ? FALSE : TRUE);
+                                // Disable Edge browser hotkeys (Ctrl+R reload, F5, Ctrl+F/G/J/P/U, Alt+Left/Right)
+                                // so Tonemap behaves as a pure native desktop app.
+                                if (auto settings3 = settings.try_query<ICoreWebView2Settings3>()) {
+                                    settings3->put_AreBrowserAcceleratorKeysEnabled(FALSE);
+                                }
                             }
 
                             raw_state->resize_webview();

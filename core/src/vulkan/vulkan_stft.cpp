@@ -219,8 +219,8 @@ DispatchResult run_stft_reassigned(
     const double hop_min_d = std::floor(static_cast<double>(win_len) * (1.0 - static_cast<double>(cfg.overlap_ratio)));
     const int64_t hop_min = std::max<int64_t>(8, static_cast<int64_t>(hop_min_d));
     if (step_samples > 2 * hop_min) {
-        // Coarse LOD: CPU path falls back to smooth STFT peak pooling
-        return run_stft_smooth(ctx, decoder, cfg, info, generation_id, tile_x, is_cancelled, out_tile);
+        // Coarse LOD: delegate to CPU 1D FSST peak-pooled reassignment (never downgrade to blurry smooth STFT)
+        return DispatchResult::FallbackCpu;
     }
 
     const double zp = static_cast<double>(fft_size) / static_cast<double>(std::max(1u, win_len));
@@ -666,7 +666,8 @@ DispatchResult run_multires_reassigned(
     const int64_t fine_hop = std::max<int64_t>(
         8, static_cast<int64_t>(std::floor(static_cast<double>(bplan.short_win) * (1.0 - static_cast<double>(cfg.overlap_ratio)))));
     if (step_samples > 2 * fine_hop) {
-        return run_multires_smooth(ctx, decoder, cfg, info, generation_id, tile_x, is_cancelled, out_tile);
+        // Coarse LOD: delegate to CPU 3-band 1D FSST peak-pooled reassignment
+        return DispatchResult::FallbackCpu;
     }
 
     const double max_dx_global = std::clamp(0.35 * static_cast<double>(max_win) / static_cast<double>(step_samples), 1.0, 8.0);

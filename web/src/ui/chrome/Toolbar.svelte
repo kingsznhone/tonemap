@@ -114,10 +114,11 @@
   });
 
   const btnBase =
-    "inline-flex items-center justify-center gap-1.5 min-w-8 min-h-8 px-3 rounded-md border text-[13px] font-medium whitespace-nowrap cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-1 motion-safe:transition-colors";
+    "inline-flex items-center justify-center gap-1.5 min-w-8 min-h-8 px-2 xl:px-3 rounded-md border text-[12.5px] xl:text-[13px] font-medium whitespace-nowrap cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-1 motion-safe:transition-colors";
   const btnDefault = `${btnBase} border-slate-400/15 bg-elevated text-slate-100 hover:not-aria-disabled:bg-hover hover:not-aria-disabled:border-slate-400/35 aria-pressed:bg-amber-500/20 aria-pressed:border-amber-500 aria-pressed:text-amber-100 aria-disabled:opacity-40 aria-disabled:cursor-not-allowed`;
   const btnPrimary = `${btnBase} border-amber-500/55 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30 hover:border-amber-400`;
-  const sepClass = "inline-block h-5 w-0 border-l border-slate-400/30 mx-1 shrink-0";
+  const sepClass = "inline-block h-5 w-0 border-l border-slate-400/30 mx-0.5 xl:mx-1 shrink-0";
+  const panDisabled = $derived(Boolean(doc && doc.channels <= 1));
 
   const scales: {
     id: FrequencyScale;
@@ -130,7 +131,9 @@
   ];
 </script>
 
-<header class="flex items-center gap-2.5 px-3 bg-surface border-b border-slate-400/15 min-w-0">
+<header
+  class="flex items-center gap-1.5 lg:gap-2.5 px-2 lg:px-3 bg-surface border-b border-slate-400/15 min-w-0"
+>
   <div
     bind:this={toolbarEl}
     class="flex items-center gap-1.5 flex-1 min-w-0 py-1.5 px-1 overflow-x-auto scrollbar-none"
@@ -148,7 +151,7 @@
         onclick={onOpen}
       >
         <FolderOpen size={15} aria-hidden="true" />
-        <span class="hidden lg:inline">{i18n.t("btn.open")}</span>
+        <span class="hidden xl:inline">{i18n.t("btn.open")}</span>
       </button>
       <button
         type="button"
@@ -159,7 +162,7 @@
         onclick={() => doc && onExport()}
       >
         <Download size={15} aria-hidden="true" />
-        <span class="hidden lg:inline">{i18n.t("btn.export")}</span>
+        <span class="hidden xl:inline">{i18n.t("btn.export")}</span>
       </button>
     </div>
 
@@ -209,9 +212,17 @@
       {/each}
     </div>
 
-    <span role="separator" aria-orientation="vertical" class={sepClass}></span>
+    <span
+      role="separator"
+      aria-orientation="vertical"
+      class={`hidden lg:inline-block ${sepClass.replace("inline-block ", "")}`}
+    ></span>
 
-    <div role="group" class="inline-flex items-center gap-1" aria-label={i18n.t("toolbar.group.nav")}>
+    <div
+      role="group"
+      class="hidden lg:inline-flex items-center gap-1"
+      aria-label={i18n.t("toolbar.group.nav")}
+    >
       <button
         type="button"
         class={btnDefault}
@@ -246,12 +257,23 @@
     <div role="group" class="inline-flex items-center gap-1" aria-label={i18n.t("toolbar.group.overlays")}>
       <button
         type="button"
-        class={`${btnDefault} ${stereoPanMode ? "border-cyan-400/75! bg-cyan-400/15! text-cyan-100!" : ""}`}
-        aria-pressed={stereoPanMode}
+        class={`${btnDefault} ${stereoPanMode && !panDisabled ? "border-cyan-400/75! bg-cyan-400/15! text-cyan-100!" : ""}`}
+        aria-pressed={stereoPanMode && !panDisabled}
+        aria-disabled={panDisabled}
+        disabled={panDisabled}
         title={i18n.t("btn.stereoPan.tip")}
-        onclick={onToggleStereoPan}
+        onclick={() => !panDisabled && onToggleStereoPan()}
       >
         {i18n.t("btn.stereoPan")}
+      </button>
+      <button
+        type="button"
+        class={btnDefault}
+        aria-pressed={showGrid}
+        title={i18n.t("btn.grid.tip")}
+        onclick={onToggleGrid}
+      >
+        {i18n.t("btn.grid")}
       </button>
       <button
         type="button"
@@ -271,15 +293,6 @@
         {#if harmonicSnap}
           <span class="text-[11px] leading-none text-sky-300" aria-hidden="true">♪</span>
         {/if}
-      </button>
-      <button
-        type="button"
-        class={btnDefault}
-        aria-pressed={showGrid}
-        title={i18n.t("btn.grid.tip")}
-        onclick={onToggleGrid}
-      >
-        {i18n.t("btn.grid")}
       </button>
       <button
         type="button"

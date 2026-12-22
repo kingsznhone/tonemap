@@ -136,104 +136,100 @@
       <progress class="w-full h-1.5 mb-2.5" max="100" value={Math.round(decodeProgress * 100)}></progress>
     {/if}
 
-    <!-- Row 1: Integrated LUFS & EBU R128 Loudness Range (LRA) + compact DR -->
-    <dl class="grid grid-cols-2 gap-2 m-0 mb-2">
-      <div class="px-2.5 py-2 rounded-md bg-elevated border border-slate-400/15">
-        <dt class="text-[11px] text-slate-400 mb-0.5">{i18n.t("metrics.lufs")}</dt>
-        <dd class="m-0 text-[13.5px] font-semibold font-mono">
-          {metrics ? `${metrics.integratedLufs.toFixed(1)} LUFS` : "— LUFS"}
+    <!-- Row 1: Integrated LUFS, EBU R128 LRA, and Dynamic Range (DR) -->
+    <dl class="grid grid-cols-3 gap-1.5 m-0 mb-2">
+      <div class="px-2 py-2 rounded-md bg-elevated border border-slate-400/15">
+        <dt class="text-[10.5px] text-slate-400 mb-0.5 truncate">{i18n.t("metrics.lufs")}</dt>
+        <dd class="m-0 text-[12.5px] font-semibold font-mono whitespace-nowrap">
+          {metrics ? `${metrics.integratedLufs.toFixed(1)}` : "—"}
+          <span class="text-[10px] font-normal text-slate-400">LUFS</span>
         </dd>
       </div>
-      <div class="px-2.5 py-2 rounded-md bg-elevated border border-slate-400/15">
-        <dt class="text-[11px] text-slate-400 mb-0.5">{i18n.t("metrics.lra")}</dt>
-        <dd class="m-0 text-[13.5px] font-semibold font-mono">
-          {metrics && metrics.loudnessRangeLu !== undefined
-            ? `${metrics.loudnessRangeLu.toFixed(1)} LU`
-            : "— LU"}
+      <div class="px-2 py-2 rounded-md bg-elevated border border-slate-400/15">
+        <dt class="text-[10.5px] text-slate-400 mb-0.5 truncate">{i18n.t("metrics.lra")}</dt>
+        <dd class="m-0 text-[12.5px] font-semibold font-mono whitespace-nowrap">
+          {metrics && metrics.loudnessRangeLu !== undefined ? `${metrics.loudnessRangeLu.toFixed(1)}` : "—"}
+          <span class="text-[10px] font-normal text-slate-400">LU</span>
+        </dd>
+      </div>
+      <div class="px-2 py-2 rounded-md bg-elevated border border-slate-400/15">
+        <dt class="text-[10.5px] text-slate-400 mb-0.5 truncate">{i18n.t("metrics.dr")}</dt>
+        <dd class="m-0 text-[12.5px] font-semibold font-mono whitespace-nowrap">
+          {metrics ? `DR ${metrics.drScore.toFixed(1)}` : "DR —"}
         </dd>
       </div>
     </dl>
 
-    <!-- Row 2: Dynamic Range + Overview Clip Markers Switch -->
-    <div
-      class="flex items-center justify-between gap-2 px-2.5 py-1.5 mb-2 rounded-md bg-elevated border border-slate-400/15 text-[11.5px]"
-    >
-      <span class="inline-flex items-baseline gap-1.5">
-        <span class="text-slate-400">{i18n.t("metrics.dr")}</span>
-        <span class="font-mono font-semibold text-slate-100">
-          {metrics ? `DR ${metrics.drScore.toFixed(1)}` : "DR —"}
-        </span>
-      </span>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={showOverviewClips}
-        class="inline-flex items-center gap-1.5 bg-transparent border-0 p-0 text-[11px] text-slate-300 hover:text-white cursor-pointer"
-        title={i18n.t("metrics.clipPins.tip")}
-        onclick={onToggleOverviewClips}
-      >
-        <span class="text-slate-400">{i18n.t("metrics.clipPins")}</span>
-        <span
-          class={`relative inline-block w-7 h-3.5 rounded-full transition-colors ${
-            showOverviewClips ? "bg-rose-500/80" : "bg-slate-600/70"
-          }`}
-        >
-          <span
-            class={`absolute top-0.5 left-0.5 w-2.5 h-2.5 rounded-full bg-white transition-transform ${
-              showOverviewClips ? "translate-x-3.5" : ""
-            }`}
-          ></span>
-        </span>
-      </button>
-    </div>
-
-    <!-- Row 3: Per-channel True Peak / Sample Peak / Clipped table -->
+    <!-- Row 2: Per-channel True Peak / Sample Peak / Clipped table + Overview Clip Pins switch -->
     <div class="rounded-md bg-elevated border border-slate-400/15 overflow-hidden">
       <div
-        class="flex items-center justify-between px-2.5 py-1 border-b border-slate-400/15 bg-[#0d111a] text-[10.5px] text-slate-400"
+        class="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-slate-400/15 bg-[#0d111a] text-[10.5px] text-slate-400"
       >
-        <span class="font-medium">{i18n.t("metrics.chTable")}</span>
-        {#if clipCount > 0}
-          <span class="inline-flex items-center gap-1">
-            <span class="text-rose-300 font-mono">
-              {clipIdx >= 0 ? `${clipIdx + 1}/${clipCount}` : `${clipCount}`}
+        <span class="font-medium truncate">{i18n.t("metrics.chTable")}</span>
+        <span class="inline-flex items-center gap-2 shrink-0">
+          {#if clipCount > 0}
+            <span class="inline-flex items-center gap-1">
+              <span class="text-rose-300 font-mono">
+                {clipIdx >= 0 ? `${clipIdx + 1}/${clipCount}` : `${clipCount}`}
+              </span>
+              <button
+                type="button"
+                class="w-4 h-4 p-0 inline-flex items-center justify-center rounded border border-rose-400/40 bg-rose-500/15 text-rose-200 cursor-pointer hover:bg-rose-500/30"
+                title={i18n.t("wave.clipPrev")}
+                aria-label={i18n.t("wave.clipPrev")}
+                onclick={() => onJumpClip(-1)}
+              >
+                <svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M10.25 3.25L5.5 8l4.75 4.75"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </button>
+              <button
+                type="button"
+                class="w-4 h-4 p-0 inline-flex items-center justify-center rounded border border-rose-400/40 bg-rose-500/15 text-rose-200 cursor-pointer hover:bg-rose-500/30"
+                title={i18n.t("wave.clipNext")}
+                aria-label={i18n.t("wave.clipNext")}
+                onclick={() => onJumpClip(1)}
+              >
+                <svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M5.75 3.25L10.5 8l-4.75 4.75"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </button>
             </span>
-            <button
-              type="button"
-              class="w-4 h-4 p-0 inline-flex items-center justify-center rounded border border-rose-400/40 bg-rose-500/15 text-rose-200 cursor-pointer hover:bg-rose-500/30"
-              title={i18n.t("wave.clipPrev")}
-              aria-label={i18n.t("wave.clipPrev")}
-              onclick={() => onJumpClip(-1)}
+          {/if}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={showOverviewClips}
+            class="inline-flex items-center gap-1 bg-transparent border-0 p-0 text-[10.5px] text-slate-300 hover:text-white cursor-pointer"
+            title={i18n.t("metrics.clipPins.tip")}
+            onclick={onToggleOverviewClips}
+          >
+            <span class="text-slate-400">{i18n.t("metrics.clipPins")}</span>
+            <span
+              class={`relative inline-block w-6.5 h-3.5 rounded-full transition-colors ${
+                showOverviewClips ? "bg-rose-500/80" : "bg-slate-600/70"
+              }`}
             >
-              <svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path
-                  d="M10.25 3.25L5.5 8l4.75 4.75"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
-              </svg>
-            </button>
-            <button
-              type="button"
-              class="w-4 h-4 p-0 inline-flex items-center justify-center rounded border border-rose-400/40 bg-rose-500/15 text-rose-200 cursor-pointer hover:bg-rose-500/30"
-              title={i18n.t("wave.clipNext")}
-              aria-label={i18n.t("wave.clipNext")}
-              onclick={() => onJumpClip(1)}
-            >
-              <svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path
-                  d="M5.75 3.25L10.5 8l-4.75 4.75"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
-              </svg>
-            </button>
-          </span>
-        {/if}
+              <span
+                class={`absolute top-0.5 left-0.5 w-2.5 h-2.5 rounded-full bg-white transition-transform ${
+                  showOverviewClips ? "translate-x-3" : ""
+                }`}
+              ></span>
+            </span>
+          </button>
+        </span>
       </div>
 
       <table class="w-full border-collapse text-[11px] font-mono">

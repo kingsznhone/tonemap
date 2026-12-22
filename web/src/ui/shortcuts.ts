@@ -13,9 +13,12 @@ interface ShortcutHandlers {
   onToggleHarmonics: () => void;
   onToggleHarmonicSnap?: () => void;
   onPinHarmonics?: () => void;
+  onToggleGrid?: () => void;
   onSelectChannelMonitor?: (mode: ChannelMonitorTarget) => void;
   onToggleStereoPan?: () => void;
   onPanTime?: (fraction: number) => void;
+  onPanFreq?: (fraction: number) => void;
+  onSeekDelta?: (deltaSec: number) => void;
   onZoomTime: (factor: number) => void;
   onZoomFreq: (factor: number) => void;
   onResetZoom: () => void;
@@ -48,6 +51,13 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       ev.code === "Minus" || ev.code === "NumpadSubtract" || ev.key === "-" || ev.key === "_";
     const isZeroKey = ev.code === "Digit0" || ev.code === "Numpad0" || ev.key === "0";
 
+    if (ev.key === "Alt") {
+      // Prevent Chromium/WebView2 from shifting keyboard focus to its invisible browser menu bar
+      // on bare Alt press/release (while keeping ev.altKey active for Alt+Drag box-select).
+      ev.preventDefault();
+      return;
+    }
+
     if (ev.key === "Escape" && h.onEscape()) {
       ev.preventDefault();
       return;
@@ -62,12 +72,28 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
     } else if (ctrl && ev.key.toLowerCase() === "s") {
       ev.preventDefault();
       h.onExport();
-    } else if (ctrl && (ev.key === "ArrowUp" || isPlusKey)) {
+    } else if (ctrl && isPlusKey) {
       ev.preventDefault();
       h.onZoomFreq(0.65);
-    } else if (ctrl && (ev.key === "ArrowDown" || isMinusKey)) {
+    } else if (ctrl && isMinusKey) {
       ev.preventDefault();
       h.onZoomFreq(1.55);
+    } else if (ctrl && h.onPanTime && ev.key === "ArrowLeft") {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onPanTime(ev.shiftKey ? -0.03 : -0.15);
+    } else if (ctrl && h.onPanTime && ev.key === "ArrowRight") {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onPanTime(ev.shiftKey ? 0.03 : 0.15);
+    } else if (ctrl && h.onPanFreq && ev.key === "ArrowUp") {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onPanFreq(ev.shiftKey ? 0.03 : 0.15);
+    } else if (ctrl && h.onPanFreq && ev.key === "ArrowDown") {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onPanFreq(ev.shiftKey ? -0.03 : -0.15);
     } else if (ctrl && h.onToggleHarmonicSnap && (ev.code === "KeyH" || ev.key.toLowerCase() === "h")) {
       ev.preventDefault();
       blurToolbarButton();
@@ -88,6 +114,15 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       ev.preventDefault();
       blurToolbarButton();
       h.onToggleTransformFamily();
+    } else if (
+      noMod &&
+      !ev.shiftKey &&
+      h.onToggleGrid &&
+      (ev.code === "KeyG" || ev.key.toLowerCase() === "g")
+    ) {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onToggleGrid();
     } else if (noMod && !ev.shiftKey && (ev.code === "KeyH" || ev.key.toLowerCase() === "h")) {
       blurToolbarButton();
       h.onToggleHarmonics();
@@ -133,14 +168,14 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       ev.preventDefault();
       blurToolbarButton();
       h.onToggleStereoPan();
-    } else if (noMod && h.onPanTime && ev.key === "ArrowLeft") {
+    } else if (noMod && h.onSeekDelta && ev.key === "ArrowLeft") {
       ev.preventDefault();
       blurToolbarButton();
-      h.onPanTime(ev.shiftKey ? -0.05 : -0.18);
-    } else if (noMod && h.onPanTime && ev.key === "ArrowRight") {
+      h.onSeekDelta(ev.shiftKey ? -1 : -5);
+    } else if (noMod && h.onSeekDelta && ev.key === "ArrowRight") {
       ev.preventDefault();
       blurToolbarButton();
-      h.onPanTime(ev.shiftKey ? 0.05 : 0.18);
+      h.onSeekDelta(ev.shiftKey ? 1 : 5);
     } else if (noMod && isZeroKey) {
       blurToolbarButton();
       h.onResetZoom();

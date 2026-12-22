@@ -511,6 +511,23 @@ struct PlaybackEngine::Impl {
         });
     }
 
+    void reanchor_from_sample_locked(int64_t target_sample, bool should_play) {
+        playing.store(false, std::memory_order_release);
+        reached_eof.store(false, std::memory_order_release);
+        seek_target_sample.store(target_sample, std::memory_order_release);
+        const uint64_t new_epoch = seek_epoch.fetch_add(1, std::memory_order_acq_rel) + 1u;
+        seek_pending.store(true, std::memory_order_release);
+        played_sample_pos.store(target_sample, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lk(wake_mutex);
+            feeder_cv.notify_all();
+        }
+        if (should_play) {
+            wait_until_primed(new_epoch);
+            playing.store(true, std::memory_order_release);
+        }
+    }
+
     PlaybackClockAnchor make_anchor_nolock(const std::string& doc_id, uint32_t sr) const {
         PlaybackClockAnchor a{};
         a.doc_id = doc_id;
@@ -577,30 +594,54 @@ PlaybackClockAnchor PlaybackEngine::play(
         impl_->loop_end_sample.store(0, std::memory_order_release);
     }
 
+    const bool was_playing = impl_->playing.load(std::memory_order_acquire);
+    const bool prev_has_sel = impl_->has_selection.load(std::memory_order_acquire);
+    const int64_t prev_loop_s = impl_->loop_start_sample.load(std::memory_order_acquire);
+    const int64_t prev_loop_e = impl_->loop_end_sample.load(std::memory_order_acquire);
+    const bool prev_loop = impl_->loop_enabled.load(std::memory_order_acquire);
+
+    bool selection_changed = false;
     if (selection_range.has_value() && selection_range->second > selection_range->first + 0.01) {
-        impl_->loop_start_sample.store(
-            std::max<int64_t>(0, static_cast<int64_t>(std::llround(selection_range->first * static_cast<double>(sr)))),
-            std::memory_order_release);
-        impl_->loop_end_sample.store(
-            std::max<int64_t>(1, static_cast<int64_t>(std::llround(selection_range->second * static_cast<double>(sr)))),
-            std::memory_order_release);
+        const int64_t new_s = std::max<int64_t>(0, static_cast<int64_t>(std::llround(selection_range->first * static_cast<double>(sr))));
+        const int64_t new_e = std::max<int64_t>(1, static_cast<int64_t>(std::llround(selection_range->second * static_cast<double>(sr))));
+        impl_->loop_start_sample.store(new_s, std::memory_order_release);
+        impl_->loop_end_sample.store(new_e, std::memory_order_release);
         impl_->has_selection.store(true, std::memory_order_release);
+        selection_changed = (!prev_has_sel || prev_loop_s != new_s || prev_loop_e != new_e);
     } else if (selection_range.has_value()) {
         impl_->has_selection.store(false, std::memory_order_release);
+        selection_changed = prev_has_sel;
     }
 
+    bool loop_changed = false;
     if (loop_enabled_opt.has_value()) {
         impl_->loop_enabled.store(*loop_enabled_opt, std::memory_order_release);
+        loop_changed = (prev_loop != *loop_enabled_opt);
     }
 
-    const bool was_eof = impl_->reached_eof.load(std::memory_order_acquire);
+    // Only treat EOF as reached if audio playback has actually drained & stopped.
+    // While still playing, the feeder thread may have speculatively hit loop_e ~400 ms ahead
+    // and set reached_eof=true; clearing selection or toggling loop must re-anchor from the
+    // real played_sample_pos instead of jumping back to 0!
+    const bool truly_at_eof = !was_playing && impl_->reached_eof.load(std::memory_order_acquire);
     int64_t target_sample = impl_->played_sample_pos.load(std::memory_order_acquire);
     if (start_sec.has_value()) {
         target_sample = std::max<int64_t>(0, static_cast<int64_t>(std::llround(*start_sec * static_cast<double>(sr))));
-    } else if (doc_changed || was_eof) {
+    } else if (doc_changed || truly_at_eof) {
         target_sample = impl_->has_selection.load(std::memory_order_acquire)
             ? impl_->loop_start_sample.load(std::memory_order_acquire)
             : 0;
+    }
+
+    // Keep played_sample_pos and the returned anchor consistent with feeder_thread's loop clamp
+    // so clicking outside an active looped selection never flashes the playhead out of range.
+    if (impl_->has_selection.load(std::memory_order_acquire) &&
+        impl_->loop_enabled.load(std::memory_order_acquire)) {
+        const int64_t ls = impl_->loop_start_sample.load(std::memory_order_acquire);
+        const int64_t le = impl_->loop_end_sample.load(std::memory_order_acquire);
+        if (le > ls && (target_sample < ls || target_sample >= le)) {
+            target_sample = ls;
+        }
     }
 
     if (doc_changed || !impl_->feeder_thread.joinable()) {
@@ -611,23 +652,15 @@ PlaybackClockAnchor PlaybackEngine::play(
         impl_->decoder = decoder;
         impl_->start_feeder_locked(decoder, doc_id, sr, target_sample, new_epoch);
         impl_->wait_until_primed(new_epoch);
-    } else if (start_sec.has_value() || was_eof) {
-        // Pause audio output while discarding stale ring slots and priming the new seek target,
-        // so the playhead never extrapolates forward during cold chunk decode and snaps back!
-        impl_->playing.store(false, std::memory_order_release);
-        impl_->reached_eof.store(false, std::memory_order_release);
-        impl_->seek_target_sample.store(target_sample, std::memory_order_release);
-        const uint64_t new_epoch = impl_->seek_epoch.fetch_add(1, std::memory_order_acq_rel) + 1u;
-        impl_->seek_pending.store(true, std::memory_order_release);
-        impl_->played_sample_pos.store(target_sample, std::memory_order_release);
-        {
-            std::lock_guard<std::mutex> lk(impl_->wake_mutex);
-            impl_->feeder_cv.notify_all();
-        }
-        impl_->wait_until_primed(new_epoch);
+        impl_->playing.store(true, std::memory_order_release);
+    } else if (start_sec.has_value() || truly_at_eof || (was_playing && (selection_changed || loop_changed))) {
+        // Flush any speculatively pre-buffered loop-wrap or EOF slots ahead of played_sample_pos
+        // so Esc / selection edits / R toggles take effect instantaneously (< 20 ms), never 400 ms late.
+        impl_->reanchor_from_sample_locked(target_sample, true);
+    } else {
+        impl_->playing.store(true, std::memory_order_release);
     }
 
-    impl_->playing.store(true, std::memory_order_release);
     return impl_->make_anchor_nolock(doc_id, sr);
 }
 
@@ -643,8 +676,16 @@ PlaybackClockAnchor PlaybackEngine::seek(const std::string& doc_id, double time_
     std::lock_guard<std::mutex> lock(impl_->ctrl_mutex);
     if (impl_->active_doc_id == doc_id && impl_->decoder) {
         const bool was_playing = impl_->playing.load(std::memory_order_acquire);
-        const int64_t target = std::max<int64_t>(
+        int64_t target = std::max<int64_t>(
             0, static_cast<int64_t>(std::llround(time_sec * static_cast<double>(impl_->sample_rate))));
+        if (impl_->has_selection.load(std::memory_order_acquire) &&
+            impl_->loop_enabled.load(std::memory_order_acquire)) {
+            const int64_t ls = impl_->loop_start_sample.load(std::memory_order_acquire);
+            const int64_t le = impl_->loop_end_sample.load(std::memory_order_acquire);
+            if (le > ls && (target < ls || target >= le)) {
+                target = ls;
+            }
+        }
         impl_->playing.store(false, std::memory_order_release);
         impl_->reached_eof.store(false, std::memory_order_release);
         impl_->seek_target_sample.store(target, std::memory_order_release);
@@ -686,7 +727,14 @@ bool PlaybackEngine::set_loop_enabled(const std::string& doc_id, bool enabled) {
     if (!doc_id.empty() && !impl_->active_doc_id.empty() && impl_->active_doc_id != doc_id) {
         return false;
     }
-    impl_->loop_enabled.store(enabled, std::memory_order_release);
+    const bool prev = impl_->loop_enabled.exchange(enabled, std::memory_order_acq_rel);
+    if (prev != enabled && impl_->feeder_thread.joinable() &&
+        impl_->playing.load(std::memory_order_acquire)) {
+        // Flush any speculatively pre-buffered loop-wrap or EOF tail ahead of the real playhead
+        // so pressing R mid-playback takes effect immediately, even within the last 400 ms.
+        const int64_t cur_pos = impl_->played_sample_pos.load(std::memory_order_acquire);
+        impl_->reanchor_from_sample_locked(cur_pos, true);
+    }
     return true;
 }
 

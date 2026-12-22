@@ -2,9 +2,9 @@ import type { FrequencyScale } from "../bridge/protocol";
 import type { PlotRect } from "./axis_drawing";
 
 export const MARGIN_LEFT = 64;
-const MARGIN_RIGHT = 54;
+export const MARGIN_RIGHT = 54;
 export const MARGIN_TOP = 16;
-const MARGIN_BOTTOM = 30;
+export const MARGIN_BOTTOM = 30;
 
 export function hzToMel(hz: number): number {
   return 2595.0 * Math.log10(1.0 + hz / 700.0);
@@ -51,6 +51,18 @@ export class Viewport {
     this.tEnd = this.durationSec;
     this.fMin = this.freqScale === "log" ? 20 : 0;
     this.fMax = this.nyquistHz;
+  }
+
+  resetTime(): void {
+    this.tStart = 0;
+    this.tEnd = this.durationSec;
+    this.clamp();
+  }
+
+  resetFreq(): void {
+    this.fMin = this.freqScale === "log" ? 20 : 0;
+    this.fMax = this.nyquistHz;
+    this.clamp();
   }
 
   static getPlotRect(cssWidth: number, cssHeight: number): PlotRect {
@@ -207,5 +219,38 @@ export class Viewport {
       }
     }
     this.clamp();
+  }
+
+  /** Pans the frequency window vertically by `fraction` of its current visual span (+ = higher freq). */
+  panFreqByFraction(fraction: number): boolean {
+    const minAllowedF = this.freqScale === "log" ? 20 : 0;
+    if (this.fMin <= minAllowedF + 0.5 && this.fMax >= this.nyquistHz - 0.5) return false;
+    const prevMin = this.fMin;
+    const prevMax = this.fMax;
+    if (this.freqScale === "log") {
+      const logMin = Math.log(20);
+      const logMax = Math.log(this.nyquistHz);
+      const oLo = Math.log(Math.max(20, this.fMin));
+      const oHi = Math.log(Math.max(21, this.fMax));
+      const span = oHi - oLo;
+      const nLo = Math.max(logMin, Math.min(logMax - span, oLo + fraction * span));
+      this.fMin = Math.exp(nLo);
+      this.fMax = Math.exp(nLo + span);
+    } else if (this.freqScale === "mel") {
+      const melMax = hzToMel(this.nyquistHz);
+      const oLo = hzToMel(this.fMin);
+      const oHi = hzToMel(this.fMax);
+      const span = oHi - oLo;
+      const nLo = Math.max(0, Math.min(melMax - span, oLo + fraction * span));
+      this.fMin = melToHz(nLo);
+      this.fMax = melToHz(nLo + span);
+    } else {
+      const span = this.fMax - this.fMin;
+      const nLo = Math.max(0, Math.min(this.nyquistHz - span, this.fMin + fraction * span));
+      this.fMin = nLo;
+      this.fMax = nLo + span;
+    }
+    this.clamp();
+    return Math.abs(this.fMin - prevMin) > 1e-4 || Math.abs(this.fMax - prevMax) > 1e-4;
   }
 }

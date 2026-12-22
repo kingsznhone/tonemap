@@ -295,19 +295,36 @@
         drawBar(padL, topY + barH + gap, barW, barH, dispRms[1], dispPeak[1], holdPeak[1]);
       }
 
-      // Bottom dBFS scale ticks
+      // Bottom dBFS scale ticks (collision-free even at compact window widths)
       ctx.font = "500 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
       ctx.fillStyle = "rgba(148, 163, 184, 0.7)";
       ctx.textBaseline = "bottom";
       const ticks = dbTicks;
       const floor = minDb;
+      const zeroW = ctx.measureText("0 dB").width;
+      const zeroLeft = padL + barW - zeroW - 4;
+      let lastRight = -1e9;
       for (const tk of ticks) {
         const frac = dbToFrac(tk);
         const tx = padL + frac * barW;
-        if (tk === floor) ctx.textAlign = "left";
-        else if (tk === MAX_DB) ctx.textAlign = "right";
-        else ctx.textAlign = "center";
-        ctx.fillText(tk === 0 ? "0 dB" : `${tk}`, tx, scaleY);
+        const label = tk === 0 ? "0 dB" : `${tk}`;
+        const lw = ctx.measureText(label).width;
+        if (tk === floor) {
+          ctx.textAlign = "left";
+          ctx.fillText(label, tx, scaleY);
+          lastRight = tx + lw + 4;
+        } else if (tk === MAX_DB) {
+          ctx.textAlign = "right";
+          ctx.fillText(label, tx, scaleY);
+        } else {
+          const left = tx - lw * 0.5;
+          const right = tx + lw * 0.5;
+          if (left >= lastRight && right <= zeroLeft) {
+            ctx.textAlign = "center";
+            ctx.fillText(label, tx, scaleY);
+            lastRight = right + 4;
+          }
+        }
       }
     };
 

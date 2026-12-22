@@ -50,10 +50,12 @@ export interface PersistedPrefs {
   showSliceSide: boolean;
   showSliceLeft: boolean;
   showSliceRight: boolean;
+  showSlicePeakPin: boolean;
   sliceLiveMode: SliceLiveMode;
   sliceTilt: SliceTilt;
   volumePct: number;
   volumeUnit: VolumeUnit;
+  clickAutoPlay: boolean;
   bandpassSlopeDb: BandpassSlopeDb;
   meterFollowChannel: boolean;
   meterRangeDb: MeterRangeDb;
@@ -94,10 +96,12 @@ export const DEFAULT_PREFS: PersistedPrefs = {
   showSliceSide: true,
   showSliceLeft: false,
   showSliceRight: false,
+  showSlicePeakPin: true,
   sliceLiveMode: "single",
   sliceTilt: 0,
   volumePct: 100,
   volumeUnit: "pct",
+  clickAutoPlay: true,
   bandpassSlopeDb: 24,
   meterFollowChannel: true,
   meterRangeDb: 60,
@@ -216,16 +220,18 @@ export function parsePrefsJson(raw: string | null): PersistedPrefs {
       showSliceSide: bool(p["showSliceSide"], DEFAULT_PREFS.showSliceSide),
       showSliceLeft: bool(p["showSliceLeft"], DEFAULT_PREFS.showSliceLeft),
       showSliceRight: bool(p["showSliceRight"], DEFAULT_PREFS.showSliceRight),
+      showSlicePeakPin: bool(p["showSlicePeakPin"], DEFAULT_PREFS.showSlicePeakPin),
       sliceLiveMode: VALID_LIVE_MODE.has(p["sliceLiveMode"] as SliceLiveMode)
         ? (p["sliceLiveMode"] as SliceLiveMode)
         : DEFAULT_PREFS.sliceLiveMode,
       sliceTilt: VALID_TILT.has(p["sliceTilt"] as number)
         ? (p["sliceTilt"] as SliceTilt)
         : DEFAULT_PREFS.sliceTilt,
-      volumePct: Math.round(num(p["volumePct"], DEFAULT_PREFS.volumePct, 0, 150)),
+      volumePct: Math.round(num(p["volumePct"], DEFAULT_PREFS.volumePct, 0, 200)),
       volumeUnit: VALID_VOL_UNIT.has(p["volumeUnit"] as VolumeUnit)
         ? (p["volumeUnit"] as VolumeUnit)
         : DEFAULT_PREFS.volumeUnit,
+      clickAutoPlay: bool(p["clickAutoPlay"], DEFAULT_PREFS.clickAutoPlay),
       bandpassSlopeDb: VALID_SLOPE.has(p["bandpassSlopeDb"] as BandpassSlopeDb)
         ? (p["bandpassSlopeDb"] as BandpassSlopeDb)
         : DEFAULT_PREFS.bandpassSlopeDb,

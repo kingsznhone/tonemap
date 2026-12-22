@@ -8,11 +8,13 @@
     collapsed: boolean;
     volumePct: number;
     volumeUnit: VolumeUnit;
+    clickAutoPlay: boolean;
     bandpassSlopeDb: BandpassSlopeDb;
     soloBox: SelectionBox | null;
     onToggleCollapse: () => void;
     onVolumeChange: (pct: number) => void;
     onToggleVolumeUnit: () => void;
+    onToggleClickAutoPlay: () => void;
     onSetBandpassSlope: (slope: BandpassSlopeDb) => void;
     onExitSolo: () => void;
   }
@@ -21,16 +23,27 @@
     collapsed,
     volumePct,
     volumeUnit,
+    clickAutoPlay,
     bandpassSlopeDb,
     soloBox,
     onToggleCollapse,
     onVolumeChange,
     onToggleVolumeUnit,
+    onToggleClickAutoPlay,
     onSetBandpassSlope,
     onExitSolo,
   }: Props = $props();
 
   const SLOPE_OPTIONS: readonly BandpassSlopeDb[] = [12, 24, 48];
+
+  // Piece-wise slider mapping (0..150): 0..100 is 1:1 (0..100%), 100..150 is 2:1 (100..200%, +6 dB)
+  // so 100% stays at the exact same physical thumb position while extending headroom to 200%.
+  const volumeSliderPos = $derived(
+    volumePct <= 100 ? volumePct : Math.min(150, 100 + Math.round((volumePct - 100) / 2)),
+  );
+  function sliderPosToPct(pos: number): number {
+    return pos <= 100 ? pos : 100 + (pos - 100) * 2;
+  }
 
   const volumeLabel = $derived.by(() => {
     if (volumeUnit === "pct") return `${volumePct}%`;
@@ -59,7 +72,36 @@
 <!-- Playback & Solo -->
 <section class={`border-b border-slate-400/15 ${collapsed ? "pb-2.5 mb-2.5" : "pb-3.5 mb-3.5"}`}>
   <div class={collapsed ? "" : "mb-2.5"}>
-    <SectionHeader title={i18n.t("sec.playback")} {collapsed} onToggle={onToggleCollapse} />
+    <SectionHeader title={i18n.t("sec.playback")} {collapsed} onToggle={onToggleCollapse}>
+      {#snippet badge()}
+        {#if collapsed}
+          <span class="inline-flex items-center gap-1 font-mono text-[10.5px]">
+            {#if soloBox?.hasFreqBand}
+              <span class="px-1.5 py-0.5 rounded border border-sky-400/50 bg-sky-400/15 text-sky-200">
+                BP {formatFreqHz(soloBox.f0)}–{formatFreqHz(soloBox.f1)}
+              </span>
+            {:else if soloBox}
+              <span
+                class="px-1.5 py-0.5 rounded border border-emerald-400/45 bg-emerald-400/15 text-emerald-200"
+              >
+                A–B
+              </span>
+            {/if}
+            <span
+              class={`px-1.5 py-0.5 rounded border ${
+                volumePct > 100
+                  ? "border-amber-400/60 bg-amber-500/20 text-amber-200 font-semibold"
+                  : volumePct === 0
+                    ? "border-rose-400/50 bg-rose-500/15 text-rose-200"
+                    : "border-slate-400/20 bg-elevated text-slate-300"
+              }`}
+            >
+              {volumeLabel}
+            </span>
+          </span>
+        {/if}
+      {/snippet}
+    </SectionHeader>
   </div>
   {#if !collapsed}
     <div class="mb-2.5">
@@ -81,12 +123,31 @@
         min="0"
         max="150"
         step="1"
-        value={volumePct}
+        value={volumeSliderPos}
         title={i18n.t("tip.dblClickReset")}
-        oninput={(e) => onVolumeChange(Number((e.currentTarget as HTMLInputElement).value))}
+        oninput={(e) => onVolumeChange(sliderPosToPct(Number((e.currentTarget as HTMLInputElement).value)))}
         ondblclick={() => onVolumeChange(100)}
       />
     </div>
+    <label class="flex items-center justify-between gap-2 mb-2.5 cursor-pointer select-none">
+      <span class="text-[12px] text-slate-300">{i18n.t("lbl.clickAutoPlay")}</span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={clickAutoPlay}
+        aria-label={i18n.t("lbl.clickAutoPlay")}
+        class={`relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+          clickAutoPlay ? "bg-sky-500/35 border-sky-400/70" : "bg-[#0d1119] border-slate-400/25"
+        }`}
+        onclick={onToggleClickAutoPlay}
+      >
+        <span
+          class={`inline-block h-3 w-3 rounded-full transition-transform ${
+            clickAutoPlay ? "translate-x-4 bg-sky-300" : "translate-x-0.5 bg-slate-500"
+          }`}
+        ></span>
+      </button>
+    </label>
     <div class="mb-2.5">
       <div class="text-[12px] text-slate-400 mb-1">{i18n.t("lbl.bandpassSlope")}</div>
       <div

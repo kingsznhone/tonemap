@@ -221,6 +221,19 @@ struct AudioDecoder::Impl {
         }
 
         const int nb_ch = ctx->ch_layout.nb_channels > 0 ? ctx->ch_layout.nb_channels : 1;
+        if (ctx->sample_rate <= 0 || ctx->sample_rate > 2822400) {
+            if (err) *err = "Invalid or unsupported sample rate: " + std::to_string(ctx->sample_rate);
+            return false;
+        }
+        if (nb_ch <= 0 || nb_ch > 64) {
+            if (err) *err = "Invalid or unsupported channel count: " + std::to_string(nb_ch);
+            return false;
+        }
+        if (ctx->sample_fmt == AV_SAMPLE_FMT_NONE) {
+            if (err) *err = "Unsupported or unknown audio sample format";
+            return false;
+        }
+
         AVChannelLayout in_layout{};
         if (ctx->ch_layout.nb_channels > 0) {
             av_channel_layout_copy(&in_layout, &ctx->ch_layout);
@@ -273,10 +286,34 @@ struct AudioDecoder::Impl {
         return true;
     }
 
+    /// Validates an AVFrame before swr_convert so malformed/corrupt streams that switch
+    /// sample format, channel count, or emit null planes mid-stream never crash libswresample.
+    static bool is_frame_compatible(
+        const AVFrame* f,
+        const AVCodecContext* cctx,
+        uint32_t expected_ch) noexcept {
+        if (!f || !cctx || f->nb_samples <= 0 || f->nb_samples > 1048576) return false;
+        if (!f->extended_data) return false;
+        const int f_ch = f->ch_layout.nb_channels;
+        if (f_ch > 0 && static_cast<uint32_t>(f_ch) != expected_ch) return false;
+        if (f->format != AV_SAMPLE_FMT_NONE && f->format != static_cast<int>(cctx->sample_fmt)) return false;
+        if (f->sample_rate > 0 && cctx->sample_rate > 0 && f->sample_rate != cctx->sample_rate) return false;
+        if (av_sample_fmt_is_planar(cctx->sample_fmt)) {
+            for (uint32_t c = 0; c < expected_ch; ++c) {
+                if (f->extended_data[c] == nullptr) return false;
+            }
+        } else if (f->extended_data[0] == nullptr) {
+            return false;
+        }
+        return true;
+    }
+
     /// Converts an AVFrame to planar float32 and appends to `dst_planes`.
     int convert_frame_append(AVFrame* f, uint32_t nb_ch, std::vector<std::vector<float>>& dst_planes) {
+        if (!is_frame_compatible(f, codec_ctx.get(), nb_ch)) return 0;
+        if (dst_planes.size() < nb_ch) return 0;
         const int out_samples = swr_get_out_samples(swr_ctx.get(), f->nb_samples);
-        if (out_samples <= 0) return 0;
+        if (out_samples <= 0 || out_samples > 2097152) return 0;
 
         std::vector<std::vector<float>> tmp(nb_ch, std::vector<float>(static_cast<size_t>(out_samples)));
         std::vector<uint8_t*> out_ptrs(nb_ch);
@@ -381,6 +418,7 @@ bool AudioDecoder::open(const std::string& utf8_path, std::string* error_out) {
         dur = static_cast<double>(impl_->fmt_ctx->duration) / static_cast<double>(AV_TIME_BASE);
     }
 
+    if (!std::isfinite(dur) || dur < 0.0) dur = 0.0;
     meta_.sample_rate = sample_rate_;
     meta_.channels = channels_;
     meta_.duration_sec = dur;
@@ -391,9 +429,11 @@ bool AudioDecoder::open(const std::string& utf8_path, std::string* error_out) {
         ? static_cast<uint64_t>(active->codecpar->bit_rate)
         : (impl_->fmt_ctx->bit_rate > 0 ? static_cast<uint64_t>(impl_->fmt_ctx->bit_rate) : 0ULL);
 
-    chunk_samples_ = std::max(1u, sample_rate_ * 10u);  // 10 seconds per chunk
-    const int64_t est_samples = std::max<int64_t>(
-        1, static_cast<int64_t>(std::llround(dur * static_cast<double>(sample_rate_))));
+    chunk_samples_ = std::clamp(sample_rate_ * 10u, 1u, 1920000u);  // 10 seconds per chunk (capped for malformed high SR)
+    const double raw_est = dur * static_cast<double>(sample_rate_);
+    const int64_t est_samples = (std::isfinite(raw_est) && raw_est >= 1.0 && raw_est < 1.0e14)
+        ? static_cast<int64_t>(std::llround(raw_est))
+        : 1;
     total_samples_.store(est_samples, std::memory_order_release);
 
     seq_residual_.assign(channels_, {});
@@ -458,6 +498,8 @@ bool AudioDecoder::decode_sequential_until(uint64_t target_chunk) {
     }
 
     while (next_seq_chunk_ <= target_chunk && !impl_->seq_eof) {
+        constexpr uint32_t kMaxConsecutiveEmptyPackets = 4096u;
+        uint32_t empty_packets = 0;
         while (seq_residual_[0].size() < chunk_samples_ && !impl_->seq_eof) {
             int rc = av_read_frame(impl_->fmt_ctx.get(), impl_->packet.get());
             if (rc < 0) {
@@ -473,6 +515,7 @@ bool AudioDecoder::decode_sequential_until(uint64_t target_chunk) {
                 break;
             }
 
+            const size_t before_sz = seq_residual_[0].size();
             if (impl_->packet->stream_index == impl_->active_stream_index) {
                 if (avcodec_send_packet(impl_->codec_ctx.get(), impl_->packet.get()) == 0) {
                     while (avcodec_receive_frame(impl_->codec_ctx.get(), impl_->frame.get()) == 0) {
@@ -483,6 +526,14 @@ bool AudioDecoder::decode_sequential_until(uint64_t target_chunk) {
                 }
             }
             av_packet_unref(impl_->packet.get());
+            if (seq_residual_[0].size() > before_sz) {
+                empty_packets = 0;
+            } else if (++empty_packets >= kMaxConsecutiveEmptyPackets) {
+                // Guard against malformed streams that spin endlessly on corrupt/non-audio packets.
+                impl_->seq_eof = true;
+                total_samples_.store(std::max<int64_t>(1, impl_->seq_decoded_samples), std::memory_order_release);
+                break;
+            }
         }
 
         const size_t avail = seq_residual_[0].size();
@@ -572,8 +623,12 @@ std::shared_ptr<const PcmChunk> AudioDecoder::decode_chunk_by_seek(uint64_t chun
                         }
                     }
 
+                    if (!Impl::is_frame_compatible(frame, cctx, channels_)) {
+                        av_frame_unref(frame);
+                        continue;
+                    }
                     const int out_s = swr_get_out_samples(swr, frame->nb_samples);
-                    if (out_s > 0) {
+                    if (out_s > 0 && out_s <= 2097152) {
                         std::vector<std::vector<float>> tmp(channels_, std::vector<float>(static_cast<size_t>(out_s)));
                         std::vector<uint8_t*> ptrs(channels_);
                         for (uint32_t c = 0; c < channels_; ++c) {
@@ -738,8 +793,12 @@ bool AudioDecoder::decode_window_by_seek(
                 }
             }
 
+            if (!Impl::is_frame_compatible(frame, cctx, channels_)) {
+                av_frame_unref(frame);
+                continue;
+            }
             const int out_s = swr_get_out_samples(swr, frame->nb_samples);
-            if (out_s > 0) {
+            if (out_s > 0 && out_s <= 2097152) {
                 std::vector<std::vector<float>> tmp(channels_, std::vector<float>(static_cast<size_t>(out_s)));
                 std::vector<uint8_t*> ptrs(channels_);
                 for (uint32_t c = 0; c < channels_; ++c) {

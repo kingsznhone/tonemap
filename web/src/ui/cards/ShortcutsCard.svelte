@@ -27,6 +27,9 @@
         <kbd class={kbdCls}>T</kbd><span>{i18n.t("sc.transform")}</span>
       </li>
       <li class="flex justify-between items-center">
+        <kbd class={kbdCls}>G</kbd><span>{i18n.t("sc.grid")}</span>
+      </li>
+      <li class="flex justify-between items-center">
         <kbd class={kbdCls}>H</kbd><span>{i18n.t("sc.harmonics")}</span>
       </li>
       <li class="flex justify-between items-center">
@@ -42,7 +45,10 @@
         <kbd class={kbdCls}>V</kbd><span>{i18n.t("sc.stereoPan")}</span>
       </li>
       <li class="flex justify-between items-center">
-        <kbd class={kbdCls}>← / →</kbd><span>{i18n.t("sc.panTime")}</span>
+        <kbd class={kbdCls}>← / →</kbd><span>{i18n.t("sc.seekAudio")}</span>
+      </li>
+      <li class="flex justify-between items-center">
+        <kbd class={kbdCls}>Ctrl+↑↓←→</kbd><span>{i18n.t("sc.panArrows")}</span>
       </li>
       <li class="flex justify-between items-center">
         <kbd class={kbdCls}>Esc</kbd><span>{i18n.t("sc.esc")}</span>
@@ -51,7 +57,7 @@
         <kbd class={kbdCls}>Wheel</kbd><span>{i18n.t("sc.wheel")}</span>
       </li>
       <li class="flex justify-between items-center">
-        <kbd class={kbdCls}>Ctrl+Wheel / ↑↓</kbd><span>{i18n.t("sc.ctrlWheel")}</span>
+        <kbd class={kbdCls}>Ctrl+Wheel / ±</kbd><span>{i18n.t("sc.ctrlWheel")}</span>
       </li>
       <li class="flex justify-between items-center">
         <kbd class={kbdCls}>Drag</kbd><span>{i18n.t("sc.drag")}</span>

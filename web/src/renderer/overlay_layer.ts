@@ -17,6 +17,13 @@ export interface DragVisualState {
   startY: number;
   curX: number;
   curY: number;
+  editSelection: {
+    t0: number;
+    t1: number;
+    f0: number;
+    f1: number;
+    hasFreqBand: boolean;
+  } | null;
 }
 
 function formatDeltaSec(dt: number): string {
@@ -29,6 +36,83 @@ function formatIntervalSpan(fLo: number, fHi: number): string {
   if (fLo < 16 || fHi <= fLo * 1.003) return "";
   const st = 12 * Math.log2(fHi / fLo);
   return st >= 12 ? `  •  ${(st / 12).toFixed(2)} oct` : `  •  ${st.toFixed(1)} st`;
+}
+
+/**
+ * Formats musical tempo readout with 0.1 BPM precision across 1 / 2 / 4 / 8 / 16 beat selections
+ * (extending down to slow tempos & full multi-bar loops up to 32 seconds).
+ * In full HUD mode (`compact = false`), displays half-time / double-time pairs (e.g. `8b 70.0 / 16b 140.0 BPM`)
+ * whenever the 2x/0.5x neighbor also lies within the common musical tempo range (50–190 BPM).
+ */
+function formatBeatBpm(dt: number, compact = false): string {
+  if (dt < 0.2 || dt > 32.0) return "";
+  const bpm1 = 60 / dt;
+  if (bpm1 >= 60 && bpm1 <= 240) {
+    if (compact) return `${bpm1.toFixed(1)} BPM`;
+    if (bpm1 <= 95) {
+      return `1b ${bpm1.toFixed(1)} / 2b ${(bpm1 * 2).toFixed(1)} BPM`;
+    }
+    return `${(1 / dt).toFixed(2)} Hz (${bpm1.toFixed(1)} BPM)`;
+  }
+
+  const candidates = [2, 4, 8, 16] as const;
+  let bestBeats = 4;
+  let bestDist = Infinity;
+  for (const beats of candidates) {
+    const b = bpm1 * beats;
+    if (b >= 30 && b <= 240) {
+      const dist = Math.abs(Math.log2(b / 115));
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestBeats = beats;
+      }
+    }
+  }
+  const multiBpm = bpm1 * bestBeats;
+  if (multiBpm < 20 || multiBpm > 300) {
+    return bpm1 >= 15 ? `${bpm1.toFixed(1)} BPM` : "";
+  }
+  if (compact) {
+    return `${bestBeats}b ${multiBpm.toFixed(1)} BPM`;
+  }
+
+  // Pair with the nearest half-time or double-time octave when it is also musically plausible
+  const halfBeats = bestBeats / 2;
+  const halfBpm = multiBpm / 2;
+  const doubleBeats = bestBeats * 2;
+  const doubleBpm = multiBpm * 2;
+  const hasHalf = halfBeats >= 1 && halfBpm >= 50 && halfBpm <= 190;
+  const hasDouble = doubleBeats <= 16 && doubleBpm >= 50 && doubleBpm <= 190;
+
+  let altBeats: number | null = null;
+  let altBpm = 0;
+  if (hasHalf && hasDouble) {
+    if (Math.abs(Math.log2(halfBpm / 115)) <= Math.abs(Math.log2(doubleBpm / 115))) {
+      altBeats = halfBeats;
+      altBpm = halfBpm;
+    } else {
+      altBeats = doubleBeats;
+      altBpm = doubleBpm;
+    }
+  } else if (hasHalf) {
+    altBeats = halfBeats;
+    altBpm = halfBpm;
+  } else if (hasDouble) {
+    altBeats = doubleBeats;
+    altBpm = doubleBpm;
+  }
+
+  if (altBeats !== null) {
+    const loBeats = Math.min(bestBeats, altBeats);
+    const loBpm = Math.min(multiBpm, altBpm);
+    const hiBeats = Math.max(bestBeats, altBeats);
+    const hiBpm = Math.max(multiBpm, altBpm);
+    return `${loBeats}b ${loBpm.toFixed(1)} / ${hiBeats}b ${hiBpm.toFixed(1)} BPM`;
+  }
+  if (bpm1 >= 15 && bpm1 < 60) {
+    return `1b ${bpm1.toFixed(1)} / ${bestBeats}b ${multiBpm.toFixed(1)} BPM`;
+  }
+  return `${bestBeats}b ${multiBpm.toFixed(1)} BPM`;
 }
 
 /**
@@ -189,12 +273,14 @@ export class OverlayLayer {
       ctx.strokeRect(lx0, ly0, lw, lh);
       ctx.setLineDash([]);
 
-      // Compact corner badge showing locked loop duration & bandpass span
+      // Compact corner badge showing locked loop duration, BPM & bandpass span
       if (!drag.active && lw >= 96 && lh >= 24) {
         const dt = Math.max(0, loopRange[1] - loopRange[0]);
+        const bpmStr = formatBeatBpm(dt, true);
+        const dtPart = bpmStr ? `${formatDeltaSec(dt)} (${bpmStr})` : formatDeltaSec(dt);
         const badge = bandpassRange
-          ? `${formatDeltaSec(dt)}  •  ${formatFreqHz(bandpassRange[0])}–${formatFreqHz(bandpassRange[1])}`
-          : `${formatDeltaSec(dt)}`;
+          ? `${dtPart}  •  ${formatFreqHz(bandpassRange[0])}–${formatFreqHz(bandpassRange[1])}`
+          : dtPart;
         ctx.font = "500 10px 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
@@ -248,52 +334,77 @@ export class OverlayLayer {
       ctx.fill();
     }
 
-    // Measurement Ruler HUD while dragging a selection box (drawn above playhead)
-    if (drag.active) {
-      const x0 = Math.min(drag.startX, drag.curX);
-      const x1 = Math.max(drag.startX, drag.curX);
-      const y0 = Math.min(drag.startY, drag.curY);
-      const y1 = Math.max(drag.startY, drag.curY);
-      const t0 = viewport.plotXToTime(x0, plot.w);
-      const t1 = viewport.plotXToTime(x1, plot.w);
+    // Measurement Ruler HUD while creating, moving, or resizing a selection box (drawn above playhead)
+    const activeSelectionHud = drag.active || drag.editSelection !== null;
+    if (activeSelectionHud) {
+      let t0: number;
+      let t1: number;
+      let fLo: number;
+      let fHi: number;
+      let isTimeOnly: boolean;
+      let isZoom: boolean;
+
+      if (drag.active) {
+        const x0 = Math.min(drag.startX, drag.curX);
+        const x1 = Math.max(drag.startX, drag.curX);
+        const y0 = Math.min(drag.startY, drag.curY);
+        const y1 = Math.max(drag.startY, drag.curY);
+        t0 = viewport.plotXToTime(x0, plot.w);
+        t1 = viewport.plotXToTime(x1, plot.w);
+        fHi = viewport.screenYToFreq(y0, plot.h);
+        fLo = viewport.screenYToFreq(y1, plot.h);
+        isTimeOnly = drag.isTimeOnly;
+        isZoom = drag.isZoom;
+      } else {
+        const edit = drag.editSelection!;
+        t0 = edit.t0;
+        t1 = edit.t1;
+        fLo = edit.f0;
+        fHi = edit.f1;
+        isTimeOnly = !edit.hasFreqBand;
+        isZoom = false;
+      }
+
       const dt = Math.max(0, t1 - t0);
-      const fHi = viewport.screenYToFreq(y0, plot.h);
-      const fLo = viewport.screenYToFreq(y1, plot.h);
       const df = Math.max(0, fHi - fLo);
 
       let timeExtra = "";
-      if (dt >= 0.2 && dt <= 2.0) {
-        timeExtra = `  •  ${(1 / dt).toFixed(2)} Hz (${Math.round(60 / dt)} BPM)`;
+      const bpmLabel = formatBeatBpm(dt, false);
+      if (bpmLabel) {
+        timeExtra = `  •  ${bpmLabel}`;
       } else if (dt >= 0.002 && dt < 0.2) {
         timeExtra = `  •  ${(1 / dt).toFixed(1)} Hz`;
-      } else if (dt > 2.0) {
+      } else if (dt > 32.0 && !isTimeOnly) {
         timeExtra = `  •  ${formatTimeSec(t0, false)}–${formatTimeSec(t1, false)}`;
       }
-      const line1 = `Δt ${formatDeltaSec(dt)}${timeExtra}`;
-      const line2 = drag.isTimeOnly
-        ? ""
+      const rangeSuffix =
+        !drag.active && !isTimeOnly && dt <= 32.0
+          ? `  •  ${formatTimeSec(t0, false)}–${formatTimeSec(t1, false)}`
+          : "";
+      const line1 = `Δt ${formatDeltaSec(dt)}${timeExtra}${rangeSuffix}`;
+      const line2 = isTimeOnly
+        ? `${formatTimeSec(t0, true)} – ${formatTimeSec(t1, true)}`
         : `Δf ${formatFreqHz(df)}${formatIntervalSpan(fLo, fHi)}  (${formatFreqHz(fLo)}–${formatFreqHz(fHi)})`;
 
       ctx.font = "500 11px 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       const padX = 10;
-      const boxW =
-        Math.max(ctx.measureText(line1).width, line2 ? ctx.measureText(line2).width : 0) + padX * 2;
-      const boxH = line2 ? 40 : 24;
+      const boxW = Math.max(ctx.measureText(line1).width, ctx.measureText(line2).width) + padX * 2;
+      const boxH = 40;
       const anchorX = plot.x + drag.curX;
       const anchorY = plot.y + drag.curY;
-      let bx = drag.curX >= drag.startX ? anchorX + 12 : anchorX - boxW - 12;
-      let by = drag.curY <= drag.startY ? anchorY - boxH - 10 : anchorY + 12;
-      if (bx + boxW > plot.x + plot.w - 6) bx = plot.x + plot.w - boxW - 6;
+      let bx = drag.active && drag.curX < drag.startX ? anchorX - boxW - 12 : anchorX + 14;
+      let by = drag.active && drag.curY > drag.startY ? anchorY + 12 : anchorY - boxH - 10;
+      if (bx + boxW > plot.x + plot.w - 6) bx = anchorX - boxW - 14;
       if (bx < plot.x + 6) bx = plot.x + 6;
-      if (by + boxH > plot.y + plot.h - 6) by = anchorY - boxH - 12;
-      if (by < plot.y + 6) by = plot.y + 6;
+      if (by < plot.y + 6) by = anchorY + 14;
+      if (by + boxH > plot.y + plot.h - 6) by = plot.y + plot.h - boxH - 6;
 
       ctx.fillStyle = "rgba(11, 13, 18, 0.92)";
-      ctx.strokeStyle = drag.isZoom
+      ctx.strokeStyle = isZoom
         ? "rgba(245, 158, 11, 0.6)"
-        : drag.isTimeOnly
+        : isTimeOnly
           ? "rgba(52, 211, 153, 0.6)"
           : "rgba(56, 189, 248, 0.6)";
       ctx.lineWidth = 1;
@@ -302,12 +413,10 @@ export class OverlayLayer {
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = drag.isZoom ? "#fbbf24" : drag.isTimeOnly ? "#34d399" : "#38bdf8";
-      ctx.fillText(line1, bx + padX, line2 ? by + 13 : by + 12);
-      if (line2) {
-        ctx.fillStyle = "#f8fafc";
-        ctx.fillText(line2, bx + padX, by + 28);
-      }
+      ctx.fillStyle = isZoom ? "#fbbf24" : isTimeOnly ? "#34d399" : "#38bdf8";
+      ctx.fillText(line1, bx + padX, by + 13);
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillText(line2, bx + padX, by + 28);
     }
 
     // Pinned Harmonic Ruler (remains anchored across full plot even when cursor leaves or during playback)
@@ -315,8 +424,8 @@ export class OverlayLayer {
       this.drawHarmonicSeries(ctx, plot, viewport, pinnedHarmonicHz, null, true, false);
     }
 
-    // Crosshair lines + optional Harmonic Cursor (1/2f, 2f..8f) + floating HUD pill (hidden while dragging ruler)
-    if (crosshair.active && !drag.active) {
+    // Crosshair lines + optional Harmonic Cursor (1/2f, 2f..8f) + floating HUD pill (hidden while dragging/editing selection)
+    if (crosshair.active && !activeSelectionHud) {
       const cx = plot.x + pointerPlotX;
       const shouldSnap = showHarmonics && snapHarmonics && crosshair.freqHz >= 20;
       const effectiveFreqHz = shouldSnap ? snapFreqToSemitone(crosshair.freqHz) : crosshair.freqHz;

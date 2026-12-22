@@ -4,6 +4,7 @@
     onContextMenu?: (clientX: number, clientY: number) => void;
     onPointerMove?: (cssX: number, cssY: number) => void;
     onPointerLeave?: () => void;
+    onFreqWheel?: (clientY: number, deltaY: number) => void;
     paneEl?: HTMLElement;
     canvasEl?: HTMLCanvasElement;
   }
@@ -13,9 +14,22 @@
     onContextMenu,
     onPointerMove,
     onPointerLeave,
+    onFreqWheel,
     paneEl = $bindable(),
     canvasEl = $bindable(),
   }: Props = $props();
+
+  $effect(() => {
+    const el = canvasEl;
+    if (!el) return;
+    const onWheel = (ev: WheelEvent) => {
+      if (!(ev.ctrlKey || ev.metaKey)) return;
+      ev.preventDefault();
+      onFreqWheel?.(ev.clientY, ev.deltaY);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  });
 
   function handleContextMenu(ev: MouseEvent): void {
     ev.preventDefault();

@@ -12,7 +12,7 @@
     onCycleMode: () => void;
     onJumpClip: (delta: -1 | 1) => void;
     onDragPan: (clientX: number) => void;
-    onClickAt: (clientX: number) => void;
+    onClickAt: (clientX: number, ctrlKey: boolean) => void;
     onResetZoom: () => void;
   }
 
@@ -56,7 +56,7 @@
     const el = ev.currentTarget as HTMLCanvasElement;
     if (el.hasPointerCapture(ev.pointerId)) el.releasePointerCapture(ev.pointerId);
     if (!moved) {
-      onClickAt(ev.clientX);
+      onClickAt(ev.clientX, ev.ctrlKey || ev.metaKey);
     }
   }
 

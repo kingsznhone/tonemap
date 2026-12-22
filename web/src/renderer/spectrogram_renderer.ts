@@ -41,6 +41,7 @@ export interface ToneMapParams {
   showSliceSide: boolean;
   showSliceLeft: boolean;
   showSliceRight: boolean;
+  showSlicePeakPin: boolean;
   sliceLiveMode: SliceLiveMode;
   channelMode: ChannelMode;
   stereoPanMode: boolean;
@@ -80,7 +81,9 @@ export interface RendererCallbacks {
   onCrosshair?: (readout: CrosshairReadout) => void;
   onDiagnostics?: (diag: RendererDiagnostics) => void;
   onSeekClick?: (timeSec: number) => void;
-  onLoopBandSelect?: (box: SelectionBox) => void;
+  onShiftClick?: (freqHz: number) => void;
+  onSelectionPreview?: (box: SelectionBox, immediate?: boolean) => void;
+  onLoopBandSelect?: (box: SelectionBox, isEdit: boolean) => void;
   onContextMenu?: (clientX: number, clientY: number, readout: CrosshairReadout | null) => void;
   onViewportTilesChanged?: (
     docId: string,
@@ -139,6 +142,7 @@ export class SpectrogramRenderer {
     showSliceSide: true,
     showSliceLeft: false,
     showSliceRight: false,
+    showSlicePeakPin: true,
     sliceLiveMode: "single",
     channelMode: "mono_mix",
     stereoPanMode: false,
@@ -182,6 +186,7 @@ export class SpectrogramRenderer {
   private _dirty = true;
   private glDirty = true;
   private minimapDirty = true;
+  private hasRenderedOnce = false;
   private destroyed = false;
   private rafId = 0;
   private lastRenderNow = performance.now();
@@ -253,26 +258,37 @@ export class SpectrogramRenderer {
         this.dirty = true;
       },
       onSeekClick: (tSec) => {
-        this.playheadSec = tSec;
-        // Hold playhead cleanly at clicked position while native seek/prime finishes
+        const effectiveT =
+          this.loopEnabled &&
+          this.loopRange &&
+          this.loopRange[1] > this.loopRange[0] &&
+          (tSec < this.loopRange[0] || tSec >= this.loopRange[1])
+            ? this.loopRange[0]
+            : tSec;
+        this.playheadSec = effectiveT;
+        // Hold playhead cleanly at effective target position while native seek/prime finishes
         if (this.anchor) {
-          this.anchor = { ...this.anchor, audioTimeSec: tSec, playing: false };
+          this.anchor = { ...this.anchor, audioTimeSec: effectiveT, playing: false };
           this.localAnchorMs = performance.now();
         }
-        this.callbacks.onSeekClick?.(tSec);
+        this.callbacks.onSeekClick?.(effectiveT);
         this.dirty = true;
       },
-      onSelectionMovePreview: (box) => {
+      onShiftClick: (freqHz) => {
+        this.callbacks.onShiftClick?.(freqHz);
+      },
+      onSelectionMovePreview: (box, immediate) => {
         this.activeSelection = box;
         this.loopRange = [box.t0, box.t1];
         this.bandpassRange = box.hasFreqBand ? [box.f0, box.f1] : null;
+        this.callbacks.onSelectionPreview?.(box, immediate);
         this.dirty = true;
       },
-      onLoopBandSelect: (box) => {
+      onLoopBandSelect: (box, isEdit) => {
         this.activeSelection = box;
         this.loopRange = [box.t0, box.t1];
         this.bandpassRange = box.hasFreqBand ? [box.f0, box.f1] : null;
-        this.callbacks.onLoopBandSelect?.(box);
+        this.callbacks.onLoopBandSelect?.(box, isEdit);
         this.dirty = true;
       },
       onRightClick: (cx, cy, mx, my) => {
@@ -292,7 +308,8 @@ export class SpectrogramRenderer {
         this.callbacks.onContextMenu?.(cx, cy, snap);
       },
       onZoomToSelection: () => this.zoomToSelection(),
-      onResetZoom: () => this.resetZoom(),
+      onResetTimeZoom: () => this.resetTimeZoom(),
+      onResetFreqZoom: () => this.resetFreqZoom(),
       onDirty: () => {
         this.dirty = true;
       },
@@ -313,13 +330,55 @@ export class SpectrogramRenderer {
   }
 
   resize(): void {
-    this.dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const nextDpr = Math.min(window.devicePixelRatio || 1, 3);
     const rect = this.overlayCanvas.getBoundingClientRect();
-    this.cssWidth = Math.max(100, rect.width);
-    this.cssHeight = Math.max(100, rect.height);
+    const nextCssW = Math.max(100, rect.width);
+    const nextCssH = Math.max(100, rect.height);
+    const pw = Math.round(nextCssW * nextDpr);
+    const ph = Math.round(nextCssH * nextDpr);
 
-    const pw = Math.round(this.cssWidth * this.dpr);
-    const ph = Math.round(this.cssHeight * this.dpr);
+    const dprChanged = nextDpr !== this.dpr;
+    const mainChanged =
+      dprChanged ||
+      nextCssW !== this.cssWidth ||
+      nextCssH !== this.cssHeight ||
+      this.glCanvas.width !== pw ||
+      this.glCanvas.height !== ph;
+
+    let sliceChanged = false;
+    let spw = 1;
+    let sph = 1;
+    let nextSliceVisible = this.sliceVisible;
+    if (this.sliceCanvas && this.slice) {
+      const sr = this.sliceCanvas.getBoundingClientRect();
+      nextSliceVisible = sr.width > 0 && sr.height > 0;
+      spw = Math.max(1, Math.round(sr.width * nextDpr));
+      sph = Math.max(1, Math.round(sr.height * nextDpr));
+      sliceChanged =
+        dprChanged ||
+        nextSliceVisible !== this.sliceVisible ||
+        this.sliceCanvas.width !== spw ||
+        this.sliceCanvas.height !== sph;
+    }
+
+    let overviewChanged = false;
+    let opw = 1;
+    let oph = 1;
+    if (this.overviewCanvas && this.overviewStrip) {
+      const or = this.overviewCanvas.getBoundingClientRect();
+      opw = Math.max(1, Math.round(or.width * nextDpr));
+      oph = Math.max(1, Math.round(or.height * nextDpr));
+      overviewChanged = dprChanged || this.overviewCanvas.width !== opw || this.overviewCanvas.height !== oph;
+    }
+
+    if (!mainChanged && !sliceChanged && !overviewChanged && this.hasRenderedOnce && !this._dirty) {
+      return;
+    }
+
+    this.dpr = nextDpr;
+    this.cssWidth = nextCssW;
+    this.cssHeight = nextCssH;
+
     if (this.glCanvas.width !== pw || this.glCanvas.height !== ph) {
       this.glCanvas.width = pw;
       this.glCanvas.height = ph;
@@ -327,25 +386,42 @@ export class SpectrogramRenderer {
     this.overlay.resize(pw, ph);
 
     if (this.sliceCanvas && this.slice) {
-      const sr = this.sliceCanvas.getBoundingClientRect();
-      this.sliceVisible = sr.width > 0 && sr.height > 0;
+      this.sliceVisible = nextSliceVisible;
       if (!this.sliceVisible) {
         this.tileManager.clearPlayheadPrefetch();
         this.slice.resetSmoothing();
       }
-      this.slice.resize(
-        Math.max(1, Math.round(sr.width * this.dpr)),
-        Math.max(1, Math.round(sr.height * this.dpr)),
-      );
+      this.slice.resize(spw, sph);
     }
     if (this.overviewCanvas && this.overviewStrip) {
-      const or = this.overviewCanvas.getBoundingClientRect();
-      this.overviewStrip.resize(
-        Math.max(1, Math.round(or.width * this.dpr)),
-        Math.max(1, Math.round(or.height * this.dpr)),
-      );
+      this.overviewStrip.resize(opw, oph);
     }
-    this.invalidateAll();
+
+    // Mutating canvas width/height inside ResizeObserver synchronously clears the WebGL2 & 2D
+    // backing stores right before the browser's Paint step. Redraw synchronously in the same
+    // frame instead of deferring to the next rAF so window resizing never flashes blank frames.
+    this.glDirty = true;
+    this.overlay.invalidateStatic();
+    this.slice?.invalidateBg();
+    this.overviewStrip?.invalidateBackground();
+
+    const now = performance.now();
+    if (this.anchor?.playing) {
+      this.playheadSec = this.getExtrapolatedPlayhead(now);
+    }
+    this._dirty = false;
+    this.hasRenderedOnce = true;
+    this.renderFrame(now);
+    this.webgl.flush();
+
+    if (
+      this.anchor?.playing ||
+      this.tileManager.stats.inflightCount > 0 ||
+      this.rtaInflight ||
+      this.rtaPendingTimeSec !== null
+    ) {
+      this.ensureLoopRunning();
+    }
   }
 
   setOverviewCanvas(canvas: HTMLCanvasElement | null): void {
@@ -568,11 +644,30 @@ export class SpectrogramRenderer {
   }
 
   getActiveSampleTime(): number {
-    return this.crosshair.active ? this.crosshair.timeSec : this.playheadSec;
+    return !this.anchor?.playing && this.crosshair.active ? this.crosshair.timeSec : this.playheadSec;
   }
 
   getPlayheadTime(): number {
     return this.playheadSec;
+  }
+
+  setPlayheadTime(timeSec: number): void {
+    if (!this.doc) return;
+    let t = Math.max(0, Math.min(this.viewport.durationSec, timeSec));
+    if (
+      this.loopEnabled &&
+      this.loopRange &&
+      this.loopRange[1] > this.loopRange[0] &&
+      (t < this.loopRange[0] || t >= this.loopRange[1])
+    ) {
+      t = this.loopRange[0];
+    }
+    this.playheadSec = t;
+    if (this.anchor) {
+      this.anchor = { ...this.anchor, audioTimeSec: t, playing: false };
+      this.localAnchorMs = performance.now();
+    }
+    this.dirty = true;
   }
 
   updateParams(patch: Partial<ToneMapParams>): void {
@@ -590,7 +685,15 @@ export class SpectrogramRenderer {
     if (!this.doc) return null;
     const useSnap = this.params.harmonicSnap;
     if (explicitHz !== undefined && Number.isFinite(explicitHz) && explicitHz >= 20) {
-      this.pinnedHarmonicHz = useSnap ? snapFreqToSemitone(explicitHz) : explicitHz;
+      const target = useSnap ? snapFreqToSemitone(explicitHz) : explicitHz;
+      if (
+        this.pinnedHarmonicHz !== null &&
+        Math.abs(this.pinnedHarmonicHz - target) / Math.max(target, 1) < 0.005
+      ) {
+        this.pinnedHarmonicHz = null;
+      } else {
+        this.pinnedHarmonicHz = target;
+      }
       this.dirty = true;
       return this.pinnedHarmonicHz;
     }
@@ -643,6 +746,29 @@ export class SpectrogramRenderer {
     this.invalidateViewport();
   }
 
+  resetTimeZoom(): void {
+    if (!this.doc) return;
+    this.viewport.resetTime();
+    this.invalidateViewport();
+  }
+
+  resetFreqZoom(): void {
+    if (!this.doc) return;
+    this.viewport.resetFreq();
+    this.invalidateViewport();
+  }
+
+  zoomFreqAtClientY(clientY: number, deltaY: number): void {
+    if (!this.doc) return;
+    const rect = this.overlayCanvas.getBoundingClientRect();
+    const plot = this.getPlotRect();
+    const my = Math.min(plot.h, Math.max(0, clientY - rect.top - plot.y));
+    const anchorHz = this.viewport.screenYToFreq(my, plot.h);
+    const factor = deltaY > 0 ? 1.22 : 1 / 1.22;
+    this.viewport.zoomFreq(factor, anchorHz);
+    this.invalidateViewport();
+  }
+
   zoomToSelection(): void {
     if (!this.doc || !this.activeSelection) return;
     const sel = this.activeSelection;
@@ -672,6 +798,13 @@ export class SpectrogramRenderer {
     this.viewport.tEnd = clampedStart + span;
     this.viewport.clamp();
     this.invalidateViewport();
+  }
+
+  panFreqByFraction(fraction: number): void {
+    if (!this.doc) return;
+    if (this.viewport.panFreqByFraction(fraction)) {
+      this.invalidateViewport();
+    }
   }
 
   zoomTimeBy(factor: number): void {
@@ -734,7 +867,8 @@ export class SpectrogramRenderer {
       const [a, b] = this.loopRange;
       const span = b - a;
       if (this.loopEnabled) {
-        if (t >= b) t = a + ((t - a) % span);
+        if (t < a) t = a;
+        else if (t >= b) t = a + ((t - a) % span);
       } else if (this.anchor.audioTimeSec < b && t > b) {
         t = b;
       } else if (this.doc && t > this.doc.durationSec) {
@@ -900,7 +1034,11 @@ export class SpectrogramRenderer {
       this.params.harmonicSnap,
     );
 
-    const sampleT = this.crosshair.active ? this.crosshair.timeSec : this.playheadSec;
+    // Lock 2D slice & ST LUFS strictly to the playhead while playing so passing the mouse
+    // over the spectrogram never hijacks live metering; hovering probes freely when paused.
+    const isPlaying = this.anchor?.playing ?? false;
+    const sliceHovering = !isPlaying && this.crosshair.active;
+    const sampleT = sliceHovering ? this.crosshair.timeSec : this.playheadSec;
     if (this.sliceVisible && hasDoc && this.rtaFetcher) {
       this.scheduleRtaFetch(sampleT, now);
     }
@@ -924,11 +1062,12 @@ export class SpectrogramRenderer {
         this.params.channelMode,
         this.rtaDocId === this.doc?.docId ? this.rtaFrame : null,
         hasDoc,
-        this.anchor?.playing ?? false,
-        this.crosshair.active,
+        isPlaying,
+        sliceHovering,
         sampleT,
         this.pointerPlotY,
         dtSec,
+        this.params.showSlicePeakPin,
       );
 
     this.drawOverview(plot, hasDoc, sampleT);

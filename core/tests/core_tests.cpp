@@ -1617,6 +1617,39 @@ TEST_CASE("PlaybackEngine preserves armed bandpass on first play and rejects sta
     std::filesystem::remove(tmp, ec);
 }
 
+TEST_CASE("PlaybackEngine clearing selection or toggling loop near selection end flushes speculative buffer without jumping to 0", "[playback]") {
+    const auto tmp = std::filesystem::temp_directory_path() / "tonemap_playback_sel_flush_test.wav";
+    write_test_wav_16bit(tmp, 48000, 4.0, 440.0);
+    const auto u8 = tmp.u8string();
+    const std::string path_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+
+    auto dec = std::make_shared<tonemap::AudioDecoder>(16ULL * 1024 * 1024);
+    REQUIRE(dec->open(path_utf8));
+
+    tonemap::PlaybackEngine pb;
+    // Start a 0.25s selection [1.0, 1.25] with loop OFF so feeder speculatively reaches loop_e immediately (<400ms lookahead)
+    const auto a1 = pb.play("doc_sel", dec, 1.0, std::make_pair(1.0, 1.25), false);
+    if (a1.playing) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        // Clear selection mid-playback (Esc): must NOT jump back to 0.0s even if feeder already set reached_eof!
+        const auto a2 = pb.play("doc_sel", dec, std::nullopt, std::make_pair(0.0, 0.0), false);
+        REQUIRE(a2.playing);
+        REQUIRE(a2.audio_time_sec >= 0.95);
+
+        // Now arm a tight 0.25s looping selection [1.5, 1.75] and toggle loop OFF mid-playback (R key)
+        const auto a3 = pb.play("doc_sel", dec, 1.5, std::make_pair(1.5, 1.75), true);
+        REQUIRE(a3.playing);
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        REQUIRE(pb.set_loop_enabled("doc_sel", false));
+        REQUIRE_FALSE(pb.is_loop_enabled());
+
+        pb.stop();
+    }
+
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
 TEST_CASE("Sparse seek tail fallback and repeated Vulkan submissions stay accurate", "[decoder][vulkan]") {
     // 1. Verify sparse seek tail accuracy against sequential full-cache decode on WAV and (if present) FLAC.
     auto check_tail_rms = [](const std::string& path_utf8) {

@@ -174,6 +174,7 @@ export class SliceLayer {
     sampleTimeSec: number,
     pointerPlotY: number,
     dtSec: number,
+    showPeakPin = true,
   ): void {
     if (liveMode !== this.lastBgLiveMode || channelMode !== this.lastBgChannelMode) {
       this.lastBgLiveMode = liveMode;
@@ -442,8 +443,8 @@ export class SliceLayer {
         : null;
 
     // Peak frequency pin & compact label along the active curve
-    // Shown only during static inspection (paused, frozen, or hovering) so it never jumps wildly during playback
-    const showPeakAnnotation = !isPlaying || hovering || this.sliceHover !== null;
+    // Shown only during static inspection (paused, frozen, or hovering) when enabled by user
+    const showPeakAnnotation = showPeakPin && (!isPlaying || hovering || this.sliceHover !== null);
     if (showPeakAnnotation && activeCurves && plot.h > 20) {
       drawPeakAnnotation(ctx, {
         plot,

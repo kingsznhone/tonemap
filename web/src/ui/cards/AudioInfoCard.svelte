@@ -14,6 +14,15 @@
   const docFileName = $derived(
     doc ? (doc.filePath.split(/[\\/]/).pop() ?? doc.filePath) : i18n.t("file.none"),
   );
+  const channelLabel = $derived(
+    !doc
+      ? ""
+      : doc.channels === 1
+        ? i18n.t("info.ch.mono")
+        : doc.channels === 2
+          ? i18n.t("info.ch.stereo")
+          : `${doc.channels}ch`,
+  );
 </script>
 
 <section class={`border-b border-slate-400/15 ${collapsed ? "pb-2.5 mb-2.5" : "pb-3 mb-3.5"}`}>
@@ -32,7 +41,7 @@
         <span class="px-1.5 py-0.5 rounded bg-elevated border border-slate-400/15">
           {(doc.sampleRate / 1000).toFixed(1)} kHz
         </span>
-        <span class="px-1.5 py-0.5 rounded bg-elevated border border-slate-400/15">{doc.channels}ch</span>
+        <span class="px-1.5 py-0.5 rounded bg-elevated border border-slate-400/15">{channelLabel}</span>
         {#if doc.bitDepth > 0}
           <span class="px-1.5 py-0.5 rounded bg-elevated border border-slate-400/15">
             {doc.bitDepth}-bit
