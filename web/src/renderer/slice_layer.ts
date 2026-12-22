@@ -12,8 +12,6 @@ import type { Viewport } from "./viewport";
 
 export const SLICE_TILT_OPTIONS = [0, 1.5, 3, 4.5, 6, 7.5] as const;
 export type SliceTilt = (typeof SLICE_TILT_OPTIONS)[number];
-export const SLICE_REF_SLOPE_OPTIONS = [0, -3, -4.5, -6] as const;
-export type SliceRefSlope = (typeof SLICE_REF_SLOPE_OPTIONS)[number];
 export type SliceLiveMode = "single" | "lr" | "ms";
 
 export interface SliceCurveVisibility {
@@ -60,7 +58,6 @@ export class SliceLayer {
   private lastNyquistHz = 24000;
   private frozen: FrozenSlice | null = null;
   private tiltDbPerOct: SliceTilt = 0;
-  private refSlopeDbPerOct: SliceRefSlope = 0;
   private bgDirty = true;
   private sliceHover: { x: number; y: number } | null = null;
 
@@ -100,13 +97,6 @@ export class SliceLayer {
   setTilt(tilt: SliceTilt): void {
     if (this.tiltDbPerOct !== tilt) {
       this.tiltDbPerOct = tilt;
-      this.bgDirty = true;
-    }
-  }
-
-  setRefSlope(slope: SliceRefSlope): void {
-    if (this.refSlopeDbPerOct !== slope) {
-      this.refSlopeDbPerOct = slope;
       this.bgDirty = true;
     }
   }
@@ -555,15 +545,16 @@ export class SliceLayer {
     ctx.rect(padX, plot.y, innerW, plot.h);
     ctx.clip();
 
-    // Target tonal-balance reference slope curve with +/- 3 dB corridor (anchored to track 500 Hz - 2 kHz avg)
-    if (this.refSlopeDbPerOct < 0) {
+    // Auto target tonal-balance reference corridor: whenever Tilt > 0, display the matching
+    // -Tilt dB/oct vertical reference centerline and +/- 3 dB corridor anchored at 500 Hz - 2 kHz avg.
+    if (this.tiltDbPerOct > 0) {
       drawRefSlopeOverlay(ctx, {
         plot,
         padX,
         innerW,
         viewport,
         metrics,
-        refSlopeDbPerOct: this.refSlopeDbPerOct,
+        refSlopeDbPerOct: -this.tiltDbPerOct,
         tiltDbPerOct: this.tiltDbPerOct,
         dbToX,
       });

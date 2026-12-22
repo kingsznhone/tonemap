@@ -76,8 +76,6 @@ export const EN_DICT = {
   "slice.tilt.tip": "Cycle Tilt slope calibration (0 / +1.5 / +3 / +4.5 / +6 / +7.5 dB/oct @ 1 kHz)",
   "slice.freeze": "Freeze",
   "slice.tilt": "Tilt Slope (dB/oct)",
-  "slice.refSlope": "Target Slope (±3 dB)",
-  "slice.refOff": "Off",
   "slice.frozen": "Frozen",
   "slice.freeze.tip": "Freeze / clear current spectrum curve as comparison snapshot",
   "wave.mode.all": "All",

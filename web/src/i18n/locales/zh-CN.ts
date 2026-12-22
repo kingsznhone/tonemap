@@ -78,8 +78,6 @@ export const ZH_CN_DICT: Record<TranslationKey, string> = {
   "slice.tilt.tip": "切换频谱倾斜补偿 (0 / +1.5 / +3 / +4.5 / +6 / +7.5 dB/oct @ 1 kHz)",
   "slice.freeze": "冻结",
   "slice.tilt": "斜率增益 (Tilt · dB/oct)",
-  "slice.refSlope": "参考目标斜率 (±3 dB)",
-  "slice.refOff": "关",
   "slice.frozen": "已冻结",
   "slice.freeze.tip": "冻结 / 清除当前频谱曲线作为参考对比快照",
   "wave.mode.all": "综合",

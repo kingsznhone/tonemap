@@ -70,15 +70,11 @@
 
   function selectFamily(family: "wavelet" | "stft"): void {
     if (family === "wavelet") {
-      onChange({
-        transformMode: isReassigned2d ? "reassigned" : "wavelet",
-        reassigned2d: isReassigned2d,
-      });
+      if (isWaveletFamily) return;
+      onChange({ transformMode: "wavelet" });
     } else {
-      onChange({
-        transformMode: preferMultiRes ? "multires" : "stft",
-        reassigned2d: isReassigned2d,
-      });
+      if (!isWaveletFamily) return;
+      onChange({ transformMode: preferMultiRes ? "multires" : "stft" });
     }
   }
 
@@ -173,7 +169,7 @@
       </div>
     </div>
 
-    <!-- Unified Time-Frequency Sharpening Switcher: Smooth | 2D Reassign (Shared across Wavelet & STFT) -->
+    <!-- Time-Frequency Sharpening Switcher: Smooth | 2D Reassign (persisted independently per engine) -->
     <div class="mb-2.5">
       <div class="text-[13px] text-slate-300 mb-1.5">{i18n.t("lbl.waveletSharpen")}</div>
       <div

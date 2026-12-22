@@ -78,8 +78,6 @@ export const KO_DICT: Record<TranslationKey, string> = {
   "slice.tilt.tip": "기울기 보정 전환 (0 / +1.5 / +3 / +4.5 / +6 / +7.5 dB/oct @ 1 kHz)",
   "slice.freeze": "고정",
   "slice.tilt": "틸트 기울기 (dB/oct)",
-  "slice.refSlope": "참조 목표 기울기 (±3 dB)",
-  "slice.refOff": "끄기",
   "slice.frozen": "고정됨",
   "slice.freeze.tip": "현재 스펙트럼 곡선을 비교용 스냅샷으로 고정 / 해제",
   "wave.mode.all": "통합",

@@ -28,7 +28,6 @@
     SLICE_TILT_OPTIONS,
     type SelectionBox,
     type SliceLiveMode,
-    type SliceRefSlope,
     type SliceTilt,
     SpectrogramRenderer,
   } from "./renderer/spectrogram_renderer";
@@ -90,7 +89,6 @@
   let overviewMode = $state<OverviewMode>(initialPrefs.overviewMode);
   let showOverviewClips = $state(initialPrefs.showOverviewClips);
   let sliceTilt = $state<SliceTilt>(initialPrefs.sliceTilt);
-  let sliceRefSlope = $state<SliceRefSlope>(initialPrefs.sliceRefSlope);
   let sliceFrozen = $state(false);
   let clipIdx = $state(-1);
   let showSlice = $state(initialPrefs.showSlice);
@@ -103,6 +101,11 @@
   let meterRangeDb = $state<MeterRangeDb>(initialPrefs.meterRangeDb);
   let loopEnabled = $state(initialPrefs.loopEnabled);
 
+  let waveletReassigned2d = $state(initialPrefs.waveletReassigned2d);
+  let stftReassigned2d = $state(initialPrefs.stftReassigned2d);
+  const initialIsWavelet =
+    initialPrefs.transformMode === "wavelet" || initialPrefs.transformMode === "reassigned";
+
   let stft = $state<SpectrogramConfig>({
     streamIndex: 0,
     channelMode: initialPrefs.channelMode,
@@ -111,7 +114,7 @@
     zeroPadFactor: initialPrefs.zeroPadFactor,
     adaptiveWindow: initialPrefs.adaptiveWindow,
     adaptiveBias: initialPrefs.adaptiveBias,
-    reassigned2d: initialPrefs.reassigned2d,
+    reassigned2d: initialIsWavelet ? initialPrefs.waveletReassigned2d : initialPrefs.stftReassigned2d,
     windowFn: initialPrefs.windowFn,
     kaiserBeta: initialPrefs.kaiserBeta,
     overlapRatio: initialPrefs.overlapRatio,
@@ -131,14 +134,10 @@
 
   function toggleTransformFamily(): void {
     const isWavelet = stft.transformMode === "wavelet" || stft.transformMode === "reassigned";
-    const sharpen2d = Boolean(stft.reassigned2d);
     if (isWavelet) {
-      handleStftChange({ transformMode: lastStftBase, reassigned2d: sharpen2d });
+      handleStftChange({ transformMode: lastStftBase });
     } else {
-      handleStftChange({
-        transformMode: sharpen2d ? "reassigned" : "wavelet",
-        reassigned2d: sharpen2d,
-      });
+      handleStftChange({ transformMode: waveletReassigned2d ? "reassigned" : "wavelet" });
     }
   }
 
@@ -220,7 +219,6 @@
       showSliceRight,
       sliceLiveMode,
       sliceTilt,
-      sliceRefSlope,
       volumePct,
       volumeUnit,
       bandpassSlopeDb,
@@ -231,7 +229,8 @@
       transformMode: stft.transformMode,
       adaptiveWindow: Boolean(stft.adaptiveWindow),
       adaptiveBias: stft.adaptiveBias ?? "balanced",
-      reassigned2d: Boolean(stft.reassigned2d),
+      waveletReassigned2d,
+      stftReassigned2d,
       windowFn: stft.windowFn,
       kaiserBeta: stft.kaiserBeta ?? 8.6,
       zeroPadFactor: stft.zeroPadFactor,
@@ -666,11 +665,6 @@
     renderer?.updateParams({ sliceTilt });
   }
 
-  function setSliceRefSlope(refSlope: SliceRefSlope): void {
-    sliceRefSlope = refSlope;
-    renderer?.updateParams({ sliceRefSlope });
-  }
-
   function cycleSliceTilt(): void {
     const idx = SLICE_TILT_OPTIONS.indexOf(sliceTilt);
     const next = SLICE_TILT_OPTIONS[(idx + 1) % SLICE_TILT_OPTIONS.length] ?? 0;
@@ -757,10 +751,30 @@
 
   function handleStftChange(patch: Partial<SpectrogramConfig>): void {
     const prevMode = stft.transformMode;
+    const prevIsWavelet = prevMode === "wavelet" || prevMode === "reassigned";
     if (patch.windowSize !== undefined) {
       windowSizeCustomized = true;
     }
     const merged: SpectrogramConfig = { ...stft, ...patch };
+    const nextIsWavelet = merged.transformMode === "wavelet" || merged.transformMode === "reassigned";
+    if (prevIsWavelet !== nextIsWavelet) {
+      // Restore each transform family's independent 2D reassignment preference
+      if (nextIsWavelet) {
+        merged.reassigned2d = waveletReassigned2d;
+        merged.transformMode = waveletReassigned2d ? "reassigned" : "wavelet";
+      } else {
+        merged.reassigned2d = stftReassigned2d;
+      }
+    } else if (nextIsWavelet) {
+      waveletReassigned2d =
+        patch.reassigned2d !== undefined
+          ? Boolean(patch.reassigned2d)
+          : merged.transformMode === "reassigned";
+      merged.reassigned2d = waveletReassigned2d;
+      merged.transformMode = waveletReassigned2d ? "reassigned" : "wavelet";
+    } else if (patch.reassigned2d !== undefined) {
+      stftReassigned2d = Boolean(patch.reassigned2d);
+    }
     if (!merged.adaptiveWindow) {
       merged.zeroPadFactor = clampZeroPadForWindow(merged.windowSize, merged.zeroPadFactor);
     }
@@ -897,7 +911,6 @@
       showSliceRight,
       sliceLiveMode,
       sliceTilt,
-      sliceRefSlope,
       overviewMode,
       showOverviewClips,
       channelMode: stft.channelMode,
@@ -1231,7 +1244,6 @@
     showLeft={showSliceLeft}
     showRight={showSliceRight}
     tilt={sliceTilt}
-    refSlope={sliceRefSlope}
     frozen={sliceFrozen}
     onSetLiveMode={setSliceLiveMode}
     onToggleEnvelope={toggleSliceEnvelope}
@@ -1241,7 +1253,6 @@
     onToggleLeft={toggleSliceLeft}
     onToggleRight={toggleSliceRight}
     onSetTilt={setSliceTilt}
-    onSetRefSlope={setSliceRefSlope}
     onToggleFreeze={handleToggleSliceFreeze}
   />
 

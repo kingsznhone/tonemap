@@ -78,8 +78,6 @@ export const ES_DICT: Record<TranslationKey, string> = {
   "slice.tilt.tip": "Cambiar pendiente Tilt (0 / +1,5 / +3 / +4,5 / +6 / +7,5 dB/oct @ 1 kHz)",
   "slice.freeze": "Fijar",
   "slice.tilt": "Pendiente Tilt (dB/oct)",
-  "slice.refSlope": "Pendiente objetivo (±3 dB)",
-  "slice.refOff": "Off",
   "slice.frozen": "Fijado",
   "slice.freeze.tip": "Congelar / borrar curva actual como referencia comparativa",
   "wave.mode.all": "Todo",

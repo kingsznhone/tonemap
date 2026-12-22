@@ -14,11 +14,9 @@ import { InputController } from "./input_controller";
 import { OverlayLayer } from "./overlay_layer";
 import { blobToDataUrl, compositeCanvasToSrgbPngBlob } from "./png_export";
 import {
-  SLICE_REF_SLOPE_OPTIONS,
   SLICE_TILT_OPTIONS,
   SliceLayer,
   type SliceLiveMode,
-  type SliceRefSlope,
   type SliceTilt,
 } from "./slice_layer";
 import { type TileFetcher, TileManager } from "./tile_manager";
@@ -26,8 +24,8 @@ import { MARGIN_LEFT, MARGIN_TOP, Viewport } from "./viewport";
 import { type OverviewMode, OverviewStripLayer } from "./waveform_strip";
 import { WebGLLayer } from "./webgl_layer";
 
-export { SLICE_REF_SLOPE_OPTIONS, SLICE_TILT_OPTIONS };
-export type { OverviewMode, SliceLiveMode, SliceRefSlope, SliceTilt };
+export { SLICE_TILT_OPTIONS };
+export type { OverviewMode, SliceLiveMode, SliceTilt };
 export type RtaFetcher = (
   docId: string,
   timeSec: number,
@@ -54,7 +52,6 @@ export interface ToneMapParams {
   showHarmonics: boolean;
   harmonicSnap: boolean;
   sliceTilt: SliceTilt;
-  sliceRefSlope: SliceRefSlope;
   overviewMode: OverviewMode;
   showOverviewClips: boolean;
 }
@@ -153,7 +150,6 @@ export class SpectrogramRenderer {
     showHarmonics: false,
     harmonicSnap: false,
     sliceTilt: 0,
-    sliceRefSlope: 0,
     overviewMode: "all",
     showOverviewClips: true,
   };
@@ -592,7 +588,6 @@ export class SpectrogramRenderer {
     if (this.params.colormap !== prevMap) this.webgl.uploadColormapLut(this.params.colormap);
     if (this.params.freqScale !== prevScale) this.viewport.setFreqScale(this.params.freqScale);
     if (patch.sliceTilt !== undefined) this.slice?.setTilt(patch.sliceTilt);
-    if (patch.sliceRefSlope !== undefined) this.slice?.setRefSlope(patch.sliceRefSlope);
     this.invalidateAll();
   }
 

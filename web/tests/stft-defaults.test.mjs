@@ -148,7 +148,6 @@ test("parsePrefsJson validates bounds, preserves stereo_pan, and resets isolated
       gamma: 1.4,
       freqScale: "log",
       sliceTilt: 6,
-      sliceRefSlope: -4.5,
       sliceLiveMode: "lr",
       loopEnabled: true,
       volumePct: 80,
@@ -163,7 +162,6 @@ test("parsePrefsJson validates bounds, preserves stereo_pan, and resets isolated
   assert.equal(restored.floorDb, -95);
   assert.equal(restored.ceilingDb, -5);
   assert.equal(restored.sliceTilt, 6);
-  assert.equal(restored.sliceRefSlope, -4.5);
   assert.equal(restored.sliceLiveMode, "lr");
   assert.equal(restored.loopEnabled, true);
   assert.equal(restored.volumePct, 80);
@@ -177,6 +175,21 @@ test("parsePrefsJson validates bounds, preserves stereo_pan, and resets isolated
   assert.equal(isolated.channelMode, "mono_mix");
   assert.equal(isolated.floorDb, -30);
   assert.equal(isolated.ceilingDb, -24);
+
+  // Wavelet and STFT 2D reassignment preferences are stored independently
+  const splitSharpen = parsePrefsJson(
+    JSON.stringify({
+      transformMode: "multires",
+      waveletReassigned2d: true,
+      stftReassigned2d: false,
+    }),
+  );
+  assert.equal(splitSharpen.waveletReassigned2d, true);
+  assert.equal(splitSharpen.stftReassigned2d, false);
+
+  const legacyStft = parsePrefsJson(JSON.stringify({ transformMode: "stft", reassigned2d: true }));
+  assert.equal(legacyStft.stftReassigned2d, true);
+  assert.equal(legacyStft.waveletReassigned2d, true);
 });
 
 test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle transform on T, and route WASDX channels", () => {

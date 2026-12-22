@@ -1,10 +1,8 @@
 <script lang="ts">
   import { i18n } from "../../i18n/i18n.svelte";
   import {
-    SLICE_REF_SLOPE_OPTIONS,
     SLICE_TILT_OPTIONS,
     type SliceLiveMode,
-    type SliceRefSlope,
     type SliceTilt,
   } from "../../renderer/spectrogram_renderer";
 
@@ -21,7 +19,6 @@
     showLeft: boolean;
     showRight: boolean;
     tilt: SliceTilt;
-    refSlope: SliceRefSlope;
     frozen: boolean;
     onSetLiveMode: (mode: SliceLiveMode) => void;
     onToggleEnvelope: () => void;
@@ -31,7 +28,6 @@
     onToggleLeft: () => void;
     onToggleRight: () => void;
     onSetTilt: (tilt: SliceTilt) => void;
-    onSetRefSlope: (slope: SliceRefSlope) => void;
     onToggleFreeze: () => void;
   }
 
@@ -48,7 +44,6 @@
     showLeft,
     showRight,
     tilt,
-    refSlope,
     frozen,
     onSetLiveMode,
     onToggleEnvelope,
@@ -58,7 +53,6 @@
     onToggleLeft,
     onToggleRight,
     onSetTilt,
-    onSetRefSlope,
     onToggleFreeze,
   }: Props = $props();
 
@@ -298,28 +292,6 @@
           }}
         >
           {opt === 0 ? "0 dB" : `+${opt}`}
-        </button>
-      {/each}
-    </div>
-
-    <div class="px-2 pt-1 text-[10.5px] text-slate-400">{i18n.t("slice.refSlope")}</div>
-    <div class="grid grid-cols-4 gap-1 px-1.5 py-1">
-      {#each SLICE_REF_SLOPE_OPTIONS as opt (opt)}
-        <button
-          type="button"
-          role="menuitemradio"
-          aria-checked={refSlope === opt}
-          class={`py-1 px-1 rounded border text-[10.5px] font-mono cursor-pointer transition-colors ${
-            refSlope === opt
-              ? "border-violet-400/70 bg-violet-500/20 text-violet-100"
-              : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
-          }`}
-          onclick={() => {
-            onSetRefSlope(opt);
-            close();
-          }}
-        >
-          {opt === 0 ? i18n.t("slice.refOff") : `${opt}`}
         </button>
       {/each}
     </div>
