@@ -13,12 +13,7 @@ import { type PlotRect, renderMinimapBitmap } from "./axis_drawing";
 import { InputController } from "./input_controller";
 import { OverlayLayer } from "./overlay_layer";
 import { blobToDataUrl, compositeCanvasToSrgbPngBlob } from "./png_export";
-import {
-  SLICE_TILT_OPTIONS,
-  SliceLayer,
-  type SliceLiveMode,
-  type SliceTilt,
-} from "./slice_layer";
+import { SLICE_TILT_OPTIONS, SliceLayer, type SliceLiveMode, type SliceTilt } from "./slice_layer";
 import { type TileFetcher, TileManager } from "./tile_manager";
 import { MARGIN_LEFT, MARGIN_TOP, Viewport } from "./viewport";
 import { type OverviewMode, OverviewStripLayer } from "./waveform_strip";

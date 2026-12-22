@@ -273,12 +273,95 @@ struct Engine::Impl {
         auto it = docs.find(doc_id);
         return it != docs.end() ? it->second : nullptr;
     }
+
+    TileResult render_tile(
+        const std::string& doc_id,
+        uint32_t generation_id,
+        uint32_t lod,
+        uint32_t tile_x) {
+        auto doc = find_doc(doc_id);
+        if (!doc || doc->closed.load(std::memory_order_acquire)) {
+            return {TileStatus::NotFound, {}};
+        }
+
+        if (generation_id < doc->min_valid_generation.load(std::memory_order_acquire) ||
+            generation_id != doc->active_generation.load(std::memory_order_acquire)) {
+            return {TileStatus::StaleGeneration, {}};
+        }
+
+        SpectrogramConfig cfg{};
+        uint64_t cfg_hash = 0;
+        std::vector<LodInfo> lods;
+        {
+            std::lock_guard<std::mutex> lock(doc->state_mutex);
+            if (generation_id != doc->active_generation.load(std::memory_order_acquire)) {
+                return {TileStatus::StaleGeneration, {}};
+            }
+            cfg = doc->config;
+            cfg_hash = doc->config_hash;
+            lods = doc->lod_levels;
+        }
+
+        const TileCacheKey key{doc_id, cfg_hash, lod, tile_x};
+        if (auto cached = tile_cache.get(key)) {
+            TileHeader hdr = cached->header;
+            hdr.generation_id = generation_id;
+            auto bytes = cached->stereo_pan.empty()
+                ? serialize_tile(hdr, cached->quantized_db)
+                : serialize_stereo_tile(hdr, cached->quantized_db, cached->stereo_pan);
+            return {TileStatus::Ok, std::move(bytes)};
+        }
+
+        auto is_tile_obsolete = [&doc, generation_id, lod, tile_x]() noexcept -> bool {
+            if (lod == 0u) return false;  // Overview LOD 0 is always retained
+            if (doc->view_generation.load(std::memory_order_acquire) != generation_id) return false;
+            const int32_t cur_lod = doc->view_lod.load(std::memory_order_relaxed);
+            if (cur_lod < 0) return false;
+            const int32_t rta_lod = doc->view_rta_lod.load(std::memory_order_relaxed);
+            if (rta_lod >= 0 && static_cast<uint32_t>(rta_lod) == lod) return false;
+            if (static_cast<uint32_t>(cur_lod) != lod) return true;
+            const uint32_t lo = doc->view_min_tx.load(std::memory_order_relaxed);
+            const uint32_t hi = doc->view_max_tx.load(std::memory_order_relaxed);
+            return tile_x < lo || tile_x > hi;
+        };
+
+        if (is_tile_obsolete()) {
+            return {TileStatus::Cancelled, {}};
+        }
+
+        auto is_cancelled = [&doc, generation_id, &is_tile_obsolete]() noexcept -> bool {
+            return doc->closed.load(std::memory_order_acquire) ||
+                   generation_id != doc->active_generation.load(std::memory_order_acquire) ||
+                   generation_id < doc->min_valid_generation.load(std::memory_order_acquire) ||
+                   is_tile_obsolete();
+        };
+
+        auto rendered = dsp::compute_tile(*doc->decoder, cfg, lods, generation_id, lod, tile_x, is_cancelled);
+        if (!rendered.has_value()) {
+            return {is_cancelled() ? TileStatus::Cancelled : TileStatus::NotFound, {}};
+        }
+
+        auto payload = std::make_shared<CachedTilePayload>();
+        payload->header = rendered->header;
+        payload->quantized_db = std::move(rendered->quantized_db);
+        payload->stereo_pan = std::move(rendered->stereo_pan);
+
+        auto serialized = payload->stereo_pan.empty()
+            ? serialize_tile(payload->header, payload->quantized_db)
+            : serialize_stereo_tile(payload->header, payload->quantized_db, payload->stereo_pan);
+        tile_cache.put(key, std::move(payload));
+        return {TileStatus::Ok, std::move(serialized)};
+    }
 };
 
 Engine::Engine(size_t pcm_cache_bytes, size_t tile_cache_bytes)
     : impl_(std::make_unique<Impl>(pcm_cache_bytes, tile_cache_bytes)) {}
 
-Engine::~Engine() = default;
+Engine::~Engine() {
+    // Drain & join all background threads BEFORE std::unique_ptr<Impl>::~unique_ptr()
+    // resets impl_ to nullptr (libc++ nulls the stored pointer prior to invoking delete).
+    shutdown();
+}
 
 void Engine::shutdown() {
     if (impl_) {
@@ -287,15 +370,16 @@ void Engine::shutdown() {
 }
 
 void Engine::set_callbacks(EngineCallbacks callbacks) {
+    Impl* impl = impl_.get();
     {
-        std::lock_guard<std::mutex> lock(impl_->cb_mutex);
-        impl_->callbacks = std::move(callbacks);
+        std::lock_guard<std::mutex> lock(impl->cb_mutex);
+        impl->callbacks = std::move(callbacks);
     }
-    impl_->playback.set_sync_callback([this](const PlaybackClockAnchor& anchor) {
+    impl->playback.set_sync_callback([impl](const PlaybackClockAnchor& anchor) {
         std::function<void(const PlaybackClockAnchor&)> cb;
         {
-            std::lock_guard<std::mutex> lock(impl_->cb_mutex);
-            cb = impl_->callbacks.on_playback_sync;
+            std::lock_guard<std::mutex> lock(impl->cb_mutex);
+            cb = impl->callbacks.on_playback_sync;
         }
         if (cb) cb(anchor);
     });
@@ -305,6 +389,10 @@ std::optional<AudioDocumentMeta> Engine::open_document(
     const std::string& utf8_path,
     std::string* error_out,
     bool compute_metrics_bg) {
+    if (impl_->shutting_down.load(std::memory_order_acquire)) {
+        if (error_out) *error_out = "Engine is shutting down";
+        return std::nullopt;
+    }
     if (utf8_path.empty()) {
         if (error_out) *error_out = "Empty file path";
         return std::nullopt;
@@ -341,22 +429,25 @@ std::optional<AudioDocumentMeta> Engine::open_document(
     }
 
     if (compute_metrics_bg) {
-        doc->metrics_thread = std::thread([this, doc]() {
-            auto progress_fn = [this, id = doc->doc_id](double ratio) {
+        Impl* impl = impl_.get();
+        doc->metrics_thread = std::thread([impl, doc]() {
+            auto progress_fn = [impl, id = doc->doc_id](double ratio) {
+                if (impl->shutting_down.load(std::memory_order_acquire)) return;
                 std::function<void(const std::string&, double)> cb;
                 {
-                    std::lock_guard<std::mutex> lock(impl_->cb_mutex);
-                    cb = impl_->callbacks.on_progress;
+                    std::lock_guard<std::mutex> lock(impl->cb_mutex);
+                    cb = impl->callbacks.on_progress;
                 }
                 if (cb) cb(id, ratio);
             };
 
             auto metrics = compute_audio_metrics(*doc->decoder, doc->doc_id, doc->closed, progress_fn);
-            if (metrics.has_value() && !doc->closed.load(std::memory_order_acquire)) {
+            if (metrics.has_value() && !doc->closed.load(std::memory_order_acquire) &&
+                !impl->shutting_down.load(std::memory_order_acquire)) {
                 std::function<void(const AudioMetrics&)> cb;
                 {
-                    std::lock_guard<std::mutex> lock(impl_->cb_mutex);
-                    cb = impl_->callbacks.on_metrics;
+                    std::lock_guard<std::mutex> lock(impl->cb_mutex);
+                    cb = impl->callbacks.on_metrics;
                 }
                 if (cb) cb(*metrics);
             }
@@ -436,78 +527,7 @@ TileResult Engine::render_tile(
     uint32_t generation_id,
     uint32_t lod,
     uint32_t tile_x) {
-    auto doc = impl_->find_doc(doc_id);
-    if (!doc || doc->closed.load(std::memory_order_acquire)) {
-        return {TileStatus::NotFound, {}};
-    }
-
-    if (generation_id < doc->min_valid_generation.load(std::memory_order_acquire) ||
-        generation_id != doc->active_generation.load(std::memory_order_acquire)) {
-        return {TileStatus::StaleGeneration, {}};
-    }
-
-    SpectrogramConfig cfg{};
-    uint64_t cfg_hash = 0;
-    std::vector<LodInfo> lods;
-    {
-        std::lock_guard<std::mutex> lock(doc->state_mutex);
-        if (generation_id != doc->active_generation.load(std::memory_order_acquire)) {
-            return {TileStatus::StaleGeneration, {}};
-        }
-        cfg = doc->config;
-        cfg_hash = doc->config_hash;
-        lods = doc->lod_levels;
-    }
-
-    const TileCacheKey key{doc_id, cfg_hash, lod, tile_x};
-    if (auto cached = impl_->tile_cache.get(key)) {
-        TileHeader hdr = cached->header;
-        hdr.generation_id = generation_id;
-        auto bytes = cached->stereo_pan.empty()
-            ? serialize_tile(hdr, cached->quantized_db)
-            : serialize_stereo_tile(hdr, cached->quantized_db, cached->stereo_pan);
-        return {TileStatus::Ok, std::move(bytes)};
-    }
-
-    auto is_tile_obsolete = [&doc, generation_id, lod, tile_x]() noexcept -> bool {
-        if (lod == 0u) return false;  // Overview LOD 0 is always retained
-        if (doc->view_generation.load(std::memory_order_acquire) != generation_id) return false;
-        const int32_t cur_lod = doc->view_lod.load(std::memory_order_relaxed);
-        if (cur_lod < 0) return false;
-        const int32_t rta_lod = doc->view_rta_lod.load(std::memory_order_relaxed);
-        if (rta_lod >= 0 && static_cast<uint32_t>(rta_lod) == lod) return false;
-        if (static_cast<uint32_t>(cur_lod) != lod) return true;
-        const uint32_t lo = doc->view_min_tx.load(std::memory_order_relaxed);
-        const uint32_t hi = doc->view_max_tx.load(std::memory_order_relaxed);
-        return tile_x < lo || tile_x > hi;
-    };
-
-    if (is_tile_obsolete()) {
-        return {TileStatus::Cancelled, {}};
-    }
-
-    auto is_cancelled = [&doc, generation_id, &is_tile_obsolete]() noexcept -> bool {
-        return doc->closed.load(std::memory_order_acquire) ||
-               generation_id != doc->active_generation.load(std::memory_order_acquire) ||
-               generation_id < doc->min_valid_generation.load(std::memory_order_acquire) ||
-               is_tile_obsolete();
-    };
-
-    auto rendered = dsp::compute_tile(*doc->decoder, cfg, lods, generation_id, lod, tile_x, is_cancelled);
-    if (!rendered.has_value()) {
-        return {is_cancelled() ? TileStatus::Cancelled : TileStatus::NotFound, {}};
-    }
-
-    auto payload = std::make_shared<CachedTilePayload>();
-    payload->header = rendered->header;
-    payload->quantized_db = std::move(rendered->quantized_db);
-    payload->stereo_pan = std::move(rendered->stereo_pan);
-
-    auto serialized = payload->stereo_pan.empty()
-        ? serialize_tile(payload->header, payload->quantized_db)
-        : serialize_stereo_tile(payload->header, payload->quantized_db, payload->stereo_pan);
-    impl_->tile_cache.put(key, std::move(payload));
-    return {TileStatus::Ok, std::move(serialized)};
+    return impl_->render_tile(doc_id, generation_id, lod, tile_x);
 }
 
 void Engine::render_tile_async(
@@ -516,14 +536,15 @@ void Engine::render_tile_async(
     uint32_t lod,
     uint32_t tile_x,
     std::function<void(TileResult)> on_complete) {
-    if (impl_->shutting_down.load(std::memory_order_acquire)) {
+    Impl* impl = impl_.get();
+    if (impl->shutting_down.load(std::memory_order_acquire)) {
         if (on_complete) on_complete({TileStatus::Cancelled, {}});
         return;
     }
-    impl_->tile_pool.enqueue([this, doc_id, generation_id, lod, tile_x, cb = std::move(on_complete)]() mutable {
-        TileResult res = impl_->shutting_down.load(std::memory_order_acquire)
+    impl->tile_pool.enqueue([impl, doc_id, generation_id, lod, tile_x, cb = std::move(on_complete)]() mutable {
+        TileResult res = impl->shutting_down.load(std::memory_order_acquire)
             ? TileResult{TileStatus::Cancelled, {}}
-            : render_tile(doc_id, generation_id, lod, tile_x);
+            : impl->render_tile(doc_id, generation_id, lod, tile_x);
         if (cb) {
             cb(std::move(res));
         }
@@ -777,6 +798,7 @@ ComputeBackendInfo Engine::compute_backend_info() const {
 }
 
 void Engine::prewarm_compute_backend() {
+    if (impl_->shutting_down.load(std::memory_order_acquire)) return;
     std::call_once(impl_->prewarm_once, [this]() {
         impl_->gpu_prewarm_thread = std::thread([]() {
             dsp::vk::prewarm();
