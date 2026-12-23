@@ -290,6 +290,7 @@ export const EN_DICT = {
   "sc.drag": "Pan 2D",
   "sc.shiftDrag": "Box Zoom",
   "sc.ctrlDrag": "Time-Only / Move Selection",
+  "sc.ctrlDblClick": "Select Full Track",
   "sc.altDrag": "Loop + Solo Band",
   "sc.click": "Seek / Play",
   "sc.dblClick": "Reset Zoom (Overview / Axes)",

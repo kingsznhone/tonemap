@@ -348,6 +348,7 @@ export class SpectrogramRenderer {
     this.destroyed = true;
     cancelAnimationFrame(this.rafId);
     this.rafId = 0;
+    this.input.destroy();
     this.setOverviewCanvas(null);
     this.tileManager.clearAll();
     this.webgl.destroy();
@@ -1076,9 +1077,11 @@ export class SpectrogramRenderer {
     );
 
     // Lock 2D slice & ST LUFS strictly to the playhead while playing so passing the mouse
-    // over the spectrogram never hijacks live metering; hovering probes freely when paused.
+    // over the spectrogram never hijacks live metering; hovering probes freely when paused,
+    // except while holding Ctrl/Alt (or dragging a selection) where 2D slice stays on A-B AVG.
     const isPlaying = this.anchor?.playing ?? false;
-    const sliceHovering = !isPlaying && this.crosshair.active;
+    const suppressHoverForSelection = this.selectionMetrics !== null && this.input.isSelectionModOrDrag;
+    const sliceHovering = !isPlaying && this.crosshair.active && !suppressHoverForSelection;
     const sampleT = sliceHovering ? this.crosshair.timeSec : this.playheadSec;
     if (this.sliceVisible && hasDoc && this.rtaFetcher) {
       this.scheduleRtaFetch(sampleT, now);

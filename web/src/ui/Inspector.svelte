@@ -146,6 +146,7 @@
 
   <AudioHealthCard
     {hasDoc}
+    {sampleRate}
     {metrics}
     {selectionMetrics}
     {selectionAnalyzing}
@@ -157,6 +158,7 @@
     onToggleCollapse={() => onTogglePanelCollapse("health")}
     {onToggleOverviewClips}
     {onJumpClip}
+    {onExitSolo}
   />
 
   <PlaybackCard

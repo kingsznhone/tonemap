@@ -55,6 +55,8 @@ export class InputController {
   private moveStartFreq = 0;
   private moveCurSel: SelectionBox | null = null;
   private dragMoved = false;
+  private selectionModHeld = false;
+  private readonly cleanupWindowListeners: () => void;
 
   readonly dragVisual: DragVisualState = {
     active: false,
@@ -70,7 +72,47 @@ export class InputController {
   constructor(overlay: HTMLCanvasElement, host: InputHost) {
     this.overlay = overlay;
     this.host = host;
+    this.cleanupWindowListeners = this.bindWindowModifiers();
     this.bind();
+  }
+
+  destroy(): void {
+    this.cleanupWindowListeners();
+  }
+
+  /** True while holding Ctrl/Alt (or actively dragging a selection) so 2D slice stays on A-B AVG instead of mouse instant. */
+  get isSelectionModOrDrag(): boolean {
+    return (
+      this.selectionModHeld ||
+      this.dragMode === "move_selection" ||
+      this.dragMode === "resize_selection" ||
+      this.dragMode === "time_select" ||
+      this.dragMode === "loop_band"
+    );
+  }
+
+  private setSelectionModHeld(held: boolean): void {
+    if (this.selectionModHeld !== held) {
+      this.selectionModHeld = held;
+      this.host.onDirty();
+    }
+  }
+
+  private bindWindowModifiers(): () => void {
+    const syncFromKey = (ev: KeyboardEvent) => {
+      this.setSelectionModHeld(ev.ctrlKey || ev.metaKey || ev.altKey);
+    };
+    const clearMod = () => {
+      this.setSelectionModHeld(false);
+    };
+    window.addEventListener("keydown", syncFromKey);
+    window.addEventListener("keyup", syncFromKey);
+    window.addEventListener("blur", clearMod);
+    return () => {
+      window.removeEventListener("keydown", syncFromKey);
+      window.removeEventListener("keyup", syncFromKey);
+      window.removeEventListener("blur", clearMod);
+    };
   }
 
   cancelActiveDrag(): boolean {
@@ -343,6 +385,7 @@ export class InputController {
       }
 
       this.syncDragVisual();
+      this.setSelectionModHeld(ev.altKey || ev.ctrlKey || ev.metaKey);
       this.updateCursor(mx, my, plot, ev.altKey || ev.ctrlKey || ev.metaKey);
       this.host.onDirty();
     });
@@ -421,6 +464,7 @@ export class InputController {
         }
       }
 
+      this.setSelectionModHeld(ev.altKey || ev.ctrlKey || ev.metaKey);
       this.updateCursor(mx, my, plot, ev.altKey || ev.ctrlKey || ev.metaKey);
       this.host.onPointerHover(mx, my);
     });
@@ -452,6 +496,7 @@ export class InputController {
       this.syncDragVisual();
       if (el.hasPointerCapture(ev.pointerId)) el.releasePointerCapture(ev.pointerId);
       const rect = el.getBoundingClientRect();
+      this.setSelectionModHeld(ev.altKey || ev.ctrlKey || ev.metaKey);
       this.updateCursor(
         ev.clientX - rect.left - plot.x,
         ev.clientY - rect.top - plot.y,
@@ -530,21 +575,35 @@ export class InputController {
         return;
       }
 
-      const sel = this.host.getActiveSelection();
-      if (sel && mx >= 0 && mx <= plot.w && my >= 0 && my <= plot.h) {
-        const vp = this.host.getViewport();
-        const x0 = vp.timeToPlotX(sel.t0, plot.w);
-        const x1 = vp.timeToPlotX(sel.t1, plot.w);
-        const pad = 10;
-        const inX = mx >= Math.min(x0, x1) - pad && mx <= Math.max(x0, x1) + pad;
-        let inY = true;
-        if (sel.hasFreqBand) {
-          const y0 = vp.freqToPlotY(sel.f1, plot.h);
-          const y1 = vp.freqToPlotY(sel.f0, plot.h);
-          inY = my >= Math.min(y0, y1) - pad && my <= Math.max(y0, y1) + pad;
+      if (mx >= 0 && mx <= plot.w && my >= 0 && my <= plot.h) {
+        if (ev.ctrlKey || ev.metaKey) {
+          const vp = this.host.getViewport();
+          if (vp.durationSec > 0) {
+            this.host.onLoopBandSelect(
+              { t0: 0, t1: vp.durationSec, f0: 0, f1: vp.nyquistHz, hasFreqBand: false },
+              true,
+            );
+            this.host.onDirty();
+          }
+          return;
         }
-        if (inX && inY) {
-          this.host.onZoomToSelection();
+
+        const sel = this.host.getActiveSelection();
+        if (sel) {
+          const vp = this.host.getViewport();
+          const x0 = vp.timeToPlotX(sel.t0, plot.w);
+          const x1 = vp.timeToPlotX(sel.t1, plot.w);
+          const pad = 10;
+          const inX = mx >= Math.min(x0, x1) - pad && mx <= Math.max(x0, x1) + pad;
+          let inY = true;
+          if (sel.hasFreqBand) {
+            const y0 = vp.freqToPlotY(sel.f1, plot.h);
+            const y1 = vp.freqToPlotY(sel.f0, plot.h);
+            inY = my >= Math.min(y0, y1) - pad && my <= Math.max(y0, y1) + pad;
+          }
+          if (inX && inY) {
+            this.host.onZoomToSelection();
+          }
         }
       }
     });

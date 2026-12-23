@@ -289,6 +289,7 @@ export const JA_DICT: Record<TranslationKey, string> = {
   "sc.drag": "2D パン移動",
   "sc.shiftDrag": "範囲選択ズーム",
   "sc.ctrlDrag": "時間のみ選択 / 選択移動",
+  "sc.ctrlDblClick": "全曲範囲を選択",
   "sc.altDrag": "ループ + 帯域ソロ",
   "sc.click": "再生位置シーク",
   "sc.dblClick": "ズームリセット（概要 / 軸）",

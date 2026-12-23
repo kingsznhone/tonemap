@@ -289,6 +289,7 @@ export const ZH_TW_DICT: Record<TranslationKey, string> = {
   "sc.drag": "二維自由平移",
   "sc.shiftDrag": "框選局部放大",
   "sc.ctrlDrag": "純時間選區 / 平移選區",
+  "sc.ctrlDblClick": "全選全曲時間範圍",
   "sc.altDrag": "框選循環 + 頻段獨聽",
   "sc.click": "點擊播放 / 定位",
   "sc.dblClick": "重設縮放（導覽 / 座標軸）",

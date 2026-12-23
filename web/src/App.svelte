@@ -344,7 +344,7 @@
     if (immediate) {
       run();
     } else {
-      selectionAnalyzeTimer = window.setTimeout(run, 160);
+      selectionAnalyzeTimer = window.setTimeout(run, 100);
     }
   }
 

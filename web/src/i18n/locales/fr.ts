@@ -293,6 +293,7 @@ export const FR_DICT: Record<TranslationKey, string> = {
   "sc.drag": "Déplacement 2D",
   "sc.shiftDrag": "Zoom rectangulaire",
   "sc.ctrlDrag": "Temps seul / Déplacer sélection",
+  "sc.ctrlDblClick": "Sélectionner toute la piste",
   "sc.altDrag": "Boucle + Solo bande",
   "sc.click": "Lire / Positionner",
   "sc.dblClick": "Réinitialiser zoom (Aperçu / Axes)",

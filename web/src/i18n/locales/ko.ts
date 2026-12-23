@@ -289,6 +289,7 @@ export const KO_DICT: Record<TranslationKey, string> = {
   "sc.drag": "2D 자유 이동",
   "sc.shiftDrag": "영역 확대",
   "sc.ctrlDrag": "시간만 선택 / 선택 이동",
+  "sc.ctrlDblClick": "전체 트랙 선택",
   "sc.altDrag": "루프 + 대역 솔로",
   "sc.click": "위치 이동 / 재생",
   "sc.dblClick": "줌 초기화 (개요 / 축)",

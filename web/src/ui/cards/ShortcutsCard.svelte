@@ -72,6 +72,9 @@
         <kbd class={kbdCls}>Ctrl+Drag</kbd><span>{i18n.t("sc.ctrlDrag")}</span>
       </li>
       <li class="flex justify-between items-center">
+        <kbd class={kbdCls}>Ctrl+Dbl-Click</kbd><span>{i18n.t("sc.ctrlDblClick")}</span>
+      </li>
+      <li class="flex justify-between items-center">
         <kbd class={kbdCls}>Alt+Drag</kbd><span>{i18n.t("sc.altDrag")}</span>
       </li>
       <li class="flex justify-between items-center">

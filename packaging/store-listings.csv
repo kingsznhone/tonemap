@@ -259,13 +259,13 @@ Construido de forma nativa con C++20, FFmpeg, Vulkan Compute (VkFFT), FFTW3 y We
 ReleaseNotes,3,文本,,"Tonemap 1.2.0 — Aurora Spatial Spectrogram, Phase Strip, Selection Analysis & Zero-Black-Screen GPU:
 • Aurora Spatial Spectrogram: Toggle the 2D pane into a live L–C–R × Frequency spatial ribbon with Frequency Rainbow or L/C/R Pan coloring (matched 1:1 to Stereo Pan heatmap), adjustable decay, Aurora Glow toggle, and zero-ghosting 240 Hz ping-pong trails.
 • Per-Frequency Phase Correlation Strip & Bandpass-Linked Vectorscope: 8 px φ strip aligned with the 2D slice, plus live Alt+Drag band-isolated stereo phase, correlation & balance.
-• A-B Selection Local Analysis & Zero-Black-Screen Vulkan Pipeline: Local LUFS/True Peak/5-band energy breakdown, cyan A-B avg slice curve, 512 MB VRAM PCM cache with in-shader stereo mixing, disk VkPipelineCache, and zero-click live selection tracking.","Tonemap 1.2.0 — 极光声场、全频段相位色带、A-B 选区分析与零黑屏 GPU 加速：
+• A-B Selection Local Analysis & Zero-Black-Screen Vulkan Pipeline: Local LUFS/True Peak/5-band energy breakdown, paused A-B selection average in 2D Slice (Single/L-R/M-S), 512 MB VRAM PCM cache with in-shader stereo mixing, disk VkPipelineCache, and zero-click live selection tracking.","Tonemap 1.2.0 — 极光声场、全频段相位色带、A-B 选区分析与零黑屏 GPU 加速：
 • 极光空间频谱（Aurora）：2D 面板一键切换实时 L–C–R × 频率极光声场，支持频率彩虹 / 声像 L·C·R 双色模式（与主图声像热图同色）、快/标准/慢三档无残影余辉与极光辉光开关。
 • 全频段相位相关性色带与频带联动示波器：2D 断面右侧新增 1:1 对齐的 φ 相位色带，相位示波器同步跟随 Alt+拖拽带通频段实时扫频听诊。
-• A-B 选区局部体检与零黑屏 Vulkan 引擎：新增选区局部 LUFS / 真峰值 / 5 频段能量占比与青色平均曲线；512 MB 显存常驻 PCM + 着色器原地混音、双代际零黑屏切图与磁盘 VkPipelineCache 加速。","Tonemap 1.2.0 — 極光聲場、全頻段相位色帶、A-B 選區分析與零黑屏 GPU 加速：
+• A-B 选区局部体检与零黑屏 Vulkan 引擎：新增选区局部 LUFS / 真峰值 / 5 频段能量占比与暂停态 2D 选区平均谱（支持单线/L-R/M-S）；512 MB 显存常驻 PCM + 着色器原地混音、双代际零黑屏切图与磁盘 VkPipelineCache 加速。","Tonemap 1.2.0 — 極光聲場、全頻段相位色帶、A-B 選區分析與零黑屏 GPU 加速：
 • 極光空間頻譜（Aurora）：2D 面板一鍵切換即時 L–C–R × 頻率極光聲場，支援頻率彩虹 / 聲像 L·C·R 雙色模式（與主圖聲像熱圖同色）、快/標準/慢三檔無殘影餘暉與極光輝光開關。
 • 全頻段相位相關性色帶與頻帶連動示波器：2D 斷面右側新增 1:1 對齊的 φ 相位色帶，相位示波器同步跟隨 Alt+拖曳帶通頻段即時掃頻聽診。
-• A-B 選區局部體檢與零黑屏 Vulkan 引擎：新增選區局部 LUFS / 真實峰值 / 5 頻段能量佔比與青色平均曲線；512 MB 顯存常駐 PCM + 著色器原地混音、雙代際零黑屏切圖與磁碟 VkPipelineCache 加速。","Tonemap 1.2.0 — オーロラ空間スペクトログラム・位相相関バー・選択区間解析＆ゼロ黒画面 GPU：
+• A-B 選區局部體檢與零黑屏 Vulkan 引擎：新增選區局部 LUFS / 真實峰值 / 5 頻段能量佔比與暫停態 2D 選區平均譜（支援單線/L-R/M-S）；512 MB 顯存常駐 PCM + 著色器原地混音、雙代際零黑屏切圖與磁碟 VkPipelineCache 加速。","Tonemap 1.2.0 — オーロラ空間スペクトログラム・位相相関バー・選択区間解析＆ゼロ黒画面 GPU：
 • オーロラ空間スペクトログラム：2D パネルをワンクリックで L–C–R × 周波数の空間リボンへ切替。周波数レインボー／定位 L·C·R 配色、3 段階残光、240Hz 無残像描画に対応。
 • 全帯域位相相関バー＆帯域連動ベクトルスコープ：2D 断面右端に φ 相関バーを追加し、Alt+ドラッグのバンドパス帯域にベクトルスコープがリアルタイム追従。
 • A-B 選択ローカル解析＆Vulkan 高速化：区間 LUFS・True Peak・5 帯域エネルギー比率、512MB VRAM PCM 常駐、インシェーダー混合、ゼロ黒画面切替＆ディスク VkPipelineCache を搭載。","Tonemap 1.2.0 — 오로라 공간 스펙트로그램, 위상 상관 바, A-B 구간 분석 및 무깜빡임 GPU:

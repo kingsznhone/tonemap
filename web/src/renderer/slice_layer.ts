@@ -64,8 +64,6 @@ export class SliceLayer {
   private lastBgHasCorrStrip = false;
   private lastBgViewMode: SliceViewMode = "rta";
   private lastBgNebulaColorMode: NebulaColorMode = "freq";
-  private lastBgSelectionMetrics: SelectionMetrics | null = null;
-  private lastBgSelAvgVisible = true;
   private lastLiveBins = 0;
   private lastLiveHasSecondary = false;
   private lastLiveAxisMeta: TileAxisMeta | undefined = undefined;
@@ -217,9 +215,7 @@ export class SliceLayer {
       channelMode !== this.lastBgChannelMode ||
       hasCorrStrip !== this.lastBgHasCorrStrip ||
       viewMode !== this.lastBgViewMode ||
-      nebulaColorMode !== this.lastBgNebulaColorMode ||
-      selectionMetrics !== this.lastBgSelectionMetrics ||
-      curves.selAvg !== this.lastBgSelAvgVisible
+      nebulaColorMode !== this.lastBgNebulaColorMode
     ) {
       if (viewMode !== this.lastBgViewMode) {
         this.nebula.clearTrail();
@@ -229,8 +225,6 @@ export class SliceLayer {
       this.lastBgHasCorrStrip = hasCorrStrip;
       this.lastBgViewMode = viewMode;
       this.lastBgNebulaColorMode = nebulaColorMode;
-      this.lastBgSelectionMetrics = selectionMetrics;
-      this.lastBgSelAvgVisible = curves.selAvg;
       this.bgDirty = true;
     }
     if (this.bgDirty) {
@@ -240,7 +234,6 @@ export class SliceLayer {
         dpr,
         viewport,
         metrics,
-        selectionMetrics,
         floorDb,
         ceilingDb,
         curves,
@@ -410,8 +403,161 @@ export class SliceLayer {
     let activeAxisMeta: TileAxisMeta | undefined = undefined;
     let activeNyq = viewport.nyquistHz;
 
-    const useLiveRta = Boolean(rtaFrame && rtaFrame.hasSpectrum && rtaFrame.bins > 1 && rtaFrame.midDb);
-    if (useLiveRta && rtaFrame && rtaFrame.midDb) {
+    const useSelectionAvg = Boolean(
+      !isPlaying &&
+      !hovering &&
+      curves.selAvg &&
+      selectionMetrics &&
+      selectionMetrics.avgSpectrumDb.length > 1,
+    );
+    const useLiveRta = Boolean(
+      !useSelectionAvg && rtaFrame && rtaFrame.hasSpectrum && rtaFrame.bins > 1 && rtaFrame.midDb,
+    );
+
+    if (useSelectionAvg && selectionMetrics) {
+      const bins = Math.min(selectionMetrics.avgSpectrumDb.length, this.rawBuf.length);
+      const nyq = Math.max(1, selectionMetrics.nyquistHz || viewport.nyquistHz);
+      const axisMeta: TileAxisMeta = {
+        freqAxis: "linear",
+        freqMinHz: 0,
+        freqMaxHz: nyq,
+      };
+      this.lastLiveBins = bins;
+      this.lastLiveAxisMeta = axisMeta;
+      this.lastNyquistHz = nyq;
+      this.smoothBins = 0;
+      this.smoothBinsB = 0;
+      activeBins = bins;
+      activeAxisMeta = axisMeta;
+      activeNyq = nyq;
+
+      const selLeft = selectionMetrics.leftSpectrumDb;
+      const selRight = selectionMetrics.rightSpectrumDb;
+      const selSide = selectionMetrics.sideSpectrumDb;
+
+      if (liveMode === "lr" && selLeft && selRight && selLeft.length >= bins && selRight.length >= bins) {
+        this.rawBuf.set(selLeft.slice(0, bins));
+        this.rawBufB.set(selRight.slice(0, bins));
+        this.lastLiveHasSecondary = true;
+        activeData = this.rawBuf;
+        activeDataB = this.rawBufB;
+
+        this.traceCurve(
+          ctx,
+          this.rawBufB,
+          viewport,
+          plot,
+          floorDb,
+          dbToX,
+          "#f472b6",
+          1.4,
+          true,
+          bins,
+          axisMeta,
+          nyq,
+          "rgba(244, 114, 182, 0.07)",
+        );
+        this.traceCurve(
+          ctx,
+          this.rawBuf,
+          viewport,
+          plot,
+          floorDb,
+          dbToX,
+          "#38bdf8",
+          1.45,
+          true,
+          bins,
+          axisMeta,
+          nyq,
+          "rgba(56, 189, 248, 0.08)",
+        );
+      } else if (liveMode === "ms" && selSide && selSide.length >= bins) {
+        this.rawBuf.set(selectionMetrics.avgSpectrumDb.slice(0, bins));
+        this.rawBufB.set(selSide.slice(0, bins));
+        this.lastLiveHasSecondary = true;
+        activeData = this.rawBuf;
+        activeDataB = this.rawBufB;
+
+        this.traceCurve(
+          ctx,
+          this.rawBufB,
+          viewport,
+          plot,
+          floorDb,
+          dbToX,
+          "#f87171",
+          1.35,
+          true,
+          bins,
+          axisMeta,
+          nyq,
+          "rgba(248, 113, 113, 0.07)",
+        );
+        this.traceCurve(
+          ctx,
+          this.rawBuf,
+          viewport,
+          plot,
+          floorDb,
+          dbToX,
+          "#34d399",
+          1.45,
+          true,
+          bins,
+          axisMeta,
+          nyq,
+          "rgba(52, 211, 153, 0.08)",
+        );
+      } else {
+        const singleSrc =
+          channelMode === "left" && selLeft && selLeft.length >= bins
+            ? selLeft
+            : channelMode === "right" && selRight && selRight.length >= bins
+              ? selRight
+              : channelMode === "side" && selSide && selSide.length >= bins
+                ? selSide
+                : selectionMetrics.avgSpectrumDb;
+        this.rawBuf.set(singleSrc.slice(0, bins));
+        this.lastLiveHasSecondary = false;
+        activeData = this.rawBuf;
+
+        this.traceCurve(
+          ctx,
+          this.rawBuf,
+          viewport,
+          plot,
+          floorDb,
+          dbToX,
+          "#f8fafc",
+          1.45,
+          true,
+          bins,
+          axisMeta,
+          nyq,
+          "rgba(248, 250, 252, 0.08)",
+        );
+      }
+
+      if (plot.h >= 36) {
+        const tag = "A-B AVG";
+        ctx.font = "600 8.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+        const tw = ctx.measureText(tag).width + 8;
+        const bx = padX + innerW - tw - 2;
+        const by = plot.y + plot.h - 17;
+        ctx.fillStyle = "rgba(8, 25, 38, 0.84)";
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, tw, 13, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#7dd3fc";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillText(tag, bx + tw - 4, by + 7);
+      }
+    } else if (useLiveRta && rtaFrame && rtaFrame.midDb) {
       const bins = Math.min(rtaFrame.bins, this.rawBuf.length);
       const nyq = Math.max(1, rtaFrame.nyquistHz || viewport.nyquistHz);
       const axisMeta: TileAxisMeta = {
@@ -681,7 +827,6 @@ export class SliceLayer {
     dpr: number,
     viewport: Viewport,
     metrics: AudioMetrics | null,
-    selectionMetrics: SelectionMetrics | null,
     floorDb: number,
     ceilingDb: number,
     curves: SliceCurveVisibility,
@@ -869,56 +1014,6 @@ export class SliceLayer {
         false,
       );
       ctx.setLineDash([]);
-    }
-    if (curves.selAvg && selectionMetrics && selectionMetrics.avgSpectrumDb.length > 1) {
-      const selCurve =
-        channelMode === "left" &&
-        selectionMetrics.leftSpectrumDb &&
-        selectionMetrics.leftSpectrumDb.length > 1
-          ? selectionMetrics.leftSpectrumDb
-          : channelMode === "right" &&
-              selectionMetrics.rightSpectrumDb &&
-              selectionMetrics.rightSpectrumDb.length > 1
-            ? selectionMetrics.rightSpectrumDb
-            : channelMode === "side" &&
-                selectionMetrics.sideSpectrumDb &&
-                selectionMetrics.sideSpectrumDb.length > 1
-              ? selectionMetrics.sideSpectrumDb
-              : selectionMetrics.avgSpectrumDb;
-      const selNyq = Math.max(1, selectionMetrics.nyquistHz || viewport.nyquistHz);
-      this.traceCurve(
-        ctx,
-        selCurve,
-        viewport,
-        plot,
-        floorDb,
-        dbToX,
-        "rgba(34, 211, 238, 0.92)",
-        1.5,
-        true,
-        selCurve.length,
-        undefined,
-        selNyq,
-        "rgba(34, 211, 238, 0.055)",
-      );
-      if (plot.h >= 36) {
-        const tag = "A-B AVG";
-        ctx.font = "600 8.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-        const tw = ctx.measureText(tag).width + 8;
-        const bx = padX + innerW - tw - 2;
-        const by = plot.y + plot.h - 17;
-        ctx.fillStyle = "rgba(8, 25, 38, 0.84)";
-        ctx.strokeStyle = "rgba(34, 211, 238, 0.5)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.roundRect(bx, by, tw, 13, 3);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = "#67e8f9";
-        ctx.textAlign = "right";
-        ctx.textBaseline = "middle";
-        ctx.fillText(tag, bx + tw - 4, by + 7);
-      }
     }
     if (this.frozen && this.frozen.data.length > 1) {
       ctx.setLineDash([5, 3]);

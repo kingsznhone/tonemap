@@ -293,6 +293,7 @@ export const DE_DICT: Record<TranslationKey, string> = {
   "sc.drag": "2D-Verschieben",
   "sc.shiftDrag": "Rahmen-Zoom",
   "sc.ctrlDrag": "Zeitbereich / Auswahl verschieben",
+  "sc.ctrlDblClick": "Gesamten Track auswählen",
   "sc.altDrag": "Loop + Bandpass-Solo",
   "sc.click": "Springen / Abspielen",
   "sc.dblClick": "Zoom zurücksetzen (Übersicht / Achsen)",

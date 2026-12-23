@@ -294,6 +294,7 @@ export const ES_DICT: Record<TranslationKey, string> = {
   "sc.drag": "Desplazar 2D",
   "sc.shiftDrag": "Zoom por caja",
   "sc.ctrlDrag": "Solo tiempo / Mover selección",
+  "sc.ctrlDblClick": "Seleccionar pista completa",
   "sc.altDrag": "Bucle + Solo banda",
   "sc.click": "Saltar / Reproducir",
   "sc.dblClick": "Restablecer zoom (Resumen / Ejes)",
