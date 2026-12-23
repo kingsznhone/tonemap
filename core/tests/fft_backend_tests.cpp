@@ -267,6 +267,240 @@ TEST_CASE("Single-pass compute_selection_metrics and SelectionFullBandCache matc
     std::filesystem::remove(tmp, ec);
 }
 
+TEST_CASE("AVX2 true_peak_eval_7x24 and accumulate_stereo_env match scalar references", "[dsp][metrics][simd]") {
+    using namespace tonemap::dsp::detail;
+
+    // 1) true_peak_eval_7x24 parity
+    std::array<float, 7u * 24u> phases{};
+    uint32_t rng = 0x55AA1234u;
+    for (float& c : phases) c = next_unit_float(rng) * 0.5f;
+
+    for (int trial = 0; trial < 32; ++trial) {
+        std::array<float, 24u> src{};
+        for (float& s : src) s = next_unit_float(rng);
+
+        float ref_max = 0.0f;
+        for (size_t p = 0; p < 7u; ++p) {
+            float acc = 0.0f;
+            const float* coef = phases.data() + p * 24u;
+            for (size_t k = 0; k < 24u; ++k) acc += src[k] * coef[k];
+            const float a = std::abs(acc);
+            if (a > ref_max) ref_max = a;
+        }
+        const float got = true_peak_eval_7x24(src.data(), phases.data());
+        REQUIRE(got == Catch::Approx(ref_max).margin(1e-5f));
+    }
+
+    // 2) accumulate_stereo_env parity (both full 4-curve and null-Mid multichannel mode)
+    constexpr uint32_t bins = 2049u;
+    std::vector<std::array<float, 2>> spec_l(bins);
+    std::vector<std::array<float, 2>> spec_r(bins);
+    for (uint32_t k = 0; k < bins; ++k) {
+        if (k % 17u == 0u) {
+            spec_l[k] = {0.0f, 0.0f};
+            spec_r[k] = {0.0f, 0.0f};
+        } else {
+            const float exp_db = -165.0f + 175.0f * (static_cast<float>(k) / static_cast<float>(bins));
+            const float amp = std::pow(10.0f, exp_db / 20.0f) * 2048.0f;
+            const float pl = next_unit_float(rng) * static_cast<float>(kPi);
+            const float pr = next_unit_float(rng) * static_cast<float>(kPi);
+            spec_l[k] = {amp * std::cos(pl), amp * std::sin(pl)};
+            spec_r[k] = {amp * 0.8f * std::cos(pr), amp * 0.8f * std::sin(pr)};
+        }
+    }
+
+    constexpr float inv_gc = 1.0f / 2048.0f;
+    constexpr float inv_gc_sq = inv_gc * inv_gc;
+    constexpr float inv_gc_two_sq = (2.0f * inv_gc) * (2.0f * inv_gc);
+
+    auto run_scalar_ref = [&](bool with_mid,
+                              std::vector<float>& pm, std::vector<double>& am,
+                              std::vector<float>& ps, std::vector<double>& as,
+                              std::vector<float>& pl, std::vector<double>& al,
+                              std::vector<float>& pr, std::vector<double>& ar) {
+        auto pow_to_db = [](float p) -> float {
+            if (p <= 1e-16f) return -160.0f;
+            return std::clamp(10.0f * std::log10(p), -160.0f, 20.0f);
+        };
+        for (uint32_t k = 0; k < bins; ++k) {
+            const float scale = (k == 0u || k + 1u == bins) ? inv_gc_sq : inv_gc_two_sq;
+            const float lr = spec_l[k][0], li = spec_l[k][1];
+            const float rr = spec_r[k][0], ri = spec_r[k][1];
+            const float mr = 0.5f * (lr + rr), mi = 0.5f * (li + ri);
+            const float sr = 0.5f * (lr - rr), si = 0.5f * (li - ri);
+            const float db_m = pow_to_db((mr * mr + mi * mi) * scale);
+            const float db_s = pow_to_db((sr * sr + si * si) * scale);
+            const float db_l = pow_to_db((lr * lr + li * li) * scale);
+            const float db_r = pow_to_db((rr * rr + ri * ri) * scale);
+            if (with_mid) {
+                if (db_m > pm[k]) pm[k] = db_m;
+                am[k] += static_cast<double>(db_m);
+            }
+            if (db_s > ps[k]) ps[k] = db_s;
+            as[k] += static_cast<double>(db_s);
+            if (db_l > pl[k]) pl[k] = db_l;
+            al[k] += static_cast<double>(db_l);
+            if (db_r > pr[k]) pr[k] = db_r;
+            ar[k] += static_cast<double>(db_r);
+        }
+    };
+
+    for (bool with_mid : {true, false}) {
+        std::vector<float> pm(bins, -160.0f), ps(bins, -160.0f), pl(bins, -160.0f), pr(bins, -160.0f);
+        std::vector<double> am(bins, 0.0), as(bins, 0.0), al(bins, 0.0), ar(bins, 0.0);
+        std::vector<float> rm(bins, -160.0f), rs(bins, -160.0f), rl(bins, -160.0f), rr(bins, -160.0f);
+        std::vector<double> ram(bins, 0.0), ras(bins, 0.0), ral(bins, 0.0), rar(bins, 0.0);
+
+        accumulate_stereo_env(
+            spec_l.data(), spec_r.data(), bins, inv_gc_sq, inv_gc_two_sq,
+            with_mid ? pm.data() : nullptr, with_mid ? am.data() : nullptr,
+            ps.data(), as.data(), pl.data(), al.data(), pr.data(), ar.data());
+        run_scalar_ref(with_mid, rm, ram, rs, ras, rl, ral, rr, rar);
+
+        float max_err = 0.0f;
+        for (uint32_t k = 0; k < bins; ++k) {
+            if (with_mid) {
+                max_err = std::max(max_err, std::abs(pm[k] - rm[k]));
+                max_err = std::max(max_err, static_cast<float>(std::abs(am[k] - ram[k])));
+            }
+            max_err = std::max(max_err, std::abs(ps[k] - rs[k]));
+            max_err = std::max(max_err, static_cast<float>(std::abs(as[k] - ras[k])));
+            max_err = std::max(max_err, std::abs(pl[k] - rl[k]));
+            max_err = std::max(max_err, static_cast<float>(std::abs(al[k] - ral[k])));
+            max_err = std::max(max_err, std::abs(pr[k] - rr[k]));
+            max_err = std::max(max_err, static_cast<float>(std::abs(ar[k] - rar[k])));
+        }
+        INFO("with_mid=" << with_mid << " max_db_err=" << max_err);
+        REQUIRE(max_err < 1e-4f);
+    }
+}
+
+TEST_CASE("Multi-threaded long compute_selection_metrics matches full-song metrics and cached bandpass", "[dsp][metrics]") {
+    // 6.5 s stereo 48 kHz WAV = 312,000 frames (> 262,144 threshold -> actively exercises worker threads!)
+    const auto tmp = std::filesystem::temp_directory_path() / "tonemap_sel_parallel_parity.wav";
+    constexpr uint32_t sr = 48000u;
+    constexpr uint32_t num_samples = 312000u;  // 6.5 s -> >= 2 full 3.0 s TT-DR blocks and LRA window
+    constexpr uint16_t channels = 2u;
+    constexpr uint16_t bps = 16u;
+    const uint32_t data_bytes = num_samples * channels * (bps / 8u);
+    {
+        std::ofstream ofs(tmp, std::ios::binary);
+        auto wu16 = [&ofs](uint16_t v) { ofs.write(reinterpret_cast<const char*>(&v), 2); };
+        auto wu32 = [&ofs](uint32_t v) { ofs.write(reinterpret_cast<const char*>(&v), 4); };
+        ofs.write("RIFF", 4); wu32(36u + data_bytes);
+        ofs.write("WAVEfmt ", 8); wu32(16u); wu16(1u); wu16(channels);
+        wu32(sr); wu32(sr * channels * (bps / 8u)); wu16(channels * (bps / 8u)); wu16(bps);
+        ofs.write("data", 4); wu32(data_bytes);
+        for (uint32_t i = 0; i < num_samples; ++i) {
+            const double t = static_cast<double>(i) / static_cast<double>(sr);
+            // Modulate amplitude across time so LRA > 0 and DR is well-defined
+            const double env = (t < 3.25) ? 0.65 : 0.25;
+            const double l = env * (0.55 * std::sin(kTwoPi * 300.0 * t) + 0.35 * std::sin(kTwoPi * 3200.0 * t));
+            const double r = env * (0.35 * std::sin(kTwoPi * 300.0 * t) + 0.55 * std::sin(kTwoPi * 5400.0 * t));
+            const int16_t sl = static_cast<int16_t>(std::lround(l * 32767.0));
+            const int16_t sr_s = static_cast<int16_t>(std::lround(r * 32767.0));
+            ofs.write(reinterpret_cast<const char*>(&sl), 2);
+            ofs.write(reinterpret_cast<const char*>(&sr_s), 2);
+        }
+    }
+
+    const auto u8 = tmp.u8string();
+    const std::string path_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+    tonemap::AudioDecoder dec;
+    std::string err;
+    REQUIRE(dec.open(path_utf8, &err));
+
+    std::atomic<bool> cancel{false};
+    auto full_song = tonemap::compute_audio_metrics(dec, "doc-par", cancel);
+    REQUIRE(full_song.has_value());
+
+    tonemap::SelectionFullBandCache cache;
+    auto sel_full = tonemap::compute_selection_metrics(dec, "doc-par", 0.0, 6.5, 0.0, 0.0, 24u, &cache);
+    REQUIRE(sel_full.has_value());
+    REQUIRE(sel_full->loudness_range_lu >= 0.0);
+    REQUIRE(sel_full->dr_score >= 0.0);
+    REQUIRE(sel_full->integrated_lufs == Catch::Approx(full_song->integrated_lufs).margin(0.05));
+    REQUIRE(sel_full->true_peak_dbfs == Catch::Approx(full_song->true_peak_dbfs).margin(0.05));
+    REQUIRE(sel_full->rms_dbfs == Catch::Approx(full_song->rms_dbfs).margin(0.05));
+    REQUIRE(sel_full->loudness_range_lu == Catch::Approx(full_song->loudness_range_lu).margin(0.25));
+    REQUIRE(sel_full->dr_score == Catch::Approx(full_song->dr_score).margin(0.15));
+
+    // Parallel bandpass fast path (cached) vs parallel uncached full+bandpass path
+    auto bp_cached = tonemap::compute_selection_metrics(dec, "doc-par", 0.0, 6.5, 1500.0, 6500.0, 24u, &cache);
+    auto bp_uncached = tonemap::compute_selection_metrics(dec, "doc-par", 0.0, 6.5, 1500.0, 6500.0, 24u, nullptr);
+    REQUIRE(bp_cached.has_value());
+    REQUIRE(bp_uncached.has_value());
+    REQUIRE(bp_cached->has_freq_band);
+    REQUIRE(bp_cached->band_lufs == Catch::Approx(bp_uncached->band_lufs).margin(1e-4));
+    REQUIRE(bp_cached->band_true_peak_dbfs == Catch::Approx(bp_uncached->band_true_peak_dbfs).margin(1e-4));
+    REQUIRE(bp_cached->band_rms_dbfs == Catch::Approx(bp_uncached->band_rms_dbfs).margin(1e-4));
+    REQUIRE(bp_cached->band_energy_pct_box == Catch::Approx(bp_uncached->band_energy_pct_box).margin(1e-4));
+    REQUIRE(bp_cached->integrated_lufs == Catch::Approx(bp_uncached->integrated_lufs).margin(1e-4));
+
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("Benchmark full-song and long selection metrics on Innocence.flac", "[.][bench][metrics]") {
+    using Clock = std::chrono::steady_clock;
+    const std::string path = "d:/Coding/tonemap/materials/Innocence.flac";
+    REQUIRE(std::filesystem::exists(path));
+
+    tonemap::AudioDecoder dec;
+    std::string err;
+    auto t0 = Clock::now();
+    REQUIRE(dec.open(path, &err));
+    const double open_ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+
+    std::atomic<bool> cancel{false};
+    auto t1 = Clock::now();
+    auto m_cold = tonemap::compute_audio_metrics(dec, "bench", cancel);
+    const double metrics_cold_ms = std::chrono::duration<double, std::milli>(Clock::now() - t1).count();
+    REQUIRE(m_cold.has_value());
+
+    // Warm PCM cache run (all chunks already in RAM LRU)
+    auto t2 = Clock::now();
+    auto m_warm = tonemap::compute_audio_metrics(dec, "bench", cancel);
+    const double metrics_warm_ms = std::chrono::duration<double, std::milli>(Clock::now() - t2).count();
+    REQUIRE(m_warm.has_value());
+
+    // Full-song selection (Ctrl+Double-Click 0..233s): 44.74M frames @ 192 kHz!
+    tonemap::SelectionFullBandCache cache;
+    const double dur = dec.meta().duration_sec;
+    auto t3 = Clock::now();
+    auto sel_full = tonemap::compute_selection_metrics(dec, "bench", 0.0, dur, 0.0, 0.0, 24u, &cache);
+    const double sel_full_ms = std::chrono::duration<double, std::milli>(Clock::now() - t3).count();
+    REQUIRE(sel_full.has_value());
+
+    // Alt+Drag bandpass sweep on full song (hits SelectionFullBandCache + parallel bandpass)
+    auto t4 = Clock::now();
+    auto sel_bp_cached = tonemap::compute_selection_metrics(dec, "bench", 0.0, dur, 500.0, 8000.0, 24u, &cache);
+    const double sel_bp_cached_ms = std::chrono::duration<double, std::milli>(Clock::now() - t4).count();
+    REQUIRE(sel_bp_cached.has_value());
+
+    // Typical 30 s selection
+    tonemap::SelectionFullBandCache cache30;
+    auto t5 = Clock::now();
+    auto sel_30 = tonemap::compute_selection_metrics(dec, "bench", 30.0, 60.0, 0.0, 0.0, 24u, &cache30);
+    const double sel_30_ms = std::chrono::duration<double, std::milli>(Clock::now() - t5).count();
+    REQUIRE(sel_30.has_value());
+
+    std::printf(
+        "\n=== Innocence.flac (192kHz/24-bit/233s) Benchmark ===\n"
+        "  open()                            : %7.1f ms\n"
+        "  compute_audio_metrics (cold dec)  : %7.1f ms  (LUFS=%.2f TP=%.2f LRA=%.2f DR=%.2f)\n"
+        "  compute_audio_metrics (warm RAM)  : %7.1f ms\n"
+        "  selection full-song (233s)        : %7.1f ms  (LUFS=%.2f TP=%.2f LRA=%.2f DR=%.2f)\n"
+        "  selection full-song Alt+Drag BP   : %7.1f ms  (BP LUFS=%.2f TP=%.2f)\n"
+        "  selection 30s full-band           : %7.1f ms\n\n",
+        open_ms,
+        metrics_cold_ms, m_cold->integrated_lufs, m_cold->true_peak_dbfs, m_cold->loudness_range_lu, m_cold->dr_score,
+        metrics_warm_ms,
+        sel_full_ms, sel_full->integrated_lufs, sel_full->true_peak_dbfs, sel_full->loudness_range_lu, sel_full->dr_score,
+        sel_bp_cached_ms, sel_bp_cached->band_lufs, sel_bp_cached->band_true_peak_dbfs,
+        sel_30_ms);
+}
+
 TEST_CASE("Benchmark AVX2+FMA vs PFFFT fallback and vectorized complex_to_db", "[.][bench][fft]") {
     using namespace tonemap::dsp::detail;
     using Clock = std::chrono::steady_clock;

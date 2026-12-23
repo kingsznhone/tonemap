@@ -407,4 +407,78 @@ void fft_power_to_db_inplace(
     }
 }
 
+float true_peak_eval_7x24(const float* src24, const float* phases_7x24) noexcept {
+#if defined(TONEMAP_HAS_AVX2_FFT) && TONEMAP_HAS_AVX2_FFT
+    if (cpu_supports_avx2_fma()) {
+        return true_peak_eval_7x24_avx2(src24, phases_7x24);
+    }
+#endif
+    float best = 0.0f;
+    for (int p = 0; p < 7; ++p) {
+        const float* coeffs = phases_7x24 + p * 24;
+        float acc = 0.0f;
+        for (int i = 0; i < 24; ++i) {
+            acc += src24[i] * coeffs[i];
+        }
+        const float a = std::abs(acc);
+        if (a > best) best = a;
+    }
+    return best;
+}
+
+void accumulate_stereo_env(
+    const std::array<float, 2>* spec_l,
+    const std::array<float, 2>* spec_r,
+    uint32_t bins,
+    float inv_gc_sq,
+    float inv_gc_two_sq,
+    float* peak_m,
+    double* avg_m,
+    float* peak_s,
+    double* avg_s,
+    float* peak_l,
+    double* avg_l,
+    float* peak_r,
+    double* avg_r) noexcept {
+    if (bins == 0u) return;
+#if defined(TONEMAP_HAS_AVX2_FFT) && TONEMAP_HAS_AVX2_FFT
+    if (cpu_supports_avx2_fma() && bins >= 10u) {
+        accumulate_stereo_env_avx2(
+            spec_l, spec_r, bins, inv_gc_sq, inv_gc_two_sq,
+            peak_m, avg_m, peak_s, avg_s, peak_l, avg_l, peak_r, avg_r);
+        return;
+    }
+#endif
+    constexpr float kMinPowLocal = kMinLinearAmpLocal * kMinLinearAmpLocal;
+    const bool do_m = (peak_m != nullptr && avg_m != nullptr);
+    for (uint32_t k = 0; k < bins; ++k) {
+        const float sc_sq = (k == 0u || k + 1u == bins) ? inv_gc_sq : inv_gc_two_sq;
+        const float l_re = spec_l[k][0];
+        const float l_im = spec_l[k][1];
+        const float r_re = spec_r[k][0];
+        const float r_im = spec_r[k][1];
+
+        if (do_m) {
+            const float m_re = 0.5f * (l_re + r_re);
+            const float m_im = 0.5f * (l_im + r_im);
+            const float m_db = 10.0f * std::log10(std::max((m_re * m_re + m_im * m_im) * sc_sq, kMinPowLocal));
+            if (m_db > peak_m[k]) peak_m[k] = m_db;
+            avg_m[k] += static_cast<double>(m_db);
+        }
+
+        const float s_re = 0.5f * (l_re - r_re);
+        const float s_im = 0.5f * (l_im - r_im);
+        const float s_db = 10.0f * std::log10(std::max((s_re * s_re + s_im * s_im) * sc_sq, kMinPowLocal));
+        const float l_db = 10.0f * std::log10(std::max((l_re * l_re + l_im * l_im) * sc_sq, kMinPowLocal));
+        const float r_db = 10.0f * std::log10(std::max((r_re * r_re + r_im * r_im) * sc_sq, kMinPowLocal));
+
+        if (s_db > peak_s[k]) peak_s[k] = s_db;
+        avg_s[k] += static_cast<double>(s_db);
+        if (l_db > peak_l[k]) peak_l[k] = l_db;
+        avg_l[k] += static_cast<double>(l_db);
+        if (r_db > peak_r[k]) peak_r[k] = r_db;
+        avg_r[k] += static_cast<double>(r_db);
+    }
+}
+
 }  // namespace tonemap::dsp::detail

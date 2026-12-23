@@ -1066,4 +1066,142 @@ void fft_power_to_db_inplace_avx2(
     }
 }
 
+float true_peak_eval_7x24_avx2(const float* __restrict src24, const float* __restrict phases_7x24) noexcept {
+    // Load the 24-sample chronological window ONCE into 3 YMM registers (3 x 8 = 24 floats)
+    const __m256 s0 = _mm256_loadu_ps(src24 + 0);
+    const __m256 s1 = _mm256_loadu_ps(src24 + 8);
+    const __m256 s2 = _mm256_loadu_ps(src24 + 16);
+
+    auto dot24 = [&](const float* c) noexcept -> __m256 {
+        __m256 acc = _mm256_mul_ps(s0, _mm256_loadu_ps(c + 0));
+        acc = _mm256_fmadd_ps(s1, _mm256_loadu_ps(c + 8), acc);
+        return _mm256_fmadd_ps(s2, _mm256_loadu_ps(c + 16), acc);
+    };
+
+    // Reduce 4 YMM dot-products simultaneously into 1 __m128 (4 phase sums)
+    auto reduce4 = [](__m256 a, __m256 b, __m256 c, __m256 d) noexcept -> __m128 {
+        const __m256 ab = _mm256_hadd_ps(a, b);
+        const __m256 cd = _mm256_hadd_ps(c, d);
+        const __m256 abcd = _mm256_hadd_ps(ab, cd);
+        return _mm_add_ps(_mm256_castps256_ps128(abcd), _mm256_extractf128_ps(abcd, 1));
+    };
+
+    const __m256 p0 = dot24(phases_7x24 + 0 * 24);
+    const __m256 p1 = dot24(phases_7x24 + 1 * 24);
+    const __m256 p2 = dot24(phases_7x24 + 2 * 24);
+    const __m256 p3 = dot24(phases_7x24 + 3 * 24);
+    const __m128 sums03 = reduce4(p0, p1, p2, p3);
+
+    const __m256 p4 = dot24(phases_7x24 + 4 * 24);
+    const __m256 p5 = dot24(phases_7x24 + 5 * 24);
+    const __m256 p6 = dot24(phases_7x24 + 6 * 24);
+    const __m128 sums46 = reduce4(p4, p5, p6, _mm256_setzero_ps());
+
+    const __m128 abs_mask = _mm_castsi128_ps(_mm_set1_epi32(0x7fffffff));
+    __m128 vmax = _mm_max_ps(_mm_and_ps(sums03, abs_mask), _mm_and_ps(sums46, abs_mask));
+    vmax = _mm_max_ps(vmax, _mm_movehl_ps(vmax, vmax));
+    vmax = _mm_max_ss(vmax, _mm_shuffle_ps(vmax, vmax, 1));
+    return _mm_cvtss_f32(vmax);
+}
+
+void accumulate_stereo_env_avx2(
+    const std::array<float, 2>* __restrict spec_l,
+    const std::array<float, 2>* __restrict spec_r,
+    uint32_t bins,
+    float inv_gc_sq,
+    float inv_gc_two_sq,
+    float* __restrict peak_m,
+    double* __restrict avg_m,
+    float* __restrict peak_s,
+    double* __restrict avg_s,
+    float* __restrict peak_l,
+    double* __restrict avg_l,
+    float* __restrict peak_r,
+    double* __restrict avg_r) noexcept {
+    if (bins == 0u) return;
+    const bool do_m = (peak_m != nullptr && avg_m != nullptr);
+
+    auto do_scalar_bin = [&](uint32_t k, float sc_sq) noexcept {
+        const float l_re = spec_l[k][0];
+        const float l_im = spec_l[k][1];
+        const float r_re = spec_r[k][0];
+        const float r_im = spec_r[k][1];
+        if (do_m) {
+            const float m_re = 0.5f * (l_re + r_re);
+            const float m_im = 0.5f * (l_im + r_im);
+            const float m_db = 10.0f * std::log10(std::max((m_re * m_re + m_im * m_im) * sc_sq, kMinPowerLocal));
+            if (m_db > peak_m[k]) peak_m[k] = m_db;
+            avg_m[k] += static_cast<double>(m_db);
+        }
+        const float s_re = 0.5f * (l_re - r_re);
+        const float s_im = 0.5f * (l_im - r_im);
+        const float s_db = 10.0f * std::log10(std::max((s_re * s_re + s_im * s_im) * sc_sq, kMinPowerLocal));
+        const float l_db = 10.0f * std::log10(std::max((l_re * l_re + l_im * l_im) * sc_sq, kMinPowerLocal));
+        const float r_db = 10.0f * std::log10(std::max((r_re * r_re + r_im * r_im) * sc_sq, kMinPowerLocal));
+        if (s_db > peak_s[k]) peak_s[k] = s_db;
+        avg_s[k] += static_cast<double>(s_db);
+        if (l_db > peak_l[k]) peak_l[k] = l_db;
+        avg_l[k] += static_cast<double>(l_db);
+        if (r_db > peak_r[k]) peak_r[k] = r_db;
+        avg_r[k] += static_cast<double>(r_db);
+    };
+
+    // DC (k = 0)
+    do_scalar_bin(0u, inv_gc_sq);
+
+    const __m256 v_half = _mm256_set1_ps(0.5f);
+    const __m256 v_scale2 = _mm256_set1_ps(inv_gc_two_sq);
+    const __m256 v_min_pow = _mm256_set1_ps(kMinPowerLocal);
+    const __m256 v_ten_log10_2 = _mm256_set1_ps(3.010299956639812f);
+
+    auto update_curve_8 = [&](__m256 mag2, float* pk, double* av, uint32_t k) noexcept {
+        const __m256 p = _mm256_max_ps(_mm256_mul_ps(mag2, v_scale2), v_min_pow);
+        const __m256 db = _mm256_mul_ps(fast_log2_avx2(p), v_ten_log10_2);
+        _mm256_storeu_ps(pk + k, _mm256_max_ps(_mm256_loadu_ps(pk + k), db));
+        const __m256d lo = _mm256_cvtps_pd(_mm256_castps256_ps128(db));
+        const __m256d hi = _mm256_cvtps_pd(_mm256_extractf128_ps(db, 1));
+        _mm256_storeu_pd(av + k, _mm256_add_pd(_mm256_loadu_pd(av + k), lo));
+        _mm256_storeu_pd(av + k + 4u, _mm256_add_pd(_mm256_loadu_pd(av + k + 4u), hi));
+    };
+
+    uint32_t k = 1u;
+    const uint32_t interior_end = (bins > 1u) ? (bins - 1u) : 1u;
+    for (; k + 8u <= interior_end; k += 8u) {
+        // De-interleave 8 complex bins from spec_l and spec_r
+        const __m256 lv0 = _mm256_loadu_ps(&spec_l[k][0]);
+        const __m256 lv1 = _mm256_loadu_ps(&spec_l[k + 4u][0]);
+        const __m256 lr = _mm256_castsi256_ps(
+            _mm256_permute4x64_epi64(_mm256_castps_si256(_mm256_shuffle_ps(lv0, lv1, _MM_SHUFFLE(2, 0, 2, 0))), 0xD8));
+        const __m256 li = _mm256_castsi256_ps(
+            _mm256_permute4x64_epi64(_mm256_castps_si256(_mm256_shuffle_ps(lv0, lv1, _MM_SHUFFLE(3, 1, 3, 1))), 0xD8));
+
+        const __m256 rv0 = _mm256_loadu_ps(&spec_r[k][0]);
+        const __m256 rv1 = _mm256_loadu_ps(&spec_r[k + 4u][0]);
+        const __m256 rr = _mm256_castsi256_ps(
+            _mm256_permute4x64_epi64(_mm256_castps_si256(_mm256_shuffle_ps(rv0, rv1, _MM_SHUFFLE(2, 0, 2, 0))), 0xD8));
+        const __m256 ri = _mm256_castsi256_ps(
+            _mm256_permute4x64_epi64(_mm256_castps_si256(_mm256_shuffle_ps(rv0, rv1, _MM_SHUFFLE(3, 1, 3, 1))), 0xD8));
+
+        if (do_m) {
+            const __m256 mr = _mm256_mul_ps(v_half, _mm256_add_ps(lr, rr));
+            const __m256 mi = _mm256_mul_ps(v_half, _mm256_add_ps(li, ri));
+            update_curve_8(_mm256_fmadd_ps(mr, mr, _mm256_mul_ps(mi, mi)), peak_m, avg_m, k);
+        }
+
+        const __m256 sr = _mm256_mul_ps(v_half, _mm256_sub_ps(lr, rr));
+        const __m256 si = _mm256_mul_ps(v_half, _mm256_sub_ps(li, ri));
+        update_curve_8(_mm256_fmadd_ps(sr, sr, _mm256_mul_ps(si, si)), peak_s, avg_s, k);
+        update_curve_8(_mm256_fmadd_ps(lr, lr, _mm256_mul_ps(li, li)), peak_l, avg_l, k);
+        update_curve_8(_mm256_fmadd_ps(rr, rr, _mm256_mul_ps(ri, ri)), peak_r, avg_r, k);
+    }
+
+    for (; k < interior_end; ++k) {
+        do_scalar_bin(k, inv_gc_two_sq);
+    }
+
+    if (bins > 1u) {
+        do_scalar_bin(bins - 1u, inv_gc_sq);
+    }
+}
+
 }  // namespace tonemap::dsp::detail

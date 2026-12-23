@@ -85,6 +85,30 @@ void fft_power_to_db_inplace(
     uint32_t bins,
     double coherent_gain) noexcept;
 
+/// Evaluates all 7 fractional phases of a 24-tap polyphase True Peak FIR filter over `src24[0..23]`
+/// and returns the maximum absolute interpolated amplitude. Dispatches to AVX2+FMA when supported.
+[[nodiscard]] float true_peak_eval_7x24(
+    const float* src24,
+    const float* phases_7x24) noexcept;
+
+/// Fused stereo envelope accumulation: derives Mid=0.5*(L+R), Side=0.5*(L-R), L, R in dBFS
+/// from R2C spectra `spec_l` & `spec_r`, updates running peak maxima and double average sums.
+/// Pass `peak_m == nullptr` / `avg_m == nullptr` to update only Side/Left/Right (multichannel mode).
+void accumulate_stereo_env(
+    const std::array<float, 2>* spec_l,
+    const std::array<float, 2>* spec_r,
+    uint32_t bins,
+    float inv_gc_sq,
+    float inv_gc_two_sq,
+    float* peak_m,
+    double* avg_m,
+    float* peak_s,
+    double* avg_s,
+    float* peak_l,
+    double* avg_l,
+    float* peak_r,
+    double* avg_r) noexcept;
+
 #if defined(TONEMAP_HAS_AVX2_FFT) && TONEMAP_HAS_AVX2_FFT
 /// Internal AVX2+FMA hooks implemented in fft_avx2.cpp (compiled with /arch:AVX2 or -mavx2 -mfma).
 [[nodiscard]] std::unique_ptr<FftR2cPlan> create_avx2_r2c_plan(uint32_t fft_size);
@@ -97,6 +121,23 @@ void fft_power_to_db_inplace_avx2(
     float* power_inout,
     uint32_t bins,
     double coherent_gain) noexcept;
+[[nodiscard]] float true_peak_eval_7x24_avx2(
+    const float* src24,
+    const float* phases_7x24) noexcept;
+void accumulate_stereo_env_avx2(
+    const std::array<float, 2>* spec_l,
+    const std::array<float, 2>* spec_r,
+    uint32_t bins,
+    float inv_gc_sq,
+    float inv_gc_two_sq,
+    float* peak_m,
+    double* avg_m,
+    float* peak_s,
+    double* avg_s,
+    float* peak_l,
+    double* avg_l,
+    float* peak_r,
+    double* avg_r) noexcept;
 #endif
 
 }  // namespace tonemap::dsp::detail
