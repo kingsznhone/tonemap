@@ -26,11 +26,11 @@ tonemap/
 ├── core/                      # 纯 C++20 引擎库、tonemap CLI 与 Catch2 单元测试
 │   ├── include/tonemap/       # 公共头文件（types.hpp / engine.hpp / dsp.hpp / audio_metrics.hpp 等）
 │   ├── src/
-│   │   ├── dsp/               # dsp_internal.hpp · dsp.cpp · dsp_stft.cpp · dsp_multires.cpp · dsp_wavelet.cpp
-│   │   ├── vulkan/            # vulkan_compute · vulkan_context · vulkan_stft · vulkan_wavelet · 8 GLSL 450 shaders
+│   │   ├── dsp/               # fft_backend · fft_avx2 · dsp_internal · dsp · dsp_stft · dsp_multires · dsp_wavelet
+│   │   ├── vulkan/            # vulkan_compute · vulkan_context · vulkan_stft · vulkan_wavelet · 9 GLSL 450 shaders
 │   │   ├── cli/               # cli_main · cli_common · cli_cmd_analyze · cli_cmd_render · cli_png_render · embedded skill
 │   │   └── *.cpp              # engine.cpp · audio_decoder.cpp · audio_metrics.cpp · playback_engine.cpp
-│   └── tests/                 # core_tests.cpp · stereo_scope_tests.cpp · scope_benchmark.cpp
+│   └── tests/                 # core_tests.cpp · stereo_scope_tests.cpp · fft_backend_tests.cpp · scope_benchmark.cpp
 ├── host/                      # 原生桌面宿主（Win32 WebView2 + 内嵌前端资源 + .rc 版本信息 + serial_worker 测试）
 ├── packaging/msix/            # MSIX 清单模板与多 DPI 商店资产生成器
 ├── scripts/
@@ -40,11 +40,11 @@ tonemap/
 ├── skills/tonemap/SKILL.md    # 官方 Agent Skill（同时编译期自动内嵌至 tonemap CLI）
 ├── docs/                      # 架构、协议、DSP、CLI、开发指南、性能检查与 README 展示图
 └── web/                       # Svelte 5 + Tailwind v4 + TypeScript 7 WebGL2 前端
-    ├── tests/                 # Node 原生测试套件（29 项单元测试）
+    ├── tests/                 # Node 原生测试套件（34 项单元测试）
     └── src/
         ├── bridge/            # client.ts · protocol.ts · prefs.ts · frame_cache.ts (SharedFrameCache)
         ├── i18n/              # 8 语种模块化字典与系统语言检测
-        ├── renderer/          # 纯 TS WebGL2 / 覆盖层 / 断面 (`slice_layer.ts` + `slice_overlays.ts`) / 导览轨内核
+        ├── renderer/          # 纯 TS WebGL2 / 覆盖层 / 断面 (`slice_layer.ts` + `slice_overlays.ts` + `slice_nebula.ts`) / 导览轨内核
         └── ui/                # Inspector.svelte · shortcuts.ts · chrome/ · cards/ · menus/
 ```
 
@@ -54,7 +54,7 @@ tonemap/
 
 全仓库（C++ `tonemap` CLI / Windows `.exe` 文件属性 / MSIX 清单 / 前端关于弹窗 / 打包文件名）共用单一版本源，解析优先级如下：
 
-1. **环境变量 `TONEMAP_VERSION`**（最高优先级，自动去除可选前导 `v`，如 `TONEMAP_VERSION=v1.1.0` → `1.1.0`）；
+1. **环境变量 `TONEMAP_VERSION`**（最高优先级，自动去除可选前导 `v`，如 `TONEMAP_VERSION=v1.2.0` → `1.2.0`）；
 2. **仓库根目录 [`VERSION`](../VERSION)** 文件（本地开发默认读取）。
 
 ---
@@ -93,7 +93,7 @@ cmd /c 'call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxilia
 # 1. 安装 C++ 静态依赖（首次执行，或更新 vcpkg.json 后）
 vcpkg install --triplet x64-windows-static --overlay-triplets=cmake/ci-triplets --x-install-root=vcpkg_installed
 
-# 2. 构建发布版（core + CLI + host + tests）并运行 Catch2 单元测试（30/30 通过）
+# 2. 构建发布版（core + CLI + host + tests）并运行 Catch2 单元测试（35/35 通过）
 cmake --preset release
 cmake --build --preset release --parallel
 ctest --test-dir build/release --output-on-failure

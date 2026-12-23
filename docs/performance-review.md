@@ -1,8 +1,8 @@
-# 本地性能检查与 v1.1.0 – v1.1.2 优化记录
+# 本地性能检查与 v1.1.0 – v1.2.0 优化记录
 
 ## 范围
 
-本文档汇总 Tonemap 在 v1.1.0 – v1.1.2 周期内完成的核心性能优化、本地微基准实测结果及当前验证基线，涵盖 Vulkan 计算管线、FFmpeg 解码、单线程音频体检算法提速、切曲资源回收、前后端帧去重、Canvas2D 离屏缓存与空闲休眠。所有优化均保持既有计量公式、采样精度与 CPU/GPU 数值一致性不变。
+本文档汇总 Tonemap 在 v1.1.0 – v1.2.0 周期内完成的核心性能优化、本地微基准实测结果及当前验证基线，涵盖 Vulkan 计算管线与显存常驻 PCM、自研 AVX2+FMA FFT/SIMD 内核、多核选区与体检加速、FFmpeg 解码、切曲资源回收、前后端帧去重、Canvas2D 离屏缓存与空闲休眠。所有优化均保持既有计量公式、采样精度与 CPU/GPU 数值一致性不变。
 
 实测数据采样于 Windows（本机 i9-12950HX、Release 静态构建），用于定位与验证具体热点开销，不直接等同于所有低配机型的整机帧率。
 
@@ -25,6 +25,10 @@
 | **静止空闲 GPU/rAF 功耗（v1.1.1）** | 静止无交互时 `requestAnimationFrame` 持续空转占用合成资源 | `SpectrogramRenderer` 在非播放且静止状态下自动停止 `rAF` 循环（`0%` 空闲渲染），任何输入/缩放/瓦片到达瞬间经 `ensureLoopRunning()` 零延迟唤醒 | 已完成 |
 | **Vulkan 持久命令缓冲（v1.1.1）** | 每次 GPU 提交都申请/释放命令缓冲 | `VulkanContext` 复用单一持久 `VkCommandBuffer` + 3 秒有限围栏超时（5000 次提交仅 1 句柄、内存增量 `< 0.2 MB`） | 已完成 |
 | **全量音频体检耗时（v1.1.2）** | 4 分钟 96 kHz 母带单线程体检耗时 `3.51 s`（4 路独立 FFT + 24 抽头逐样扫描 + 亿次标量 `log10f`） | `core/src/audio_metrics.cpp` 实施立体声 4→2 FFT 频域线性复用、`TruePeakDetector` $O(1)$ 热区倒计时剪枝 + 双倍镜像连续 FIR 缓冲、24-bit 全精度无分支 `fast_power_to_db`，实测降至 **`2.09 s`（提速 1.68×，读数逐位一致）** | 已完成 |
+| **Vulkan 512 MB 显存 PCM LRU + 着色器原地混音（v1.2.0）** | 切换声道（`W/A/S/D/X/V`）与重刷时重复通过 PCIe 上传 PCM 并出现切图黑屏 | 整曲立体声交错 PCM 常驻显存 LRU（`min(512 MB, 25% VRAM)`），由 `stft_window_pad` / `morlet_window` / `pcm_mix_slice` 原地混音（切声道 0 字节 PCIe 上传），配合磁盘持久化 `VkPipelineCache`、全栈预热与双代际零黑屏瓦片接管 | 已完成 |
+| **自研 C++20 AVX2+FMA FFT & SIMD 向量化（v1.2.0）** | GPL `FFTW3` 许可受限且标量 `sqrtf/log10f` 构成频谱/体检热点 | 移除 `FFTW3`，自研 64B 对齐 AVX2+FMA R2C FFT（`N ≤ 4096` Stockham、`N ≥ 8192` Bailey 4-Step，全阶段仅加载 `W1`）及 8-wide `fft_complex_to_db` / `true_peak_eval_7x24_avx2` / `accumulate_stereo_env_avx2`；`512..65536` FFT 比 PFFFT 快 **1.42×–1.94×**，`fft_complex_to_db`（4097 bins）快 **12.14×** | 已完成 |
+| **全曲体检 & 长选区多核并行与全频段缓存（v1.2.0）** | 192 kHz / 233 s Hi-Res 母带全曲体检 `4.79–5.25 s`，长选区及 `Alt+Drag` 扫频耗费数秒 | 全曲体检引入 AVX2 7 相 TruePeak / 立体声包络融合 / `memcpy` 块喂入 / 1/16 `countr_zero` 位深探针（CLI `analyze` `4.79 s → 2.10 s`，纯体检 `1.45 s` 冷 / `1.18 s` 温）；选区分析合为单遍并按 `100 ms` 边界 `2..6` 核并行 + 单文档 `SelectionFullBandCache`（192 kHz 233 s 全曲选区 **`453 ms`**、30 s 选区 **`36 ms`**） | 已完成 |
+| **播放态 2D 断面与电平表共享单次 IPC（v1.2.0）** | 播放期 2D 断面与底部 `LevelMeter` 各自触发 `TMR1` 请求 | `SpectrogramRenderer.onPlaybackRtaFrame` 直接向 `LevelMeter` 推帧（`externalRtaDriven`），消除同帧重复 `TMR1` IPC | 已完成 |
 
 ---
 
@@ -60,17 +64,31 @@ cmake --build --preset release --target tonemap_scope_benchmark
 
 ### 2.3 高刷屏请求节流（240 Hz 模拟 1 秒）
 
-- 示波器跟随正常播放时最多发起 60 次请求（`SharedFrameCache` `14 ms` 窗口同步兜底）；
+- 示波器播放态采样上限提升至 `120 Hz`（`8 ms`），默认与 `SharedFrameCache` `14 ms` 窗口协同节流；
 - 鼠标固定悬停在同一采样位置时仅发起首次请求；
 - 组件不可见时不发起请求，恢复可见后即时刷新。
+
+### 2.4 v1.2.0 自研 AVX2+FMA FFT 与 192 kHz Hi-Res 体检/选区实测
+
+使用 `tonemap_core_tests "[bench][fft]"` 与 `materials/Innocence.flac`（192 kHz / 24-bit / 立体声 / 233 s / 4,474 万帧 / 152 MB）：
+
+| 测试项 | 基线 | v1.2.0 优化后 | 提速 |
+| :--- | ---: | ---: | ---: |
+| R2C FFT `N = 512..65536`（vs PFFFT SSE） | `0.36..82.6 us` | **`0.20..53.67 us`** | **1.42×–1.94×** |
+| `fft_complex_to_db`（4097 bins vs 标量） | `17.15 us` | **`1.41 us`** | **12.14×** |
+| CLI `analyze Innocence.flac --json` | `4.79 s`（早期 `5.25 s`） | **`2.10 s`** | **2.28×** |
+| `compute_audio_metrics`（冷解码 / 温 RAM） | ~`4.7 s` | **`1.45 s` / `1.18 s`** | **3.2×–4.0×** |
+| 全曲选区 `compute_selection_metrics`（233 s） | 数秒 | **`453.4 ms`** | 多核并行 |
+| 全曲选区 `Alt+Drag` 带通扫频（命中全频段缓存） | 数秒 | **`645.9 ms`** | 缓存 + 多核带通 |
+| 30 s 选区（192 kHz = 576 万帧） | — | **`36.4 ms`** | 48 kHz 下约 `9 ms` |
 
 ---
 
 ## 3. 当前验证基线与观测边界
 
-- **C++ Catch2 单元测试**：`ctest --test-dir build/release --output-on-failure` 共 **24/24** 通过（涵盖 2D 重分配、VQT、稀疏长音频、确定性停机、Vulkan/CPU 一致性、EOF True Peak flush、RPC 异步分发与 `scope_worker`）。
-- **Web 前端静态检查与测试**：`oxlint --deny-warnings`、`svelte-check`（TS 7.1.2）、`npm test`（**32/32** 项）与 `npm run build` 全部通过。
-- **实验室声学与 GPU/CPU 一致性校准**：`python scripts/lab_calibration.py` 共 **55/55** 通过（含 Vulkan GPU vs CPU 2D-VQT PNG 像素级 **`0.00` u8 MAE** 一致性及官方 EBU Tech 3341/3342 WAV 向量）。
+- **C++ Catch2 单元测试**：`ctest --test-dir build/release --output-on-failure` 共 **35/35** 通过（`tonemap_core_tests` **33/33** / 163,341 assertions + `host/tests` **2/2**，涵盖自研 AVX2+FMA FFT/SIMD、2D 重分配、VQT、稀疏长音频、多核选区一致性、确定性停机、Vulkan/CPU 一致性、EOF True Peak flush、RPC 异步分发与 `scope_worker`）。
+- **Web 前端静态检查与测试**：`oxlint --deny-warnings`、`svelte-check`（TS 7.1.2）、`npm test`（**34/34** 项）与 `npm run build` 全部通过。
+- **实验室声学与 GPU/CPU 一致性校准**：`python scripts/lab_calibration.py` 共 **55/55** 通过（含 Vulkan GPU vs CPU AVX2+FMA 2D-VQT PNG 像素级 **`0.00` u8 MAE** 一致性及官方 EBU Tech 3341/3342 WAV 向量）。
 
 **观测边界说明**：
 - 自 v1.1.1 起空闲静止时 `requestAnimationFrame` 自动休眠（GPU 重绘 `0%`），活跃缩放/播放时状态栏帧率反映真实交互刷新率；

@@ -31,7 +31,7 @@
 | `playback.setBandpass` | `{ docId: string, enabled: boolean, lowHz: number, highHz: number, slopeDb?: 12 \| 24 \| 48 }`（默认 `24`） | `{ ok: boolean }` |
 | `playback.setChannelMode` | `{ channelMode: ChannelMode }` | `{ ok: boolean }` |
 | `playback.setVolume` | `{ gain: number }`（UI 范围 `0.0 .. 2.0` / `200% (+6 dB)`，C++ 钳位至 `0.0 .. 2.0`） | `{ ok: boolean }` |
-| `selection.analyze` | `{ docId: string, startSec: number, endSec: number, bpLowHz?: number, bpHighHz?: number, bpSlopeDb?: 12 \| 24 \| 48 }` | `SelectionMetrics`（局部 LUFS/TP/RMS/Crest/Clips、5 频段能量占比、带通局部指标与选区平均频谱曲线） |
+| `selection.analyze` | `{ docId: string, startSec: number, endSec: number, bpLowHz?: number, bpHighHz?: number, bpSlopeDb?: 12 \| 24 \| 48 }` | `SelectionMetrics`（局部 LUFS、LRA/DR [`≥ 3 s`]、TP/RMS/Crest/Clips、逐声道 `channelMetrics[]`、5 频段能量占比、带通局部指标与选区平均频谱曲线；内置单文档 `SelectionFullBandCache` 与长选区多核分片） |
 | `export.png` | `{ defaultName: string, base64OrBlobPath: string }` | `{ savedPath: string }` |
 
 > 注：`StreamInfo` 包含 `index, codec, sampleRate, channels, bitDepth, bitrate, language, title`；`LodInfo` 包含 `lod, tileWidth, tileHeight, numTiles, totalColumns, stepSec, windowSize, freqAxis ("linear" | "log" | "mel"), freqMinHz, freqMaxHz`；`PlaybackClockAnchor` 包含 `docId, playing, audioTimeSec, hostMonoMs, playbackRate`。
@@ -69,8 +69,8 @@ interface SpectrogramConfig {
 - `document.progress`: `{ docId: string, decodedRatio: number }` —— 后台全曲体检扫描进度。
 - `document.metrics`: `AudioMetrics` —— 一次性推送完整体检结果：
   - `docId: string`
-  - `integratedLufs`, `loudnessRangeLu`（EBU Tech 3342 LRA，单位 LU）, `truePeakDbfs`, `drScore`, `clippedSamples`
-  - `channelMetrics`: `Array<{ truePeakDbfs: number, samplePeakDbfs: number, clippedSamples: number }>`（逐声道峰值与削波统计）
+  - `integratedLufs`, `loudnessRangeLu`（EBU Tech 3342 LRA，单位 LU）, `truePeakDbfs`, `rmsDbfs`, `crestDb`, `drScore`, `clippedSamples`
+  - `channelMetrics`: `Array<{ truePeakDbfs: number, samplePeakDbfs: number, rmsDbfs: number, clippedSamples: number }>`（逐声道 RMS、峰值与削波统计）
   - `peakSpectrumDb`, `peakSideSpectrumDb`, `peakLeftSpectrumDb`, `peakRightSpectrumDb`
   - `avgSpectrumDb`, `sideSpectrumDb`, `leftSpectrumDb`, `rightSpectrumDb`
   - `waveformPeak`, `waveformRms`（≤ 1200 格全曲波形）
@@ -134,7 +134,7 @@ tonemap://scope/{docId}/{timeMs}?bpLo={lowHz}&bpHi={highHz}&bpSlope={12|24|48}
 tonemap://rta/{docId}/{timeMs}
 tonemap://rta/{docId}/{timeMs}?meterOnly=1
 ```
-若采样窗口为空返回 `404 Not Found`；前端由 `SharedFrameCache` 以 `14 ms` 去重窗口统一分发给 `LevelMeter` 与 2D `SlicePane`。
+若采样窗口为空返回 `404 Not Found`；前端由 `SharedFrameCache` 以 `14 ms` 去重窗口统一分发给 `LevelMeter` 与 2D `SlicePane`（播放期间 2D 断面开启时由 `SpectrogramRenderer.onPlaybackRtaFrame` 直接向 `LevelMeter` 推帧，免去二次 `TMR1` 拉取）。
 
 小端序 Header（当前写入 **56 字节**，向后兼容仅读 48 字节的旧解析器）：
 

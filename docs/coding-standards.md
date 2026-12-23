@@ -31,19 +31,18 @@
 
 为避免巨型单文件导致编译耗时膨胀与回归风险，提交代码需遵循以下分层约束：
 - **薄入口协调器**：`web/src/App.svelte`、`web/src/ui/Inspector.svelte`、`core/src/vulkan/vulkan_compute.cpp` 与 `core/src/cli/cli_main.cpp` 仅负责状态编排、子组件组合或命令路由，不堆积重逻辑；
-- **前端按领域分层**：界面壳层放 `web/src/ui/chrome/`、检查器卡片放 `web/src/ui/cards/`、浮层与弹窗放 `web/src/ui/menus/`、2D 断面覆盖层数学与绘制独立于 `web/src/renderer/slice_overlays.ts`、帧级去重缓存封装于 `web/src/bridge/frame_cache.ts`；
-- **C++ 按算法与管线拆 TU**：CPU DSP 拆分为 `dsp.cpp` / `dsp_stft.cpp` / `dsp_multires.cpp` / `dsp_wavelet.cpp`；Vulkan 拆分为上下文管理 `vulkan_context.cpp`、STFT/MultiRes `vulkan_stft.cpp` 与 Wavelet `vulkan_wavelet.cpp`；CLI 拆分为 `cli_common` / `cli_cmd_analyze` / `cli_cmd_render` / `cli_png_render`。
+- **前端按领域分层**：界面壳层放 `web/src/ui/chrome/`、检查器卡片放 `web/src/ui/cards/`、浮层与弹窗放 `web/src/ui/menus/`、2D 断面覆盖层与极光声场独立于 `web/src/renderer/slice_overlays.ts` 与 `slice_nebula.ts`、帧级去重缓存封装于 `web/src/bridge/frame_cache.ts`；
+- **C++ 按算法与管线拆 TU**：CPU DSP 拆分为 `fft_backend.cpp` / `fft_avx2.cpp`（独立 `/arch:AVX2` 或 `-mavx2 -mfma` 编译单元）/ `dsp.cpp` / `dsp_stft.cpp` / `dsp_multires.cpp` / `dsp_wavelet.cpp`；Vulkan 拆分为上下文管理 `vulkan_context.cpp`、STFT/MultiRes `vulkan_stft.cpp` 与 Wavelet `vulkan_wavelet.cpp`；CLI 拆分为 `cli_common` / `cli_cmd_analyze` / `cli_cmd_render` / `cli_png_render`。
 
 ---
 
 ## 4. 测试与验收基线
 
-- **C++ Catch2 单元测试（`ctest --test-dir build/release --output-on-failure`，共 19 项）**：
-  1. `core_tests.cpp`（15 项）：16-bit dBFS 量化回环精度、`TMT1`/`TMT2` 序列化、STFT 窗函数与相干增益标定、28 级 LOD 金字塔（含 3 h / 24 h 超长音频与稀疏粗 LOD）、Engine 并发异步瓦片与取消、Multi-Res 交界平滑、采样率自适应窗长、全频段双边界 VQT（含 96 kHz 跨倍频程 `sr_oct` 单调性）、2D 重分配三引擎标定与跨瓦片无缝边界、Vulkan 硬件自动探测与 CPU/GPU 一致性；
-  2. `stereo_scope_tests.cpp`（3 项）：`TMS1` 连续 PCM 采样与相关性/平衡计量、`TMR1` 56 字节 Header（含 `peakS`/`rmsS`）与 4 曲线标定；
-  3. `host/tests/serial_worker_tests.cpp`（1 项）：Host 串行工作线程队列与生命周期校验。
-- **前端验证（`cd web`）**：`npm run format:check`、`npm run lint`、`npm run check`、`npm test`（**33/33** Node 单元测试）与 `npm run build` 全部零警告、零错误通过。
-- **实验室声学校准套件（`python scripts/lab_calibration.py`）**：覆盖 ITU-R BS.1770-4 / EBU R128、Tech 3342 LRA、4× True Peak ISP、粉红/布朗谱斜率、Vulkan vs CPU 渲染像素一致性（`0.00` u8 MAE）、Hi-Res/伪无损鉴定及官方 EBU Tech 3341/3342 WAV 测试向量，完整 **55/55** 通过。
+- **C++ Catch2 单元测试（`ctest --test-dir build/release --output-on-failure`，共 35 项）**：
+  1. `tonemap_core_tests`（33 项，163,341+ assertions）：覆盖 `core_tests.cpp`（量化、协议、STFT/Multi-Res/VQT/2D 重分配、28 级 LOD、Engine 并发取消与 Vulkan/CPU 一致性）、`stereo_scope_tests.cpp`（`TMS1` 连续采样、带通示波器、`TMR1` 56 字节 Header 与全频段相关性色带）以及 `fft_backend_tests.cpp`（`64..262144` 自研 AVX2+FMA FFT 精度、`fft_complex_to_db` / `fft_power_to_db_inplace`、`true_peak_eval_7x24`、`accumulate_stereo_env`、`SelectionFullBandCache` 与长选区多线程并行一致性）；
+  2. `host/tests/`（2 项）：`RpcDispatcher` 异步路由与 `SerialWorker` 串行工作线程生命周期校验。
+- **前端验证（`cd web`）**：`npm run format:check`、`npm run lint`、`npm run check`、`npm test`（**34/34** Node 单元测试）与 `npm run build` 全部零警告、零错误通过。
+- **实验室声学校准套件（`python scripts/lab_calibration.py`）**：覆盖 ITU-R BS.1770-4 / EBU R128、Tech 3342 LRA、8× 24 抽头 Kaiser True Peak ISP、粉红/布朗谱斜率、Vulkan vs CPU 渲染像素一致性（`0.00` u8 MAE）、Hi-Res/伪无损鉴定及官方 EBU Tech 3341/3342 WAV 测试向量，完整 **55/55** 通过。
 
 ---
 

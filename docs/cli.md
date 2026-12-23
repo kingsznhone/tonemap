@@ -48,7 +48,7 @@ tonemap <command> [options] <arguments>
 
 | Subcommand | Purpose | Typical Runtime |
 | :--- | :--- | :--- |
-| `analyze` | Full mastering audit: loudness (LUFS, EBU R128 LRA), 4× true peak, per-channel peaks & clips, DR, clipping timestamps & channels, Hi-Res/lossless check, 8-band spectral stats, low-end Mid/Side balance | ~50–500 ms / track |
+| `analyze` | Full mastering audit: loudness (LUFS, EBU R128 LRA), 8× true peak, per-channel peaks & clips, DR, clipping timestamps & channels, Hi-Res/lossless check, 8-band spectral stats, low-end Mid/Side balance | ~50–500 ms / track |
 | `info` | Fast header-only container and stream metadata probe (no PCM decode) | `< 5 ms` / track |
 | `render` | Headless spectrogram PNG renderer (`libpng`, 4 engines / 2D reassignment ON by default / 3 scales / 9 palettes / 6 channel modes / time & frequency crops) | ~0.3–1.5 s / image |
 | `open` | Launch the desktop GUI (`tonemap-gui`) from the terminal on Windows | Instant |
@@ -149,7 +149,7 @@ tonemap info ./album -r --pretty -o inventory.json
 
 ### 3.2 `tonemap analyze` — Mastering Audit & Lossless Authenticity
 
-Performs a single-pass full-track decode and acoustic audit, reporting EBU R128 loudness & Loudness Range (LRA), 4× oversampled true peak, per-channel peaks & clipping, dynamic range, channel-labeled clipping timestamps, advisory Hi-Res/lossless authenticity, 8-band spectral statistics, and `< 120 Hz` stereo Mid/Side balance.
+Performs a single-pass full-track decode and acoustic audit, reporting EBU R128 loudness & Loudness Range (LRA), 8× oversampled 24-tap Kaiser true peak, per-channel peaks & clipping, dynamic range, channel-labeled clipping timestamps, advisory Hi-Res/lossless authenticity, 8-band spectral statistics, and `< 120 Hz` stereo Mid/Side balance.
 
 ```text
 tonemap analyze <file|dir> [...] [options]

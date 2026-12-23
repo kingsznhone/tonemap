@@ -48,6 +48,7 @@ struct RingSlot {
     float r = 0.0f;
     int64_t sample_pos = 0;
     uint64_t epoch = 0;
+    uint32_t wrap_seq = 0;
 };
 
 }  // namespace
@@ -85,6 +86,8 @@ struct PlaybackEngine::Impl {
     // Audio-thread-only filter, epoch & anti-click ramp state (2nd / 4th / 8th-order Butterworth)
     uint32_t audio_bp_version = 0;
     uint64_t audio_epoch = 0;
+    uint32_t audio_wrap_seq = 0;
+    bool audio_has_wrap_seq = false;
     bool audio_bp_active = false;
     bool audio_was_playing = false;
     uint32_t audio_fade_pos = 0;
@@ -94,11 +97,14 @@ struct PlaybackEngine::Impl {
     // Feeder thread state (NEVER acquires ctrl_mutex -> strictly deadlock-free!)
     std::atomic<bool> feeder_stop{false};
     std::atomic<bool> seek_pending{false};
+    std::atomic<bool> wake_ping{false};
     std::atomic<int64_t> seek_target_sample{0};
     std::atomic<bool> loop_enabled{false};
     std::atomic<bool> has_selection{false};
     std::atomic<int64_t> loop_start_sample{0};
     std::atomic<int64_t> loop_end_sample{0};
+    std::atomic<uint32_t> feeder_wrap_seq{0};
+    std::atomic<uint32_t> played_wrap_seq{0};
     std::mutex wake_mutex;
     std::condition_variable feeder_cv;
     std::condition_variable prime_cv;
@@ -120,6 +126,8 @@ struct PlaybackEngine::Impl {
         const uint64_t cur_epoch = self->seek_epoch.load(std::memory_order_acquire);
         if (cur_epoch != self->audio_epoch) {
             self->audio_epoch = cur_epoch;
+            self->audio_wrap_seq = 0;
+            self->audio_has_wrap_seq = false;
             self->bp_filter.reset();
             self->audio_fade_pos = 0;
             self->audio_fade_len = ramp_frames;
@@ -174,6 +182,18 @@ struct PlaybackEngine::Impl {
                 ++r;
                 continue;
             }
+            if (self->audio_has_wrap_seq && slot.wrap_seq != self->audio_wrap_seq) {
+                if (!self->loop_enabled.load(std::memory_order_acquire)) {
+                    // Loop was turned OFF after the feeder speculatively wrapped past loop_e / EOF.
+                    // Stop cleanly right at the boundary without playing wrapped samples or glitching before it.
+                    self->reached_eof.store(true, std::memory_order_release);
+                    self->playing.store(false, std::memory_order_release);
+                    break;
+                }
+            }
+            self->audio_has_wrap_seq = true;
+            self->audio_wrap_seq = slot.wrap_seq;
+            self->played_wrap_seq.store(slot.wrap_seq, std::memory_order_release);
             float l = slot.l;
             float ri = slot.r;
             if (bp) {
@@ -311,6 +331,12 @@ struct PlaybackEngine::Impl {
         });
     }
 
+    void wake_feeder() {
+        wake_ping.store(true, std::memory_order_release);
+        std::lock_guard<std::mutex> lk(wake_mutex);
+        feeder_cv.notify_all();
+    }
+
     void start_feeder_locked(std::shared_ptr<AudioDecoder> dec, std::string doc_id, uint32_t sr, int64_t initial_pos, uint64_t initial_epoch) {
         feeder_stop.store(true, std::memory_order_release);
         {
@@ -324,7 +350,10 @@ struct PlaybackEngine::Impl {
 
         reached_eof.store(false, std::memory_order_release);
         played_sample_pos.store(initial_pos, std::memory_order_release);
+        feeder_wrap_seq.store(0, std::memory_order_release);
+        played_wrap_seq.store(0, std::memory_order_release);
         seek_pending.store(false, std::memory_order_release);
+        wake_ping.store(false, std::memory_order_release);
         feeder_stop.store(false, std::memory_order_release);
         {
             std::lock_guard<std::mutex> lk(wake_mutex);
@@ -335,10 +364,17 @@ struct PlaybackEngine::Impl {
             [this, dec = std::move(dec), doc_id = std::move(doc_id), sr, pos = initial_pos, active_epoch = initial_epoch]() mutable {
             constexpr size_t kBlockFrames = 1024;
             constexpr size_t kPrimeFrames = 2048;
+            // Cap lookahead cushion to ~125 ms (>= 3072 frames) so speculative reads stay tight
+            // while keeping ample headroom against OS scheduling jitter.
+            const size_t target_fill = std::clamp<size_t>(
+                static_cast<size_t>(sr / 8u),
+                kPrimeFrames + kBlockFrames,
+                kRingCapacityFrames - 1u);
             std::vector<float> tmp(kBlockFrames * 2, 0.0f);
             auto last_sync = std::chrono::steady_clock::now();
             bool prev_playing = false;
             size_t epoch_fed_frames = 0;
+            uint32_t cur_wrap_seq = 0;
 
             while (!feeder_stop.load(std::memory_order_acquire)) {
                 const uint64_t latest_epoch = seek_epoch.load(std::memory_order_acquire);
@@ -346,6 +382,9 @@ struct PlaybackEngine::Impl {
                     active_epoch = seek_epoch.load(std::memory_order_acquire);
                     pos = std::max<int64_t>(0, seek_target_sample.load(std::memory_order_acquire));
                     reached_eof.store(false, std::memory_order_release);
+                    cur_wrap_seq = 0;
+                    feeder_wrap_seq.store(0, std::memory_order_release);
+                    played_wrap_seq.store(0, std::memory_order_release);
                     epoch_fed_frames = 0;
                     last_sync = std::chrono::steady_clock::now();
                 }
@@ -366,7 +405,7 @@ struct PlaybackEngine::Impl {
                 const size_t w = ring_write.load(std::memory_order_relaxed);
                 const size_t r = ring_read.load(std::memory_order_acquire);
                 const size_t used = w - r;
-                const size_t free_space = (kRingCapacityFrames - 1) - used;
+                const size_t free_space = (used < target_fill) ? (target_fill - used) : 0u;
 
                 if (free_space < kBlockFrames || reached_eof.load(std::memory_order_acquire)) {
                     if (reached_eof.load(std::memory_order_acquire)) {
@@ -376,8 +415,10 @@ struct PlaybackEngine::Impl {
                     feeder_cv.wait_for(lk, std::chrono::milliseconds(5), [&] {
                         return feeder_stop.load(std::memory_order_acquire) ||
                             seek_pending.load(std::memory_order_acquire) ||
+                            wake_ping.load(std::memory_order_acquire) ||
                             seek_epoch.load(std::memory_order_acquire) != active_epoch;
                     });
+                    wake_ping.store(false, std::memory_order_release);
                     continue;
                 }
 
@@ -391,11 +432,19 @@ struct PlaybackEngine::Impl {
                 if (valid_sel) {
                     if (loop) {
                         if (pos >= loop_e || pos < loop_s) {
+                            if (epoch_fed_frames > 0) {
+                                ++cur_wrap_seq;
+                                feeder_wrap_seq.store(cur_wrap_seq, std::memory_order_release);
+                            }
                             pos = loop_s;
                         }
                         to_read = static_cast<size_t>(std::min<int64_t>(static_cast<int64_t>(kBlockFrames), loop_e - pos));
                     } else if (pos < loop_e) {
                         to_read = static_cast<size_t>(std::min<int64_t>(static_cast<int64_t>(kBlockFrames), loop_e - pos));
+                    } else {
+                        reached_eof.store(true, std::memory_order_release);
+                        notify_primed(active_epoch);
+                        continue;
                     }
                 }
 
@@ -409,6 +458,10 @@ struct PlaybackEngine::Impl {
                     if (loop) {
                         const int64_t wrap_target = valid_sel ? loop_s : 0;
                         if (pos != wrap_target) {
+                            if (epoch_fed_frames > 0) {
+                                ++cur_wrap_seq;
+                                feeder_wrap_seq.store(cur_wrap_seq, std::memory_order_release);
+                            }
                             pos = wrap_target;
                             continue;
                         }
@@ -419,8 +472,10 @@ struct PlaybackEngine::Impl {
                     feeder_cv.wait_for(lk, std::chrono::milliseconds(10), [&] {
                         return feeder_stop.load(std::memory_order_acquire) ||
                             seek_pending.load(std::memory_order_acquire) ||
+                            wake_ping.load(std::memory_order_acquire) ||
                             seek_epoch.load(std::memory_order_acquire) != active_epoch;
                     });
+                    wake_ping.store(false, std::memory_order_release);
                     continue;
                 }
 
@@ -431,6 +486,7 @@ struct PlaybackEngine::Impl {
                     slot.r = tmp[i * 2 + 1];
                     slot.sample_pos = pos + static_cast<int64_t>(i);
                     slot.epoch = active_epoch;
+                    slot.wrap_seq = cur_wrap_seq;
                     ++cur_w;
                 }
                 ring_write.store(cur_w, std::memory_order_release);
@@ -442,6 +498,8 @@ struct PlaybackEngine::Impl {
 
                 if (valid_sel && pos >= loop_e && (pos - static_cast<int64_t>(got)) < loop_e) {
                     if (loop) {
+                        ++cur_wrap_seq;
+                        feeder_wrap_seq.store(cur_wrap_seq, std::memory_order_release);
                         pos = loop_s;
                         emit_sync_direct(doc_id, sr);
                     } else {
@@ -586,6 +644,12 @@ PlaybackClockAnchor PlaybackEngine::play(
         }
     }
 
+    const int64_t cur_played_pos = impl_->played_sample_pos.load(std::memory_order_acquire);
+    const bool need_jump = (target_sample != cur_played_pos);
+    const bool ring_wrapped =
+        impl_->feeder_wrap_seq.load(std::memory_order_acquire) !=
+        impl_->played_wrap_seq.load(std::memory_order_acquire);
+
     if (doc_changed || !impl_->feeder_thread.joinable()) {
         impl_->playing.store(false, std::memory_order_release);
         impl_->reached_eof.store(false, std::memory_order_release);
@@ -595,11 +659,20 @@ PlaybackClockAnchor PlaybackEngine::play(
         impl_->start_feeder_locked(decoder, doc_id, sr, target_sample, new_epoch);
         impl_->wait_until_primed(new_epoch);
         impl_->playing.store(true, std::memory_order_release);
-    } else if (start_sec.has_value() || truly_at_eof || (was_playing && (selection_changed || loop_changed))) {
-        // Flush any speculatively pre-buffered loop-wrap or EOF slots ahead of played_sample_pos
-        // so Esc / selection edits / R toggles take effect instantaneously (< 20 ms), never 400 ms late.
+    } else if (start_sec.has_value() || truly_at_eof || (was_playing && need_jump) ||
+               (was_playing && selection_changed && ring_wrapped)) {
+        // Re-anchor only when jumping positions, restarting from EOF, or clearing/editing a
+        // selection whose lookahead already wrapped past loop_e into stale loop_s samples.
         impl_->reanchor_from_sample_locked(target_sample, true);
     } else {
+        if (was_playing && (selection_changed || loop_changed)) {
+            // Seamlessly resume feeding past a speculative EOF (e.g. Esc near selection end
+            // with loop OFF) without pausing playback or resetting filters!
+            if (impl_->reached_eof.load(std::memory_order_acquire)) {
+                impl_->reached_eof.store(false, std::memory_order_release);
+            }
+            impl_->wake_feeder();
+        }
         impl_->playing.store(true, std::memory_order_release);
     }
 
@@ -672,10 +745,25 @@ bool PlaybackEngine::set_loop_enabled(const std::string& doc_id, bool enabled) {
     const bool prev = impl_->loop_enabled.exchange(enabled, std::memory_order_acq_rel);
     if (prev != enabled && impl_->feeder_thread.joinable() &&
         impl_->playing.load(std::memory_order_acquire)) {
-        // Flush any speculatively pre-buffered loop-wrap or EOF tail ahead of the real playhead
-        // so pressing R mid-playback takes effect immediately, even within the last 400 ms.
-        const int64_t cur_pos = impl_->played_sample_pos.load(std::memory_order_acquire);
-        impl_->reanchor_from_sample_locked(cur_pos, true);
+        if (enabled) {
+            const bool valid_sel = impl_->has_selection.load(std::memory_order_acquire);
+            const int64_t ls = impl_->loop_start_sample.load(std::memory_order_acquire);
+            const int64_t le = impl_->loop_end_sample.load(std::memory_order_acquire);
+            const int64_t cur_pos = impl_->played_sample_pos.load(std::memory_order_acquire);
+            if (valid_sel && le > ls && (cur_pos < ls || cur_pos >= le)) {
+                // Playhead is outside the active A-B selection: jump into selection start.
+                impl_->reanchor_from_sample_locked(ls, true);
+                return true;
+            }
+            // If feeder already stopped at loop_e or track EOF ahead of the playhead,
+            // clear reached_eof and wake it so it appends looped audio seamlessly with zero dropout.
+            if (impl_->reached_eof.load(std::memory_order_acquire)) {
+                impl_->reached_eof.store(false, std::memory_order_release);
+            }
+        }
+        // Never flush/mute the SPSC ring buffer when toggling loop in-range!
+        // Any already-wrapped future slots are gated sample-accurately in audio_callback via wrap_seq.
+        impl_->wake_feeder();
     }
     return true;
 }
@@ -703,8 +791,9 @@ PlaybackClockAnchor PlaybackEngine::set_selection_range(const std::string& doc_i
             // Dragged selection moved completely away from current playhead: jump seamlessly into new range.
             impl_->reanchor_from_sample_locked(new_s, true);
         } else if (impl_->reached_eof.load(std::memory_order_acquire)) {
-            // Non-loop playback previously pre-buffered EOF at the old right edge; resume feeding forward.
-            impl_->reanchor_from_sample_locked(cur_pos, true);
+            // Non-loop playback previously pre-buffered EOF at the old right edge; resume feeding forward seamlessly.
+            impl_->reached_eof.store(false, std::memory_order_release);
+            impl_->wake_feeder();
         }
     }
 

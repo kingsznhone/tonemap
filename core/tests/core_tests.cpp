@@ -1680,6 +1680,17 @@ TEST_CASE("PlaybackEngine clearing selection or toggling loop near selection end
         REQUIRE(pb.set_loop_enabled("doc_sel", false));
         REQUIRE_FALSE(pb.is_loop_enabled());
 
+        // Seamless mid-track loop toggle without selection must not drop playback or stall
+        const auto a4 = pb.play("doc_sel", dec, 0.5, std::make_pair(0.0, 0.0), false);
+        REQUIRE(a4.playing);
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        for (int i = 0; i < 6; ++i) {
+            REQUIRE(pb.set_loop_enabled("doc_sel", (i % 2) == 0));
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        }
+        const auto a5 = pb.pause("doc_sel");
+        REQUIRE(a5.audio_time_sec >= 0.55);
+
         pb.stop();
     }
 
