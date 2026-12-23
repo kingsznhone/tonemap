@@ -147,6 +147,6 @@ tonemap skill -o ~/.agents/skills/tonemap/SKILL.md
 
 ## 开源协议与致谢
 
-本项目基于 **GNU General Public License v3.0 (GPLv3)** 开源发布，详见 [LICENSE](./LICENSE)。
+本项目基于 **GNU General Public License v3.0 (GPLv3)** 开源发布，详见 [LICENSE](./LICENSE)。项目维护者保留在官方应用商店与商业渠道以独立协议二次分发的权利；提交 PR 前请参阅 [CONTRIBUTING.md](./CONTRIBUTING.md)。
 
 特别致谢 [FFmpeg](https://ffmpeg.org/)、[FFTW3](https://www.fftw.org/)、[VkFFT](https://github.com/DTolm/VkFFT)、[volk](https://github.com/zeux/volk)、[glslang](https://github.com/KhronosGroup/glslang)、[miniaudio](https://miniaud.io/)、[libpng](http://www.libpng.org/)、[Svelte 5](https://svelte.dev/) 与 [Tailwind CSS](https://tailwindcss.com/) 等优秀开源项目。

@@ -147,6 +147,6 @@ All engineering specifications, build instructions, and architecture notes live 
 
 ## License & Acknowledgements
 
-Released under the **GNU General Public License v3.0 (GPLv3)** — see [LICENSE](./LICENSE).
+Released under the **GNU General Public License v3.0 (GPLv3)** — see [LICENSE](./LICENSE). The maintainer retains the right to distribute official store/commercial builds under separate licenses; see [CONTRIBUTING.md](./CONTRIBUTING.md) before submitting a pull request.
 
 Built with gratitude on top of [FFmpeg](https://ffmpeg.org/), [FFTW3](https://www.fftw.org/), [VkFFT](https://github.com/DTolm/VkFFT), [volk](https://github.com/zeux/volk), [glslang](https://github.com/KhronosGroup/glslang), [miniaudio](https://miniaud.io/), [libpng](http://www.libpng.org/), [Svelte 5](https://svelte.dev/), and [Tailwind CSS](https://tailwindcss.com/).
