@@ -77,4 +77,7 @@ struct RenderedTile {
 void set_gpu_compute_enabled(bool enabled) noexcept;
 [[nodiscard]] bool is_gpu_compute_enabled() noexcept;
 
+/// Pre-builds common CPU FFTW3 R2C plans (4096 & 8192) used by 2D Slice RTA, correlation strip, and metrics.
+void prewarm_cpu_plans();
+
 }  // namespace tonemap::dsp

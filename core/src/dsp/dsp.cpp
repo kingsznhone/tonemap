@@ -449,4 +449,9 @@ bool is_gpu_compute_enabled() noexcept {
     return vk::is_enabled();
 }
 
+void prewarm_cpu_plans() {
+    (void)detail::FftPlanCache::instance().get_r2c(4096u);
+    (void)detail::FftPlanCache::instance().get_r2c(8192u);
+}
+
 }  // namespace tonemap::dsp

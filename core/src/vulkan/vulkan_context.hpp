@@ -268,6 +268,7 @@ private:
 
     void init();
     void teardown() noexcept;
+    void save_pipeline_cache() const noexcept;
     [[nodiscard]] uint32_t find_mem_type(
         uint32_t bits,
         VkMemoryPropertyFlags req,
@@ -294,6 +295,7 @@ private:
     VkCommandPool cmd_pool_ = VK_NULL_HANDLE;
     VkCommandBuffer cmd_ = VK_NULL_HANDLE;
     VkDescriptorPool desc_pool_ = VK_NULL_HANDLE;
+    VkPipelineCache pipe_cache_ = VK_NULL_HANDLE;
     VkFence fence_ = VK_NULL_HANDLE;
     VkPhysicalDeviceMemoryProperties mem_props_{};
     VkPhysicalDeviceProperties dev_props_{};

@@ -21,7 +21,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -170,17 +173,115 @@ void VulkanContext::mark_device_lost() noexcept {
     device_lost_.store(true, std::memory_order_release);
 }
 
+namespace {
+
+std::filesystem::path pipeline_cache_path() noexcept {
+    try {
+#if defined(_WIN32)
+        char* local_app = nullptr;
+        size_t len = 0;
+        if (_dupenv_s(&local_app, &len, "LOCALAPPDATA") == 0 && local_app != nullptr && local_app[0] != '\0') {
+            std::filesystem::path dir(local_app);
+            std::free(local_app);
+            return dir / "Tonemap" / "vk_pipeline.cache";
+        }
+        if (local_app != nullptr) std::free(local_app);
+#else
+        if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg && xdg[0] != '\0') {
+            return std::filesystem::path(xdg) / "tonemap" / "vk_pipeline.cache";
+        }
+        if (const char* home = std::getenv("HOME"); home && home[0] != '\0') {
+            return std::filesystem::path(home) / ".cache" / "tonemap" / "vk_pipeline.cache";
+        }
+#endif
+    } catch (...) {
+    }
+    return {};
+}
+
+std::vector<uint8_t> load_pipeline_cache_bytes(const std::filesystem::path& p) noexcept {
+    if (p.empty()) return {};
+    try {
+        std::error_code ec;
+        const auto sz = std::filesystem::file_size(p, ec);
+        if (ec || sz < 16u || sz > 64ULL * 1024ULL * 1024ULL) return {};
+        std::ifstream ifs(p, std::ios::binary);
+        if (!ifs) return {};
+        std::vector<uint8_t> data(static_cast<size_t>(sz));
+        if (!ifs.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(sz))) {
+            return {};
+        }
+        return data;
+    } catch (...) {
+        return {};
+    }
+}
+
+}  // namespace
+
+void VulkanContext::save_pipeline_cache() const noexcept {
+    if (device_ == VK_NULL_HANDLE || pipe_cache_ == VK_NULL_HANDLE) return;
+    const auto path = pipeline_cache_path();
+    if (path.empty()) return;
+    try {
+        size_t sz = 0;
+        if (vkGetPipelineCacheData(device_, pipe_cache_, &sz, nullptr) != VK_SUCCESS || sz < 16u ||
+            sz > 64ULL * 1024ULL * 1024ULL) {
+            return;
+        }
+        std::vector<uint8_t> data(sz);
+        if (vkGetPipelineCacheData(device_, pipe_cache_, &sz, data.data()) != VK_SUCCESS || sz < 16u) {
+            return;
+        }
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);
+        if (ec) return;
+        const auto tmp = path.parent_path() / "vk_pipeline.cache.tmp";
+        {
+            std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
+            if (!ofs) return;
+            ofs.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(sz));
+            if (!ofs.good()) return;
+        }
+        std::filesystem::rename(tmp, path, ec);
+        if (ec) {
+            std::filesystem::remove(path, ec);
+            ec.clear();
+            std::filesystem::rename(tmp, path, ec);
+        }
+    } catch (...) {
+    }
+}
+
 void VulkanContext::prewarm() {
     if (!ready()) return;
     std::lock_guard<std::mutex> lock(submit_mutex_);
     if (!ready()) return;
     try {
-        // Pre-allocate 20 MB bufs.fft_0 once so common Wavelet fine & LOD 0 Direct-FFT plans
-        // bind to the final VkBuffer handle and never trigger cold glslang compilation on open.
+        // Pre-allocate persistent host staging buffers so the first song upload & tile readback
+        // incur zero driver page-table allocation jitter.
+        ensure_staging_in(16ULL * 1024u * 1024u);
+        ensure_staging_out(4ULL * 1024u * 1024u);
+
+        // Pre-allocate working FFT buffers so common Wavelet (fine/zoom/coarse) & 2D-Reassigned STFT
+        // plans bind to their final VkBuffer handles and never trigger cold glslang compilation.
         ensure_device_buf(bufs.fft_0, 20ULL * 1024u * 1024u);
+        ensure_device_buf(bufs.fft_1, 12ULL * 1024u * 1024u);
+        ensure_device_buf(bufs.fft_2, 12ULL * 1024u * 1024u);
+
+        // Wavelet fine/zoom (512 & 1024 with 2D halo) + LOD 0 Direct-FFT (48k & 96k)
         (void)get_r2c_plan(1024u, 512u, 0u, bufs.fft_0);
+        (void)get_r2c_plan(1024u, 1024u, 0u, bufs.fft_0);
         (void)get_r2c_plan(16384u, 256u, 0u, bufs.fft_0);
         (void)get_r2c_plan(32768u, 128u, 0u, bufs.fft_0);
+
+        // Default 48 kHz STFT 2D Reassignment (3 concurrent g/dg/tg slots) so pressing T is instantaneous
+        (void)get_r2c_plan(4096u, 512u, 0u, bufs.fft_0);
+        (void)get_r2c_plan(4096u, 512u, 1u, bufs.fft_1);
+        (void)get_r2c_plan(4096u, 512u, 2u, bufs.fft_2);
+
+        // Flush newly compiled compute & VkFFT shaders to disk so next launch starts warm immediately.
+        save_pipeline_cache();
     } catch (...) {
         // Best-effort pre-warm; any failure is harmless and falls back cleanly on demand.
     }
@@ -361,6 +462,19 @@ void VulkanContext::init() {
     VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     TONEMAP_VK_CHECK(vkCreateFence(device_, &fci, nullptr, &fence_));
 
+    // Load persisted Vulkan pipeline cache (driver validates vendorID/deviceID/pipelineCacheUUID automatically).
+    {
+        const auto cache_bytes = load_pipeline_cache_bytes(pipeline_cache_path());
+        VkPipelineCacheCreateInfo pcci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+        pcci.initialDataSize = cache_bytes.size();
+        pcci.pInitialData = cache_bytes.empty() ? nullptr : cache_bytes.data();
+        if (vkCreatePipelineCache(device_, &pcci, nullptr, &pipe_cache_) != VK_SUCCESS) {
+            pcci.initialDataSize = 0;
+            pcci.pInitialData = nullptr;
+            (void)vkCreatePipelineCache(device_, &pcci, nullptr, &pipe_cache_);
+        }
+    }
+
     if (!glslang_initialize_process()) {
         throw std::runtime_error("glslang_initialize_process failed");
     }
@@ -397,6 +511,9 @@ void VulkanContext::init() {
 void VulkanContext::teardown() noexcept {
     if (device_ != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(device_);
+        if (!device_lost_.load(std::memory_order_acquire)) {
+            save_pipeline_cache();
+        }
         for (auto& [_, plan] : fft_plans_) {
             if (plan && plan->initialized) {
                 deleteVkFFT(&plan->app);
@@ -450,10 +567,12 @@ void VulkanContext::teardown() noexcept {
         for (auto& ob : bufs.oct) destroy_buf(ob);
 
         if (fence_) vkDestroyFence(device_, fence_, nullptr);
+        if (pipe_cache_) vkDestroyPipelineCache(device_, pipe_cache_, nullptr);
         if (desc_pool_) vkDestroyDescriptorPool(device_, desc_pool_, nullptr);
         if (cmd_pool_) vkDestroyCommandPool(device_, cmd_pool_, nullptr);
         vkDestroyDevice(device_, nullptr);
         fence_ = VK_NULL_HANDLE;
+        pipe_cache_ = VK_NULL_HANDLE;
         desc_pool_ = VK_NULL_HANDLE;
         cmd_ = VK_NULL_HANDLE;
         cmd_pool_ = VK_NULL_HANDLE;
@@ -589,7 +708,7 @@ ComputePipe VulkanContext::create_pipe(const char* glsl_source, uint32_t num_bin
     pci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
         VK_SHADER_STAGE_COMPUTE_BIT, sm, "main", nullptr};
     pci.layout = cp.layout;
-    const VkResult pr = vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &pci, nullptr, &cp.pipe);
+    const VkResult pr = vkCreateComputePipelines(device_, pipe_cache_, 1, &pci, nullptr, &cp.pipe);
     vkDestroyShaderModule(device_, sm, nullptr);
     if (pr != VK_SUCCESS) throw VkError("vkCreateComputePipelines", pr);
     return cp;
@@ -723,6 +842,7 @@ CachedFftPlan& VulkanContext::get_r2c_plan(
     cfg.commandPool = &cmd_pool_;
     cfg.fence = &fence_;
     cfg.isCompilerInitialized = 1;
+    if (pipe_cache_ != VK_NULL_HANDLE) cfg.pipelineCache = &pipe_cache_;
     cfg.buffer = &entry->bound_buf;
     cfg.bufferSize = &entry->buf_size;
 

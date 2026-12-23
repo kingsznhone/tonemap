@@ -842,6 +842,7 @@ void Engine::prewarm_compute_backend() {
     if (impl_->shutting_down.load(std::memory_order_acquire)) return;
     std::call_once(impl_->prewarm_once, [this]() {
         impl_->gpu_prewarm_thread = std::thread([]() {
+            dsp::prewarm_cpu_plans();
             dsp::vk::prewarm();
         });
     });
