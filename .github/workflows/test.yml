@@ -195,5 +195,9 @@ jobs:
             -DTONEMAP_BUILD_TESTS=ON
 
           cmake --build build/release --parallel
+          if [ "$(uname -s)" = "Darwin" ]; then
+            otool -L ./build/release/core/tonemap
+            otool -L ./build/release/core/tonemap | grep -E "libavformat|libavcodec|libavutil|libswresample"
+          fi
           ./build/release/core/tonemap version
           ctest --test-dir build/release --output-on-failure

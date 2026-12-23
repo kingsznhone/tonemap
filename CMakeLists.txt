@@ -53,6 +53,13 @@ if(MSVC AND TONEMAP_STATIC_RUNTIME)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
+if(APPLE)
+    # Support dynamic LGPL FFmpeg .dylibs inside .app/Contents/Frameworks/ and beside standalone CLI
+    set(CMAKE_MACOSX_RPATH ON)
+    list(APPEND CMAKE_BUILD_RPATH "@executable_path/../Frameworks" "@loader_path")
+    set(CMAKE_INSTALL_RPATH "@executable_path/../Frameworks;@loader_path")
+endif()
+
 # Strict warnings per docs/coding-standards.md
 add_library(tonemap_warnings INTERFACE)
 if(MSVC)

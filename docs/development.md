@@ -72,7 +72,7 @@ npm ci
 npm run format:check   # Prettier 格式校验（自动修复可用 npm run format）
 npm run lint           # oxlint --deny-warnings src tests
 npm run check          # svelte-check --tsconfig ./tsconfig.json
-npm test               # Node 单元测试（29/29 全部通过）
+npm test               # Node 单元测试（34/34 全部通过）
 npm run build          # svelte-check + vite build（产出 web/dist 供宿主内嵌）
 cd ..
 ```
@@ -93,7 +93,7 @@ cmd /c 'call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxilia
 # 1. 安装 C++ 静态依赖（首次执行，或更新 vcpkg.json 后）
 vcpkg install --triplet x64-windows-static --overlay-triplets=cmake/ci-triplets --x-install-root=vcpkg_installed
 
-# 2. 构建发布版（core + CLI + host + tests）并运行 Catch2 单元测试（19/19 通过）
+# 2. 构建发布版（core + CLI + host + tests）并运行 Catch2 单元测试（30/30 通过）
 cmake --preset release
 cmake --build --preset release --parallel
 ctest --test-dir build/release --output-on-failure
@@ -120,7 +120,7 @@ python scripts/lab_calibration.py
 
 仓库工作流拆分为两套，共享同一套 Release-only vcpkg 二进制缓存，所有 Artifact 统一保留 `1` 天：
 
-- **[`.github/workflows/test.yml`](../.github/workflows/test.yml)**（手动 `workflow_dispatch`）：三平台测试矩阵（`web` 前端类型检查与构建 + Windows / macOS / Linux `Catch2` 单元测试与 CLI 冒烟）；
+- **[`.github/workflows/test.yml`](../.github/workflows/test.yml)**（`push` / `pull_request` / 手动触发）：三平台测试矩阵（`web` 前端类型检查与构建 + Windows / macOS / Linux `Catch2` 单元测试与 CLI 冒烟；macOS 侧通过 `cmake/ci-triplets/arm64-osx.cmake` 为 `ffmpeg` 单独启用 **LGPL-2.1+ 动态链接 `.dylib`**，搭配系统原生 `Accelerate/vDSP` 与 `@executable_path/../Frameworks` RPATH，并在 CI 中用 `otool -L` 校验动态链接关系）；
 - **[`.github/workflows/release.yml`](../.github/workflows/release.yml)**（`release: [published]` 或手动 `workflow_dispatch`）：从 Release Tag / 手动输入 / `VERSION` 解析 SemVer，构建并上传公开产物至 GitHub Release：
   - Windows 通过 `-SkipMsix` 产出双便携单文件 EXE（`Tonemap-<ver>-win64-portable.exe` 与 `tonemap-<ver>-win64-cli.exe`）；
   - Linux (`x64`) 产出 `tonemap` CLI 压缩包（`Tonemap-<ver>-linux-x64.tar.gz`）；
