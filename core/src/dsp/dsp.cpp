@@ -96,7 +96,7 @@ std::vector<float> compute_spectrum_db(
     const uint32_t bins = cfg.num_bins();
 
     const WindowData win = make_window(cfg.window_fn, cfg.window_size, cfg.kaiser_beta);
-    fftwf_plan plan = detail::FftPlanCache::instance().get_r2c(fft_size);
+    const detail::FftR2cPlan* plan = detail::FftPlanCache::instance().get_r2c(fft_size);
     auto& bufs = detail::thread_fft_buffers();
     bufs.ensure(fft_size);
 
@@ -115,7 +115,7 @@ StereoRtaSpectra compute_stereo_rta_spectra(
     const uint32_t bins = cfg.num_bins();
 
     const WindowData win = make_window(cfg.window_fn, cfg.window_size, cfg.kaiser_beta);
-    fftwf_plan plan = detail::FftPlanCache::instance().get_r2c(fft_size);
+    const detail::FftR2cPlan* plan = detail::FftPlanCache::instance().get_r2c(fft_size);
     auto& bufs = detail::thread_fft_buffers();
     bufs.ensure(fft_size);
 
@@ -129,11 +129,9 @@ StereoRtaSpectra compute_stereo_rta_spectra(
     if (copy_len < fft_size) {
         std::memset(bufs.in + copy_len, 0, (fft_size - copy_len) * sizeof(float));
     }
-    fftwf_execute_dft_r2c(plan, bufs.in, bufs.out);
+    plan->execute(bufs);
     std::vector<std::array<float, 2>> spec_l(bins);
-    for (uint32_t k = 0; k < bins; ++k) {
-        spec_l[k] = {bufs.out[k][0], bufs.out[k][1]};
-    }
+    std::memcpy(spec_l.data(), bufs.out, static_cast<size_t>(bins) * sizeof(std::array<float, 2>));
 
     // 2. Right channel R2C FFT
     for (size_t i = 0; i < copy_len; ++i) {
@@ -142,7 +140,7 @@ StereoRtaSpectra compute_stereo_rta_spectra(
     if (copy_len < fft_size) {
         std::memset(bufs.in + copy_len, 0, (fft_size - copy_len) * sizeof(float));
     }
-    fftwf_execute_dft_r2c(plan, bufs.in, bufs.out);
+    plan->execute(bufs);
 
     StereoRtaSpectra out;
     out.mid_db.resize(bins, kDbMin);
@@ -404,7 +402,7 @@ std::optional<RenderedTile> compute_tile(
         eff_cfg = sanitize_config(eff_cfg);
     }
 
-    // Try auto-probed Vulkan Compute backend (Discrete GPU -> Integrated GPU), falling back to CPU FFTW3
+    // Try auto-probed Vulkan Compute backend (Discrete GPU -> Integrated GPU), falling back to CPU FFT
     {
         RenderedTile vk_tile;
         const auto vk_res = vk::try_compute_tile(
@@ -436,9 +434,17 @@ std::optional<RenderedTile> compute_tile(
 
 ComputeBackendInfo compute_backend_info() {
     if (!vk::is_enabled()) {
-        return ComputeBackendInfo{ComputeBackendKind::Cpu, "CPU (FFTW3)", ""};
+        return ComputeBackendInfo{
+            ComputeBackendKind::Cpu,
+            std::string("CPU (") + detail::cpu_fft_backend_name() + ")",
+            "",
+        };
     }
-    return vk::backend_info();
+    auto info = vk::backend_info();
+    if (info.kind == ComputeBackendKind::Cpu) {
+        info.device_name = std::string("CPU (") + detail::cpu_fft_backend_name() + ")";
+    }
+    return info;
 }
 
 void set_gpu_compute_enabled(bool enabled) noexcept {

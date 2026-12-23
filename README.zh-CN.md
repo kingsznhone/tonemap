@@ -58,7 +58,7 @@
 ## 核心亮点
 
 - **自动探测 Vulkan Compute GPU 计算核心（零外部依赖 + CPU 无缝兜底）**
-  - 运行期通过 `volk` 动态探测硬件 GPU（**原生独显 → 原生核显 → CPU FFTW3 兜底**，严格剔除 `llvmpipe` 等软渲染器与 D3D12 转译层），无静态 `vulkan-1.dll` 依赖，配备**全栈后台异步预热**与**磁盘持久化 `VkPipelineCache`**；
+  - 运行期通过 `volk` 动态探测硬件 GPU（**原生独显 → 原生核显 → 自研 CPU AVX2+FMA / Apple vDSP / PFFFT 兜底**，严格剔除 `llvmpipe` 等软渲染器与 D3D12 转译层），无静态 `vulkan-1.dll` 依赖，配备**全栈后台异步预热**与**磁盘持久化 `VkPipelineCache`**；
   - 基于 `VkFFT`、**512 MB 显存常驻 PCM LRU 缓存与着色器原地混音**（`W/A/S/D/X/V` 切声道 0 字节 PCIe 上传）、内嵌 GLSL 450 计算着色器及 **Direct-FFT 稀疏粗 LOD 0/1 快路径**，2D 时频重分配、三段多分辨率 STFT 与变 Q 小波端到端提速 **10×–28×**，状态栏实时显示加速硬件徽标（`VK · <GPU>` / `CPU`）。
 - **全频带双界变 Q 小波（VQT）与对称 2D 时频重分配（按 `T` 一键切换）**
   - **2D 时频重分配变 Q 小波（VQT + 2D 重分配，默认开启）**：采用每八度连续 `sr_oct` 过渡的全频带双界 VQT 与 4 档单调收敛预设（`0` 关闭 / `6` 温和 / `12` 均衡 [默认] / `20` 激进），支持音高网格 `48 / 72 [默认] / 96 BPO`、Q 值预设 `12 / 24 [默认] / 36 / 48`、`~0.24 ms` 近景 LOD 8–9 与 `±45 ms` 物理时间 Halo，默认开启 **2D 时频重分配**（可切换「平滑」，且与 STFT 引擎各自独立持久化记忆）；
@@ -89,7 +89,7 @@ Tonemap 核心 DSP 经由 55 项自动化实验室校准测试套件（[`scripts
 
 - **官方 EBU Tech 3341 / 3342 合规**：积分响度 LUFS **100% 通过**（全项误差 `±0.05 LU` 内，含 5.0 与 5.1 环绕声 `-0.02 LU`）；响度范围 LRA 广播样片误差 `±0.02 LU`、5 / 10 / 15 / 20 LU 标准向量误差 `0.00 LU`；8× 24 抽头 Kaiser 窗真实峰值 ISP `9/9` 全过（`seq-3341-15..18` 全部 `0.00 dBTP`、`seq-3341-19` `+3.01 dBTP`，全部 9 项落在 `±0.13 dBTP` 内）。
 - **跨采样率与频谱斜率精度**：`44.1 / 48 / 96 / 192 kHz` K 加权跨采样率一致性 `±0.04 LU`；粉红 / 布朗噪声频谱斜率误差 `+0.04 dB` / `0.00 dB`。
-- **GPU–CPU 像素级一致与鉴伪精度**：**Vulkan GPU vs CPU FFTW3 2D-VQT 像素 MAE = `0.00`**；真假 Hi-Res 与伪造无损鉴伪判定 **6/6** 全中。
+- **GPU–CPU 像素级一致与鉴伪精度**：**Vulkan GPU vs CPU AVX2+FMA 2D-VQT 像素 MAE = `0.00`**；真假 Hi-Res 与伪造无损鉴伪判定 **6/6** 全中。
 
 ---
 
@@ -98,7 +98,7 @@ Tonemap 核心 DSP 经由 55 项自动化实验室校准测试套件（[`scripts
 除了桌面 GUI，Tonemap 还内置与核心 DSP 引擎同源的 `tonemap` 命令行工具，让多模态 AI 助手、自动化质检流水线与批量脚本真正“听懂并看懂”本地音频：
 
 ```bash
-# 查看版本号及自动探测的计算后端（Vulkan GPU 或 CPU FFTW3）
+# 查看版本号及自动探测的计算后端（Vulkan GPU 或 CPU AVX2+FMA/vDSP/PFFFT）
 tonemap version --pretty
 
 # 极速探测音频元数据（< 5 ms）
@@ -136,7 +136,7 @@ tonemap skill -o ~/.agents/skills/tonemap/SKILL.md
 | :--- | :--- |
 | [开发、构建与打包指南](./docs/development.md) | 目录结构、统一版本号（`VERSION` / `TONEMAP_VERSION`）、Windows 本地构建打包与 CI 工作流 |
 | [系统架构设计](./docs/architecture.md) | C++20 / WebView2 / WebGL2 三层架构、并发线程模型与内存/显存 LRU 管理 |
-| [DSP 与 GPU 渲染算法](./docs/dsp-and-rendering.md) | Vulkan Compute / CPU FFTW3、全频带双界 VQT、2D 重分配、多分辨率 STFT、WebGL2 着色器与无损鉴定 |
+| [DSP 与 GPU 渲染算法](./docs/dsp-and-rendering.md) | Vulkan Compute / CPU AVX2+FMA・vDSP・PFFFT、全频带双界 VQT、2D 重分配、多分辨率 STFT、WebGL2 着色器与无损鉴定 |
 | [通信协议规范](./docs/protocol.md) | 控制面 JSON-RPC 与 `tonemap://` 二进制瓦片 / 实时表头（`TMT1` / `TMT2` / `TMS1` / `TMR1`）协议 |
 | [CLI 使用指南](./docs/cli.zh-CN.md) | `analyze` / `info` / `render` / `open` / `skill` / `version` 完整用法、JSON Schema 与 AI Agent 集成 |
 | [编码规范](./docs/coding-standards.md) | C++20 / TypeScript 规范、跨平台边界与测试基线 |
@@ -149,4 +149,4 @@ tonemap skill -o ~/.agents/skills/tonemap/SKILL.md
 
 本项目基于 **GNU General Public License v3.0 (GPLv3)** 开源发布，详见 [LICENSE](./LICENSE)。项目维护者保留在官方应用商店与商业渠道以独立协议二次分发的权利；提交 PR 前请参阅 [CONTRIBUTING.md](./CONTRIBUTING.md)。
 
-特别致谢 [FFmpeg](https://ffmpeg.org/)、[FFTW3](https://www.fftw.org/)、[VkFFT](https://github.com/DTolm/VkFFT)、[volk](https://github.com/zeux/volk)、[glslang](https://github.com/KhronosGroup/glslang)、[miniaudio](https://miniaud.io/)、[libpng](http://www.libpng.org/)、[Svelte 5](https://svelte.dev/) 与 [Tailwind CSS](https://tailwindcss.com/) 等优秀开源项目。
+特别致谢 [FFmpeg](https://ffmpeg.org/)、[PFFFT](https://bitbucket.org/jpommier/pffft/)、[VkFFT](https://github.com/DTolm/VkFFT)、[volk](https://github.com/zeux/volk)、[glslang](https://github.com/KhronosGroup/glslang)、[miniaudio](https://miniaud.io/)、[libpng](http://www.libpng.org/)、[Svelte 5](https://svelte.dev/) 与 [Tailwind CSS](https://tailwindcss.com/) 等优秀开源项目。

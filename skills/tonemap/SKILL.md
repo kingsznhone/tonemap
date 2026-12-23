@@ -17,7 +17,7 @@ Use the `tonemap` CLI to extract structured audio metrics and render spectrogram
 tonemap version [--json|--pretty]
 ```
 
-(`--json` also reports the auto-probed compute backend: Vulkan discrete/integrated GPU vs CPU FFTW3.)
+(`--json` also reports the auto-probed compute backend: Vulkan discrete/integrated GPU vs CPU AVX2+FMA/vDSP/PFFFT.)
 
 If `tonemap` is not found in `PATH`, tell the user to install Tonemap (Microsoft Store MSIX auto-registers `tonemap`, or download the standalone CLI from GitHub Releases).
 
@@ -58,7 +58,7 @@ Key options (all optional except `-o`):
 - `--bpo <48|72|96>`: Wavelet pitch grid density in bins/octave (default `72`)
 - `--wavelet-q <Q>`: Wavelet Q factor `4–48` (default `24`; GUI presets `12 / 16 / 24 / 32 / 48`)
 - `--vqt-gamma <Hz>`: `0–40` (default `12`; Full-Band Dual-Bounded VQT aggressiveness: `0` = Constant-Q, `6` = Mild, `12` = Balanced, `20` = Aggressive)
-- `--cpu`: force CPU FFTW3 backend (skip Vulkan GPU auto-probe)
+- `--cpu`: force CPU FFT backend (AVX2+FMA / vDSP / PFFFT; skip Vulkan GPU auto-probe)
 - `--scale`: `mel` (default) | `linear` | `log`
 - `--palette`: `inferno` (default) | `magma` | `plasma` | `rx_classic` | `viridis` | `turbo` | `ice` | `sox` | `grayscale`
 - `--channel`: `mono` (default) | `stereo_pan` | `mid` | `side` | `left` | `right`

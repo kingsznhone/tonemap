@@ -110,7 +110,7 @@ export const FR_DICT: Record<TranslationKey, string> = {
   "mode.multires.tip": "STFT multi-résolution 3 bandes : <750 Hz (2×), 750–3 kHz (1×), >3 kHz (½×) (Ctrl+4)",
   "mode.wavelet.tip": "Ondelette de Morlet complexe à Q constant",
   "mode.reassigned.tip": "Ondelette synchrosqueezée (SSWT) — précision fréquentielle instantanée",
-  "mode.stft.badge": "FFTW3",
+  "mode.stft.badge": "FFT",
   "mode.stftAuto.badge": "Adaptatif",
   "mode.multires.badge": "3 bandes",
   "mode.wavelet.badge": "Morlet",

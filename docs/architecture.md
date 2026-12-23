@@ -71,8 +71,8 @@
 - **前端 `SharedFrameCache`（`web/src/bridge/frame_cache.ts`）**：以 `14 ms` 去重窗口（`DEFAULT_FRAME_DEDUP_MS = 14`）合并同一 `(docId, round(timeSec * 1000))` 帧的 `TMR1` 请求（供 `LevelMeter` 与 `SlicePane` 复用，并支持从全谱响应复用至 `meterOnly` 场景）与 `TMS1` 请求（供 `Vectorscope` 使用），并共享在途 Promise，避免同帧重复 IPC。
 - **Core 工作线程池 + Vulkan Compute 自动探测与异步预热**：
   - 线程池大小钳位在 `[2, 6]`（半数逻辑核），采用 LIFO 调度优先响应最新在屏瓦片，并在 Windows 上设为 `THREAD_PRIORITY_BELOW_NORMAL` 防止重计算抢占 DWM / WebView2 合成；
-  - 启动阶段由 `Engine::prewarm_compute_backend()` 通过 `std::call_once` 派生后台线程执行 `dsp::vk::prewarm()`，异步完成 `volk` 硬件探测（**原生独显 → 原生核显 → CPU FFTW3 兜底**，严格过滤 `CPU`/`VIRTUAL_GPU` 及 Dozen/WARP/llvmpipe/SwiftShader 软渲染层）、磁盘持久化 `VkPipelineCache` 载入、9 个内嵌 GLSL 450 着色器 SPIR-V 编译、关键 VkFFT / FFTW3 计划与持久化 Staging 缓冲预热，零阻塞首屏启动；
-  - Vulkan 端内置 `min(512 MB, 25% VRAM)` 整曲 PCM 显存常驻 LRU 缓存，立体声整轨交错共享上传一次后由 `stft_window_pad` / `morlet_window` / `pcm_mix_slice` 原地混音 `L / R / Mid / Side`，`W/A/S/D/X/V` 切声道实现 0 字节 PCIe 上传；遇到 `VK_ERROR_DEVICE_LOST` 或显存异常时自动无缝回退至 CPU FFTW3；
+  - 启动阶段由 `Engine::prewarm_compute_backend()` 通过 `std::call_once` 派生后台线程执行 `dsp::vk::prewarm()`，异步完成 `volk` 硬件探测（**原生独显 → 原生核显 → CPU AVX2+FMA / Apple vDSP / PFFFT 兜底**，严格过滤 `CPU`/`VIRTUAL_GPU` 及 Dozen/WARP/llvmpipe/SwiftShader 软渲染层）、磁盘持久化 `VkPipelineCache` 载入、9 个内嵌 GLSL 450 着色器 SPIR-V 编译、关键 VkFFT / CPU FFT 计划与持久化 Staging 缓冲预热，零阻塞首屏启动；
+  - Vulkan 端内置 `min(512 MB, 25% VRAM)` 整曲 PCM 显存常驻 LRU 缓存，立体声整轨交错共享上传一次后由 `stft_window_pad` / `morlet_window` / `pcm_mix_slice` 原地混音 `L / R / Mid / Side`，`W/A/S/D/X/V` 切声道实现 0 字节 PCIe 上传；遇到 `VK_ERROR_DEVICE_LOST` 或显存异常时自动无缝回退至 CPU FFT；
   - `AudioDecoder` 对常规尺寸音频（≤ `512 MB` PCM）共享单趟顺序解码避免冷加载二次解码；对多小时超长音频（`> 512 MB`）通过独立持久化随机 Seek 上下文（`seek_mutex_`）直读，不与后台体检线程（`decode_mutex_`）互相阻塞。
 - **Audio 实时回调线程（`miniaudio`）与切曲隔离**：
   - 通过带单调 `seek_epoch` 标记的无锁 SPSC 环形缓冲区（`32768` 帧）读取解码线程预填的 PCM；`play()` / `seek()` 先等待首批 `2048` 帧预填就绪再启播并返回时钟锚点，消除冷跳转回跳与旧帧串音；

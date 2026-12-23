@@ -110,7 +110,7 @@ export const KO_DICT: Record<TranslationKey, string> = {
   "mode.multires.tip": "3대역 다중 해상도 STFT: <750 Hz (2×), 750–3 kHz (1×), >3 kHz (½×) (Ctrl+4)",
   "mode.wavelet.tip": "정Q 복소 Morlet 연속 웨이블릿",
   "mode.reassigned.tip": "동기압축 웨이블릿 (SSWT) — 순시 주파수 초해상도 선명화",
-  "mode.stft.badge": "FFTW3",
+  "mode.stft.badge": "FFT",
   "mode.stftAuto.badge": "적응형",
   "mode.multires.badge": "3대역",
   "mode.wavelet.badge": "Morlet",

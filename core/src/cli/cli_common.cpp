@@ -119,7 +119,7 @@ void print_usage() {
         << "  --bpo <48|72|96>           Wavelet pitch grid density in bins/octave (default: 72)\n"
         << "  --wavelet-q <Q>            Wavelet Q factor 4..48 (default: 24; GUI presets: 12/16/24/32/48)\n"
         << "  --vqt-gamma <Hz>           Full-band dual-bounded VQT aggressiveness 0..40 (default: 12; 0=Off, 6=Mild, 12=Balanced, 20=Aggressive)\n"
-        << "  --cpu                      Force CPU FFTW3 backend (disable Vulkan GPU auto-probe)\n"
+        << "  --cpu                      Force CPU FFT backend (AVX2+FMA / vDSP / PFFFT; skip Vulkan GPU)\n"
         << "  --scale <name>             mel (default) | linear | log\n"
         << "  --palette <name>           inferno (default) | magma | plasma | rx_classic | viridis | turbo | ice | sox | grayscale\n"
         << "  --channel <name>           mono (default) | stereo_pan | mid | side | left | right\n"

@@ -347,7 +347,7 @@ std::optional<RenderedTile> compute_tile_morlet(
         const uint32_t n_fft = (sr <= 48000u) ? 16384u : ((sr <= 96000u) ? 32768u : 65536u);
         const uint32_t half_fft = n_fft / 2u;
         const std::vector<float> tukey_sparse = make_tukey_window(n_fft, 0.25);
-        fftwf_plan plan_sparse = FftPlanCache::instance().get_r2c(n_fft);
+        const FftR2cPlan* plan_sparse = FftPlanCache::instance().get_r2c(n_fft);
         auto& bufs_sparse = thread_fft_buffers();
         bufs_sparse.ensure(n_fft);
 
@@ -423,7 +423,7 @@ std::optional<RenderedTile> compute_tile_morlet(
             for (uint32_t i = 0; i < half_fft; ++i) {
                 bufs_sparse.in[half_fft + i] = left_src[i] * tukey_sparse[i];
             }
-            fftwf_execute_dft_r2c(plan_sparse, bufs_sparse.in, bufs_sparse.out);
+            plan_sparse->execute(bufs_sparse);
 
             if (synchrosqueeze) {
                 std::fill(raw_power.begin(), raw_power.end(), 0.0f);
@@ -526,7 +526,7 @@ std::optional<RenderedTile> compute_tile_morlet(
     }
 
     const std::vector<float> tukey = make_tukey_window(n_oct, 0.25);
-    fftwf_plan plan = FftPlanCache::instance().get_r2c(n_oct);
+    const FftR2cPlan* plan = FftPlanCache::instance().get_r2c(n_oct);
     auto& bufs = thread_fft_buffers();
     bufs.ensure(n_oct);
 
@@ -562,7 +562,7 @@ std::optional<RenderedTile> compute_tile_morlet(
                 bufs.in[half_n + i] = s * tukey[i];
             }
         }
-        fftwf_execute_dft_r2c(plan, bufs.in, bufs.out);
+        plan->execute(bufs);
     };
 
     if (enable_2d) {

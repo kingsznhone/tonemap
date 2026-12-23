@@ -132,7 +132,7 @@ std::optional<RenderedTile> compute_tile_stft(
     std::vector<float> sparse_buf;
 
     const WindowData win = make_window(cfg.window_fn, win_len, cfg.kaiser_beta);
-    fftwf_plan plan = FftPlanCache::instance().get_r2c(fft_size);
+    const FftR2cPlan* plan = FftPlanCache::instance().get_r2c(fft_size);
     auto& bufs = thread_fft_buffers();
     bufs.ensure(fft_size);
 
@@ -263,7 +263,7 @@ std::optional<RenderedTile> compute_tile_stft_reassigned(
     std::vector<float> sparse_buf;
 
     const ReassignWindowSet rwin = make_reassign_windows(cfg.window_fn, win_len, fft_size, cfg.kaiser_beta);
-    fftwf_plan plan = FftPlanCache::instance().get_r2c(fft_size);
+    const FftR2cPlan* plan = FftPlanCache::instance().get_r2c(fft_size);
     auto& bufs = thread_fft_buffers();
     bufs.ensure(fft_size);
 
@@ -332,7 +332,7 @@ std::optional<RenderedTile> compute_tile_stft_reassigned(
                 if (win_len < fft_size) {
                     std::memset(bufs.in + win_len, 0, (fft_size - win_len) * sizeof(float));
                 }
-                fftwf_execute_dft_r2c(plan, bufs.in, bufs.out);
+                plan->execute(bufs);
             }
 
             const bool in_tile = (rel_x >= 0 && rel_x < static_cast<int64_t>(width));
@@ -422,7 +422,7 @@ std::optional<RenderedTile> compute_tile_stft_reassigned(
                 if (win_len < fft_size) {
                     std::memset(bufs.in + win_len, 0, (fft_size - win_len) * sizeof(float));
                 }
-                fftwf_execute_dft_r2c(plan, bufs.in, bufs.out);
+                plan->execute(bufs);
             }
 
             std::fill(raw_col.begin(), raw_col.end(), 0.0f);

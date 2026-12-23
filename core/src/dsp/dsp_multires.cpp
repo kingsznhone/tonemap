@@ -17,7 +17,7 @@ void run_centered_stft_db(
     int64_t center_sample,
     const WindowData& win,
     uint32_t fft_size,
-    fftwf_plan plan,
+    const FftR2cPlan* plan,
     ThreadFftBuffers& bufs,
     std::vector<float>& out_db) {
     const uint32_t win_len = static_cast<uint32_t>(win.weights.size());
@@ -36,7 +36,7 @@ void run_centered_stft_db(
         std::memset(bufs.in + win_len, 0, (fft_size - win_len) * sizeof(float));
     }
 
-    fftwf_execute_dft_r2c(plan, bufs.in, bufs.out);
+    plan->execute(bufs);
     fft_complex_to_db(bufs.out, bins, win.coherent_gain, out_db.data());
 }
 
@@ -132,7 +132,7 @@ std::optional<RenderedTile> compute_tile_multires(
         }
     };
 
-    std::array<fftwf_plan, 3> plans{};
+    std::array<const FftR2cPlan*, 3> plans{};
     for (size_t b = 0; b < 3; ++b) {
         plans[b] = FftPlanCache::instance().get_r2c(band_ffts[b]);
     }
@@ -362,7 +362,7 @@ std::optional<RenderedTile> compute_tile_multires(
     auto& vg = scratch.vg;
     auto& vdg = scratch.vdg;
 
-    auto exec_window_inplace = [&](const float* src_pcm, size_t src_len, int64_t src_origin, int64_t center_sample, const std::vector<float>& weights, uint32_t b_fft, fftwf_plan b_plan) {
+    auto exec_window_inplace = [&](const float* src_pcm, size_t src_len, int64_t src_origin, int64_t center_sample, const std::vector<float>& weights, uint32_t b_fft, const FftR2cPlan* b_plan) {
         const uint32_t wlen = static_cast<uint32_t>(weights.size());
         const int64_t rel = (center_sample - static_cast<int64_t>(wlen / 2u)) - src_origin;
         for (uint32_t i = 0; i < wlen; ++i) {
@@ -373,7 +373,7 @@ std::optional<RenderedTile> compute_tile_multires(
         if (wlen < b_fft) {
             std::memset(bufs.in + wlen, 0, (b_fft - wlen) * sizeof(float));
         }
-        fftwf_execute_dft_r2c(b_plan, bufs.in, bufs.out);
+        b_plan->execute(bufs);
     };
 
     if (enable_time) {

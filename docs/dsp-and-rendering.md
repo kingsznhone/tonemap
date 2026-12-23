@@ -6,7 +6,7 @@
 
 ## 1. 四大时频变换引擎（`core/src/dsp/` & `core/src/vulkan/`）
 
-核心 DSP 已拆分为独立编译单元：`dsp_internal.hpp`（共用 VQT 带宽公式、FFTW 计划与每线程滑窗缓存）、`dsp.cpp`（窗函数、单帧频谱与 LOD 金字塔构建）、`dsp_stft.cpp`、`dsp_multires.cpp` 与 `dsp_wavelet.cpp`；Vulkan 侧对应 `vulkan_compute.cpp`、`vulkan_context.cpp`、`vulkan_stft.cpp` 与 `vulkan_wavelet.cpp`。
+核心 DSP 已拆分为独立编译单元：`fft_backend.hpp` / `fft_backend.cpp` / `fft_avx2.cpp`（自研 C++20 AVX2+FMA 256-bit Stockham Radix-4/2 R2C FFT 与 8-wide 向量化 `fft_complex_to_db`，Apple 平台走系统 `Accelerate/vDSP`，老 x64/非 Apple ARM 平台走 BSD `PFFFT` 回退，彻底移除 GPL `FFTW3`）、`dsp_internal.hpp`（共用 VQT 带宽公式与每线程滑窗缓存）、`dsp.cpp`（窗函数、单帧频谱与 LOD 金字塔构建）、`dsp_stft.cpp`、`dsp_multires.cpp` 与 `dsp_wavelet.cpp`；Vulkan 侧对应 `vulkan_compute.cpp`、`vulkan_context.cpp`、`vulkan_stft.cpp` 与 `vulkan_wavelet.cpp`。
 
 ### 1.1 全频段双边界变 Q Morlet 小波与 2D 重分配（`reassigned` / `wavelet`，默认 `reassigned`）
 - **倍频程降采样金字塔**：构建 31 抽头零相位 Blackman-Harris 窗 Sinc 低通 FIR（$f_c = 0.225 f_s$，阻带抑制 $> 85\text{ dB}$）执行 2× 倍频程降采样（GPU 模式由 `decimate2.comp` 执行）。
@@ -36,7 +36,7 @@
 
 ## 2. Vulkan Compute 硬件计算核心（`core/src/vulkan/`）
 
-- **零外部依赖自动探测与异步预热**：通过 `volk` 运行期动态加载驱动（无静态 `vulkan-1.dll` 链接依赖），严格按 **原生独显（`DISCRETE_GPU`）→ 原生核显（`INTEGRATED_GPU`）→ CPU（FFTW3）兜底** 分级选择，过滤 `CPU`/`VIRTUAL_GPU` 及 Dozen/WARP/llvmpipe/SwiftShader 等软件层；应用启动时由 `Engine::prewarm_compute_backend()` 在后台线程异步预热设备、SPIR-V 管线与常驻缓冲。
+- **零外部依赖自动探测与异步预热**：通过 `volk` 运行期动态加载驱动（无静态 `vulkan-1.dll` 链接依赖），严格按 **原生独显（`DISCRETE_GPU`）→ 原生核显（`INTEGRATED_GPU`）→ CPU（AVX2+FMA / vDSP / PFFFT）兜底** 分级选择，过滤 `CPU`/`VIRTUAL_GPU` 及 Dozen/WARP/llvmpipe/SwiftShader 等软件层；应用启动时由 `Engine::prewarm_compute_backend()` 在后台线程异步预热设备、SPIR-V 管线与常驻缓冲。
 - **8 个编译期内嵌 GLSL 450 计算着色器**（`decimate2`、`stft_window_pad`、`stft_mag_mel`、`stft_reassign_2d`、`multires_blend`、`morlet_window`、`morlet_eval`、`mel_finalize`，运行期经 `glslang` 编译为 SPIR-V 并缓存）+ **`VkFFT` 批量 R2C FFT**（按 `(fft_size, batch_count, slot)` LRU 缓存计划，单批显存上限自动分块），回读 Staging Buffer 优先使用 `HOST_CACHED` 内存。
 - **Vulkan GPU Direct-FFT 稀疏粗 LOD（LOD 0/1）快路径**（`vulkan_wavelet.cpp`）：
   - 当粗概览瓦片单块跨度超过 `4M` 样本（例如 4 分钟 44.1/96 kHz 曲目的 LOD 0 或数小时录播的 LOD 0/1）时，**完全跳过 10 级 FIR 倍频程降采样金字塔**，直接在 GPU 上使用居中 Tukey 窗 FFT（`≤48 kHz → 16384`，`≤96 kHz → 32768`，`>96 kHz → 65536`）求值 VQT Morlet / 1D SSWT，单块耗时仅 `~10–25 ms`；

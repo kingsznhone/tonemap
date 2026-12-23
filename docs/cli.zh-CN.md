@@ -2,7 +2,7 @@
 
 [English](./cli.md) &nbsp;|&nbsp; **简体中文**
 
-`tonemap` 是 Tonemap 的原生命令行工具（C++20 + FFmpeg + Vulkan Compute / FFTW3 + libpng），与桌面端共享同一套 DSP 与母带分析内核，专为**批处理脚本、CI 质检、无头频谱出图以及 AI Agent 自动化音频分析**设计。
+`tonemap` 是 Tonemap 的原生命令行工具（C++20 + FFmpeg + Vulkan Compute / AVX2+FMA・vDSP・PFFFT + libpng），与桌面端共享同一套 DSP 与母带分析内核，专为**批处理脚本、CI 质检、无头频谱出图以及 AI Agent 自动化音频分析**设计。
 
 ---
 
@@ -34,7 +34,7 @@ tonemap version --pretty
 }
 ```
 
-> `backend.kind` 取值为 `vulkan_discrete`、`vulkan_integrated` 或 `cpu`（FFTW3 兜底）；软渲染器（如 `llvmpipe`）会被自动过滤。
+> `backend.kind` 取值为 `vulkan_discrete`、`vulkan_integrated` 或 `cpu`（AVX2+FMA / vDSP / PFFFT 兜底）；软渲染器（如 `llvmpipe`）会被自动过滤。
 
 ---
 
@@ -241,7 +241,7 @@ tonemap analyze ./masters -r --pretty -o report.json
 
 ### 3.3 `tonemap render` — 无头频谱图 PNG 渲染
 
-调用核心多级 LOD 瓦片引擎直接生成 `libpng` 压缩的 RGB24 频谱图，无需启动窗口（存在原生 Vulkan 独显/核显时自动 GPU 加速——与 CPU FFTW3 实测 **像素 MAE = 0.00**——否则无缝回退 CPU，或用 `--cpu` 显式强制 CPU）。
+调用核心多级 LOD 瓦片引擎直接生成 `libpng` 压缩的 RGB24 频谱图，无需启动窗口（存在原生 Vulkan 独显/核显时自动 GPU 加速——与 CPU 引擎实测 **像素 MAE = 0.00**——否则无缝回退 CPU，或用 `--cpu` 显式强制 CPU）。
 
 ```text
 tonemap render <file> -o <out.png> [options]
@@ -262,7 +262,7 @@ tonemap render <file> -o <out.png> [options]
 | `--bpo <N>` | `48` \| `72` \| `96`（别名 `--wavelet-bpo`） | `72` | Wavelet 音高网格密度（bins/八度） |
 | `--wavelet-q <Q>` | `4` – `48` | `24` | Wavelet Q 值（GUI 预设：`12 / 16 / 24 / 32 / 48`） |
 | `--vqt-gamma <Hz>` | `0` – `40` | `12` | 全频带双界 VQT 激进档位（`0` = 关闭/恒 Q、`6` = 温和、`12` = 均衡、`20` = 激进） |
-| `--cpu` | 开关 | 关 | 强制使用 CPU FFTW3 后端（跳过 Vulkan GPU 自动探测） |
+| `--cpu` | 开关 | 关 | 强制使用 CPU FFT 后端（AVX2+FMA / vDSP / PFFFT；跳过 Vulkan GPU 自动探测） |
 | `--scale <name>` | `mel` \| `linear` (`lin`) \| `log` | `mel` | 纵轴频率刻度 |
 | `--palette <name>` | `inferno` \| `magma` \| `plasma` \| `rx_classic` (`rx`) \| `viridis` \| `turbo` \| `ice` \| `sox` \| `grayscale` (`gray`) | `inferno` | 色调映射色板 |
 | `--channel <name>` | `mono` (`mono_mix`) \| `stereo_pan` (`pan`) \| `mid` \| `side` \| `left` (`l`) \| `right` (`r`) | `mono` | 声道/声像渲染模式（`stereo_pan` 采用左青/中金/右品红着色） |

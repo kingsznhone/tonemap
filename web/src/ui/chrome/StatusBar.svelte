@@ -18,7 +18,7 @@
     if (computeBackend.kind === "cpu") {
       return {
         short: "CPU",
-        title: computeBackend.deviceName || "CPU (FFTW3)",
+        title: computeBackend.deviceName || "CPU (AVX2/PFFFT)",
         cls: "text-slate-400 border-slate-500/30 bg-slate-500/10",
       };
     }

@@ -19,7 +19,7 @@ tonemap/
 ├── VERSION                    # 统一版本号唯一事实源（可由环境变量 TONEMAP_VERSION 覆盖）
 ├── CMakeLists.txt             # 顶层 CMake 构建入口（解析 VERSION / TONEMAP_VERSION）
 ├── CMakePresets.json          # Ninja + vcpkg 构建预设（debug / release，全静态链接）
-├── vcpkg.json                 # C++ 第三方依赖清单（FFmpeg / FFTW3 / Vulkan-Headers / volk / glslang / VkFFT / libpng / miniaudio / nlohmann-json / Catch2 / WebView2 / WIL）
+├── vcpkg.json                 # C++ 第三方依赖清单（FFmpeg / PFFFT / Vulkan-Headers / volk / glslang / VkFFT / libpng / miniaudio / nlohmann-json / Catch2 / WebView2 / WIL）
 ├── cmake/ci-triplets/         # Release-only vcpkg triplet 覆盖配置
 ├── LICENSE                    # GNU General Public License v3.0 (GPLv3)
 ├── .github/workflows/         # test.yml 与 release.yml 拆分的手动 / Release 三平台矩阵

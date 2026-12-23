@@ -47,7 +47,7 @@ option(TONEMAP_BUILD_CLI "Build standalone tonemap CLI tool" ON)
 option(TONEMAP_BUILD_TESTS "Build unit tests" ON)
 option(TONEMAP_EMBED_WEB_DIST "Embed built web/dist frontend directly into the host binary" ON)
 option(TONEMAP_STATIC_RUNTIME "Link static MSVC runtime (/MT) for single-EXE portable & MSIX builds" ON)
-option(TONEMAP_ENABLE_VULKAN "Enable auto-probed Vulkan Compute DSP backend with CPU FFTW3 fallback" ON)
+option(TONEMAP_ENABLE_VULKAN "Enable auto-probed Vulkan Compute DSP backend with CPU AVX2/vDSP/PFFFT fallback" ON)
 
 if(MSVC AND TONEMAP_STATIC_RUNTIME)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

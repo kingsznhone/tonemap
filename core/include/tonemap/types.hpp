@@ -73,7 +73,7 @@ enum class ComputeBackendKind : uint8_t {
 
 struct ComputeBackendInfo {
     ComputeBackendKind kind = ComputeBackendKind::Cpu;
-    std::string device_name = "CPU (FFTW3)";
+    std::string device_name = "CPU (AVX2/PFFFT)";
     std::string api_version;
 };
 

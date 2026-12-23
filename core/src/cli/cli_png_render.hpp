@@ -28,7 +28,7 @@ struct RenderOptions {
     float wavelet_q = 24.0f;              // Wavelet Q factor 4..48 (GUI presets: 12 | 16 | 24 | 32 | 48)
     uint32_t wavelet_bins_per_octave = 72; // Wavelet pitch grid density (48 | 72 | 96)
     float wavelet_vqt_gamma = 12.0f;      // Full-band dual-bounded VQT aggressiveness (0=Constant-Q, 6=Mild, 12=Balanced, 20=Aggressive)
-    bool force_cpu = false;               // Force CPU FFTW3 backend (skip Vulkan GPU auto-probe)
+    bool force_cpu = false;               // Force CPU FFT backend (skip Vulkan GPU auto-probe)
     uint32_t width = 1280;
     uint32_t height = 600;
     double floor_db = -110.0;

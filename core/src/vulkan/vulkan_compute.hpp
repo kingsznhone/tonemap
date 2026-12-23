@@ -15,7 +15,7 @@ enum class DispatchResult : uint8_t {
     FallbackCpu = 2,
 };
 
-/// Returns the auto-probed compute backend info (Vulkan Discrete -> Vulkan Integrated -> CPU FFTW3).
+/// Returns the auto-probed compute backend info (Vulkan Discrete -> Vulkan Integrated -> CPU FFT).
 [[nodiscard]] ComputeBackendInfo backend_info();
 
 /// Initializes the Vulkan Compute backend and pre-warms common FFT plans (safe to call from a background thread).

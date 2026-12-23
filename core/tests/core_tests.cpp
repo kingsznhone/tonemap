@@ -1372,7 +1372,7 @@ TEST_CASE("Multi-hour audio LOD pyramid, persistent seek, and sparse coarse-LOD 
     }
 }
 
-TEST_CASE("Vulkan Compute backend auto-probes hardware GPU (never software) and matches CPU FFTW3 calibration", "[dsp][vulkan]") {
+TEST_CASE("Vulkan Compute backend auto-probes hardware GPU (never software) and matches CPU FFT calibration", "[dsp][vulkan]") {
     const auto info = tonemap::dsp::compute_backend_info();
     REQUIRE(!info.device_name.empty());
 

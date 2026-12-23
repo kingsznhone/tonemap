@@ -2,7 +2,13 @@ find_package(Catch2 3 CONFIG REQUIRED)
 
 add_executable(tonemap_core_tests
     core_tests.cpp
+    fft_backend_tests.cpp
     stereo_scope_tests.cpp
+)
+
+target_include_directories(tonemap_core_tests
+    PRIVATE
+        "${CMAKE_SOURCE_DIR}/core/src"
 )
 
 target_link_libraries(tonemap_core_tests

@@ -2,7 +2,7 @@
 
 **English** &nbsp;|&nbsp; [简体中文](./cli.zh-CN.md)
 
-`tonemap` is Tonemap's native command-line acoustic engine (C++20 + FFmpeg + Vulkan Compute / FFTW3 + libpng), sharing the exact same DSP and mastering core as the desktop application. It is designed for **batch scripts, CI audio quality checks, headless spectrogram rendering, and AI Agent automation**.
+`tonemap` is Tonemap's native command-line acoustic engine (C++20 + FFmpeg + Vulkan Compute / AVX2+FMA & vDSP & PFFFT + libpng), sharing the exact same DSP and mastering core as the desktop application. It is designed for **batch scripts, CI audio quality checks, headless spectrogram rendering, and AI Agent automation**.
 
 ---
 
@@ -34,7 +34,7 @@ tonemap version --pretty
 }
 ```
 
-> `backend.kind` is one of `vulkan_discrete`, `vulkan_integrated`, or `cpu` (FFTW3 fallback). Software renderers (such as `llvmpipe`) are always filtered out.
+> `backend.kind` is one of `vulkan_discrete`, `vulkan_integrated`, or `cpu` (AVX2+FMA / vDSP / PFFFT fallback). Software renderers (such as `llvmpipe`) are always filtered out.
 
 ---
 
@@ -241,7 +241,7 @@ tonemap analyze ./masters -r --pretty -o report.json
 
 ### 3.3 `tonemap render` — Headless Spectrogram PNG Renderer
 
-Renders `libpng`-compressed RGB24 spectrogram images directly from the multi-LOD tile engine with no GUI window required (automatically accelerates on hardware Vulkan Discrete/Integrated GPUs when present — verified at **0.00 pixel MAE** against CPU FFTW3 — with seamless CPU fallback or explicit `--cpu` override).
+Renders `libpng`-compressed RGB24 spectrogram images directly from the multi-LOD tile engine with no GUI window required (automatically accelerates on hardware Vulkan Discrete/Integrated GPUs when present — verified at **0.00 pixel MAE** against the CPU FFT backend — with seamless CPU fallback or explicit `--cpu` override).
 
 ```text
 tonemap render <file> -o <out.png> [options]
@@ -262,7 +262,7 @@ tonemap render <file> -o <out.png> [options]
 | `--bpo <N>` | `48` \| `72` \| `96` (alias `--wavelet-bpo`) | `72` | Wavelet pitch grid density in bins per octave |
 | `--wavelet-q <Q>` | `4` – `48` | `24` | Wavelet Q factor (GUI presets: `12 / 16 / 24 / 32 / 48`) |
 | `--vqt-gamma <Hz>` | `0` – `40` | `12` | Full-band dual-bounded VQT aggressiveness (`0` = Off / Constant-Q, `6` = Mild, `12` = Balanced, `20` = Aggressive) |
-| `--cpu` | Flag | Off | Force CPU FFTW3 backend (skip Vulkan GPU auto-probe) |
+| `--cpu` | Flag | Off | Force CPU FFT backend (AVX2+FMA / vDSP / PFFFT; skip Vulkan GPU auto-probe) |
 | `--scale <name>` | `mel` \| `linear` (`lin`) \| `log` | `mel` | Vertical frequency scale |
 | `--palette <name>` | `inferno` \| `magma` \| `plasma` \| `rx_classic` (`rx`) \| `viridis` \| `turbo` \| `ice` \| `sox` \| `grayscale` (`gray`) | `inferno` | Color palette |
 | `--channel <name>` | `mono` (`mono_mix`) \| `stereo_pan` (`pan`) \| `mid` \| `side` \| `left` (`l`) \| `right` (`r`) | `mono` | Channel / soundstage rendering mode (`stereo_pan` maps L/C/R to cyan/gold/magenta) |

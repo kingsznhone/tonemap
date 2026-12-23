@@ -10,7 +10,7 @@
   const MS_STORE_URL = "https://apps.microsoft.com/detail/9NBNGCPGL5B7";
   const CREDITS = [
     { name: "FFmpeg", detail: "LGPL / GPL — Audio & container decoding" },
-    { name: "FFTW3", detail: "GPL-2.0+ — High-speed FFT engine" },
+    { name: "VkFFT & PFFFT", detail: "MIT / BSD — GPU & CPU fallback FFT" },
     { name: "miniaudio", detail: "MIT-0 — Low-latency playback engine" },
     { name: "Svelte 5 & Tailwind CSS", detail: "MIT — Reactive UI layer" },
     { name: "Lucide Icons", detail: "ISC — Vector iconography" },
@@ -111,7 +111,7 @@
     <!-- Capability Pills -->
     <div class="grid grid-cols-2 gap-1.5 mb-4 text-[11.5px] font-mono text-slate-300">
       <div class="px-2.5 py-1.5 rounded-md bg-[#0b0e15] border border-slate-400/15 truncate">
-        C++20 · FFmpeg · FFTW3
+        C++20 · Vulkan · AVX2
       </div>
       <div class="px-2.5 py-1.5 rounded-md bg-[#0b0e15] border border-slate-400/15 truncate">
         WebGL2 · 60–240 fps

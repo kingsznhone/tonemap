@@ -3,10 +3,10 @@ Description,2,文本,,"See what sound actually looks like.
 
 Tonemap is a next-generation, GPU-accelerated audio spectrogram and mastering analysis tool built for audio engineers, mastering studios, audiophiles, and acoustic researchers.
 
-Powered natively by C++20, FFmpeg, Vulkan Compute (VkFFT), FFTW3, and WebGL2, Tonemap leaves sluggish, pixelated legacy spectrogram tools behind—delivering map-grade smooth zooming, 60–240 fps zero-flicker interaction, and laboratory-calibrated acoustic precision, running 100% offline on your local machine.
+Powered natively by C++20, FFmpeg, Vulkan Compute (VkFFT), AVX2+FMA SIMD, and WebGL2, Tonemap leaves sluggish, pixelated legacy spectrogram tools behind—delivering map-grade smooth zooming, 60–240 fps zero-flicker interaction, and laboratory-calibrated acoustic precision, running 100% offline on your local machine.
 
 [Vulkan GPU Compute & Four High-Precision Engines]
-• Hardware Vulkan Compute acceleration (VkFFT) with automatic pixel-exact (0.00 MAE) CPU FFTW3 fallback.
+• Hardware Vulkan Compute acceleration (VkFFT) with automatic pixel-exact (0.00 MAE) CPU AVX2+FMA fallback.
 • Synchrosqueezed & 2D Reassigned Wavelet (VQT, up to 96 BPO): Locks complex Morlet energy to 1-pixel harmonic filaments and crisp transients across the full spectrum.
 • Constant-Q Complex Morlet Wavelet: Logarithmic octave-proportional resolution balancing sub-bass pitch clarity with high-frequency transient detail.
 • Adaptive Multi-Resolution STFT & Classic STFT: 128–32768 window lengths, 1×/2×/4×/8× zero padding, 5 classic window functions, and independent 2D time-frequency sharpening.
@@ -35,10 +35,10 @@ Powered natively by C++20, FFmpeg, Vulkan Compute (VkFFT), FFTW3, and WebGL2, To
 
 Tonemap 是一款为音频工程师、母带制作人、音乐发烧友与声音研究者打造的新一代高性能 GPU 音频频谱与母带分析工具。
 
-基于 C++20、FFmpeg、Vulkan Compute（VkFFT）、FFTW3 与 WebGL2 原生构建，Tonemap 彻底告别传统频谱软件的卡顿与马赛克，带来地图级丝滑缩放、60–240 fps 零闪烁实时交互与实验室标定级声学精度，100% 离线运行于本地设备。
+基于 C++20、FFmpeg、Vulkan Compute（VkFFT）、AVX2+FMA 与 WebGL2 原生构建，Tonemap 彻底告别传统频谱软件的卡顿与马赛克，带来地图级丝滑缩放、60–240 fps 零闪烁实时交互与实验室标定级声学精度，100% 离线运行于本地设备。
 
 【Vulkan GPU 硬件计算与四大高精度引擎】
-• 内置 Vulkan Compute（VkFFT）硬件计算加速，无 GPU 时自动无缝回退至像素级等价（0.00 MAE）的 CPU FFTW3 引擎。
+• 内置 Vulkan Compute（VkFFT）硬件计算加速，无 GPU 时自动无缝回退至像素级等价（0.00 MAE）的 CPU AVX2+FMA 引擎。
 • 同步压缩与 2D 重分配小波（VQT，最高 96 BPO）：将复 Morlet 小波能量精准收束至 1 像素级锐利谐波细丝与清晰瞬态。
 • 恒 Q 复 Morlet 小波：八度等比对数分辨率，兼顾极低频音高辨识与高频瞬态响应。
 • 自适应多分辨率 STFT 与经典 STFT：支持 128–32768 窗长、1×/2×/4×/8× 零填充、5 种经典窗函数，以及独立记忆的 2D 时频锐化。
@@ -67,10 +67,10 @@ Tonemap 是一款为音频工程师、母带制作人、音乐发烧友与声音
 
 Tonemap 是一款為音訊工程師、母帶後期製作人、音樂發燒友與聲學研究者打造的新一代高效能 GPU 音訊頻譜與母帶分析工具。
 
-以 C++20、FFmpeg、Vulkan Compute（VkFFT）、FFTW3 與 WebGL2 原生打造，Tonemap 徹底告別傳統頻譜軟體的卡頓與馬賽克，帶來地圖級絲滑縮放、60–240 fps 零閃爍即時互動與實驗室標定級聲學精度，100% 離線執行於本機裝置。
+以 C++20、FFmpeg、Vulkan Compute（VkFFT）、AVX2+FMA 與 WebGL2 原生打造，Tonemap 徹底告別傳統頻譜軟體的卡頓與馬賽克，帶來地圖級絲滑縮放、60–240 fps 零閃爍即時互動與實驗室標定級聲學精度，100% 離線執行於本機裝置。
 
 【Vulkan GPU 硬體計算與四大高精度引擎】
-• 內建 Vulkan Compute（VkFFT）硬體加速，無 GPU 時自動無縫回退至像素級等價（0.00 MAE）的 CPU FFTW3 引擎。
+• 內建 Vulkan Compute（VkFFT）硬體加速，無 GPU 時自動無縫回退至像素級等價（0.00 MAE）的 CPU AVX2+FMA 引擎。
 • 同步壓縮與 2D 重分配小波（VQT，最高 96 BPO）：將複 Morlet 小波能量精準收束至 1 像素級銳利諧波細絲與清晰暫態。
 • 恆 Q 複 Morlet 小波：八度等比對數解析度，兼顧極低頻音高辨識與高頻暫態響應。
 • 自適應多解析度 STFT 與經典 STFT：支援 128–32768 視窗長度、1×/2×/4×/8× 補零、5 種經典窗函數，以及獨立記憶的 2D 時頻銳化。
@@ -99,10 +99,10 @@ Tonemap 是一款為音訊工程師、母帶後期製作人、音樂發燒友與
 
 Tonemap は、オーディオエンジニア、マスタリング担当者、オーディオファイル、音響研究者のための次世代高性能 GPU オーディオスペクトログラム＆マスタリング解析ツールです。
 
-C++20・FFmpeg・Vulkan Compute（VkFFT）・FFTW3・WebGL2 でネイティブ構築。従来の重いスペクトログラムソフトを一掃し、地図のように滑らかなズーム、60〜240 fps のチラつきゼロ操作、研究室レベルの音響精度を 100% オフラインで実現します。
+C++20・FFmpeg・Vulkan Compute（VkFFT）・AVX2+FMA・WebGL2 でネイティブ構築。従来の重いスペクトログラムソフトを一掃し、地図のように滑らかなズーム、60〜240 fps のチラつきゼロ操作、研究室レベルの音響精度を 100% オフラインで実現します。
 
 【Vulkan GPU 演算＆4 つの高精度解析エンジン】
-• Vulkan Compute（VkFFT）によるハードウェア高速化と、ピクセル完全一致（0.00 MAE）の CPU FFTW3 自動フォールバックを搭載。
+• Vulkan Compute（VkFFT）によるハードウェア高速化と、ピクセル完全一致（0.00 MAE）の CPU AVX2+FMA 自動フォールバックを搭載。
 • シンクロスクイージング／2D 再配分ウェーブレット（VQT、最大 96 BPO）：複素 Morlet エネルギーを 1 ピクセル級の鋭い倍音と鮮明なトランジェントに収束。
 • 定 Q 複素 Morlet ウェーブレット：低域のピッチ精度と高域トランジェントを両立する対数解像度。
 • 適応型マルチ解像度 STFT＆クラシック STFT：128〜32768 窓長、1×/2×/4×/8× ゼロパディング、5 種の窓関数、独立記憶の 2D シャープ化に対応。
@@ -131,10 +131,10 @@ C++20・FFmpeg・Vulkan Compute（VkFFT）・FFTW3・WebGL2 でネイティブ�
 
 Tonemap은 오디오 엔지니어, 마스터링 스튜디오, 오디오파일 및 음향 연구자를 위한 차세대 고성능 GPU 오디오 스펙트로그램 및 마스터링 분석 도구입니다.
 
-C++20, FFmpeg, Vulkan Compute(VkFFT), FFTW3, WebGL2로 네이티브 구축되어 기존 스펙트로그램 소프트웨어의 버벅임과 뭉개짐을 없애고, 지도처럼 부드러운 줌, 60–240 fps 깜빡임 없는 인터랙션, 실험실 교정급 음향 정밀도를 100% 오프라인으로 제공합니다.
+C++20, FFmpeg, Vulkan Compute(VkFFT), AVX2+FMA, WebGL2로 네이티브 구축되어 기존 스펙트로그램 소프트웨어의 버벅임과 뭉개짐을 없애고, 지도처럼 부드러운 줌, 60–240 fps 깜빡임 없는 인터랙션, 실험실 교정급 음향 정밀도를 100% 오프라인으로 제공합니다.
 
 [Vulkan GPU 연산 및 4가지 고정밀 엔진]
-• Vulkan Compute(VkFFT) 하드웨어 가속과 픽셀 단위 동일(0.00 MAE) CPU FFTW3 자동 폴백 지원.
+• Vulkan Compute(VkFFT) 하드웨어 가속과 픽셀 단위 동일(0.00 MAE) CPU AVX2+FMA 자동 폴백 지원.
 • 동기압축 및 2D 재배치 웨이블릿(VQT, 최대 96 BPO): 복소 Morlet 에너지를 1픽셀 수준의 선명한 배음과 트랜지언트로 집중.
 • 정Q 복소 Morlet 웨이블릿: 저역 음정 분해능과 고역 과도응답을 균형 있게 표현하는 로그 해상도.
 • 적응형 다중 해상도 STFT 및 클래식 STFT: 128–32768 윈도우, 1×/2×/4×/8× 제로 패딩, 5종 윈도우 함수, 독립 2D 샤프닝 설정.
@@ -163,10 +163,10 @@ C++20, FFmpeg, Vulkan Compute(VkFFT), FFTW3, WebGL2로 네이티브 구축되어
 
 Tonemap ist ein hochleistungsfähiger, GPU-beschleunigter Audiospektrogramm- und Mastering-Analyzer für Toningenieure, Mastering-Studios, Audiophile und Akustikforscher.
 
-Nativ entwickelt mit C++20, FFmpeg, Vulkan Compute (VkFFT), FFTW3 und WebGL2 ersetzt Tonemap träge, verpixelte Legacy-Tools durch kartenflüssiges Zoomen, flackerfreie 60–240 fps Interaktion und laborkalibrierte Präzision – 100 % offline auf Ihrem PC.
+Nativ entwickelt mit C++20, FFmpeg, Vulkan Compute (VkFFT), AVX2+FMA und WebGL2 ersetzt Tonemap träge, verpixelte Legacy-Tools durch kartenflüssiges Zoomen, flackerfreie 60–240 fps Interaktion und laborkalibrierte Präzision – 100 % offline auf Ihrem PC.
 
 [Vulkan-GPU-Compute & vier Hochpräzisions-Engines]
-• Hardware-Vulkan-Compute-Beschleunigung (VkFFT) mit automatischem, pixelgenauem (0,00 MAE) CPU-FFTW3-Fallback.
+• Hardware-Vulkan-Compute-Beschleunigung (VkFFT) mit automatischem, pixelgenauem (0,00 MAE) CPU-AVX2+FMA-Fallback.
 • Synchrosqueezed & 2D-Reassigned Wavelet (VQT, bis 96 BPO): Bündelt komplexe Morlet-Energie auf 1-Pixel-scharfe Obertonlinien und knackige Transienten.
 • Constant-Q Komplex-Morlet-Wavelet: Logarithmische Oktavauflösung für tiefe Tonhöhenpräzision und klare Höhen-Transienten.
 • Adaptives Multi-Resolution-STFT & klassisches STFT: 128–32768 Fenstergrößen, 1×/2×/4×/8× Zero-Padding, 5 Fensterfunktionen und unabhängige 2D-Schärfung.
@@ -195,10 +195,10 @@ Nativ entwickelt mit C++20, FFmpeg, Vulkan Compute (VkFFT), FFTW3 und WebGL2 ers
 
 Tonemap est un analyseur de spectrogramme audio et de mastering haute performance accéléré par GPU, conçu pour les ingénieurs du son, studios de mastering, audiophiles et acousticiens.
 
-Développé nativement en C++20, FFmpeg, Vulkan Compute (VkFFT), FFTW3 et WebGL2, Tonemap remplace les outils lents et pixelisés par un zoom fluide à 60–240 ips sans scintillement et une précision calibrée en laboratoire, 100 % hors ligne.
+Développé nativement en C++20, FFmpeg, Vulkan Compute (VkFFT), AVX2+FMA et WebGL2, Tonemap remplace les outils lents et pixelisés par un zoom fluide à 60–240 ips sans scintillement et une précision calibrée en laboratoire, 100 % hors ligne.
 
 [Vulkan GPU Compute & quatre moteurs haute précision]
-• Accélération matérielle Vulkan Compute (VkFFT) avec repli CPU FFTW3 automatique exact au pixel près (0,00 MAE).
+• Accélération matérielle Vulkan Compute (VkFFT) avec repli CPU AVX2+FMA automatique exact au pixel près (0,00 MAE).
 • Ondelettes synchro-compressées et réassignées 2D (VQT jusqu'à 96 BPO) : concentre l'énergie Morlet en filaments harmoniques d'un pixel et transitoires nets.
 • Ondelette de Morlet à Q constant : résolution logarithmique par octave alliant précision des graves et netteté des aigus.
 • STFT multi-résolution adaptative & STFT classique : fenêtres 128–32768, zero-padding 1×/2×/4×/8×, 5 fenêtres classiques et affinement 2D indépendant.
@@ -227,10 +227,10 @@ Développé nativement en C++20, FFmpeg, Vulkan Compute (VkFFT), FFTW3 et WebGL2
 
 Tonemap es un analizador de espectrogramas y masterización acelerado por GPU de nueva generación para ingenieros de sonido, estudios de masterización, audiófilos e investigadores acústicos.
 
-Construido de forma nativa con C++20, FFmpeg, Vulkan Compute (VkFFT), FFTW3 y WebGL2, Tonemap deja atrás las herramientas lentas y pixeladas con zoom fluido de 60–240 fps sin parpadeo y precisión calibrada en laboratorio, 100 % sin conexión.
+Construido de forma nativa con C++20, FFmpeg, Vulkan Compute (VkFFT), AVX2+FMA y WebGL2, Tonemap deja atrás las herramientas lentas y pixeladas con zoom fluido de 60–240 fps sin parpadeo y precisión calibrada en laboratorio, 100 % sin conexión.
 
 [Vulkan GPU Compute y cuatro motores de alta precisión]
-• Aceleración por hardware Vulkan Compute (VkFFT) con respaldo automático CPU FFTW3 idéntico al píxel (0,00 MAE).
+• Aceleración por hardware Vulkan Compute (VkFFT) con respaldo automático CPU AVX2+FMA idéntico al píxel (0,00 MAE).
 • Wavelet Synchrosqueezed y reasignación 2D (VQT hasta 96 BPO): concentra la energía Morlet en filamentos armónicos de 1 píxel y transitorios nítidos.
 • Wavelet complejo de Morlet Q-constante: resolución logarítmica por octava que equilibra precisión en graves y respuesta en agudos.
 • STFT multirresolución adaptativa y STFT clásica: ventanas de 128–32768, zero-padding 1×/2×/4×/8×, 5 funciones de ventana y nitidez 2D independiente.

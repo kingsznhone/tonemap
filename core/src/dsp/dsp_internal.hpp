@@ -1,17 +1,14 @@
 #pragma once
 
 #include "tonemap/dsp.hpp"
-
-#include <fftw3.h>
+#include "dsp/fft_backend.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
 #include <functional>
-#include <mutex>
 #include <optional>
-#include <unordered_map>
 #include <vector>
 
 namespace tonemap::dsp::detail {
@@ -74,79 +71,6 @@ inline double compute_vqt_fwhm_hz(double f_hz, double q, double gamma_hz,
     return (raw * bw_max) / (raw + bw_max);
 }
 
-/// Single process-wide FFTW3 single-precision R2C plan cache keyed by fft_size.
-/// fftwf_plan_* must be serialized; fftwf_execute_dft_r2c with per-thread buffers is thread-safe.
-class FftPlanCache {
-public:
-    static FftPlanCache& instance() {
-        static FftPlanCache cache;
-        return cache;
-    }
-
-    fftwf_plan get_r2c(uint32_t fft_size) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto it = plans_.find(fft_size);
-        if (it != plans_.end()) {
-            return it->second;
-        }
-        float* tmp_in = fftwf_alloc_real(fft_size);
-        fftwf_complex* tmp_out = fftwf_alloc_complex(fft_size / 2 + 1);
-        fftwf_plan plan = fftwf_plan_dft_r2c_1d(
-            static_cast<int>(fft_size), tmp_in, tmp_out, FFTW_ESTIMATE);
-        fftwf_free(tmp_in);
-        fftwf_free(tmp_out);
-        plans_[fft_size] = plan;
-        return plan;
-    }
-
-    ~FftPlanCache() {
-        std::lock_guard<std::mutex> lock(mutex_);
-        for (auto& [_, plan] : plans_) {
-            if (plan != nullptr) {
-                fftwf_destroy_plan(plan);
-            }
-        }
-    }
-
-private:
-    std::mutex mutex_;
-    std::unordered_map<uint32_t, fftwf_plan> plans_;
-};
-
-/// Per-thread FFTW working buffers shared across STFT, Multi-Res, and Morlet/SSWT.
-struct ThreadFftBuffers {
-    uint32_t fft_size = 0;
-    float* in = nullptr;
-    fftwf_complex* out = nullptr;
-
-    ~ThreadFftBuffers() { release(); }
-
-    void ensure(uint32_t n) {
-        if (fft_size == n && in != nullptr && out != nullptr) return;
-        release();
-        fft_size = n;
-        in = fftwf_alloc_real(n);
-        out = fftwf_alloc_complex(n / 2 + 1);
-    }
-
-    void release() {
-        if (in != nullptr) {
-            fftwf_free(in);
-            in = nullptr;
-        }
-        if (out != nullptr) {
-            fftwf_free(out);
-            out = nullptr;
-        }
-        fft_size = 0;
-    }
-};
-
-inline ThreadFftBuffers& thread_fft_buffers() {
-    thread_local ThreadFftBuffers bufs;
-    return bufs;
-}
-
 /// Reusable per-worker scratch buffers for 2D reassignment to avoid 30-67 MB VirtualAlloc/VirtualFree
 /// kernel page-fault storms on every tile during rapid zooming.
 struct ThreadReassignScratch {
@@ -162,45 +86,13 @@ inline ThreadReassignScratch& thread_reassign_scratch() {
     return scratch;
 }
 
-/// Converts FFTW R2C complex output into single-sided calibrated dBFS.
-inline void fft_complex_to_db(
-    const fftwf_complex* spectrum,
-    uint32_t bins,
-    double coherent_gain,
-    float* out_db) noexcept {
-    const float inv_gc = static_cast<float>(1.0 / std::max(coherent_gain, 1e-12));
-    const float inv_gc_two = 2.0f * inv_gc;
-
-    // DC (k = 0)
-    {
-        const float re = spectrum[0][0];
-        const float im = spectrum[0][1];
-        out_db[0] = 20.0f * std::log10(std::max(std::sqrt(re * re + im * im) * inv_gc, kMinLinearAmp));
-    }
-
-    // Interior bins k in [1, bins - 2]
-    for (uint32_t k = 1; k + 1 < bins; ++k) {
-        const float re = spectrum[k][0];
-        const float im = spectrum[k][1];
-        out_db[k] = 20.0f * std::log10(std::max(std::sqrt(re * re + im * im) * inv_gc_two, kMinLinearAmp));
-    }
-
-    // Nyquist (k = bins - 1)
-    if (bins > 1) {
-        const uint32_t last = bins - 1;
-        const float re = spectrum[last][0];
-        const float im = spectrum[last][1];
-        out_db[last] = 20.0f * std::log10(std::max(std::sqrt(re * re + im * im) * inv_gc, kMinLinearAmp));
-    }
-}
-
 /// Executes a windowed R2C FFT over `frame_samples[0..available_samples)` and writes calibrated dBFS.
 inline void execute_frame_db(
     const float* frame_samples,
     size_t available_samples,
     const WindowData& win,
     uint32_t fft_size,
-    fftwf_plan plan,
+    const FftR2cPlan* plan,
     ThreadFftBuffers& bufs,
     float* out_db) noexcept {
     const uint32_t win_len = static_cast<uint32_t>(win.weights.size());
@@ -214,7 +106,7 @@ inline void execute_frame_db(
         std::memset(bufs.in + copy_len, 0, (fft_size - copy_len) * sizeof(float));
     }
 
-    fftwf_execute_dft_r2c(plan, bufs.in, bufs.out);
+    plan->execute(bufs);
     fft_complex_to_db(bufs.out, bins, win.coherent_gain, out_db);
 }
 
@@ -226,7 +118,7 @@ inline void run_centered_r2c_complex(
     int64_t center_sample,
     const std::vector<float>& weights,
     uint32_t fft_size,
-    fftwf_plan plan,
+    const FftR2cPlan* plan,
     ThreadFftBuffers& bufs,
     std::vector<std::array<float, 2>>& out_complex) {
     const uint32_t win_len = static_cast<uint32_t>(weights.size());
@@ -245,11 +137,8 @@ inline void run_centered_r2c_complex(
         std::memset(bufs.in + win_len, 0, (fft_size - win_len) * sizeof(float));
     }
 
-    fftwf_execute_dft_r2c(plan, bufs.in, bufs.out);
-    for (uint32_t k = 0; k < bins; ++k) {
-        out_complex[k][0] = bufs.out[k][0];
-        out_complex[k][1] = bufs.out[k][1];
-    }
+    plan->execute(bufs);
+    std::memcpy(out_complex.data(), bufs.out, static_cast<size_t>(bins) * sizeof(std::array<float, 2>));
 }
 
 /// Column-major sliding ring-buffer 2D bilinear scatter for STFT / Multi-Res reassignment.

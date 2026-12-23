@@ -752,7 +752,7 @@ void VulkanContext::submit_wait(VkCommandBuffer cmd) {
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cmd;
     TONEMAP_VK_CHECK(vkQueueSubmit(queue_, 1, &si, fence_));
-    // Bounded 3-second fence timeout so a hung GPU triggers fast fallback to CPU FFTW3.
+    // Bounded 3-second fence timeout so a hung GPU triggers fast fallback to CPU FFT.
     constexpr uint64_t kFenceTimeoutNs = 3'000'000'000ULL;
     const VkResult wr = vkWaitForFences(device_, 1, &fence_, VK_TRUE, kFenceTimeoutNs);
     if (wr != VK_SUCCESS) {

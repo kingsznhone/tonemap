@@ -129,7 +129,7 @@ public:
         double time_sec,
         bool meter_only = false);
 
-    /// Returns the active compute backend (Vulkan Discrete / Vulkan Integrated / CPU FFTW3).
+    /// Returns the active compute backend (Vulkan Discrete / Vulkan Integrated / CPU FFT).
     [[nodiscard]] ComputeBackendInfo compute_backend_info() const;
 
     /// Asynchronously initializes the Vulkan Compute backend (if available) and pre-warms

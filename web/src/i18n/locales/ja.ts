@@ -110,7 +110,7 @@ export const JA_DICT: Record<TranslationKey, string> = {
   "mode.multires.tip": "3 帯域マルチ解像度 STFT：<750 Hz (2×)、750–3 kHz (1×)、>3 kHz (½×) (Ctrl+4)",
   "mode.wavelet.tip": "定 Q 複素 Morlet 連続ウェーブレット",
   "mode.reassigned.tip": "シンクロスクイーズド・ウェーブレット (SSWT) — 瞬時周波数鮮鋭化",
-  "mode.stft.badge": "FFTW3",
+  "mode.stft.badge": "FFT",
   "mode.stftAuto.badge": "自動適応",
   "mode.multires.badge": "3 帯域",
   "mode.wavelet.badge": "Morlet",

@@ -15,7 +15,8 @@ For candidate future ideas and unscheduled backlog items, see [docs/roadmap.md](
 - **A-B Selection-Linked 2D Slice & Local Acoustic Metrics (`selection.analyze`)**：
   - **2D 断面三态合一选区平均、紧凑包络矩阵与 Top 1/2/3 多峰标注**：2D 断面主曲线（`单线` / `L/R` / `M/S`）实现播放实时瞬态、暂停悬停频谱图即时瞬态、暂停离图或按住 `Ctrl`/`Alt` 拖动选区时自动切换为 **A-B 选区平均谱（`A-B AVG`）** 三态合一，支持 `L/R` 与 `M/S` 双线选区平均、悬停读数与 `冻结` 快照；右键菜单精简为紧凑包络矩阵（立体声分组区分峰值与 `L/R/M/S` 均值、单声道单行三键）并新增 **Top 1 / 2 / 3 多主峰自动防重叠标注**；`Alt+Drag` 拖拽扫频时同步以 `240 FPS` 绘制与频谱图 1:1 纵轴对齐的通带高亮阴影。
   - **全曲 / 选区原位同构音频体检面板**：「音频体检」升级为宽敞的 **2×2 核心指标网格（积分响度 / LRA / 波峰因数 / DR）**、常驻 5 频段能量占比彩条与 **`峰值与削波` 表（`CH | RMS | 真峰值⇄峰值 | 削波`，点击列头或数值一键切换真峰值/样本峰值）**；框选 A-B 区间时全卡原位青色高亮覆写为选区数据（`≥ 3 s` 同步计算选区 LRA / DR 及分声道 RMS 与峰值），零页面跳动。
-- **Full-Stack Startup Prewarm & Disk `VkPipelineCache`**：后台预热补齐 `1024×1024`（Wavelet 2D 放大 halo）与 `4096×512 × 3`（STFT 2D 重分配三路）VkFFT 计划、CPU FFTW3 `4096 / 8192` 计划以及 `16 MB / 4 MB` 持久化 Staging 缓冲；接入磁盘持久化 `VkPipelineCache`（覆盖全部自研着色器与 VkFFT），二次启动冷编译大幅加速。
+- **Custom C++20 AVX2+FMA FFT Kernel & Zero-FFTW3 CPU Backend**：彻底移除 GPL `FFTW3` 依赖，自研 64 字节缓存行对齐的 **C++20 AVX2+FMA R2C FFT 核心**（独立 `/arch:AVX2` 编译单元 + 运行时 `__cpuid`/`XGETBV` 硬件探测；`N ≤ 4096` 走 L1 驻留 Split-Complex Stockham Radix-4/2，`N ≥ 8192` 走 Bailey 4-Step 缓存分块 + 8 列并行竖向 FFT + 8×8 寄存器转置，全阶段仅加载 `W1` 寄存器 FMA 现算 `W2/W3`），配合 **8-wide AVX2+FMA 向量化 `fft_complex_to_db`**（4097 频点比标量提速 **12×**，全尺寸 `512..65536` R2C FFT 比 PFFFT 提速 **1.42×–1.94×**，`GPU vs CPU MAE = 0.00 u8`）；Apple 平台走原生 `Accelerate / vDSP`，老旧 x64 与非 Apple ARM 平台走 BSD `PFFFT` 无缝回退。
+- **Full-Stack Startup Prewarm & Disk `VkPipelineCache`**：后台预热补齐 `1024×1024`（Wavelet 2D 放大 halo）与 `4096×512 × 3`（STFT 2D 重分配三路）VkFFT 计划、CPU FFT `4096 / 8192` 计划以及 `16 MB / 4 MB` 持久化 Staging 缓冲；接入磁盘持久化 `VkPipelineCache`（覆盖全部自研着色器与 VkFFT），二次启动冷编译大幅加速。
 - **Zero-Black-Screen Dual-Generation Tile Swap**：`TileManager` 在同文档切换声道（`W/A/S/D/X/V`）、变换算法或窗长时不再清空屏幕纹理，改为保留旧代瓦片平滑垫底并在新代瓦片就绪后逐块覆盖与统一回收，配合顶部 2 px 细亮条彻底消除切图黑屏闪烁。
 - **GPU In-Shader Stereo Mixing & 192 kHz High-Rate Speedup**：Vulkan 常驻 PCM 显存池升级为立体声交错共享上传（整轨 `L/R` 仅上传一次，由 `stft_window_pad` / `morlet_window` / `pcm_mix_slice` 着色器原地混音 `L / R / Mid / Side`，`W/A/S/D/X/V` 切换实现 0 字节 PCIe 上传与 0 ms CPU 混音）；同步收紧 192 kHz 粗粒度 STFT/Multi-Res 冗余子帧并扩大 65536-pt 小波单批提交规模。
 - **512 MB Multi-Entry VRAM PCM LRU Cache & 120 Hz Scope Sampling**：新增 Vulkan 设备端整曲 PCM 常驻 LRU 缓存（预算 `min(512 MB, 25% 显存)`，支持 `W/A/S/D/X` 多声道同时常驻显存，按 `≤ 16 MB` 分段上传控制主机内存，关闭文档自动回收），全部 6 条 GPU 路径（STFT / Multi-Res / Wavelet / 2D 重分配）命中后 PCIe 上行流量归零；相位示波器播放态采样上限提升至 `120 Hz`（`8 ms`）以更好适配高刷显示器。
@@ -26,6 +27,7 @@ For candidate future ideas and unscheduled backlog items, see [docs/roadmap.md](
 - **Store Packaging Assets & Safe Identity Guard**：将 Microsoft Store 多语言截图（`packaging/store-shots/`）与 8 国语言商店文案（`packaging/store-listings.csv`）纳入版本控制；新增 `packaging/msix/msstore.local.example.json` 模板，改造 `scripts/package-windows.ps1` 在缺失商店身份时自动跳过 MSIX 并输出 Partner Center 恢复指引（提供 `-DevMsix` 供本地侧载测试）。
 
 ### Fixed
+- 修复未开启音高吸附时钉住（PIN）泛音音高线左侧标签遗漏音分偏差（`±N¢`）的问题；对单声道音频彻底隐藏/禁用极光声场选项；重构 2D 断面右键菜单包络区布局消除亚像素错位。
 - 优化 STFT 缩放自适应窗长档位：默认（Balanced）档在深度缩放时最深只缩至 `÷2`（42.7 ms），消除放大至最深 LOD 时谐波突然变粗与低频拍频颗粒感；更短的 `÷4`（21.3 ms）交由「瞬态优先（Transient）」档专享。
 - 修复 `Alt+Drag` 将频带下界拖至 `0 Hz`（纯低通）时示波器误跳过带通滤波的边界条件。
 

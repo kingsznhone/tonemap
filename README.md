@@ -58,7 +58,7 @@
 ## Highlights
 
 - **Auto-Probed Vulkan Compute GPU Backend (with Zero-Dependency CPU Fallback)**
-  - Dynamically probes hardware GPUs at runtime via `volk` (**Discrete GPU → Integrated GPU → CPU FFTW3 fallback**, strictly filtering out software renderers such as `llvmpipe` and D3D12 translation layers) with zero external `vulkan-1.dll` dependency, **async full-stack startup prewarm**, and **disk-persisted `VkPipelineCache`**.
+  - Dynamically probes hardware GPUs at runtime via `volk` (**Discrete GPU → Integrated GPU → CPU AVX2+FMA / vDSP / PFFFT fallback**, strictly filtering out software renderers such as `llvmpipe` and D3D12 translation layers) with zero external `vulkan-1.dll` dependency, **async full-stack startup prewarm**, and **disk-persisted `VkPipelineCache`**.
   - Powered by `VkFFT`, **512 MB multi-entry VRAM PCM LRU caching with GPU in-shader stereo mixing** (0-byte PCIe upload on `W/A/S/D/X/V` switches), embedded GLSL 450 compute shaders, and a **Direct-FFT sparse coarse LOD 0/1 fast path**, delivering **10×–28× end-to-end speedups** with a live hardware badge (`VK · <GPU>` / `CPU`) in the status bar.
 - **Full-Band Dual-Bounded VQT Wavelet & Symmetric 2D Reassignment (`T` to toggle)**
   - **2D Reassigned Variable-Q Wavelet (VQT + 2D Reassignment, default)**: Full-band dual-bounded VQT with continuous per-octave `sr_oct` transitions and 4 monotonic tiers (`0` Off / `6` Mild / `12` Balanced [default] / `20` Aggressive), configurable pitch grid (`48 / 72 [default] / 96 BPO`), Q presets (`12 / 24 [default] / 36 / 48`), close-zoom LOD 8–9 (`~0.24 ms`) with `±45 ms` physical-time halo, and **2D Time-Frequency Reassignment** (ON by default for Wavelet, switchable to Smooth Morlet and persisted independently from STFT).
@@ -89,7 +89,7 @@ Tonemap's DSP core is continuously verified against an automated 55-test laborat
 
 - **Official EBU Tech 3341 / 3342 Compliance**: **100% pass** across integrated LUFS (within `±0.05 LU`, including 5.0 & 5.1 surround at `-0.02 LU`), Loudness Range LRA (`±0.02 LU` on broadcast clips and `0.00 LU` on 5 / 10 / 15 / 20 LU reference vectors), and 8× 24-tap Kaiser-windowed True Peak ISP (`9/9` pass: `0.00 dBTP` on `seq-3341-15..18`, `+3.01 dBTP` on `seq-3341-19`, within `±0.13 dBTP` across all 9 vectors).
 - **Multi-Rate & Spectral Accuracy**: K-weighting invariance across `44.1 / 48 / 96 / 192 kHz` within `±0.04 LU`; Pink / Brown noise spectral slope error `+0.04 dB` / `0.00 dB`.
-- **GPU–CPU Bit Parity & Authenticity**: **Vulkan GPU vs CPU FFTW3 2D-VQT pixel MAE = `0.00`**; **6/6** Hi-Res & forgery authenticity verdict accuracy.
+- **GPU–CPU Bit Parity & Authenticity**: **Vulkan GPU vs CPU AVX2+FMA 2D-VQT pixel MAE = `0.00`**; **6/6** Hi-Res & forgery authenticity verdict accuracy.
 
 ---
 
@@ -98,7 +98,7 @@ Tonemap's DSP core is continuously verified against an automated 55-test laborat
 Tonemap includes a native command-line engine sharing the exact same C++20 DSP core — giving multimodal AI agents, automated QC pipelines, and batch scripts structured acoustic sight and hearing:
 
 ```bash
-# Check version and auto-probed compute backend (Vulkan GPU vs CPU FFTW3)
+# Check version and auto-probed compute backend (Vulkan GPU vs CPU AVX2+FMA/vDSP/PFFFT)
 tonemap version --pretty
 
 # Fast header-only metadata probe (< 5 ms)
@@ -136,7 +136,7 @@ All engineering specifications, build instructions, and architecture notes live 
 | :--- | :--- |
 | [Development, Build & Packaging](./docs/development.md) | Repository layout, unified versioning (`VERSION` / `TONEMAP_VERSION`), Windows build/MSIX scripts, and CI workflows |
 | [System Architecture](./docs/architecture.md) | Three-layer C++20 / WebView2 / WebGL2 architecture, concurrency model, and RAM/VRAM LRU caches |
-| [DSP & GPU Rendering](./docs/dsp-and-rendering.md) | Vulkan Compute / CPU FFTW3, Dual-Bounded VQT, 2D Reassignment, Multi-Res STFT, WebGL2 shaders, and Hi-Res audit |
+| [DSP & GPU Rendering](./docs/dsp-and-rendering.md) | Vulkan Compute / CPU AVX2+FMA & vDSP & PFFFT, Dual-Bounded VQT, 2D Reassignment, Multi-Res STFT, WebGL2 shaders, and Hi-Res audit |
 | [Wire & RPC Protocol](./docs/protocol.md) | JSON-RPC control plane and `tonemap://` binary tile / meter (`TMT1` / `TMT2` / `TMS1` / `TMR1`) specifications |
 | [CLI Guide](./docs/cli.md) | Complete `analyze` / `info` / `render` / `open` / `skill` / `version` usage, JSON schemas, and AI Agent workflows |
 | [Coding Standards](./docs/coding-standards.md) | C++20 / TypeScript conventions, cross-platform boundaries, and testing baselines |
@@ -149,4 +149,4 @@ All engineering specifications, build instructions, and architecture notes live 
 
 Released under the **GNU General Public License v3.0 (GPLv3)** — see [LICENSE](./LICENSE). The maintainer retains the right to distribute official store/commercial builds under separate licenses; see [CONTRIBUTING.md](./CONTRIBUTING.md) before submitting a pull request.
 
-Built with gratitude on top of [FFmpeg](https://ffmpeg.org/), [FFTW3](https://www.fftw.org/), [VkFFT](https://github.com/DTolm/VkFFT), [volk](https://github.com/zeux/volk), [glslang](https://github.com/KhronosGroup/glslang), [miniaudio](https://miniaud.io/), [libpng](http://www.libpng.org/), [Svelte 5](https://svelte.dev/), and [Tailwind CSS](https://tailwindcss.com/).
+Built with gratitude on top of [FFmpeg](https://ffmpeg.org/), [PFFFT](https://bitbucket.org/jpommier/pffft/), [VkFFT](https://github.com/DTolm/VkFFT), [volk](https://github.com/zeux/volk), [glslang](https://github.com/KhronosGroup/glslang), [miniaudio](https://miniaud.io/), [libpng](http://www.libpng.org/), [Svelte 5](https://svelte.dev/), and [Tailwind CSS](https://tailwindcss.com/).

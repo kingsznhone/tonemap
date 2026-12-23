@@ -1,6 +1,16 @@
 find_package(FFMPEG REQUIRED)
-find_package(FFTW3f CONFIG REQUIRED)
+if(APPLE)
+    set(TONEMAP_FFT_USE_VDSP ON)
+else()
+    find_package(pffft CONFIG REQUIRED)
+endif()
 find_path(MINIAUDIO_INCLUDE_DIRS "miniaudio.h" REQUIRED)
+
+set(TONEMAP_HAS_AVX2_FFT OFF)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64)$"
+   OR (MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$"))
+    set(TONEMAP_HAS_AVX2_FFT ON)
+endif()
 
 add_library(tonemap_core STATIC
     src/audio_decoder.cpp
@@ -9,6 +19,7 @@ add_library(tonemap_core STATIC
     src/dsp/dsp_stft.cpp
     src/dsp/dsp_multires.cpp
     src/dsp/dsp_wavelet.cpp
+    src/dsp/fft_backend.cpp
     src/engine.cpp
     src/playback_engine.cpp
     src/vulkan/vulkan_compute.cpp
@@ -16,6 +27,16 @@ add_library(tonemap_core STATIC
     src/vulkan/vulkan_stft.cpp
     src/vulkan/vulkan_wavelet.cpp
 )
+
+if(TONEMAP_HAS_AVX2_FFT)
+    target_sources(tonemap_core PRIVATE src/dsp/fft_avx2.cpp)
+    target_compile_definitions(tonemap_core PRIVATE TONEMAP_HAS_AVX2_FFT=1)
+    if(MSVC)
+        set_source_files_properties(src/dsp/fft_avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+    else()
+        set_source_files_properties(src/dsp/fft_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
+    endif()
+endif()
 
 if(TONEMAP_ENABLE_VULKAN)
     find_package(VulkanHeaders CONFIG REQUIRED)
@@ -89,9 +110,16 @@ target_link_directories(tonemap_core
 target_link_libraries(tonemap_core
     PRIVATE
         tonemap_warnings
-        FFTW3::fftw3f
         ${FFMPEG_LIBRARIES}
 )
+
+if(APPLE)
+    target_compile_definitions(tonemap_core PRIVATE TONEMAP_FFT_USE_VDSP=1)
+    target_link_libraries(tonemap_core PRIVATE "-framework Accelerate")
+else()
+    target_compile_definitions(tonemap_core PRIVATE TONEMAP_FFT_USE_PFFFT=1)
+    target_link_libraries(tonemap_core PRIVATE pffft::pffft)
+endif()
 
 if(UNIX AND NOT APPLE)
     target_link_libraries(tonemap_core PRIVATE dl pthread m)

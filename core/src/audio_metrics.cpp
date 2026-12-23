@@ -464,7 +464,7 @@ std::optional<AudioMetrics> compute_audio_metrics(
         env_hop = static_cast<uint32_t>(est_total / 16000ULL);
     }
     const dsp::WindowData env_win = dsp::make_window(WindowFunction::Hann, env_window, 8.6f);
-    fftwf_plan env_plan = dsp::detail::FftPlanCache::instance().get_r2c(env_window);
+    const dsp::detail::FftR2cPlan* env_plan = dsp::detail::FftPlanCache::instance().get_r2c(env_window);
     auto& env_fft_bufs = dsp::detail::thread_fft_buffers();
     env_fft_bufs.ensure(env_window);
     std::vector<float> tmp_spec(env_bins, kDbMin);
@@ -505,7 +505,7 @@ std::optional<AudioMetrics> compute_audio_metrics(
         if (copy_len < env_window) {
             std::memset(env_fft_bufs.in + copy_len, 0, (env_window - copy_len) * sizeof(float));
         }
-        fftwf_execute_dft_r2c(env_plan, env_fft_bufs.in, env_fft_bufs.out);
+        env_plan->execute(env_fft_bufs);
     };
 
     auto process_env_frame = [&]() {
@@ -1357,7 +1357,7 @@ std::optional<SelectionMetrics> compute_selection_metrics(
     }
     const double parseval_scale = 1.0 / std::max(1e-12, static_cast<double>(fft_size) * sum_w2);
 
-    fftwf_plan plan = dsp::detail::FftPlanCache::instance().get_r2c(fft_size);
+    const dsp::detail::FftR2cPlan* plan = dsp::detail::FftPlanCache::instance().get_r2c(fft_size);
     auto& fft_bufs = dsp::detail::thread_fft_buffers();
     fft_bufs.ensure(fft_size);
     std::vector<std::array<float, 2>> fft_l(bins);
@@ -1385,7 +1385,7 @@ std::optional<SelectionMetrics> compute_selection_metrics(
         if (copy_n < fft_size) {
             std::memset(fft_bufs.in + copy_n, 0, (fft_size - copy_n) * sizeof(float));
         }
-        fftwf_execute_dft_r2c(plan, fft_bufs.in, fft_bufs.out);
+        plan->execute(fft_bufs);
     };
 
     size_t valid_frames = 0u;

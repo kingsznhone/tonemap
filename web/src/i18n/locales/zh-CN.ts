@@ -110,7 +110,7 @@ export const ZH_CN_DICT: Record<TranslationKey, string> = {
   "mode.multires.tip": "3 频段多分辨率 STFT：<750 Hz (2×)、750–3 kHz (1×)、>3 kHz (½×) (Ctrl+4)",
   "mode.wavelet.tip": "恒 Q 复 Morlet 连续小波",
   "mode.reassigned.tip": "同步压缩小波重分配（SSWT）— 瞬时频率超分辨锐化",
-  "mode.stft.badge": "FFTW3",
+  "mode.stft.badge": "FFT",
   "mode.stftAuto.badge": "自适应",
   "mode.multires.badge": "3 频段",
   "mode.wavelet.badge": "Morlet",
