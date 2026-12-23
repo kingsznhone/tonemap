@@ -2,6 +2,7 @@ import {
   type ColormapId,
   formatFreqHz,
   formatNoteNameOnly,
+  formatPitchNote,
   formatTimeSec,
   snapFreqToSemitone,
 } from "../bridge/protocol";
@@ -221,6 +222,7 @@ export class OverlayLayer {
     showHarmonics = false,
     pinnedHarmonicHz: number | null = null,
     snapHarmonics = false,
+    pinnedHarmonicSnapped = false,
   ): void {
     if (this.staticDirty) {
       this.rebuildStatic(
@@ -421,7 +423,7 @@ export class OverlayLayer {
 
     // Pinned Harmonic Ruler (remains anchored across full plot even when cursor leaves or during playback)
     if (pinnedHarmonicHz !== null && pinnedHarmonicHz >= 20) {
-      this.drawHarmonicSeries(ctx, plot, viewport, pinnedHarmonicHz, null, true, false);
+      this.drawHarmonicSeries(ctx, plot, viewport, pinnedHarmonicHz, null, true, pinnedHarmonicSnapped);
     }
 
     // Crosshair lines + optional Harmonic Cursor (1/2f, 2f..8f) + floating HUD pill (hidden while dragging/editing selection)
@@ -566,8 +568,9 @@ export class OverlayLayer {
       }
 
       if (isPinned && p.isBase) {
-        const note = formatNoteNameOnly(f0);
-        const pinText = note ? `PIN ${note} · ${formatFreqHz(f0)}` : `PIN ${formatFreqHz(f0)}`;
+        const note = isSnapped ? formatNoteNameOnly(f0) : formatPitchNote(f0);
+        const pinText =
+          note && note !== "—" ? `PIN ${note} · ${formatFreqHz(f0)}` : `PIN ${formatFreqHz(f0)}`;
         const tw = ctx.measureText(pinText).width + 10;
         const py = Math.max(plot.y + 9, Math.min(plot.y + plot.h - 9, hy));
         ctx.fillStyle = "rgba(15, 23, 42, 0.9)";

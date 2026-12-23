@@ -195,6 +195,7 @@ export class SpectrogramRenderer {
   private loopRange: [number, number] | null = null;
   private bandpassRange: [number, number] | null = null;
   private pinnedHarmonicHz: number | null = null;
+  private pinnedHarmonicSnapped = false;
 
   // Pre-allocated hot-path objects (Zero-GC)
   private readonly crosshair: CrosshairReadout = {
@@ -604,6 +605,7 @@ export class SpectrogramRenderer {
     this.loopRange = null;
     this.bandpassRange = null;
     this.pinnedHarmonicHz = null;
+    this.pinnedHarmonicSnapped = false;
     this.pointerPlotX = -1;
     this.pointerPlotY = -1;
     this.crosshair.active = false;
@@ -722,7 +724,10 @@ export class SpectrogramRenderer {
     const prevMap = this.params.colormap;
     const prevScale = this.params.freqScale;
     this.params = { ...this.params, ...patch };
-    if (patch.showHarmonics === false) this.pinnedHarmonicHz = null;
+    if (patch.showHarmonics === false) {
+      this.pinnedHarmonicHz = null;
+      this.pinnedHarmonicSnapped = false;
+    }
     if (this.params.colormap !== prevMap) this.webgl.uploadColormapLut(this.params.colormap);
     if (this.params.freqScale !== prevScale) this.viewport.setFreqScale(this.params.freqScale);
     if (patch.sliceTilt !== undefined) this.slice?.setTilt(patch.sliceTilt);
@@ -739,8 +744,10 @@ export class SpectrogramRenderer {
         Math.abs(this.pinnedHarmonicHz - target) / Math.max(target, 1) < 0.005
       ) {
         this.pinnedHarmonicHz = null;
+        this.pinnedHarmonicSnapped = false;
       } else {
         this.pinnedHarmonicHz = target;
+        this.pinnedHarmonicSnapped = useSnap;
       }
       this.dirty = true;
       return this.pinnedHarmonicHz;
@@ -752,14 +759,17 @@ export class SpectrogramRenderer {
         Math.abs(this.pinnedHarmonicHz - target) / Math.max(target, 1) < 0.005
       ) {
         this.pinnedHarmonicHz = null;
+        this.pinnedHarmonicSnapped = false;
       } else {
         this.pinnedHarmonicHz = target;
+        this.pinnedHarmonicSnapped = useSnap;
       }
       this.dirty = true;
       return this.pinnedHarmonicHz;
     }
     if (this.pinnedHarmonicHz !== null) {
       this.pinnedHarmonicHz = null;
+      this.pinnedHarmonicSnapped = false;
       this.dirty = true;
     }
     return null;
@@ -768,6 +778,7 @@ export class SpectrogramRenderer {
   clearPinnedHarmonic(): boolean {
     if (this.pinnedHarmonicHz === null) return false;
     this.pinnedHarmonicHz = null;
+    this.pinnedHarmonicSnapped = false;
     this.dirty = true;
     return true;
   }
@@ -1085,6 +1096,7 @@ export class SpectrogramRenderer {
       this.params.showHarmonics,
       this.pinnedHarmonicHz,
       this.params.harmonicSnap,
+      this.pinnedHarmonicSnapped,
     );
 
     // Lock 2D slice & ST LUFS strictly to the playhead while playing so passing the mouse
