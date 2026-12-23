@@ -52,7 +52,7 @@ function decayTiming(decay: NebulaDecayMode): { epochSec: number; tauSec: number
   return { epochSec: 0.2, tauSec: 0.14, fadeStepSec: 0.028 };
 }
 
-/** Maps acoustic frequency (20 Hz -> 20 kHz, log scale) to Flux:: MiRA Nebula rainbow RGB. */
+/** Maps acoustic frequency (20 Hz -> 20 kHz, log scale) to Aurora rainbow RGB. */
 export function freqToNebulaRgb(hz: number): [number, number, number] {
   const f = Math.max(20, Math.min(20000, hz));
   const t = Math.log2(f / 20) / Math.log2(20000 / 20); // 0..1 across ~10 octaves
@@ -88,11 +88,11 @@ function formatPanLabel(pan: number): string {
 }
 
 /**
- * Renders a Flux:: MiRA-inspired real-time Nebula Spatial Spectrogram (Frequency Y x Stereo Pan X)
+ * Renders a real-time Aurora Spatial Spectrogram (Frequency Y x Stereo Pan X)
  * aligned 1:1 vertically with the main spectrogram plot:
- * - Soft blurred persistent nebula glow trail (frame-rate independent exponential decay)
+ * - Soft blurred persistent aurora glow trail (dual-buffer ping-pong zero-ghosting decay)
  * - Phase-decorrelation-driven particle bloom (mono locks tight to center; wide stereo blooms)
- * - Crisp frequency-rainbow core ribbon + interactive hover readout (Freq · Pitch · Pan · dBFS · φ)
+ * - Crisp frequency-rainbow or L/C/R pan-colored core ribbon + interactive hover readout
  */
 export class NebulaLayer {
   /** Dual offscreen ping-pong trail canvases so 8-bit alpha quantization never leaves permanent gray ghosts. */
@@ -281,7 +281,7 @@ export class NebulaLayer {
         this.intRawBuf[i] = normInt;
       }
 
-      // Pass 2: Energy-weighted 5-tap vertical smoothing for a silky Flux:: MiRA ribbon without harsh sawtooth
+      // Pass 2: Energy-weighted 5-tap vertical smoothing for a silky ribbon without harsh sawtooth
       for (let i = 0; i < rows; i++) {
         let wSum = 0;
         let pSum = 0;

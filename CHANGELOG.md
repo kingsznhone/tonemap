@@ -8,18 +8,18 @@ For candidate future ideas and unscheduled backlog items, see [docs/roadmap.md](
 ## [1.2.0] - 2026-12-23
 
 ### Added
-- **Nebula Spatial Spectrogram（星云空间频谱）**：
-  - 将底部「2D 断面」升级为交互切换按钮（同步支持右键菜单与偏好持久化），一键在 **2D 断面（RTA）** 与 **星云声场（Nebula，横轴 `L–C–R` 声像 × 纵轴 1:1 频率对齐）** 之间切换；
-  - 提供专属星云右键配置菜单与底部着色快切按钮：支持 **频率彩虹** 与 **声像 L/C/R**（与主图声像热图同源左电光青 · 中暖琥珀金 · 右珊瑚洋红）双色模式、**快 / 标准 / 慢** 三档余辉衰减与 **星尘光晕** 开关；
+- **Aurora Spatial Spectrogram（极光空间频谱）**：
+  - 将底部「2D 断面」升级为交互切换按钮（同步支持右键菜单与偏好持久化），一键在 **2D 断面（RTA）** 与 **极光声场（Aurora，横轴 `L–C–R` 声像 × 纵轴 1:1 频率对齐）** 之间切换；
+  - 提供专属极光右键配置菜单与底部着色快切按钮：支持 **频率彩虹** 与 **声像 L/C/R**（与主图声像热图同源左电光青 · 中暖琥珀金 · 右珊瑚洋红）双色模式、**快 / 标准 / 慢** 三档余辉衰减与 **极光辉光** 开关；
   - 采用双缓冲乒乓余辉彻底消除 240 Hz 高刷屏下的 8-bit Alpha 截断灰影，结合低能量平滑归中与全频段贯穿细丝，完整联动频率缩放、`Alt+Drag` 带通高亮、冻结（`冻结`）与悬停声像/相位读数。
 - **A-B Selection-Linked 2D Slice & Local Acoustic Metrics (`selection.analyze`)**：
-  - **2D 断面选区平均曲线与频带高亮阴影**：框选 A-B 区间后，在 2D 频谱断面叠加青色选区 RMS 功率平均曲线（`A-B AVG`，跟随当前声道模式与斜率倾斜校准，支持右键菜单独立开关与 8 国语言）；`Alt+Drag` 带通框选与拖拽扫频时，2D 断面同步以 `240 FPS` 零延迟绘制与频谱图 1:1 纵轴对齐的通带高亮与带外压暗阴影。
+  - **2D 断面选区平均曲线与频带高亮阴影**：框选 A-B 区间后，在 2D 频谱断面自动叠加青色选区 RMS 功率平均曲线（`A-B AVG`，跟随当前声道模式与斜率倾斜校准）；`Alt+Drag` 带通框选与拖拽扫频时，2D 断面同步以 `240 FPS` 零延迟绘制与频谱图 1:1 纵轴对齐的通带高亮与带外压暗阴影。
   - **局部 LUFS / True Peak / 频段能量占比**：在「音频体检」卡片顶部自动展开 A-B 选区分析子面板，实时计算选区 ITU-R BS.1770-4 积分响度（附相对整曲差值 `ΔLU`，`< 400 ms` 极短瞬态自动回退无门限 K 加权响度）、8× True Peak、波峰因数/削波数，以及 **Sub (20–60 Hz) / Bass (60–250 Hz) / Mid (250–2k Hz) / High (2k–8k Hz) / Air (8k–20k Hz)** 五段 Parseval 能量占比堆叠条；若同时框选频带，额外显示带通区域能量占比、带通 LUFS 与带通 True Peak。
 - **Full-Stack Startup Prewarm & Disk `VkPipelineCache`**：后台预热补齐 `1024×1024`（Wavelet 2D 放大 halo）与 `4096×512 × 3`（STFT 2D 重分配三路）VkFFT 计划、CPU FFTW3 `4096 / 8192` 计划以及 `16 MB / 4 MB` 持久化 Staging 缓冲；接入磁盘持久化 `VkPipelineCache`（覆盖全部自研着色器与 VkFFT），二次启动冷编译大幅加速。
 - **Zero-Black-Screen Dual-Generation Tile Swap**：`TileManager` 在同文档切换声道（`W/A/S/D/X/V`）、变换算法或窗长时不再清空屏幕纹理，改为保留旧代瓦片平滑垫底并在新代瓦片就绪后逐块覆盖与统一回收，配合顶部 2 px 细亮条彻底消除切图黑屏闪烁。
 - **GPU In-Shader Stereo Mixing & 192 kHz High-Rate Speedup**：Vulkan 常驻 PCM 显存池升级为立体声交错共享上传（整轨 `L/R` 仅上传一次，由 `stft_window_pad` / `morlet_window` / `pcm_mix_slice` 着色器原地混音 `L / R / Mid / Side`，`W/A/S/D/X/V` 切换实现 0 字节 PCIe 上传与 0 ms CPU 混音）；同步收紧 192 kHz 粗粒度 STFT/Multi-Res 冗余子帧并扩大 65536-pt 小波单批提交规模。
 - **512 MB Multi-Entry VRAM PCM LRU Cache & 120 Hz Scope Sampling**：新增 Vulkan 设备端整曲 PCM 常驻 LRU 缓存（预算 `min(512 MB, 25% 显存)`，支持 `W/A/S/D/X` 多声道同时常驻显存，按 `≤ 16 MB` 分段上传控制主机内存，关闭文档自动回收），全部 6 条 GPU 路径（STFT / Multi-Res / Wavelet / 2D 重分配）命中后 PCIe 上行流量归零；相位示波器播放态采样上限提升至 `120 Hz`（`8 ms`）以更好适配高刷显示器。
-- **Per-Frequency Phase Correlation Strip**：在 2D 频谱断面最右侧新增与纵轴 1:1 像素对齐的 `8 px` 全频段相位相关性色带（`φ`，绿 `+1` → 黄 `0` → 警示红 `-1`，静音区自动平滑淡出，支持右键菜单开关与 8 国语言）；底层改用 `2-FFT` 复数线性复用同时输出 `Mid/Side/Left/Right` 与分数倍频程局部交叉谱相关性（比旧 4-FFT 快 2×），并在 2D 断面悬停浮窗中实时联动读出鼠标所在频率的 `φ` 相关性数值。
+- **Per-Frequency Phase Correlation Strip**：在 2D 频谱断面与极光声场最右侧新增常驻 1:1 像素对齐的 `8 px` 全频段相位相关性色带（`φ`，绿 `+1` → 黄 `0` → 警示红 `-1`，单声道自动隐藏、静音区平滑淡出）；底层改用 `2-FFT` 复数线性复用同时输出 `Mid/Side/Left/Right` 与分数倍频程局部交叉谱相关性（比旧 4-FFT 快 2×），并在悬停浮窗中实时联动读出鼠标所在频率的 `φ` 相关性数值。
 - **Bandpass-Linked Vectorscope**：相位示波器、相关性（Correlation）与左右平衡（Balance）实时跟随 `Alt+Drag` 频带选区与 `12 / 24 / 48 dB/oct` 斜率；基于共享 Butterworth 立体声带通滤波器（`core/include/tonemap/biquad.hpp`）自动按 `~3/fc` 预热稳态消除低频启动瞬态，播放与暂停态均可实时扫频观察，并在示波器顶部留白区居中显示 `BP <f0>–<f1>` 徽章。
 - **Live Selection Drag Tracking**：新增 `playback.setSelectionRange` 原子边界更新与前端 `250 ms` 节流，拖拽已有 `Ctrl` / `Alt` 选区时实时同步循环范围——播放头仍在选区内时零打断继续播，拖离播放头时自动跳入新区间起点。
 - **Global 5 ms Anti-Click Ramp**：音频回调在跳转、重锚及恢复播放时自动叠加 `5 ms` 线性微淡入，消除波形阶跃咔哒声；编辑已有选区松手直接走无锁 `setSelectionRange`，彻底消除区内松手爆音。

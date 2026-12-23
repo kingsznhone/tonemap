@@ -58,8 +58,6 @@ export interface PersistedPrefs {
   showSliceLeft: boolean;
   showSliceRight: boolean;
   showSlicePeakPin: boolean;
-  showSliceCorrStrip: boolean;
-  showSliceSelAvg: boolean;
   sliceLiveMode: SliceLiveMode;
   sliceViewMode: SliceViewMode;
   nebulaColorMode: NebulaColorMode;
@@ -110,8 +108,6 @@ export const DEFAULT_PREFS: PersistedPrefs = {
   showSliceLeft: false,
   showSliceRight: false,
   showSlicePeakPin: true,
-  showSliceCorrStrip: true,
-  showSliceSelAvg: true,
   sliceLiveMode: "single",
   sliceViewMode: "rta",
   nebulaColorMode: "freq",
@@ -243,8 +239,6 @@ export function parsePrefsJson(raw: string | null): PersistedPrefs {
       showSliceLeft: bool(p["showSliceLeft"], DEFAULT_PREFS.showSliceLeft),
       showSliceRight: bool(p["showSliceRight"], DEFAULT_PREFS.showSliceRight),
       showSlicePeakPin: bool(p["showSlicePeakPin"], DEFAULT_PREFS.showSlicePeakPin),
-      showSliceCorrStrip: bool(p["showSliceCorrStrip"], DEFAULT_PREFS.showSliceCorrStrip),
-      showSliceSelAvg: bool(p["showSliceSelAvg"], DEFAULT_PREFS.showSliceSelAvg),
       sliceLiveMode: VALID_LIVE_MODE.has(p["sliceLiveMode"] as SliceLiveMode)
         ? (p["sliceLiveMode"] as SliceLiveMode)
         : DEFAULT_PREFS.sliceLiveMode,

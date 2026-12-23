@@ -256,29 +256,29 @@ Construido de forma nativa con C++20, FFmpeg, Vulkan Compute (VkFFT), FFTW3 y We
 [CLI nativa para IA y 50 formatos sin conexión]
 • Registra automáticamente la CLI tonemap en PATH con análisis JSON (analyze / info), renderizado PNG GPU sin interfaz (render) y Agent Skill integrado (tonemap skill).
 • Interfaz en 8 idiomas con decodificación nativa sin conexión de 39 formatos de audio (FLAC, WAV, ALAC, APE, WavPack, DSD/DSF/DFF, AIFF, CAF, TAK, TTA, AC3, DTS, MP3, AAC, Opus, OGG y más) y 11 contenedores de vídeo."
-ReleaseNotes,3,文本,,"Tonemap 1.2.0 — Nebula Spatial Spectrogram, Phase Strip, Selection Analysis & Zero-Black-Screen GPU:
-• Nebula Spatial Spectrogram: Toggle the 2D pane into a live L–C–R × Frequency spatial ribbon with Frequency Rainbow or L/C/R Pan coloring (matched 1:1 to Stereo Pan heatmap), adjustable decay, stardust toggle, and zero-ghosting 240 Hz ping-pong trails.
+ReleaseNotes,3,文本,,"Tonemap 1.2.0 — Aurora Spatial Spectrogram, Phase Strip, Selection Analysis & Zero-Black-Screen GPU:
+• Aurora Spatial Spectrogram: Toggle the 2D pane into a live L–C–R × Frequency spatial ribbon with Frequency Rainbow or L/C/R Pan coloring (matched 1:1 to Stereo Pan heatmap), adjustable decay, Aurora Glow toggle, and zero-ghosting 240 Hz ping-pong trails.
 • Per-Frequency Phase Correlation Strip & Bandpass-Linked Vectorscope: 8 px φ strip aligned with the 2D slice, plus live Alt+Drag band-isolated stereo phase, correlation & balance.
-• A-B Selection Local Analysis & Zero-Black-Screen Vulkan Pipeline: Local LUFS/True Peak/5-band energy breakdown, cyan A-B avg slice curve, 512 MB VRAM PCM cache with in-shader stereo mixing, disk VkPipelineCache, and zero-click live selection tracking.","Tonemap 1.2.0 — 星云声场、全频段相位色带、A-B 选区分析与零黑屏 GPU 加速：
-• 星云空间频谱（Nebula）：2D 面板一键切换实时 L–C–R × 频率星云声场，支持频率彩虹 / 声像 L·C·R 双色模式（与主图声像热图同色）、快/标准/慢三档无残影余辉与星尘光晕开关。
+• A-B Selection Local Analysis & Zero-Black-Screen Vulkan Pipeline: Local LUFS/True Peak/5-band energy breakdown, cyan A-B avg slice curve, 512 MB VRAM PCM cache with in-shader stereo mixing, disk VkPipelineCache, and zero-click live selection tracking.","Tonemap 1.2.0 — 极光声场、全频段相位色带、A-B 选区分析与零黑屏 GPU 加速：
+• 极光空间频谱（Aurora）：2D 面板一键切换实时 L–C–R × 频率极光声场，支持频率彩虹 / 声像 L·C·R 双色模式（与主图声像热图同色）、快/标准/慢三档无残影余辉与极光辉光开关。
 • 全频段相位相关性色带与频带联动示波器：2D 断面右侧新增 1:1 对齐的 φ 相位色带，相位示波器同步跟随 Alt+拖拽带通频段实时扫频听诊。
-• A-B 选区局部体检与零黑屏 Vulkan 引擎：新增选区局部 LUFS / 真峰值 / 5 频段能量占比与青色平均曲线；512 MB 显存常驻 PCM + 着色器原地混音、双代际零黑屏切图与磁盘 VkPipelineCache 加速。","Tonemap 1.2.0 — 星雲聲場、全頻段相位色帶、A-B 選區分析與零黑屏 GPU 加速：
-• 星雲空間頻譜（Nebula）：2D 面板一鍵切換即時 L–C–R × 頻率星雲聲場，支援頻率彩虹 / 聲像 L·C·R 雙色模式（與主圖聲像熱圖同色）、快/標準/慢三檔無殘影餘暉與星塵光暈開關。
+• A-B 选区局部体检与零黑屏 Vulkan 引擎：新增选区局部 LUFS / 真峰值 / 5 频段能量占比与青色平均曲线；512 MB 显存常驻 PCM + 着色器原地混音、双代际零黑屏切图与磁盘 VkPipelineCache 加速。","Tonemap 1.2.0 — 極光聲場、全頻段相位色帶、A-B 選區分析與零黑屏 GPU 加速：
+• 極光空間頻譜（Aurora）：2D 面板一鍵切換即時 L–C–R × 頻率極光聲場，支援頻率彩虹 / 聲像 L·C·R 雙色模式（與主圖聲像熱圖同色）、快/標準/慢三檔無殘影餘暉與極光輝光開關。
 • 全頻段相位相關性色帶與頻帶連動示波器：2D 斷面右側新增 1:1 對齊的 φ 相位色帶，相位示波器同步跟隨 Alt+拖曳帶通頻段即時掃頻聽診。
-• A-B 選區局部體檢與零黑屏 Vulkan 引擎：新增選區局部 LUFS / 真實峰值 / 5 頻段能量佔比與青色平均曲線；512 MB 顯存常駐 PCM + 著色器原地混音、雙代際零黑屏切圖與磁碟 VkPipelineCache 加速。","Tonemap 1.2.0 — ネビュラ空間スペクトログラム・位相相関バー・選択区間解析＆ゼロ黒画面 GPU：
-• ネビュラ空間スペクトログラム：2D パネルをワンクリックで L–C–R × 周波数の空間リボンへ切替。周波数レインボー／定位 L·C·R 配色、3 段階残光、240Hz 無残像描画に対応。
+• A-B 選區局部體檢與零黑屏 Vulkan 引擎：新增選區局部 LUFS / 真實峰值 / 5 頻段能量佔比與青色平均曲線；512 MB 顯存常駐 PCM + 著色器原地混音、雙代際零黑屏切圖與磁碟 VkPipelineCache 加速。","Tonemap 1.2.0 — オーロラ空間スペクトログラム・位相相関バー・選択区間解析＆ゼロ黒画面 GPU：
+• オーロラ空間スペクトログラム：2D パネルをワンクリックで L–C–R × 周波数の空間リボンへ切替。周波数レインボー／定位 L·C·R 配色、3 段階残光、240Hz 無残像描画に対応。
 • 全帯域位相相関バー＆帯域連動ベクトルスコープ：2D 断面右端に φ 相関バーを追加し、Alt+ドラッグのバンドパス帯域にベクトルスコープがリアルタイム追従。
-• A-B 選択ローカル解析＆Vulkan 高速化：区間 LUFS・True Peak・5 帯域エネルギー比率、512MB VRAM PCM 常駐、インシェーダー混合、ゼロ黒画面切替＆ディスク VkPipelineCache を搭載。","Tonemap 1.2.0 — 네뷸라 공간 스펙트로그램, 위상 상관 바, A-B 구간 분석 및 무깜빡임 GPU:
-• 네뷸라 공간 스펙트로그램: 2D 패널에서 원클릭으로 L–C–R × 주파수 공간 리본 전환. 주파수 레인보우 / 패닝 L·C·R 색상, 3단계 잔광 및 240Hz 무잔상 렌더링 지원.
+• A-B 選択ローカル解析＆Vulkan 高速化：区間 LUFS・True Peak・5 帯域エネルギー比率、512MB VRAM PCM 常駐、インシェーダー混合、ゼロ黒画面切替＆ディスク VkPipelineCache を搭載。","Tonemap 1.2.0 — 오로라 공간 스펙트로그램, 위상 상관 바, A-B 구간 분석 및 무깜빡임 GPU:
+• 오로라 공간 스펙트로그램: 2D 패널에서 원클릭으로 L–C–R × 주파수 공간 리본 전환. 주파수 레인보우 / 패닝 L·C·R 색상, 3단계 잔광 및 240Hz 무잔상 렌더링 지원.
 • 주파수별 위상 상관 바 및 대역 연동 벡터스코프: 2D 단면 우측 φ 상관 바 추가 및 Alt+드래그 밴드패스 대역 실시간 위상 추적.
-• A-B 구간 정밀 분석 및 Vulkan 엔진 고도화: 구간 LUFS·True Peak·5대역 에너지 비율, 512MB VRAM PCM 캐시, 셰이더 내 스테레오 믹싱, 무깜빡임 타일 전환 및 디스크 VkPipelineCache 적용.","Tonemap 1.2.0 — Nebula-Raumspektrogramm, Phasenleiste, A-B-Auswahlanalyse & flackerfreie GPU:
-• Nebula-Raumspektrogramm: 2D-Ansicht per Klick auf L–C–R × Frequenz umschalten — mit Frequenz-Regenbogen oder L/C/R-Pan-Färbung, 3 Nachleucht-Stufen und geisterfreiem 240-Hz-Trail.
+• A-B 구간 정밀 분석 및 Vulkan 엔진 고도화: 구간 LUFS·True Peak·5대역 에너지 비율, 512MB VRAM PCM 캐시, 셰이더 내 스테레오 믹싱, 무깜빡임 타일 전환 및 디스크 VkPipelineCache 적용.","Tonemap 1.2.0 — Aurora-Raumspektrogramm, Phasenleiste, A-B-Auswahlanalyse & flackerfreie GPU:
+• Aurora-Raumspektrogramm: 2D-Ansicht per Klick auf L–C–R × Frequenz umschalten — mit Frequenz-Regenbogen oder L/C/R-Pan-Färbung, 3 Nachleucht-Stufen und geisterfreiem 240-Hz-Trail.
 • Phasenkorrelationsleiste & Bandpass-Vektorskop: 8-px-φ-Leiste am 2D-Schnitt sowie Echtzeit-Phasenanalyse für Alt+Ziehen-Frequenzbänder.
-• A-B-Auswahlanalyse & Vulkan-Upgrade: Lokale LUFS/True Peak/5-Band-Energieverteilung, 512-MB-VRAM-PCM-Cache mit In-Shader-Mixing, schwarzbildfreier Kachelwechsel und persistenter VkPipelineCache.","Tonemap 1.2.0 — Spectrogramme spatial Nebula, bande φ, analyse A-B et GPU sans écran noir :
-• Spectrogramme spatial Nebula : Basculez le panneau 2D en ruban spatial L–C–R × Fréquence avec coloration Arc-en-ciel ou Pan L/C/R, 3 vitesses de persistance et rendu 240 Hz sans rémanence.
+• A-B-Auswahlanalyse & Vulkan-Upgrade: Lokale LUFS/True Peak/5-Band-Energieverteilung, 512-MB-VRAM-PCM-Cache mit In-Shader-Mixing, schwarzbildfreier Kachelwechsel und persistenter VkPipelineCache.","Tonemap 1.2.0 — Spectrogramme spatial Aurora, bande φ, analyse A-B et GPU sans écran noir :
+• Spectrogramme spatial Aurora : Basculez le panneau 2D en ruban spatial L–C–R × Fréquence avec coloration Arc-en-ciel ou Pan L/C/R, 3 vitesses de persistance et rendu 240 Hz sans rémanence.
 • Bande de corrélation φ et vecteurscope passe-bande : Bande φ alignée au pixel et suivi en temps réel des bandes isolées via Alt+Glisser.
-• Analyse locale A-B et pipeline Vulkan : LUFS/True Peak/énergie 5 bandes sur la sélection, cache PCM VRAM 512 Mo avec mixage shader, transition sans écran noir et VkPipelineCache sur disque.","Tonemap 1.2.0 — Espectrograma espacial Nebula, banda φ, análisis A-B y GPU sin pantallazos negros:
-• Espectrograma espacial Nebula: Alterna el panel 2D a una cinta espacial L–C–R × Frecuencia con color Arcoíris o Pan L/C/R, 3 niveles de estela y trazado 240 Hz sin fantasmas.
+• Analyse locale A-B et pipeline Vulkan : LUFS/True Peak/énergie 5 bandes sur la sélection, cache PCM VRAM 512 Mo avec mixage shader, transition sans écran noir et VkPipelineCache sur disque.","Tonemap 1.2.0 — Espectrograma espacial Aurora, banda φ, análisis A-B y GPU sin pantallazos negros:
+• Espectrograma espacial Aurora: Alterna el panel 2D a una cinta espacial L–C–R × Frecuencia con color Arcoíris o Pan L/C/R, 3 niveles de estela y trazado 240 Hz sin fantasmas.
 • Banda de correlación φ y vectorscopio pasa-banda: Banda φ alineada al píxel y análisis de fase en tiempo real sobre bandas aisladas con Alt+Arrastrar.
 • Análisis local A-B y motor Vulkan: LUFS/True Peak/energía en 5 bandas para selecciones, caché PCM VRAM de 512 MB con mezcla en shader, cambio sin pantalla negra y VkPipelineCache en disco."
 Title,4,文本,,Tonemap,Tonemap,Tonemap,Tonemap,Tonemap,Tonemap,Tonemap,Tonemap

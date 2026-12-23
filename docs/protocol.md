@@ -157,7 +157,7 @@ tonemap://rta/{docId}/{timeMs}?meterOnly=1
 
 Payload 格式（仅当 `flags & 0x02` 且 `bins > 0` 时紧随 Header 之后，按 `uint16` 线性量化 `[-160, +20] dBFS` 编码）：
 - **单声道**：1 条曲线 `midDb[bins]`；
-- **立体声（`flags & 0x01`）**：按顺序连续存储 4 条曲线：`midDb[bins]`、`sideDb[bins]`、`leftDb[bins]`、`rightDb[bins]`；若同时置位 `flags & 0x08`，紧随其后追加 `int8[bins]`（或量化 `uint8[bins]` → `[-1, +1]`）全频段局部交叉谱相关性数组 `corrSpectrum[bins]`，供 2D 断面右侧相位相关性色带与星云声场粒子弥散复用。
+- **立体声（`flags & 0x01`）**：按顺序连续存储 4 条曲线：`midDb[bins]`、`sideDb[bins]`、`leftDb[bins]`、`rightDb[bins]`；若同时置位 `flags & 0x08`，紧随其后追加 `int8[bins]`（或量化 `uint8[bins]` → `[-1, +1]`）全频段局部交叉谱相关性数组 `corrSpectrum[bins]`，供 2D 断面右侧相位相关性色带与极光声场粒子弥散复用。
 
 ---
 

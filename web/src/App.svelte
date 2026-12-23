@@ -91,8 +91,6 @@
   let showSliceLeft = $state(initialPrefs.showSliceLeft);
   let showSliceRight = $state(initialPrefs.showSliceRight);
   let showSlicePeakPin = $state(initialPrefs.showSlicePeakPin);
-  let showSliceCorrStrip = $state(initialPrefs.showSliceCorrStrip);
-  let showSliceSelAvg = $state(initialPrefs.showSliceSelAvg);
   let sliceLiveMode = $state<SliceLiveMode>(initialPrefs.sliceLiveMode);
   let sliceViewMode = $state<SliceViewMode>(initialPrefs.sliceViewMode);
   let nebulaColorMode = $state<NebulaColorMode>(initialPrefs.nebulaColorMode);
@@ -236,8 +234,6 @@
       showSliceLeft,
       showSliceRight,
       showSlicePeakPin,
-      showSliceCorrStrip,
-      showSliceSelAvg,
       sliceLiveMode,
       sliceViewMode,
       nebulaColorMode,
@@ -816,16 +812,6 @@
     renderer?.updateParams({ showSlicePeakPin });
   }
 
-  function toggleSliceCorrStrip(): void {
-    showSliceCorrStrip = !showSliceCorrStrip;
-    renderer?.updateParams({ showSliceCorrStrip });
-  }
-
-  function toggleSliceSelAvg(): void {
-    showSliceSelAvg = !showSliceSelAvg;
-    renderer?.updateParams({ showSliceSelAvg });
-  }
-
   function setSliceLiveMode(mode: SliceLiveMode): void {
     sliceLiveMode = mode;
     renderer?.updateParams({ sliceLiveMode: mode });
@@ -1172,8 +1158,8 @@
       showSliceLeft,
       showSliceRight,
       showSlicePeakPin,
-      showSliceCorrStrip,
-      showSliceSelAvg,
+      showSliceCorrStrip: true,
+      showSliceSelAvg: true,
       sliceLiveMode,
       sliceViewMode,
       nebulaColorMode,
@@ -1522,7 +1508,6 @@
 
   <SliceContextMenu
     bind:this={sliceContextMenu}
-    hasDoc={Boolean(activeDoc)}
     isStereo={(activeDoc?.channels ?? 0) >= 2}
     hasSide={Boolean(metrics?.sideSpectrumDb && metrics.sideSpectrumDb.length > 1)}
     hasLR={Boolean(
@@ -1540,13 +1525,9 @@
     showLeft={showSliceLeft}
     showRight={showSliceRight}
     showPeakPin={showSlicePeakPin}
-    showCorrStrip={showSliceCorrStrip}
-    showSelAvg={showSliceSelAvg}
-    tilt={sliceTilt}
     {nebulaColorMode}
     {nebulaDecay}
     {nebulaShowHalo}
-    frozen={sliceFrozen}
     onSetViewMode={setSliceViewMode}
     onSetLiveMode={setSliceLiveMode}
     onToggleEnvelope={toggleSliceEnvelope}
@@ -1556,13 +1537,9 @@
     onToggleLeft={toggleSliceLeft}
     onToggleRight={toggleSliceRight}
     onTogglePeakPin={toggleSlicePeakPin}
-    onToggleCorrStrip={toggleSliceCorrStrip}
-    onToggleSelAvg={toggleSliceSelAvg}
-    onSetTilt={setSliceTilt}
     onSetNebulaColorMode={setNebulaColorMode}
     onSetNebulaDecay={setNebulaDecay}
     onToggleNebulaShowHalo={toggleNebulaShowHalo}
-    onToggleFreeze={handleToggleSliceFreeze}
   />
 
   <StatusBar hasDoc={Boolean(activeDoc)} {crosshair} {liveMessage} {diag} {computeBackend} />
