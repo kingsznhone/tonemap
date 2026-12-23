@@ -1,6 +1,6 @@
 # Tonemap 后续规划备忘录（Roadmap & Backlog）
 
-本文档用于记录 Tonemap 在 **v1.1.5** 之后的潜在演进方向与功能想法。  
+本文档用于记录 Tonemap 在 **v1.2.0** 之后的潜在演进方向与功能想法。  
 **说明**：以下条目均为候选规划与工程备忘，不承诺具体发布版本号或排期，未来将视实际使用需求、架构契合度与社区反馈按需筛选落地。
 
 ---
@@ -54,23 +54,20 @@
 - **翻页模式（Page Turn）**：放大浏览状态下，当播放头走至当前视口右边界时自动翻入下一页时间段。
 - **播放头居中卷轴模式（Centered Continuous Scroll）**：充分发挥 240fps WebGL2 瓦片引擎优势，让播放头固定在画面中央、频谱以 60–240 Hz 丝滑左移，带来超越传统 CPU 频谱软件的实时听音跟屏体验；用户手动拖拽或缩放时自动平滑脱钩，避免和手势打架。
 
-### 11. 声像模式专属 2D 分频声像分布图（Stereo Pan 2D Profile）
-- 当主视图切换至 `Stereo Pan`（声像着色模式）时，可选将右侧 2D 断面切换为**中轴对称的 L–C–R 分频声像分布图**（纵轴频率、横轴以中心竖线为 C，实时左右摆动呈现各频段的声场偏移与宽度，类似分频立体声像仪），把频谱中的三维声像信息二维可视化。
-
-### 12. 状态栏左下角交互式控件实时说明（Status Bar Hover Guide）
+### 11. 状态栏左下角交互式控件实时说明（Status Bar Hover Guide）
 - 将底部状态栏左侧的空闲提示区复用为按钮/开关悬停时的即时单行说明书（多语言同步），方便新手零学习成本探索快捷键与专业参数。
 
 ---
 
 ## 三、实时监听与跨平台桌面端
 
-### 13. 实时系统音频回环监听（纯软件 Loopback，零硬件依赖）
+### 12. 实时系统音频回环监听（纯软件 Loopback，零硬件依赖）
 - 基于 `miniaudio` 的 Windows 系统回环捕获（直接抓取本机播放器的系统混音输出，无需任何外置声卡或硬件），无需先下载/导出文件即可将 Tonemap 当作实时滚动频谱仪 + 2D RTA + 目标斜率仪 + 矢量示波器，用来顺手看网页、流媒体或本地播放器的实时频谱。
 
-### 14. macOS 原生桌面宿主
+### 13. macOS 原生桌面宿主
 - 新增 `host/macos/`（`WKWebView` + 自定义 `WKURLSchemeHandler` + CoreAudio），复用 `core/` 与 `web/`，结合 MoltenVK 或原生 Metal Compute 实现硬件加速，提供 Universal `.app` / `.dmg` 安装包。
 
-### 15. Linux 原生桌面宿主
+### 14. Linux 原生桌面宿主
 - 新增 `host/linux/`（`WebKitGTK` + 自定义 URI Scheme + ALSA/PulseAudio/PipeWire），原生对接 Vulkan Compute 驱动，提供 `AppImage` / `.deb` / Flatpak 发行包（Linux x64 独立 CLI 已先行发布）。
 
 ---

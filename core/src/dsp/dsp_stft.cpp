@@ -102,7 +102,8 @@ std::optional<RenderedTile> compute_tile_stft(
     uint32_t sub_frames = 1;
     if (step_samples > 2 * hop_min) {
         const int64_t ratio = step_samples / std::max<int64_t>(hop_min, static_cast<int64_t>(win_len / 2));
-        sub_frames = static_cast<uint32_t>(std::clamp<int64_t>(ratio, 2, 6));
+        const int64_t max_subs = (fft_size >= 16384u && step_samples > static_cast<int64_t>(sr / 20u)) ? 2 : 6;
+        sub_frames = static_cast<uint32_t>(std::clamp<int64_t>(ratio, 2, max_subs));
     }
 
     // Batch-read all PCM samples when the tile span fits comfortably in <= 16 MB;

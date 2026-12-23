@@ -7,12 +7,25 @@ layout(push_constant) uniform Params {
     uint fftSize;
     uint pcmLen;
     uint centerBase;
+    uint pcmMode;
 } pc;
 
 layout(std430, binding = 0) readonly buffer PcmBuf { float pcm[]; };
 layout(std430, binding = 1) readonly buffer WinBuf { float win[]; };
 layout(std430, binding = 2) readonly buffer StartBuf { int starts[]; };
 layout(std430, binding = 3) writeonly buffer OutBuf { float outFft[]; };
+
+float readSample(int sampleIdx) {
+    if (sampleIdx < 0 || uint(sampleIdx) >= pc.pcmLen) return 0.0;
+    uint u = uint(sampleIdx);
+    if (pc.pcmMode == 0u) return pcm[u];
+    uint base = u * 2u;
+    if (pc.pcmMode == 1u) return pcm[base];
+    if (pc.pcmMode == 2u) return pcm[base + 1u];
+    float l = pcm[base];
+    float r = pcm[base + 1u];
+    return (pc.pcmMode == 4u) ? (0.5 * (l - r)) : (0.5 * (l + r));
+}
 
 void main() {
     uint idx = gl_GlobalInvocationID.x;
@@ -28,6 +41,5 @@ void main() {
     }
 
     int sampleIdx = starts[pc.centerBase + f] + int(i);
-    float s = (sampleIdx >= 0 && uint(sampleIdx) < pc.pcmLen) ? pcm[sampleIdx] : 0.0;
-    outFft[outIdx] = s * win[i];
+    outFft[outIdx] = readSample(sampleIdx) * win[i];
 }

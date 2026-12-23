@@ -213,6 +213,44 @@ struct AudioMetrics {
     AudioAuthenticity authenticity{};
 };
 
+/// Local acoustic analysis computed over an A-B time selection (and optional frequency band).
+struct SelectionMetrics {
+    std::string doc_id;
+    double start_sec = 0.0;
+    double end_sec = 0.0;
+    double duration_sec = 0.0;
+    uint32_t sample_rate = 0;
+    uint32_t channels = 0;
+
+    // Full-band time-selection loudness & dynamics
+    double integrated_lufs = -70.0;
+    double true_peak_dbfs = -160.0;
+    double sample_peak_dbfs = -160.0;
+    double rms_dbfs = -160.0;
+    double crest_db = 0.0;
+    uint64_t clipped_samples = 0;
+
+    // 5-band Parseval energy distribution: [Sub 20-60, Bass 60-250, Mid 250-2k, High 2k-8k, Air 8k-20k]
+    std::array<double, 5> band_energy_pct{};
+    std::array<double, 5> band_energy_db{{-160.0, -160.0, -160.0, -160.0, -160.0}};
+
+    // Optional bandpass box metrics when a frequency band [bp_low_hz, bp_high_hz] is active
+    bool has_freq_band = false;
+    double bp_low_hz = 0.0;
+    double bp_high_hz = 0.0;
+    double band_energy_pct_box = 0.0;
+    double band_lufs = -70.0;
+    double band_true_peak_dbfs = -160.0;
+    double band_rms_dbfs = -160.0;
+
+    // Selection RMS power-averaged spectrum curves (linear 0..Nyquist grid matching RTA)
+    double nyquist_hz = 0.0;
+    std::vector<float> avg_spectrum_db;
+    std::vector<float> side_spectrum_db;
+    std::vector<float> left_spectrum_db;
+    std::vector<float> right_spectrum_db;
+};
+
 struct PlaybackClockAnchor {
     std::string doc_id;
     bool playing = false;
@@ -281,10 +319,10 @@ struct TileHeader {
 }
 
 /// Zoom-span and sample-rate adaptive nominal STFT window size:
-///   < 0.75 s -> /4 | 0.75..3.0 s -> /2 | 3.0..20.0 s -> 1x | > 20.0 s -> *2
-/// Combined with bias (Transient: /2, Balanced: 1x, Frequency: *2), clamped to [128, 32768].
-/// Converging default zoom shrink to /4 preserves harmonic clarity on close vocal/pitch zoom
-/// while still delivering ~10-21 ms kick/transient sharpness (or /8 via Transient bias).
+///   < 3.0 s -> /2 | 3.0..20.0 s -> 1x | > 20.0 s -> *2
+/// Combined with bias (Transient: /2 -> /4 at close zoom ~21 ms, Balanced: 1x -> /2 ~43 ms, Frequency: *2),
+/// clamped to [128, 32768]. Keeping Balanced close-zoom floored at /2 prevents abrupt harmonic coarsening
+/// and low-frequency beat ripples at deepest LODs while preserving crisp /4 transient zoom under Transient bias.
 [[nodiscard]] inline uint32_t adaptive_stft_window_size(
     uint32_t sample_rate,
     double visible_span_sec,
@@ -292,9 +330,7 @@ struct TileHeader {
     uint64_t ws = default_stft_window_size(sample_rate);
     int shift = 0;
 
-    if (visible_span_sec < 0.75) {
-        shift -= 2;
-    } else if (visible_span_sec < 3.00) {
+    if (visible_span_sec < 3.00) {
         shift -= 1;
     } else if (visible_span_sec > 20.0) {
         shift += 1;

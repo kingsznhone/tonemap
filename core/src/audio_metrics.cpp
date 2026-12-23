@@ -1,4 +1,5 @@
 #include "tonemap/audio_metrics.hpp"
+#include "tonemap/biquad.hpp"
 #include "tonemap/dsp.hpp"
 #include "dsp/dsp_internal.hpp"
 
@@ -970,6 +971,402 @@ std::optional<AudioMetrics> compute_audio_metrics(
     }
 
     return m;
+}
+
+namespace {
+
+double compute_bs1770_lufs_from_subblocks(
+    const std::vector<double>& sub_block_mean_sq,
+    double total_kw_weighted_energy,
+    uint64_t total_frames) noexcept {
+    if (sub_block_mean_sq.size() >= 4u) {
+        std::vector<double> block_z;
+        block_z.reserve(sub_block_mean_sq.size() - 3u);
+        for (size_t i = 0; i + 3u < sub_block_mean_sq.size(); ++i) {
+            const double z = 0.25 * (
+                sub_block_mean_sq[i] +
+                sub_block_mean_sq[i + 1u] +
+                sub_block_mean_sq[i + 2u] +
+                sub_block_mean_sq[i + 3u]);
+            const double lufs = -0.691 + 10.0 * std::log10(std::max(z, 1e-12));
+            if (lufs > -70.0) {
+                block_z.push_back(z);
+            }
+        }
+        if (!block_z.empty()) {
+            const double mean_z1 =
+                std::accumulate(block_z.begin(), block_z.end(), 0.0) / static_cast<double>(block_z.size());
+            const double rel_thresh = -0.691 + 10.0 * std::log10(std::max(mean_z1, 1e-12)) - 10.0;
+            double sum_z2 = 0.0;
+            size_t count_z2 = 0;
+            for (double z : block_z) {
+                const double lufs = -0.691 + 10.0 * std::log10(std::max(z, 1e-12));
+                if (lufs > rel_thresh) {
+                    sum_z2 += z;
+                    ++count_z2;
+                }
+            }
+            if (count_z2 > 0) {
+                return -0.691 + 10.0 * std::log10(std::max(sum_z2 / static_cast<double>(count_z2), 1e-12));
+            }
+        }
+    }
+    // Short snippet fallback (< 400 ms or below gate): ungated K-weighted RMS loudness
+    if (total_frames > 0u && total_kw_weighted_energy > 0.0) {
+        const double mean_z = total_kw_weighted_energy / static_cast<double>(total_frames);
+        return std::max(-70.0, -0.691 + 10.0 * std::log10(std::max(mean_z, 1e-12)));
+    }
+    return -70.0;
+}
+
+}  // namespace
+
+std::optional<SelectionMetrics> compute_selection_metrics(
+    AudioDecoder& decoder,
+    const std::string& doc_id,
+    double start_sec,
+    double end_sec,
+    double bp_low_hz,
+    double bp_high_hz,
+    uint32_t bp_slope_db) {
+    const uint32_t sr = decoder.sample_rate();
+    const uint32_t raw_ch = decoder.channels();
+    if (sr == 0u || raw_ch == 0u) return std::nullopt;
+
+    const bool is_stereo = raw_ch >= 2u;
+    const uint32_t eff_ch = is_stereo ? 2u : 1u;
+    const int64_t total_samples = decoder.total_samples();
+    if (total_samples <= 0) return std::nullopt;
+
+    const double t0 = std::min(start_sec, end_sec);
+    const double t1 = std::max(start_sec, end_sec);
+    const int64_t s0 = std::clamp<int64_t>(
+        static_cast<int64_t>(std::llround(t0 * static_cast<double>(sr))), 0, total_samples);
+    const int64_t s1 = std::clamp<int64_t>(
+        static_cast<int64_t>(std::llround(t1 * static_cast<double>(sr))), 0, total_samples);
+    if (s1 <= s0) return std::nullopt;
+
+    const uint64_t sel_frames = static_cast<uint64_t>(s1 - s0);
+    const double nyquist = 0.5 * static_cast<double>(sr);
+    const bool has_bp = (bp_high_hz > 1.0 && bp_high_hz > bp_low_hz + 1.0);
+    const double eff_bp_lo = std::clamp(bp_low_hz, 0.0, nyquist);
+    const double eff_bp_hi = std::clamp(bp_high_hz, eff_bp_lo, nyquist);
+
+    // Optional Butterworth bandpass filter with steady-state preroll before s0
+    StereoBandpassFilter bp_filter{};
+    if (has_bp) {
+        bp_filter.configure(static_cast<double>(sr), std::max(10.0, eff_bp_lo), eff_bp_hi, bp_slope_db, true);
+        const double preroll_sec = std::clamp(3.0 / std::max(20.0, eff_bp_lo), 0.02, 0.20);
+        const int64_t preroll_frames = std::min<int64_t>(
+            s0, std::min<int64_t>(32768, static_cast<int64_t>(std::llround(preroll_sec * static_cast<double>(sr)))));
+        if (preroll_frames > 0) {
+            std::vector<float> pre(static_cast<size_t>(preroll_frames) * 2u, 0.0f);
+            const size_t got = decoder.read_stereo_interleaved(
+                s0 - preroll_frames, static_cast<size_t>(preroll_frames), pre.data());
+            for (size_t i = 0; i < got; ++i) {
+                float l = pre[i * 2u];
+                float r = pre[i * 2u + 1u];
+                bp_filter.process_frame(l, r);
+            }
+        }
+    }
+
+    // Pass 1: Streaming time-domain LUFS, 8x True Peak, Sample Peak, RMS, Clips (+ optional BP loudness/TP)
+    const uint32_t sub_block_len = std::max(1u, sr / 10u);  // 100 ms sub-blocks
+    std::array<Biquad, 2> shelf{make_k_weight_shelf(sr), make_k_weight_shelf(sr)};
+    std::array<Biquad, 2> hp{make_k_weight_highpass(sr), make_k_weight_highpass(sr)};
+    std::array<double, 2> sub_energy{0.0, 0.0};
+    uint32_t sub_count = 0u;
+    std::vector<double> sub_block_mean_sq;
+    sub_block_mean_sq.reserve(static_cast<size_t>(sel_frames / sub_block_len) + 2u);
+    double total_kw_energy = 0.0;
+
+    TruePeakDetector tp(eff_ch);
+    float sample_peak = 0.0f;
+    double sum_sq = 0.0;
+    uint64_t clipped_samples = 0u;
+
+    std::array<Biquad, 2> bp_shelf{make_k_weight_shelf(sr), make_k_weight_shelf(sr)};
+    std::array<Biquad, 2> bp_hp{make_k_weight_highpass(sr), make_k_weight_highpass(sr)};
+    std::array<double, 2> bp_sub_energy{0.0, 0.0};
+    uint32_t bp_sub_count = 0u;
+    std::vector<double> bp_sub_block_mean_sq;
+    if (has_bp) {
+        bp_sub_block_mean_sq.reserve(static_cast<size_t>(sel_frames / sub_block_len) + 2u);
+    }
+    double bp_total_kw_energy = 0.0;
+    TruePeakDetector bp_tp(eff_ch);
+    double bp_sum_sq = 0.0;
+
+    constexpr size_t kChunkFrames = 65536u;
+    std::vector<float> buf(kChunkFrames * 2u, 0.0f);
+    uint64_t frames_done = 0u;
+    while (frames_done < sel_frames) {
+        const size_t req = static_cast<size_t>(std::min<uint64_t>(kChunkFrames, sel_frames - frames_done));
+        const size_t got = decoder.read_stereo_interleaved(s0 + static_cast<int64_t>(frames_done), req, buf.data());
+        if (got == 0u) break;
+
+        for (size_t i = 0; i < got; ++i) {
+            const float l = buf[i * 2u];
+            const float r = buf[i * 2u + 1u];
+
+            // Channel 0
+            {
+                const float al = std::abs(l);
+                if (al > sample_peak) sample_peak = al;
+                if (al >= 0.9999f) ++clipped_samples;
+                sum_sq += static_cast<double>(l) * static_cast<double>(l);
+                tp.push(0u, l);
+                const double kw = hp[0].process(shelf[0].process(static_cast<double>(l)));
+                const double kw2 = kw * kw;
+                sub_energy[0] += kw2;
+                total_kw_energy += kw2;
+            }
+            // Channel 1 (stereo only)
+            if (is_stereo) {
+                const float ar = std::abs(r);
+                if (ar > sample_peak) sample_peak = ar;
+                if (ar >= 0.9999f) ++clipped_samples;
+                sum_sq += static_cast<double>(r) * static_cast<double>(r);
+                tp.push(1u, r);
+                const double kw = hp[1].process(shelf[1].process(static_cast<double>(r)));
+                const double kw2 = kw * kw;
+                sub_energy[1] += kw2;
+                total_kw_energy += kw2;
+            }
+
+            ++sub_count;
+            if (sub_count >= sub_block_len) {
+                const double inv_sc = 1.0 / static_cast<double>(sub_count);
+                const double ws = (sub_energy[0] + (is_stereo ? sub_energy[1] : 0.0)) * inv_sc;
+                sub_block_mean_sq.push_back(ws);
+                sub_energy[0] = 0.0;
+                sub_energy[1] = 0.0;
+                sub_count = 0u;
+            }
+
+            if (has_bp) {
+                float bl = l;
+                float br = r;
+                bp_filter.process_frame(bl, br);
+                bp_sum_sq += static_cast<double>(bl) * static_cast<double>(bl);
+                bp_tp.push(0u, bl);
+                const double bkw0 = bp_hp[0].process(bp_shelf[0].process(static_cast<double>(bl)));
+                const double bkw0_2 = bkw0 * bkw0;
+                bp_sub_energy[0] += bkw0_2;
+                bp_total_kw_energy += bkw0_2;
+                if (is_stereo) {
+                    bp_sum_sq += static_cast<double>(br) * static_cast<double>(br);
+                    bp_tp.push(1u, br);
+                    const double bkw1 = bp_hp[1].process(bp_shelf[1].process(static_cast<double>(br)));
+                    const double bkw1_2 = bkw1 * bkw1;
+                    bp_sub_energy[1] += bkw1_2;
+                    bp_total_kw_energy += bkw1_2;
+                }
+                ++bp_sub_count;
+                if (bp_sub_count >= sub_block_len) {
+                    const double inv_sc = 1.0 / static_cast<double>(bp_sub_count);
+                    const double ws = (bp_sub_energy[0] + (is_stereo ? bp_sub_energy[1] : 0.0)) * inv_sc;
+                    bp_sub_block_mean_sq.push_back(ws);
+                    bp_sub_energy[0] = 0.0;
+                    bp_sub_energy[1] = 0.0;
+                    bp_sub_count = 0u;
+                }
+            }
+        }
+        frames_done += got;
+    }
+
+    if (frames_done == 0u) return std::nullopt;
+    tp.flush();
+    if (has_bp) bp_tp.flush();
+
+    SelectionMetrics out{};
+    out.doc_id = doc_id;
+    out.start_sec = static_cast<double>(s0) / static_cast<double>(sr);
+    out.end_sec = static_cast<double>(s0 + static_cast<int64_t>(frames_done)) / static_cast<double>(sr);
+    out.duration_sec = static_cast<double>(frames_done) / static_cast<double>(sr);
+    out.sample_rate = sr;
+    out.channels = raw_ch;
+    out.nyquist_hz = nyquist;
+
+    out.integrated_lufs = compute_bs1770_lufs_from_subblocks(sub_block_mean_sq, total_kw_energy, frames_done);
+    out.true_peak_dbfs = 20.0 * std::log10(std::max<double>(tp.max_peak, 1e-8));
+    out.sample_peak_dbfs = 20.0 * std::log10(std::max<double>(sample_peak, 1e-8));
+    const double rms_lin = std::sqrt(sum_sq / static_cast<double>(frames_done * eff_ch));
+    out.rms_dbfs = 20.0 * std::log10(std::max(rms_lin, 1e-8));
+    out.crest_db = std::max(0.0, out.sample_peak_dbfs - out.rms_dbfs);
+    out.clipped_samples = clipped_samples;
+
+    if (has_bp) {
+        out.has_freq_band = true;
+        out.bp_low_hz = eff_bp_lo;
+        out.bp_high_hz = eff_bp_hi;
+        out.band_lufs = compute_bs1770_lufs_from_subblocks(bp_sub_block_mean_sq, bp_total_kw_energy, frames_done);
+        out.band_true_peak_dbfs = 20.0 * std::log10(std::max<double>(bp_tp.max_peak, 1e-8));
+        const double bp_rms_lin = std::sqrt(bp_sum_sq / static_cast<double>(frames_done * eff_ch));
+        out.band_rms_dbfs = 20.0 * std::log10(std::max(bp_rms_lin, 1e-8));
+    }
+
+    // Pass 2: RMS power-averaged spectrum (up to 256 uniformly spaced windows) & Parseval 5-band energy
+    const uint32_t fft_size = (sr > 96000u) ? 8192u : 4096u;
+    const uint32_t bins = fft_size / 2u + 1u;
+    const auto win = dsp::make_window(WindowFunction::Hann, fft_size, 8.6f);
+    const double inv_gc = 1.0 / std::max<double>(win.coherent_gain, 1e-12);
+    const double inv_gc_sq = inv_gc * inv_gc;
+    const double inv_gc_two_sq = 4.0 * inv_gc_sq;
+    double sum_w2 = 0.0;
+    for (float w : win.weights) {
+        sum_w2 += static_cast<double>(w) * static_cast<double>(w);
+    }
+    const double parseval_scale = 1.0 / std::max(1e-12, static_cast<double>(fft_size) * sum_w2);
+
+    fftwf_plan plan = dsp::detail::FftPlanCache::instance().get_r2c(fft_size);
+    auto& fft_bufs = dsp::detail::thread_fft_buffers();
+    fft_bufs.ensure(fft_size);
+    std::vector<std::array<float, 2>> fft_l(bins);
+    std::vector<float> win_pcm(static_cast<size_t>(fft_size) * 2u, 0.0f);
+
+    std::vector<double> mid_pow_acc(bins, 0.0);
+    std::vector<double> side_pow_acc(is_stereo ? bins : 0u, 0.0);
+    std::vector<double> left_pow_acc(is_stereo ? bins : 0u, 0.0);
+    std::vector<double> right_pow_acc(is_stereo ? bins : 0u, 0.0);
+    std::vector<double> total_parseval_acc(bins, 0.0);
+
+    constexpr size_t kMaxSpecFrames = 256u;
+    size_t n_frames = 1u;
+    if (frames_done > fft_size) {
+        const uint64_t hop = fft_size / 2u;
+        const uint64_t natural = 1u + (frames_done - fft_size) / hop;
+        n_frames = static_cast<size_t>(std::min<uint64_t>(natural, kMaxSpecFrames));
+    }
+
+    auto run_r2c = [&](size_t ch_stride_offset, size_t valid_samples) {
+        const size_t copy_n = std::min<size_t>(valid_samples, fft_size);
+        for (size_t k = 0; k < copy_n; ++k) {
+            fft_bufs.in[k] = win_pcm[k * 2u + ch_stride_offset] * win.weights[k];
+        }
+        if (copy_n < fft_size) {
+            std::memset(fft_bufs.in + copy_n, 0, (fft_size - copy_n) * sizeof(float));
+        }
+        fftwf_execute_dft_r2c(plan, fft_bufs.in, fft_bufs.out);
+    };
+
+    size_t valid_frames = 0u;
+    for (size_t f = 0; f < n_frames; ++f) {
+        int64_t frame_pos = s0;
+        if (n_frames > 1u && frames_done > fft_size) {
+            const double frac = static_cast<double>(f) / static_cast<double>(n_frames - 1u);
+            frame_pos = s0 + static_cast<int64_t>(std::llround(frac * static_cast<double>(frames_done - fft_size)));
+        }
+        const size_t req_len = static_cast<size_t>(std::min<uint64_t>(fft_size, frames_done));
+        const size_t got = decoder.read_stereo_interleaved(frame_pos, req_len, win_pcm.data());
+        if (got == 0u) continue;
+
+        if (is_stereo) {
+            run_r2c(0u, got);
+            std::memcpy(fft_l.data(), fft_bufs.out, static_cast<size_t>(bins) * sizeof(std::array<float, 2>));
+            run_r2c(1u, got);
+            for (uint32_t k = 0; k < bins; ++k) {
+                const double sc_sq = (k == 0u || k + 1u == bins) ? inv_gc_sq : inv_gc_two_sq;
+                const double p_wt = ((k == 0u || k + 1u == bins) ? 1.0 : 2.0) * parseval_scale;
+                const double l_re = static_cast<double>(fft_l[k][0]);
+                const double l_im = static_cast<double>(fft_l[k][1]);
+                const double r_re = static_cast<double>(fft_bufs.out[k][0]);
+                const double r_im = static_cast<double>(fft_bufs.out[k][1]);
+                const double m_re = 0.5 * (l_re + r_re);
+                const double m_im = 0.5 * (l_im + r_im);
+                const double s_re = 0.5 * (l_re - r_re);
+                const double s_im = 0.5 * (l_im - r_im);
+
+                const double p_l = l_re * l_re + l_im * l_im;
+                const double p_r = r_re * r_re + r_im * r_im;
+                const double p_m = m_re * m_re + m_im * m_im;
+                const double p_s = s_re * s_re + s_im * s_im;
+
+                mid_pow_acc[k] += p_m * sc_sq;
+                side_pow_acc[k] += p_s * sc_sq;
+                left_pow_acc[k] += p_l * sc_sq;
+                right_pow_acc[k] += p_r * sc_sq;
+                total_parseval_acc[k] += 0.5 * (p_l + p_r) * p_wt;
+            }
+        } else {
+            run_r2c(0u, got);
+            for (uint32_t k = 0; k < bins; ++k) {
+                const double sc_sq = (k == 0u || k + 1u == bins) ? inv_gc_sq : inv_gc_two_sq;
+                const double p_wt = ((k == 0u || k + 1u == bins) ? 1.0 : 2.0) * parseval_scale;
+                const double re = static_cast<double>(fft_bufs.out[k][0]);
+                const double im = static_cast<double>(fft_bufs.out[k][1]);
+                const double p = re * re + im * im;
+                mid_pow_acc[k] += p * sc_sq;
+                total_parseval_acc[k] += p * p_wt;
+            }
+        }
+        ++valid_frames;
+    }
+
+    out.avg_spectrum_db.resize(bins, kDbMin);
+    if (is_stereo) {
+        out.side_spectrum_db.resize(bins, kDbMin);
+        out.left_spectrum_db.resize(bins, kDbMin);
+        out.right_spectrum_db.resize(bins, kDbMin);
+    }
+
+    if (valid_frames > 0u) {
+        const double inv_f = 1.0 / static_cast<double>(valid_frames);
+        const double bin_hz = static_cast<double>(sr) / static_cast<double>(fft_size);
+        constexpr double kMinPow = 1e-16;
+
+        std::array<double, 5> band_pow{};
+        double total_spec_pow = 0.0;
+        double box_pow = 0.0;
+
+        for (uint32_t k = 0; k < bins; ++k) {
+            out.avg_spectrum_db[k] = static_cast<float>(
+                10.0 * std::log10(std::max(mid_pow_acc[k] * inv_f, kMinPow)));
+            if (is_stereo) {
+                out.side_spectrum_db[k] = static_cast<float>(
+                    10.0 * std::log10(std::max(side_pow_acc[k] * inv_f, kMinPow)));
+                out.left_spectrum_db[k] = static_cast<float>(
+                    10.0 * std::log10(std::max(left_pow_acc[k] * inv_f, kMinPow)));
+                out.right_spectrum_db[k] = static_cast<float>(
+                    10.0 * std::log10(std::max(right_pow_acc[k] * inv_f, kMinPow)));
+            }
+
+            if (k == 0u) continue;  // exclude DC offset from acoustic energy shares
+            const double hz = static_cast<double>(k) * bin_hz;
+            const double p_bin = total_parseval_acc[k] * inv_f;
+            total_spec_pow += p_bin;
+
+            if (hz >= 20.0 && hz < 60.0) band_pow[0] += p_bin;
+            else if (hz >= 60.0 && hz < 250.0) band_pow[1] += p_bin;
+            else if (hz >= 250.0 && hz < 2000.0) band_pow[2] += p_bin;
+            else if (hz >= 2000.0 && hz < 8000.0) band_pow[3] += p_bin;
+            else if (hz >= 8000.0 && hz <= 20000.0) band_pow[4] += p_bin;
+
+            if (has_bp && hz >= eff_bp_lo && hz <= eff_bp_hi) {
+                box_pow += p_bin;
+            }
+        }
+
+        const double five_band_sum =
+            band_pow[0] + band_pow[1] + band_pow[2] + band_pow[3] + band_pow[4];
+        for (size_t b = 0; b < 5u; ++b) {
+            out.band_energy_pct[b] = (five_band_sum > 1e-16)
+                ? (100.0 * band_pow[b] / five_band_sum)
+                : 0.0;
+            out.band_energy_db[b] = (band_pow[b] > 1e-16)
+                ? (10.0 * std::log10(band_pow[b]))
+                : -160.0;
+        }
+        if (has_bp) {
+            out.band_energy_pct_box = (total_spec_pow > 1e-16)
+                ? std::clamp(100.0 * box_pow / total_spec_pow, 0.0, 100.0)
+                : 0.0;
+        }
+    }
+
+    return out;
 }
 
 }  // namespace tonemap

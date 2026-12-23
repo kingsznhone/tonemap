@@ -27,9 +27,11 @@
 | `playback.pause` | `{ docId: string }` | `PlaybackClockAnchor` |
 | `playback.seek` | `{ docId: string, timeSec: number }` | `PlaybackClockAnchor` |
 | `playback.setLoopEnabled` | `{ docId: string, enabled: boolean }` | `{ ok: boolean }` |
+| `playback.setSelectionRange` | `{ docId: string, startSec: number, endSec: number }`（原子更新选区循环边界，区内无缝零爆音） | `PlaybackClockAnchor` |
 | `playback.setBandpass` | `{ docId: string, enabled: boolean, lowHz: number, highHz: number, slopeDb?: 12 \| 24 \| 48 }`（默认 `24`） | `{ ok: boolean }` |
 | `playback.setChannelMode` | `{ channelMode: ChannelMode }` | `{ ok: boolean }` |
-| `playback.setVolume` | `{ gain: number }`（UI 范围 `0.0 .. 1.5`，C++ 钳位至 `0.0 .. 2.0`） | `{ ok: boolean }` |
+| `playback.setVolume` | `{ gain: number }`（UI 范围 `0.0 .. 2.0` / `200% (+6 dB)`，C++ 钳位至 `0.0 .. 2.0`） | `{ ok: boolean }` |
+| `selection.analyze` | `{ docId: string, startSec: number, endSec: number, bpLowHz?: number, bpHighHz?: number, bpSlopeDb?: 12 \| 24 \| 48 }` | `SelectionMetrics`（局部 LUFS/TP/RMS/Crest/Clips、5 频段能量占比、带通局部指标与选区平均频谱曲线） |
 | `export.png` | `{ defaultName: string, base64OrBlobPath: string }` | `{ savedPath: string }` |
 
 > 注：`StreamInfo` 包含 `index, codec, sampleRate, channels, bitDepth, bitrate, language, title`；`LodInfo` 包含 `lod, tileWidth, tileHeight, numTiles, totalColumns, stepSec, windowSize, freqAxis ("linear" | "log" | "mel"), freqMinHz, freqMaxHz`；`PlaybackClockAnchor` 包含 `docId, playing, audioTimeSec, hostMonoMs, playbackRate`。
@@ -112,8 +114,9 @@ Payload 格式：
 请求 URI：
 ```text
 tonemap://scope/{docId}/{timeMs}
+tonemap://scope/{docId}/{timeMs}?bpLo={lowHz}&bpHi={highHz}&bpSlope={12|24|48}
 ```
-若采样窗口为空返回 `404 Not Found`；有效窗口返回固定 16 字节 Header + 立体声采样对：
+当附带 `bpLo` / `bpHi` / `bpSlope` 时，后端自动按 `~3 / fc` 预热稳态并施加与播放引擎同源的 Butterworth 立体声带通滤波器后再返回隔离频段的相位波形、相关度与声像平衡。若采样窗口为空返回 `404 Not Found`；有效窗口返回固定 16 字节 Header + 立体声采样对：
 - `0..3`: `"TMS1"`
 - `4..7`: `uint32 count`（约 `25 ms` 窗口中的连续采样对，48 kHz 为 `1200` 对，96 kHz 为 `2400` 对，上限 `16384` 对，文件结尾可能更少）
 - `8..11`: `float32 correlation`（窗口内的归一化 L/R 互相关 `ΣLR / √(ΣL²ΣR²)`，范围 `-1.0 .. +1.0`，未去除直流均值）
@@ -138,7 +141,7 @@ tonemap://rta/{docId}/{timeMs}?meterOnly=1
 | 偏移 | 类型 | 字段 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `0..3` | `char[4]` | `magic` | `"TMR1"` |
-| `4..7` | `uint32` | `flags` | 位掩码：`kRtaFlagStereo = 0x01`（立体声）、`kRtaFlagHasSpectrum = 0x02`（含频谱载荷）、`kRtaFlagHasSideMeter = 0x04`（Header 扩展至 56 字节，含 `peakS` / `rmsS`） |
+| `4..7` | `uint32` | `flags` | 位掩码：`kRtaFlagStereo = 0x01`（立体声）、`kRtaFlagHasSpectrum = 0x02`（含频谱载荷）、`kRtaFlagHasSideMeter = 0x04`（Header 扩展至 56 字节，含 `peakS` / `rmsS`）、`kRtaFlagHasCorrSpectrum = 0x08`（立体声频谱尾部追加逐频点相关性曲线） |
 | `8..11` | `uint32` | `bins` | 每条频谱曲线的 Bin 数（`meterOnly=1` 时为 `0`；全谱模式 `sr ≤ 96 kHz` 为 `2049`、`sr > 96 kHz` 为 `4097`） |
 | `12..15` | `float32` | `nyquist_hz` | 奈奎斯特频率 `sr / 2` |
 | `16..19` | `float32` | `peakL` | 居中 ~25 ms 窗口左声道线性峰值 |
@@ -154,7 +157,7 @@ tonemap://rta/{docId}/{timeMs}?meterOnly=1
 
 Payload 格式（仅当 `flags & 0x02` 且 `bins > 0` 时紧随 Header 之后，按 `uint16` 线性量化 `[-160, +20] dBFS` 编码）：
 - **单声道**：1 条曲线 `midDb[bins]`；
-- **立体声（`flags & 0x01`）**：按顺序连续存储 4 条曲线：`midDb[bins]`、`sideDb[bins]`、`leftDb[bins]`、`rightDb[bins]`。
+- **立体声（`flags & 0x01`）**：按顺序连续存储 4 条曲线：`midDb[bins]`、`sideDb[bins]`、`leftDb[bins]`、`rightDb[bins]`；若同时置位 `flags & 0x08`，紧随其后追加 `int8[bins]`（或量化 `uint8[bins]` → `[-1, +1]`）全频段局部交叉谱相关性数组 `corrSpectrum[bins]`，供 2D 断面右侧相位相关性色带与星云声场粒子弥散复用。
 
 ---
 

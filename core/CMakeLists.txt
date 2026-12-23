@@ -35,6 +35,7 @@ if(TONEMAP_ENABLE_VULKAN)
         "${VK_SHADER_DIR}/decimate2.comp"
         "${VK_SHADER_DIR}/morlet_window.comp"
         "${VK_SHADER_DIR}/morlet_eval.comp"
+        "${VK_SHADER_DIR}/pcm_mix_slice.comp"
     )
     add_custom_command(
         OUTPUT "${EMBEDDED_VK_SHADERS_CPP}"

@@ -1,8 +1,10 @@
-import type { AudioMetrics, ChannelMode, StereoRtaFrame } from "../bridge/protocol";
+import type { AudioMetrics, ChannelMode, SelectionMetrics, StereoRtaFrame } from "../bridge/protocol";
 import type { PlotRect } from "./axis_drawing";
+import { type NebulaColorMode, type NebulaDecayMode, NebulaLayer } from "./slice_nebula";
 import {
   type SliceActiveCurveData,
   applyTiltDb,
+  drawBandpassHighlightOverlay,
   drawCorrelationStrip,
   drawPeakAnnotation,
   drawRefSlopeOverlay,
@@ -14,6 +16,8 @@ import type { Viewport } from "./viewport";
 export const SLICE_TILT_OPTIONS = [0, 1.5, 3, 4.5, 6, 7.5] as const;
 export type SliceTilt = (typeof SLICE_TILT_OPTIONS)[number];
 export type SliceLiveMode = "single" | "lr" | "ms";
+export type SliceViewMode = "rta" | "nebula";
+export type { NebulaColorMode, NebulaDecayMode };
 
 export interface SliceCurveVisibility {
   peak: boolean;
@@ -21,6 +25,7 @@ export interface SliceCurveVisibility {
   side: boolean;
   left: boolean;
   right: boolean;
+  selAvg: boolean;
 }
 
 interface FrozenSlice {
@@ -42,6 +47,7 @@ export class SliceLayer {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly bgCanvas: HTMLCanvasElement;
   private readonly bgCtx: CanvasRenderingContext2D;
+  private readonly nebula = new NebulaLayer();
 
   private readonly rawBuf = new Float32Array(65536);
   private readonly rawBufB = new Float32Array(65536);
@@ -56,11 +62,16 @@ export class SliceLayer {
   private lastBgLiveMode: SliceLiveMode = "single";
   private lastBgChannelMode: ChannelMode = "mono_mix";
   private lastBgHasCorrStrip = false;
+  private lastBgViewMode: SliceViewMode = "rta";
+  private lastBgNebulaColorMode: NebulaColorMode = "freq";
+  private lastBgSelectionMetrics: SelectionMetrics | null = null;
+  private lastBgSelAvgVisible = true;
   private lastLiveBins = 0;
   private lastLiveHasSecondary = false;
   private lastLiveAxisMeta: TileAxisMeta | undefined = undefined;
   private lastNyquistHz = 24000;
   private frozen: FrozenSlice | null = null;
+  private nebulaFrozen = false;
   private tiltDbPerOct: SliceTilt = 0;
   private bgDirty = true;
   private sliceHover: { x: number; y: number } | null = null;
@@ -83,6 +94,7 @@ export class SliceLayer {
       this.canvas.height = ph;
       this.bgCanvas.width = pw;
       this.bgCanvas.height = ph;
+      this.nebula.resize(pw, ph);
       this.bgDirty = true;
     }
   }
@@ -97,6 +109,7 @@ export class SliceLayer {
     this.corrSmoothBins = 0;
     this.lastLiveBins = 0;
     this.lastLiveHasSecondary = false;
+    this.nebula.clearTrail();
   }
 
   setTilt(tilt: SliceTilt): void {
@@ -114,11 +127,19 @@ export class SliceLayer {
     this.sliceHover = null;
   }
 
-  get hasFrozen(): boolean {
-    return this.frozen !== null;
+  isFrozen(viewMode: SliceViewMode = "rta"): boolean {
+    return viewMode === "nebula" ? this.nebulaFrozen : this.frozen !== null;
   }
 
-  toggleFreeze(metrics: AudioMetrics | null, nyquistHz: number): boolean {
+  get hasFrozen(): boolean {
+    return this.frozen !== null || this.nebulaFrozen;
+  }
+
+  toggleFreeze(metrics: AudioMetrics | null, nyquistHz: number, viewMode: SliceViewMode = "rta"): boolean {
+    if (viewMode === "nebula") {
+      this.nebulaFrozen = !this.nebulaFrozen;
+      return this.nebulaFrozen;
+    }
     if (this.frozen !== null) {
       this.frozen = null;
       this.bgDirty = true;
@@ -159,6 +180,7 @@ export class SliceLayer {
       this.frozen = null;
       this.bgDirty = true;
     }
+    this.nebulaFrozen = false;
   }
 
   render(
@@ -182,16 +204,33 @@ export class SliceLayer {
     showPeakPin = true,
     showCorrStrip = true,
     isStereoDoc = false,
+    selectionMetrics: SelectionMetrics | null = null,
+    bandpassRange: [number, number] | null = null,
+    viewMode: SliceViewMode = "rta",
+    nebulaColorMode: NebulaColorMode = "freq",
+    nebulaDecay: NebulaDecayMode = "normal",
+    nebulaShowHalo = true,
   ): void {
     const hasCorrStrip = hasDoc && showCorrStrip && isStereoDoc;
     if (
       liveMode !== this.lastBgLiveMode ||
       channelMode !== this.lastBgChannelMode ||
-      hasCorrStrip !== this.lastBgHasCorrStrip
+      hasCorrStrip !== this.lastBgHasCorrStrip ||
+      viewMode !== this.lastBgViewMode ||
+      nebulaColorMode !== this.lastBgNebulaColorMode ||
+      selectionMetrics !== this.lastBgSelectionMetrics ||
+      curves.selAvg !== this.lastBgSelAvgVisible
     ) {
+      if (viewMode !== this.lastBgViewMode) {
+        this.nebula.clearTrail();
+      }
       this.lastBgLiveMode = liveMode;
       this.lastBgChannelMode = channelMode;
       this.lastBgHasCorrStrip = hasCorrStrip;
+      this.lastBgViewMode = viewMode;
+      this.lastBgNebulaColorMode = nebulaColorMode;
+      this.lastBgSelectionMetrics = selectionMetrics;
+      this.lastBgSelAvgVisible = curves.selAvg;
       this.bgDirty = true;
     }
     if (this.bgDirty) {
@@ -201,6 +240,7 @@ export class SliceLayer {
         dpr,
         viewport,
         metrics,
+        selectionMetrics,
         floorDb,
         ceilingDb,
         curves,
@@ -208,6 +248,8 @@ export class SliceLayer {
         channelMode,
         hasDoc,
         hasCorrStrip,
+        viewMode,
+        nebulaColorMode,
       );
     }
 
@@ -236,6 +278,101 @@ export class SliceLayer {
     ctx.beginPath();
     ctx.rect(padX, plot.y, innerW, plot.h);
     ctx.clip();
+
+    if (bandpassRange && bandpassRange[1] > bandpassRange[0] + 0.5) {
+      drawBandpassHighlightOverlay(ctx, {
+        plot,
+        padX,
+        innerW,
+        viewport,
+        bpLowHz: bandpassRange[0],
+        bpHighHz: bandpassRange[1],
+      });
+    }
+
+    // Smooth per-frequency stereo phase correlation spectrum when active
+    let corrData: ArrayLike<number> | null = null;
+    let corrBins = 0;
+    let corrNyq = viewport.nyquistHz;
+    if (hasCorrStrip && rtaFrame?.corrSpectrum && rtaFrame.bins > 1) {
+      const n = Math.min(rtaFrame.bins, rtaFrame.corrSpectrum.length, this.corrSmoothBuf.length);
+      corrBins = n;
+      corrNyq = Math.max(1, rtaFrame.nyquistHz || viewport.nyquistHz);
+      if (isPlaying && !hovering) {
+        const alpha = 1.0 - Math.exp(-dtSec / 0.045);
+        if (this.corrSmoothBins !== n) {
+          this.corrSmoothBuf.set(rtaFrame.corrSpectrum.subarray(0, n));
+          this.corrSmoothBins = n;
+        } else {
+          for (let i = 0; i < n; i++) {
+            const prev = this.corrSmoothBuf[i]!;
+            this.corrSmoothBuf[i] = prev + (rtaFrame.corrSpectrum[i]! - prev) * alpha;
+          }
+        }
+        corrData = this.corrSmoothBuf;
+      } else {
+        this.corrSmoothBins = 0;
+        corrData = rtaFrame.corrSpectrum;
+      }
+    }
+
+    if (viewMode === "nebula") {
+      this.nebula.render(ctx, {
+        plot,
+        dpr,
+        padX,
+        innerW,
+        viewport,
+        floorDb,
+        ceilingDb,
+        rtaFrame,
+        isPlaying,
+        hovering,
+        frozen: this.nebulaFrozen,
+        dtSec,
+        sampleTimeSec,
+        hover: this.sliceHover,
+        colorMode: nebulaColorMode,
+        decay: nebulaDecay,
+        showHalo: nebulaShowHalo,
+        corrData,
+        corrBins,
+        corrNyquistHz: corrNyq,
+      });
+
+      if (hovering) {
+        const cy = plot.y + pointerPlotY;
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.6)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(padX, cy);
+        ctx.lineTo(padX + innerW, cy);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+
+      if (hasCorrStrip) {
+        const stripX = padX + innerW + corrStripGap;
+        const stripHoverY = this.sliceHover ? this.sliceHover.y : hovering ? plot.y + pointerPlotY : null;
+        drawCorrelationStrip(ctx, {
+          plot,
+          stripX,
+          stripW: corrStripW,
+          viewport,
+          floorDb,
+          corrData,
+          energyA: rtaFrame?.leftDb ?? rtaFrame?.midDb ?? null,
+          energyB: rtaFrame?.rightDb ?? null,
+          bins: corrBins,
+          nyquistHz: corrNyq,
+          hoverY: stripHoverY,
+        });
+      }
+
+      ctx.restore();
+      return;
+    }
 
     if (liveMode !== this.lastLiveMode) {
       this.lastLiveMode = liveMode;
@@ -496,32 +633,6 @@ export class SliceLayer {
       ctx.stroke();
     }
 
-    // Smooth per-frequency stereo phase correlation spectrum when active
-    let corrData: ArrayLike<number> | null = null;
-    let corrBins = 0;
-    let corrNyq = viewport.nyquistHz;
-    if (hasCorrStrip && rtaFrame?.corrSpectrum && rtaFrame.bins > 1) {
-      const n = Math.min(rtaFrame.bins, rtaFrame.corrSpectrum.length, this.corrSmoothBuf.length);
-      corrBins = n;
-      corrNyq = Math.max(1, rtaFrame.nyquistHz || viewport.nyquistHz);
-      if (isPlaying && !hovering) {
-        const alpha = 1.0 - Math.exp(-dtSec / 0.045);
-        if (this.corrSmoothBins !== n) {
-          this.corrSmoothBuf.set(rtaFrame.corrSpectrum.subarray(0, n));
-          this.corrSmoothBins = n;
-        } else {
-          for (let i = 0; i < n; i++) {
-            const prev = this.corrSmoothBuf[i]!;
-            this.corrSmoothBuf[i] = prev + (rtaFrame.corrSpectrum[i]! - prev) * alpha;
-          }
-        }
-        corrData = this.corrSmoothBuf;
-      } else {
-        this.corrSmoothBins = 0;
-        corrData = rtaFrame.corrSpectrum;
-      }
-    }
-
     // 2D Slice direct hover crosshair & readout pill (Freq · Pitch · dBFS · φ)
     if (this.sliceHover) {
       drawSliceHoverOverlay(ctx, {
@@ -570,6 +681,7 @@ export class SliceLayer {
     dpr: number,
     viewport: Viewport,
     metrics: AudioMetrics | null,
+    selectionMetrics: SelectionMetrics | null,
     floorDb: number,
     ceilingDb: number,
     curves: SliceCurveVisibility,
@@ -577,6 +689,8 @@ export class SliceLayer {
     channelMode: ChannelMode,
     hasDoc: boolean,
     hasCorrStrip: boolean,
+    viewMode: SliceViewMode,
+    nebulaColorMode: NebulaColorMode,
   ): void {
     const ctx = this.bgCtx;
     const cw = this.canvas.width / dpr;
@@ -595,6 +709,13 @@ export class SliceLayer {
     const padX = 8;
     const corrReserve = hasCorrStrip ? 13 : 0;
     const innerW = Math.max(10, cw - padX * 2 - corrReserve);
+
+    if (viewMode === "nebula") {
+      this.nebula.drawBackdrop(ctx, plot, padX, innerW, nebulaColorMode);
+      ctx.restore();
+      return;
+    }
+
     const spanDb = Math.max(1, ceilingDb - floorDb);
     const dbToX = (db: number): number => padX + Math.min(1, Math.max(0, (db - floorDb) / spanDb)) * innerW;
 
@@ -748,6 +869,56 @@ export class SliceLayer {
         false,
       );
       ctx.setLineDash([]);
+    }
+    if (curves.selAvg && selectionMetrics && selectionMetrics.avgSpectrumDb.length > 1) {
+      const selCurve =
+        channelMode === "left" &&
+        selectionMetrics.leftSpectrumDb &&
+        selectionMetrics.leftSpectrumDb.length > 1
+          ? selectionMetrics.leftSpectrumDb
+          : channelMode === "right" &&
+              selectionMetrics.rightSpectrumDb &&
+              selectionMetrics.rightSpectrumDb.length > 1
+            ? selectionMetrics.rightSpectrumDb
+            : channelMode === "side" &&
+                selectionMetrics.sideSpectrumDb &&
+                selectionMetrics.sideSpectrumDb.length > 1
+              ? selectionMetrics.sideSpectrumDb
+              : selectionMetrics.avgSpectrumDb;
+      const selNyq = Math.max(1, selectionMetrics.nyquistHz || viewport.nyquistHz);
+      this.traceCurve(
+        ctx,
+        selCurve,
+        viewport,
+        plot,
+        floorDb,
+        dbToX,
+        "rgba(34, 211, 238, 0.92)",
+        1.5,
+        true,
+        selCurve.length,
+        undefined,
+        selNyq,
+        "rgba(34, 211, 238, 0.055)",
+      );
+      if (plot.h >= 36) {
+        const tag = "A-B AVG";
+        ctx.font = "600 8.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+        const tw = ctx.measureText(tag).width + 8;
+        const bx = padX + innerW - tw - 2;
+        const by = plot.y + plot.h - 17;
+        ctx.fillStyle = "rgba(8, 25, 38, 0.84)";
+        ctx.strokeStyle = "rgba(34, 211, 238, 0.5)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, tw, 13, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#67e8f9";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillText(tag, bx + tw - 4, by + 7);
+      }
     }
     if (this.frozen && this.frozen.data.length > 1) {
       ctx.setLineDash([5, 3]);

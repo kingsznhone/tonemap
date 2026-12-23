@@ -10,5 +10,6 @@ const char* shader_mel_finalize_glsl() noexcept;
 const char* shader_decimate2_glsl() noexcept;
 const char* shader_morlet_window_glsl() noexcept;
 const char* shader_morlet_eval_glsl() noexcept;
+const char* shader_pcm_mix_slice_glsl() noexcept;
 
 }  // namespace tonemap::dsp::vk

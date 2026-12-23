@@ -379,6 +379,63 @@ std::optional<std::string> RpcDispatcher::handle_message(const std::string& json
             return make_ok(id, {{"ok", true}}).dump();
         }
 
+        if (method == "selection.analyze") {
+            const std::string doc_id = params.value("docId", "");
+            const double start_sec = params.value("startSec", 0.0);
+            const double end_sec = params.value("endSec", 0.0);
+            const double bp_low_hz = params.value("bpLowHz", 0.0);
+            const double bp_high_hz = params.value("bpHighHz", 0.0);
+            const uint32_t bp_slope_db = params.value("bpSlopeDb", 24u);
+
+            auto res = engine_.analyze_selection(doc_id, start_sec, end_sec, bp_low_hz, bp_high_hz, bp_slope_db);
+            if (!res.has_value()) {
+                return make_err(id, "ANALYZE_FAILED", "Selection analysis unavailable").dump();
+            }
+            const auto& m = *res;
+            auto round_spec = [](const std::vector<float>& v) {
+                json arr = json::array();
+                if (v.empty()) return arr;
+                for (float db : v) {
+                    arr.push_back(std::round(static_cast<double>(db) * 10.0) * 0.1);
+                }
+                return arr;
+            };
+            json band_pct = json::array();
+            json band_db = json::array();
+            for (size_t b = 0; b < 5u; ++b) {
+                band_pct.push_back(m.band_energy_pct[b]);
+                band_db.push_back(m.band_energy_db[b]);
+            }
+            return make_ok(id, {
+                {"docId", m.doc_id},
+                {"startSec", m.start_sec},
+                {"endSec", m.end_sec},
+                {"durationSec", m.duration_sec},
+                {"sampleRate", m.sample_rate},
+                {"channels", m.channels},
+                {"nyquistHz", m.nyquist_hz},
+                {"integratedLufs", m.integrated_lufs},
+                {"truePeakDbfs", m.true_peak_dbfs},
+                {"samplePeakDbfs", m.sample_peak_dbfs},
+                {"rmsDbfs", m.rms_dbfs},
+                {"crestDb", m.crest_db},
+                {"clippedSamples", m.clipped_samples},
+                {"bandEnergyPct", std::move(band_pct)},
+                {"bandEnergyDb", std::move(band_db)},
+                {"hasFreqBand", m.has_freq_band},
+                {"bpLowHz", m.bp_low_hz},
+                {"bpHighHz", m.bp_high_hz},
+                {"bandEnergyPctBox", m.band_energy_pct_box},
+                {"bandLufs", m.band_lufs},
+                {"bandTruePeakDbfs", m.band_true_peak_dbfs},
+                {"bandRmsDbfs", m.band_rms_dbfs},
+                {"avgSpectrumDb", round_spec(m.avg_spectrum_db)},
+                {"sideSpectrumDb", round_spec(m.side_spectrum_db)},
+                {"leftSpectrumDb", round_spec(m.left_spectrum_db)},
+                {"rightSpectrumDb", round_spec(m.right_spectrum_db)},
+            }).dump();
+        }
+
         if (method == "export.png") {
             const std::string default_name = params.value("defaultName", "tonemap-spectrogram.png");
             const std::string base64_data = params.value("base64OrBlobPath", "");

@@ -53,7 +53,8 @@ DispatchResult run_stft_smooth(
     uint32_t sub_frames = 1u;
     if (step_samples > 2 * hop_min) {
         const int64_t ratio = step_samples / std::max<int64_t>(hop_min, static_cast<int64_t>(win_len / 2u));
-        sub_frames = static_cast<uint32_t>(std::clamp<int64_t>(ratio, 2, 6));
+        const int64_t max_subs = (fft_size >= 16384u && step_samples > static_cast<int64_t>(sr / 20u)) ? 2 : 6;
+        sub_frames = static_cast<uint32_t>(std::clamp<int64_t>(ratio, 2, max_subs));
     }
 
     const int64_t first_center = static_cast<int64_t>(col_start) * step_samples;
@@ -114,8 +115,9 @@ DispatchResult run_stft_smooth(
 
     const GpuBuf* pcm_buf = nullptr;
     size_t pcm_samples = pcm.size();
+    uint32_t pcm_mode = 0u;
     if (use_resident) {
-        pcm_buf = ctx.find_resident_pcm_locked(decoder, cfg, pcm_samples);
+        pcm_buf = ctx.find_resident_pcm_locked(decoder, cfg, pcm_samples, pcm_mode);
         if (pcm_buf == nullptr) return DispatchResult::FallbackCpu;
     } else {
         pcm_buf = &ctx.bufs.pcm;
@@ -158,8 +160,8 @@ DispatchResult run_stft_smooth(
 
         // Window + zero-pad
         {
-            struct Pc { uint32_t numFfts, winLen, fftSize, pcmLen, centerBase; } pc{
-                num_ffts, win_len, fft_size, static_cast<uint32_t>(pcm_samples), col_base * sub_frames};
+            struct Pc { uint32_t numFfts, winLen, fftSize, pcmLen, centerBase, pcmMode; } pc{
+                num_ffts, win_len, fft_size, static_cast<uint32_t>(pcm_samples), col_base * sub_frames, pcm_mode};
             VkDescriptorSet ds = ctx.alloc_ds(ctx.pipes.stft_win, {pcm_buf, &ctx.bufs.win, &ctx.bufs.starts, &ctx.bufs.fft_0});
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.pipe);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.layout, 0, 1, &ds, 0, nullptr);
@@ -302,8 +304,9 @@ DispatchResult run_stft_reassigned(
 
     const GpuBuf* pcm_buf = nullptr;
     size_t pcm_samples = pcm.size();
+    uint32_t pcm_mode = 0u;
     if (use_resident) {
-        pcm_buf = ctx.find_resident_pcm_locked(decoder, cfg, pcm_samples);
+        pcm_buf = ctx.find_resident_pcm_locked(decoder, cfg, pcm_samples, pcm_mode);
         if (pcm_buf == nullptr) return DispatchResult::FallbackCpu;
     } else {
         pcm_buf = &ctx.bufs.pcm;
@@ -366,8 +369,8 @@ DispatchResult run_stft_reassigned(
         }
 
         // Pack 3 windows (g, dg, tg)
-        struct WinPc { uint32_t numFfts, winLen, fftSize, pcmLen, centerBase; } wpc{
-            bcols, win_len, fft_size, static_cast<uint32_t>(pcm_samples), c_base};
+        struct WinPc { uint32_t numFfts, winLen, fftSize, pcmLen, centerBase, pcmMode; } wpc{
+            bcols, win_len, fft_size, static_cast<uint32_t>(pcm_samples), c_base, pcm_mode};
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.pipe);
         vkCmdPushConstants(cmd, ctx.pipes.stft_win.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(wpc), &wpc);
         const uint32_t wg_win = (bcols * fft_size + 255u) / 256u;
@@ -468,7 +471,8 @@ DispatchResult run_multires_smooth(
     uint32_t sub_frames = 1u;
     if (step_samples > 2 * fine_hop) {
         const int64_t ratio = step_samples / std::max<int64_t>(fine_hop, static_cast<int64_t>(bplan.short_win / 2u));
-        sub_frames = static_cast<uint32_t>(std::clamp<int64_t>(ratio, 2, 6));
+        const int64_t max_subs = (max_fft >= 16384u && step_samples > static_cast<int64_t>(sr / 20u)) ? 2 : 4;
+        sub_frames = static_cast<uint32_t>(std::clamp<int64_t>(ratio, 2, max_subs));
     }
 
     const int64_t half_max = static_cast<int64_t>(max_win / 2u);
@@ -566,8 +570,9 @@ DispatchResult run_multires_smooth(
 
     const GpuBuf* pcm_buf = nullptr;
     size_t pcm_samples = pcm.size();
+    uint32_t pcm_mode = 0u;
     if (use_resident) {
-        pcm_buf = ctx.find_resident_pcm_locked(decoder, cfg, pcm_samples);
+        pcm_buf = ctx.find_resident_pcm_locked(decoder, cfg, pcm_samples, pcm_mode);
         if (pcm_buf == nullptr) return DispatchResult::FallbackCpu;
     } else {
         pcm_buf = &ctx.bufs.pcm;
@@ -631,9 +636,9 @@ DispatchResult run_multires_smooth(
 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.pipe);
         for (uint32_t b = 0; b < 3; ++b) {
-            struct Pc { uint32_t numFfts, winLen, fftSize, pcmLen, centerBase; } pc{
+            struct Pc { uint32_t numFfts, winLen, fftSize, pcmLen, centerBase, pcmMode; } pc{
                 num_ffts, band_wins[b], band_ffts[b], static_cast<uint32_t>(pcm_samples),
-                b * total_ffts + col_base * sub_frames};
+                b * total_ffts + col_base * sub_frames, pcm_mode};
             VkDescriptorSet ds = ctx.alloc_ds(ctx.pipes.stft_win, {pcm_buf, win_bufs[b], &ctx.bufs.starts, fft_bufs[b]});
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.layout, 0, 1, &ds, 0, nullptr);
             vkCmdPushConstants(cmd, ctx.pipes.stft_win.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
@@ -792,8 +797,9 @@ DispatchResult run_multires_reassigned(
 
     const GpuBuf* pcm_buf = nullptr;
     size_t pcm_samples = pcm.size();
+    uint32_t pcm_mode = 0u;
     if (use_resident) {
-        pcm_buf = ctx.find_resident_pcm_locked(decoder, cfg, pcm_samples);
+        pcm_buf = ctx.find_resident_pcm_locked(decoder, cfg, pcm_samples, pcm_mode);
         if (pcm_buf == nullptr) return DispatchResult::FallbackCpu;
     } else {
         pcm_buf = &ctx.bufs.pcm;
@@ -881,8 +887,8 @@ DispatchResult run_multires_reassigned(
                 VulkanContext::barrier_compute(cmd);
             }
 
-            struct WinPc { uint32_t numFfts, winLen, fftSize, pcmLen, centerBase; } wpc{
-                bcols, wlen, bfft, static_cast<uint32_t>(pcm_samples), c_base};
+            struct WinPc { uint32_t numFfts, winLen, fftSize, pcmLen, centerBase, pcmMode; } wpc{
+                bcols, wlen, bfft, static_cast<uint32_t>(pcm_samples), c_base, pcm_mode};
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.pipe);
             vkCmdPushConstants(cmd, ctx.pipes.stft_win.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(wpc), &wpc);
             const uint32_t wg_win = (bcols * bfft + 255u) / 256u;

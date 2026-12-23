@@ -9,14 +9,23 @@
     hasDoc: boolean;
     isNativeHost: boolean;
     isDraggingFile: boolean;
+    isTransitioning?: boolean;
     soloBox: SelectionBox | null;
     onOpenDialog: () => void;
     onLoadDemo: () => void;
     onExitSolo: () => void;
   }
 
-  let { hasDoc, isNativeHost, isDraggingFile, soloBox, onOpenDialog, onLoadDemo, onExitSolo }: Props =
-    $props();
+  let {
+    hasDoc,
+    isNativeHost,
+    isDraggingFile,
+    isTransitioning = false,
+    soloBox,
+    onOpenDialog,
+    onLoadDemo,
+    onExitSolo,
+  }: Props = $props();
 
   const soloBannerLabel = $derived(
     soloBox
@@ -81,6 +90,21 @@
         {/if}
       </div>
     </div>
+  </div>
+{/if}
+
+{#if hasDoc && isTransitioning}
+  <div
+    class="absolute h-[2px] z-15 pointer-events-none overflow-hidden bg-cyan-500/15"
+    style:left="{MARGIN_LEFT}px"
+    style:right="{MARGIN_RIGHT}px"
+    style:top="{MARGIN_TOP}px"
+    aria-hidden="true"
+  >
+    <div
+      class="h-full w-1/3 bg-gradient-to-r from-transparent via-cyan-400 to-transparent animate-[pulse_0.9s_ease-in-out_infinite]"
+      style="margin-left: 33%;"
+    ></div>
   </div>
 {/if}
 

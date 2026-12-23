@@ -1,6 +1,6 @@
 # Tonemap 系统架构设计
 
-本文档记录 **Tonemap**（v1.1.5 模块化架构）实际落地的三层跨平台架构、模块目录布局、线程模型、资源 LRU 生命周期、统一版本控制与打包分发方案。
+本文档记录 **Tonemap**（v1.2.0 模块化架构）实际落地的三层跨平台架构、模块目录布局、线程模型、资源 LRU 生命周期、统一版本控制与打包分发方案。
 
 ---
 
@@ -23,9 +23,10 @@
 | - web/src/renderer/: 纯 TS 渲染内核（零框架依赖，rAF 零 GC 热路径）    |
 |   spectrogram_renderer.ts · webgl_layer.ts · tile_manager.ts ·        |
 |   overlay_layer.ts · slice_layer.ts · slice_overlays.ts ·             |
-|   waveform_strip.ts · axis_drawing.ts · input_controller.ts ·         |
-|   viewport.ts · StereoScopeRenderer.ts · ScopeSampling.ts ·           |
-|   colormaps.ts · shaders.ts · png_export.ts · synthetic_demo.ts       |
+|   slice_nebula.ts · waveform_strip.ts · axis_drawing.ts ·             |
+|   input_controller.ts · viewport.ts · StereoScopeRenderer.ts ·        |
+|   ScopeSampling.ts · colormaps.ts · shaders.ts · png_export.ts ·      |
+|   synthetic_demo.ts                                                   |
 | - web/src/ui/: 薄协调器 + 按职责分目录组件                             |
 |   Inspector.svelte · shortcuts.ts                                     |
 |   chrome/: Toolbar · OverviewDock · BottomDock · LevelMeter ·         |
@@ -55,7 +56,7 @@
 |                  dsp_multires.cpp · dsp_wavelet.cpp                   |
 | - core/src/vulkan/: vulkan_compute.hpp/.cpp · vulkan_context.hpp/.cpp |
 |                     vulkan_stft.cpp · vulkan_wavelet.cpp ·            |
-|                     embedded_shaders.hpp · shaders/*.comp (8 GLSL 450)|
+|                     embedded_shaders.hpp · shaders/*.comp (9 GLSL 450)|
 | - core/src/cli/: cli_main.cpp · cli_common.hpp/.cpp ·                 |
 |                  cli_cmd_analyze.cpp · cli_cmd_render.cpp ·           |
 |                  cli_png_render.hpp/.cpp · cli_embedded_skill.hpp     |
@@ -70,8 +71,8 @@
 - **前端 `SharedFrameCache`（`web/src/bridge/frame_cache.ts`）**：以 `14 ms` 去重窗口（`DEFAULT_FRAME_DEDUP_MS = 14`）合并同一 `(docId, round(timeSec * 1000))` 帧的 `TMR1` 请求（供 `LevelMeter` 与 `SlicePane` 复用，并支持从全谱响应复用至 `meterOnly` 场景）与 `TMS1` 请求（供 `Vectorscope` 使用），并共享在途 Promise，避免同帧重复 IPC。
 - **Core 工作线程池 + Vulkan Compute 自动探测与异步预热**：
   - 线程池大小钳位在 `[2, 6]`（半数逻辑核），采用 LIFO 调度优先响应最新在屏瓦片，并在 Windows 上设为 `THREAD_PRIORITY_BELOW_NORMAL` 防止重计算抢占 DWM / WebView2 合成；
-  - 启动阶段由 `Engine::prewarm_compute_backend()` 通过 `std::call_once` 派生后台线程执行 `dsp::vk::prewarm()`，异步完成 `volk` 硬件探测（**原生独显 → 原生核显 → CPU FFTW3 兜底**，严格过滤 `CPU`/`VIRTUAL_GPU` 及 Dozen/WARP/llvmpipe/SwiftShader 软渲染层）、8 个内嵌 GLSL 450 着色器 SPIR-V 编译与基础缓冲区预热，零阻塞首屏启动；
-  - 并行完成 PCM 解码、取消检查（含 `tile.setViewport` 单向视口通知实时中止跨缩放跳过的过期瓦片）与 LUT 准备，再进入受 `submit_mutex_` 串行保护的 Vulkan Compute 提交阶段；遇到 `VK_ERROR_DEVICE_LOST` 或显存异常时自动无缝回退至 CPU FFTW3；
+  - 启动阶段由 `Engine::prewarm_compute_backend()` 通过 `std::call_once` 派生后台线程执行 `dsp::vk::prewarm()`，异步完成 `volk` 硬件探测（**原生独显 → 原生核显 → CPU FFTW3 兜底**，严格过滤 `CPU`/`VIRTUAL_GPU` 及 Dozen/WARP/llvmpipe/SwiftShader 软渲染层）、磁盘持久化 `VkPipelineCache` 载入、9 个内嵌 GLSL 450 着色器 SPIR-V 编译、关键 VkFFT / FFTW3 计划与持久化 Staging 缓冲预热，零阻塞首屏启动；
+  - Vulkan 端内置 `min(512 MB, 25% VRAM)` 整曲 PCM 显存常驻 LRU 缓存，立体声整轨交错共享上传一次后由 `stft_window_pad` / `morlet_window` / `pcm_mix_slice` 原地混音 `L / R / Mid / Side`，`W/A/S/D/X/V` 切声道实现 0 字节 PCIe 上传；遇到 `VK_ERROR_DEVICE_LOST` 或显存异常时自动无缝回退至 CPU FFTW3；
   - `AudioDecoder` 对常规尺寸音频（≤ `512 MB` PCM）共享单趟顺序解码避免冷加载二次解码；对多小时超长音频（`> 512 MB`）通过独立持久化随机 Seek 上下文（`seek_mutex_`）直读，不与后台体检线程（`decode_mutex_`）互相阻塞。
 - **Audio 实时回调线程（`miniaudio`）与切曲隔离**：
   - 通过带单调 `seek_epoch` 标记的无锁 SPSC 环形缓冲区（`32768` 帧）读取解码线程预填的 PCM；`play()` / `seek()` 先等待首批 `2048` 帧预填就绪再启播并返回时钟锚点，消除冷跳转回跳与旧帧串音；
@@ -94,7 +95,7 @@
 ## 5. 统一版本控制与打包分发
 
 ### 5.1 单一版本源（`VERSION` + `TONEMAP_VERSION`）
-- 仓库根目录 [`VERSION`](../VERSION) 保存基准 SemVer（当前 `1.1.5`），构建时可通过环境变量 `TONEMAP_VERSION` 覆盖（自动剥离可选前导 `v`）。
+- 仓库根目录 [`VERSION`](../VERSION) 保存基准 SemVer（当前 `1.2.0`），构建时可通过环境变量 `TONEMAP_VERSION` 覆盖（自动剥离可选前导 `v`）。
 - **C++ 侧**（`CMakeLists.txt` → `TONEMAP_VERSION_STRING` + `host/resources/tonemap.rc.in`）：同时注入 `tonemap version` 与 Windows `tonemap-gui.exe` `VS_VERSION_INFO`。
 - **Node / Vite 侧**（`web/vite.config.ts` → `__APP_VERSION__`）：自动注入前端 `AboutDialog.svelte`。
 - **打包脚本与 CI**（`scripts/package-windows.ps1`、`scripts/install-dev-msix.ps1`、`cmake/ci-triplets/`、`test.yml` & `release.yml`）：测试（三平台）与打包（Windows + Linux）拆分且共享 vcpkg Release-only 二进制缓存，全平台统一 `1` 天 Artifact 保留；发布 GitHub Release 时自动提取 Tag SemVer 注入全链路，`release.yml` 在 Windows 上通过 `-SkipMsix` 产出便携双 EXE，并同步产出 Linux CLI 压缩包自动挂载至 Release；微软商店 `.msix` 仅在本地通过 `scripts/package-windows.ps1`（自动读取 git 忽略的 `packaging/msix/msstore.local.json`）打包；外部 Agent 可通过 `tonemap skill` 或 [`skills/tonemap/SKILL.md`](../skills/tonemap/SKILL.md) 获取官方 Skill。

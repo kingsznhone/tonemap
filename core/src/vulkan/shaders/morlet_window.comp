@@ -6,12 +6,25 @@ layout(push_constant) uniform Params {
     uint nOct;
     uint halfN;
     uint pcmLen;
+    uint pcmMode;
 } pc;
 
 layout(std430, binding = 0) readonly buffer PcmOctBuf { float pcmOct[]; };
 layout(std430, binding = 1) readonly buffer CenterIdxBuf { int centers[]; };
 layout(std430, binding = 2) readonly buffer TukeyBuf { float tukey[]; };
 layout(std430, binding = 3) writeonly buffer OutFftBuf { float outFft[]; };
+
+float readSample(int srcIdx) {
+    if (srcIdx < 0 || uint(srcIdx) >= pc.pcmLen) return 0.0;
+    uint u = uint(srcIdx);
+    if (pc.pcmMode == 0u) return pcmOct[u];
+    uint base = u * 2u;
+    if (pc.pcmMode == 1u) return pcmOct[base];
+    if (pc.pcmMode == 2u) return pcmOct[base + 1u];
+    float l = pcmOct[base];
+    float r = pcmOct[base + 1u];
+    return (pc.pcmMode == 4u) ? (0.5 * (l - r)) : (0.5 * (l + r));
+}
 
 void main() {
     uint idx = gl_GlobalInvocationID.x;
@@ -32,6 +45,5 @@ void main() {
         w = tukey[i - pc.halfN];
     }
 
-    float s = (srcIdx >= 0 && uint(srcIdx) < pc.pcmLen) ? pcmOct[srcIdx] : 0.0;
-    outFft[f * (pc.nOct + 2u) + i] = s * w;
+    outFft[f * (pc.nOct + 2u) + i] = readSample(srcIdx) * w;
 }

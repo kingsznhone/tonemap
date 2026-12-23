@@ -89,7 +89,8 @@ std::optional<RenderedTile> compute_tile_multires(
     uint32_t sub_frames = 1;
     if (step_samples > 2 * short_hop) {
         const int64_t ratio = step_samples / std::max<int64_t>(short_hop, static_cast<int64_t>(band_plan.short_win / 2u));
-        sub_frames = static_cast<uint32_t>(std::clamp<int64_t>(ratio, 2, 4));
+        const int64_t max_subs = (max_fft >= 16384u && step_samples > static_cast<int64_t>(sr / 20u)) ? 2 : 4;
+        sub_frames = static_cast<uint32_t>(std::clamp<int64_t>(ratio, 2, max_subs));
     }
 
     const bool use_reassign = cfg.reassigned_2d;

@@ -99,6 +99,16 @@ public:
     /// Computes audio metrics synchronously (useful for CLI and tests).
     [[nodiscard]] std::optional<AudioMetrics> compute_metrics_sync(const std::string& doc_id);
 
+    /// Computes local loudness, True Peak, 5-band energy shares, and selection-averaged
+    /// spectrum curves for an A-B time selection (with optional bandpass box).
+    [[nodiscard]] std::optional<SelectionMetrics> analyze_selection(
+        const std::string& doc_id,
+        double start_sec,
+        double end_sec,
+        double bp_low_hz = 0.0,
+        double bp_high_hz = 0.0,
+        uint32_t bp_slope_db = 24);
+
     /// Samples a ~25ms stereo PCM window centered at `time_sec` for the real-time Lissajous
     /// vectorscope and L/R correlation meter. Returns consecutive PCM pairs in a TMS1 payload.
     /// A smaller point budget returns the centered contiguous part, never a strided polyline.

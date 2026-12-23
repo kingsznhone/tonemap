@@ -6,6 +6,7 @@ import {
   type LodInfo,
   type ParsedTile,
   type PlaybackClockAnchor,
+  type SelectionMetrics,
   type SpectrogramConfig,
   type StereoRtaFrame,
   type StereoScopeFrame,
@@ -223,6 +224,24 @@ export class TonemapClient {
 
   setVolume(gain: number): Promise<{ ok: boolean }> {
     return this.call("playback.setVolume", { gain });
+  }
+
+  analyzeSelection(
+    docId: string,
+    startSec: number,
+    endSec: number,
+    bpLowHz = 0,
+    bpHighHz = 0,
+    bpSlopeDb = 24,
+  ): Promise<SelectionMetrics> {
+    return this.call("selection.analyze", {
+      docId,
+      startSec,
+      endSec,
+      bpLowHz,
+      bpHighHz,
+      bpSlopeDb,
+    });
   }
 
   exportPng(defaultName: string, dataUrl: string): Promise<{ savedPath: string }> {

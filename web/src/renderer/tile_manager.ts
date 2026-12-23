@@ -76,12 +76,16 @@ export class TileManager {
   private readonly onViewportTilesChanged?: ViewportTilesNotifier;
 
   private readonly cache = new Map<string, GpuTile>();
+  /** Previous-generation tiles of the same document retained as a seamless backdrop until new tiles cover the viewport. */
+  private readonly staleTiles = new Map<string, GpuTile>();
   private readonly inflight = new Map<string, AbortController>();
   private readonly pending = new Map<string, PendingTile>();
   private readonly playheadKeys = new Set<string>();
   private readonly visibleKeys = new Set<string>();
   private cacheBytes = 0;
   private vramCacheBytes = 0;
+  private staleBytes = 0;
+  private staleVramBytes = 0;
   private frameCounter = 0;
 
   private docId = "";
@@ -104,12 +108,42 @@ export class TileManager {
   }
 
   setDocument(docId: string, generationId: number, lodLevels: LodInfo[]): void {
-    if (this.docId !== docId || this.generationId !== generationId) {
+    if (this.docId !== docId) {
       this.clearAll();
+    } else if (this.generationId !== generationId) {
+      // Same document, new generation (channel/algorithm/window switch):
+      // Keep the previous generation's WebGL textures as a seamless backdrop so the
+      // spectrogram never flashes black while new tiles are computing.
+      this.abortAllInflight();
+      this.playheadKeys.clear();
+      this.visibleKeys.clear();
+      this.activeLod = -1;
+      this.lastViewportSig = "";
+      if (this.cache.size > 0) {
+        this.clearStaleTiles();
+        for (const [k, tile] of this.cache.entries()) {
+          this.staleTiles.set(k, tile);
+        }
+        this.staleBytes = this.cacheBytes;
+        this.staleVramBytes = this.vramCacheBytes;
+        this.cache.clear();
+        this.cacheBytes = 0;
+        this.vramCacheBytes = 0;
+      }
     }
     this.docId = docId;
     this.generationId = generationId;
     this.lodLevels = lodLevels;
+  }
+
+  private clearStaleTiles(): void {
+    if (this.staleTiles.size === 0) return;
+    for (const tile of this.staleTiles.values()) {
+      this.gl.deleteTexture(tile.texture);
+    }
+    this.staleTiles.clear();
+    this.staleBytes = 0;
+    this.staleVramBytes = 0;
   }
 
   clearAll(): void {
@@ -118,6 +152,7 @@ export class TileManager {
     this.visibleKeys.clear();
     this.activeLod = -1;
     this.lastViewportSig = "";
+    this.clearStaleTiles();
     for (const tile of this.cache.values()) {
       this.gl.deleteTexture(tile.texture);
     }
@@ -126,12 +161,19 @@ export class TileManager {
     this.vramCacheBytes = 0;
   }
 
-  get stats(): { cachedTiles: number; vramMb: number; totalCacheMb: number; inflightCount: number } {
+  get stats(): {
+    cachedTiles: number;
+    vramMb: number;
+    totalCacheMb: number;
+    inflightCount: number;
+    isTransitioning: boolean;
+  } {
     return {
       cachedTiles: this.cache.size,
-      vramMb: this.vramCacheBytes / (1024 * 1024),
-      totalCacheMb: this.cacheBytes / (1024 * 1024),
+      vramMb: (this.vramCacheBytes + this.staleVramBytes) / (1024 * 1024),
+      totalCacheMb: (this.cacheBytes + this.staleBytes) / (1024 * 1024),
       inflightCount: this.inflight.size,
+      isTransitioning: this.staleTiles.size > 0,
     };
   }
 
@@ -277,16 +319,23 @@ export class TileManager {
 
     // Always keep LOD 0 requested/cached as instant seamless fallback + minimap source
     const l0 = this.lodLevels[0]!;
+    let allVisibleTargetReady = true;
     for (let tx = 0; tx < l0.numTiles; tx++) {
       const key = this.makeKey(0, tx);
       wantedKeys.add(key);
       const cached = this.cache.get(key);
+      const tileStart = tx * l0.tileWidth * l0.stepSec;
+      const tileEnd = tileStart + l0.tileWidth * l0.stepSec;
+      const intersectsView = tileEnd >= tStart && tileStart <= tEnd;
       if (cached) {
         cached.lastUsedFrame = this.frameCounter;
         if (cached.endSec >= tStart && cached.startSec <= tEnd) {
           drawTiles.push(cached);
         }
       } else {
+        if (targetLod === 0 && intersectsView) {
+          allVisibleTargetReady = false;
+        }
         this.enqueueFetch(0, tx, key, tx);
       }
     }
@@ -332,9 +381,31 @@ export class TileManager {
           }
         } else {
           const isVisible = tx >= visMinTx && tx <= visMaxTx;
+          if (isVisible) {
+            allVisibleTargetReady = false;
+          }
           const dist = Math.abs(tx - centerTx);
           const priority = (isVisible ? 10 : 100) + dist;
           this.enqueueFetch(targetLod, tx, key, priority, false);
+        }
+      }
+    }
+
+    // Dual-generation seamless handoff: release previous-generation backdrop once the visible
+    // viewport is 100% covered by the active generation; otherwise paint stale tiles underneath.
+    if (this.staleTiles.size > 0) {
+      if (allVisibleTargetReady) {
+        this.clearStaleTiles();
+      } else {
+        const staleDraw: GpuTile[] = [];
+        for (const tile of this.staleTiles.values()) {
+          if (tile.endSec >= tStart && tile.startSec <= tEnd) {
+            staleDraw.push(tile);
+          }
+        }
+        if (staleDraw.length > 0) {
+          staleDraw.sort((a, b) => a.lod - b.lod || a.tileX - b.tileX);
+          drawTiles.unshift(...staleDraw);
         }
       }
     }
@@ -375,7 +446,7 @@ export class TileManager {
     return { targetLod, drawTiles };
   }
 
-  /** Returns all cached LOD 0 tiles for rendering the overview minimap. */
+  /** Returns all cached LOD 0 tiles for rendering the overview minimap (falling back to stale LOD 0 during transitions). */
   getOverviewTiles(): GpuTile[] {
     const out: GpuTile[] = [];
     if (this.lodLevels.length === 0) return out;
@@ -383,6 +454,12 @@ export class TileManager {
     for (let tx = 0; tx < l0.numTiles; tx++) {
       const t = this.cache.get(this.makeKey(0, tx));
       if (t) out.push(t);
+    }
+    if (out.length === 0 && this.staleTiles.size > 0) {
+      for (const tile of this.staleTiles.values()) {
+        if (tile.lod === 0) out.push(tile);
+      }
+      out.sort((a, b) => a.tileX - b.tileX);
     }
     return out;
   }
@@ -469,8 +546,10 @@ export class TileManager {
 
   /** Returns the cached right-adjacent tile (same LOD & generation) for seamless cross-tile interpolation. */
   getNextTile(tile: GpuTile): GpuTile | null {
-    if (tile.docId !== this.docId || tile.generationId !== this.generationId) return null;
-    const next = this.cache.get(this.makeKey(tile.lod, tile.tileX + 1));
+    if (tile.docId !== this.docId) return null;
+    const nextKey = `${tile.docId}:${tile.generationId}:${tile.lod}:${tile.tileX + 1}`;
+    const next =
+      tile.generationId === this.generationId ? this.cache.get(nextKey) : this.staleTiles.get(nextKey);
     if (!next || next.width <= 0 || next.texHeight !== tile.texHeight || next.isStereo !== tile.isStereo) {
       return null;
     }

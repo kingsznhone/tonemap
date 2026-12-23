@@ -619,21 +619,21 @@ TEST_CASE("STFT 128/32768 bounds and 3-band Multi-Res with zero-padding", "[dsp]
 }
 
 TEST_CASE("Per-LOD adaptive STFT window sizing, bias tiers, and tile calibration", "[dsp]") {
-    // 48 kHz Balanced: base = 4096 across converged span tiers (<0.75s /4, 0.75..3s /2, 3..20s 1x, >20s *2)
-    REQUIRE(tonemap::adaptive_stft_window_size(48000, 0.20, tonemap::AdaptiveBias::Balanced) == 1024u);
-    REQUIRE(tonemap::adaptive_stft_window_size(48000, 0.60, tonemap::AdaptiveBias::Balanced) == 1024u);
+    // 48 kHz Balanced: base = 4096 across span tiers (<3s /2, 3..20s 1x, >20s *2)
+    REQUIRE(tonemap::adaptive_stft_window_size(48000, 0.20, tonemap::AdaptiveBias::Balanced) == 2048u);
+    REQUIRE(tonemap::adaptive_stft_window_size(48000, 0.60, tonemap::AdaptiveBias::Balanced) == 2048u);
     REQUIRE(tonemap::adaptive_stft_window_size(48000, 1.80, tonemap::AdaptiveBias::Balanced) == 2048u);
     REQUIRE(tonemap::adaptive_stft_window_size(48000, 10.0, tonemap::AdaptiveBias::Balanced) == 4096u);
     REQUIRE(tonemap::adaptive_stft_window_size(48000, 45.0, tonemap::AdaptiveBias::Balanced) == 8192u);
 
-    // Bias adjustments: Transient (/2, reaches 512 on close zoom) and Frequency (*2)
-    REQUIRE(tonemap::adaptive_stft_window_size(48000, 0.40, tonemap::AdaptiveBias::Transient) == 512u);
+    // Bias adjustments: Transient (/2, reaches /4 = 1024 on close zoom) and Frequency (*2)
+    REQUIRE(tonemap::adaptive_stft_window_size(48000, 0.40, tonemap::AdaptiveBias::Transient) == 1024u);
     REQUIRE(tonemap::adaptive_stft_window_size(48000, 10.0, tonemap::AdaptiveBias::Transient) == 2048u);
     REQUIRE(tonemap::adaptive_stft_window_size(48000, 10.0, tonemap::AdaptiveBias::Frequency) == 8192u);
 
-    // Extreme clamping: 384 kHz + Frequency + >20s caps at 32768; 8 kHz + Transient + <0.75s floors at 128
+    // Extreme clamping: 384 kHz + Frequency + >20s caps at 32768; 8 kHz + Transient + <3s yields 256
     REQUIRE(tonemap::adaptive_stft_window_size(384000, 60.0, tonemap::AdaptiveBias::Frequency) == 32768u);
-    REQUIRE(tonemap::adaptive_stft_window_size(8000, 0.10, tonemap::AdaptiveBias::Transient) == 128u);
+    REQUIRE(tonemap::adaptive_stft_window_size(8000, 0.10, tonemap::AdaptiveBias::Transient) == 256u);
 
     // Config hash must differentiate adaptive flags and bias for TileLruCache isolation
     {
@@ -646,7 +646,7 @@ TEST_CASE("Per-LOD adaptive STFT window sizing, bias tiers, and tile calibration
         REQUIRE(tonemap::hash_spectrogram_config(c1) != tonemap::hash_spectrogram_config(c2));
     }
 
-    // 4-minute 48 kHz pyramid with Per-LOD adaptive STFT: coarse LOD uses 8192, finest LOD converges at 1024
+    // 4-minute 48 kHz pyramid with Per-LOD adaptive STFT: coarse LOD uses 8192, finest LOD converges at 2048 (/2)
     {
         tonemap::SpectrogramConfig cfg{};
         cfg.transform_mode = tonemap::TransformMode::Stft;
@@ -658,9 +658,9 @@ TEST_CASE("Per-LOD adaptive STFT window sizing, bias tiers, and tile calibration
         REQUIRE(lods.front().window_size == 8192u);
         REQUIRE(lods.front().freq_axis == tonemap::FreqAxisMapping::Mel);
         REQUIRE(lods.front().tile_height == tonemap::kCompactMelTileRows);
-        REQUIRE(lods.back().window_size == 1024u);
+        REQUIRE(lods.back().window_size == 2048u);
         REQUIRE(lods.back().freq_axis == tonemap::FreqAxisMapping::Linear);
-        REQUIRE(lods.back().tile_height == 513u);
+        REQUIRE(lods.back().tile_height == 1025u);
         for (size_t i = 1; i < lods.size(); ++i) {
             REQUIRE(lods[i].window_size <= lods[i - 1].window_size);
             const uint32_t raw_bins = lods[i].window_size / 2u + 1u;

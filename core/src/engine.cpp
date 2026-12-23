@@ -582,6 +582,19 @@ std::optional<AudioMetrics> Engine::compute_metrics_sync(const std::string& doc_
     return compute_audio_metrics(*doc->decoder, doc_id, never_cancel);
 }
 
+std::optional<SelectionMetrics> Engine::analyze_selection(
+    const std::string& doc_id,
+    double start_sec,
+    double end_sec,
+    double bp_low_hz,
+    double bp_high_hz,
+    uint32_t bp_slope_db) {
+    auto doc = impl_->find_doc(doc_id);
+    if (!doc || doc->closed.load(std::memory_order_acquire)) return std::nullopt;
+    return compute_selection_metrics(
+        *doc->decoder, doc_id, start_sec, end_sec, bp_low_hz, bp_high_hz, bp_slope_db);
+}
+
 std::vector<uint8_t> Engine::sample_stereo_scope(
     const std::string& doc_id,
     double time_sec,

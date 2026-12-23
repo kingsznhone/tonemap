@@ -1,0 +1,36 @@
+#version 450
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(push_constant) uniform Params {
+    int readStart;
+    uint outLen;
+    uint pcmLen;
+    uint pcmMode;
+} pc;
+
+layout(std430, binding = 0) readonly buffer PcmBuf { float pcm[]; };
+layout(std430, binding = 1) writeonly buffer OutBuf { float dst[]; };
+
+void main() {
+    uint k = gl_GlobalInvocationID.x;
+    if (k >= pc.outLen) return;
+
+    int idx = pc.readStart + int(k);
+    if (idx < 0 || uint(idx) >= pc.pcmLen) {
+        dst[k] = 0.0;
+        return;
+    }
+
+    uint u = uint(idx);
+    if (pc.pcmMode == 0u) {
+        dst[k] = pcm[u];
+    } else if (pc.pcmMode == 1u) {
+        dst[k] = pcm[u * 2u];
+    } else if (pc.pcmMode == 2u) {
+        dst[k] = pcm[u * 2u + 1u];
+    } else {
+        float l = pcm[u * 2u];
+        float r = pcm[u * 2u + 1u];
+        dst[k] = (pc.pcmMode == 4u) ? (0.5 * (l - r)) : (0.5 * (l + r));
+    }
+}

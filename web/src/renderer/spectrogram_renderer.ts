@@ -5,6 +5,7 @@ import {
   type ColormapId,
   type FrequencyScale,
   type PlaybackClockAnchor,
+  type SelectionMetrics,
   type StereoRtaFrame,
   formatPitchNote,
   snapFreqToSemitone,
@@ -13,14 +14,22 @@ import { type PlotRect, renderMinimapBitmap } from "./axis_drawing";
 import { InputController } from "./input_controller";
 import { OverlayLayer } from "./overlay_layer";
 import { blobToDataUrl, compositeCanvasToSrgbPngBlob } from "./png_export";
-import { SLICE_TILT_OPTIONS, SliceLayer, type SliceLiveMode, type SliceTilt } from "./slice_layer";
+import {
+  type NebulaColorMode,
+  type NebulaDecayMode,
+  SLICE_TILT_OPTIONS,
+  SliceLayer,
+  type SliceLiveMode,
+  type SliceTilt,
+  type SliceViewMode,
+} from "./slice_layer";
 import { type TileFetcher, TileManager } from "./tile_manager";
 import { MARGIN_LEFT, MARGIN_TOP, Viewport } from "./viewport";
 import { type OverviewMode, OverviewStripLayer } from "./waveform_strip";
 import { WebGLLayer } from "./webgl_layer";
 
 export { SLICE_TILT_OPTIONS };
-export type { OverviewMode, SliceLiveMode, SliceTilt };
+export type { NebulaColorMode, NebulaDecayMode, OverviewMode, SliceLiveMode, SliceTilt, SliceViewMode };
 export type RtaFetcher = (
   docId: string,
   timeSec: number,
@@ -43,7 +52,12 @@ export interface ToneMapParams {
   showSliceRight: boolean;
   showSlicePeakPin: boolean;
   showSliceCorrStrip: boolean;
+  showSliceSelAvg: boolean;
   sliceLiveMode: SliceLiveMode;
+  sliceViewMode: SliceViewMode;
+  nebulaColorMode: NebulaColorMode;
+  nebulaDecay: NebulaDecayMode;
+  nebulaShowHalo: boolean;
   channelMode: ChannelMode;
   stereoPanMode: boolean;
   showHarmonics: boolean;
@@ -68,6 +82,7 @@ export interface RendererDiagnostics {
   cachedTiles: number;
   vramMb: number;
   inflightCount: number;
+  isTransitioning?: boolean;
 }
 
 export interface SelectionBox {
@@ -121,6 +136,7 @@ export class SpectrogramRenderer {
 
   private doc: AudioDocumentMeta | null = null;
   private metrics: AudioMetrics | null = null;
+  private selectionMetrics: SelectionMetrics | null = null;
   private rtaFetcher: RtaFetcher | null = null;
   private rtaFrame: StereoRtaFrame | null = null;
   private rtaDocId: string | null = null;
@@ -145,7 +161,12 @@ export class SpectrogramRenderer {
     showSliceRight: false,
     showSlicePeakPin: true,
     showSliceCorrStrip: true,
+    showSliceSelAvg: true,
     sliceLiveMode: "single",
+    sliceViewMode: "rta",
+    nebulaColorMode: "freq",
+    nebulaDecay: "normal",
+    nebulaShowHalo: true,
     channelMode: "mono_mix",
     stereoPanMode: false,
     showHarmonics: false,
@@ -178,6 +199,7 @@ export class SpectrogramRenderer {
     cachedTiles: 0,
     vramMb: 0,
     inflightCount: 0,
+    isTransitioning: false,
   };
   private pointerPlotX = -1;
   private pointerPlotY = -1;
@@ -512,9 +534,13 @@ export class SpectrogramRenderer {
     return this.overviewStrip.hitTest(clientX, this.getPlotRect(), this.viewport, this.metrics);
   }
 
+  isSliceFrozen(viewMode?: SliceViewMode): boolean {
+    return this.slice?.isFrozen(viewMode ?? this.params.sliceViewMode) ?? false;
+  }
+
   toggleSliceFreeze(): boolean {
     if (!this.slice || !this.doc) return false;
-    const frozen = this.slice.toggleFreeze(this.metrics, this.viewport.nyquistHz);
+    const frozen = this.slice.toggleFreeze(this.metrics, this.viewport.nyquistHz, this.params.sliceViewMode);
     this.dirty = true;
     return frozen;
   }
@@ -552,6 +578,7 @@ export class SpectrogramRenderer {
     this.input.cancelActiveDrag();
     this.doc = meta;
     this.metrics = null;
+    this.selectionMetrics = null;
     this.rtaFrame = null;
     this.rtaDocId = null;
     this.rtaLastReqTimeMs = -1;
@@ -585,6 +612,13 @@ export class SpectrogramRenderer {
   setMetrics(metrics: AudioMetrics): void {
     if (!this.doc || this.doc.docId !== metrics.docId) return;
     this.metrics = metrics;
+    this.slice?.invalidateBg();
+    this.dirty = true;
+  }
+
+  setSelectionMetrics(metrics: SelectionMetrics | null): void {
+    if (metrics && (!this.doc || this.doc.docId !== metrics.docId)) return;
+    this.selectionMetrics = metrics;
     this.slice?.invalidateBg();
     this.dirty = true;
   }
@@ -950,6 +984,7 @@ export class SpectrogramRenderer {
       this.diagOut.cachedTiles = st.cachedTiles;
       this.diagOut.vramMb = st.vramMb;
       this.diagOut.inflightCount = st.inflightCount;
+      this.diagOut.isTransitioning = st.isTransitioning;
       this.callbacks.onDiagnostics?.(this.diagOut);
     }
 
@@ -968,6 +1003,7 @@ export class SpectrogramRenderer {
       this.diagOut.cachedTiles = st.cachedTiles;
       this.diagOut.vramMb = st.vramMb;
       this.diagOut.inflightCount = st.inflightCount;
+      this.diagOut.isTransitioning = st.isTransitioning;
       this.callbacks.onDiagnostics?.(this.diagOut);
       this.fpsFrames = 0;
       this.fpsLastTime = now;
@@ -992,9 +1028,12 @@ export class SpectrogramRenderer {
       const { targetLod, drawTiles } = hasDoc
         ? this.tileManager.requestVisibleTiles(this.viewport.tStart, this.viewport.tEnd, plotPxW, plotCssW)
         : { targetLod: 0, drawTiles: [] };
+      const st = this.tileManager.stats;
       const lodChanged = targetLod !== this.diagOut.targetLod;
+      const transChanged = st.isTransitioning !== this.diagOut.isTransitioning;
       this.diagOut.targetLod = targetLod;
-      if (lodChanged) {
+      this.diagOut.isTransitioning = st.isTransitioning;
+      if (lodChanged || transChanged) {
         this.callbacks.onDiagnostics?.(this.diagOut);
       }
       this.webgl.render(
@@ -1044,6 +1083,17 @@ export class SpectrogramRenderer {
     if (this.sliceVisible && hasDoc && this.rtaFetcher) {
       this.scheduleRtaFetch(sampleT, now);
     }
+    let effectiveBandpass: [number, number] | null = this.bandpassRange;
+    const dv = this.input.dragVisual;
+    if (dv.active && !dv.isZoom && !dv.isTimeOnly) {
+      if (dv.editSelection?.hasFreqBand) {
+        effectiveBandpass = [dv.editSelection.f0, dv.editSelection.f1];
+      } else if (!dv.editSelection) {
+        const fHi = this.viewport.screenYToFreq(Math.min(dv.startY, dv.curY), plot.h);
+        const fLo = this.viewport.screenYToFreq(Math.max(dv.startY, dv.curY), plot.h);
+        if (fHi > fLo + 1.0) effectiveBandpass = [fLo, fHi];
+      }
+    }
     if (this.sliceVisible)
       this.slice?.render(
         plot,
@@ -1059,6 +1109,7 @@ export class SpectrogramRenderer {
           side: this.params.showEnvelope && this.params.showSliceSide,
           left: this.params.showEnvelope && this.params.showSliceLeft,
           right: this.params.showEnvelope && this.params.showSliceRight,
+          selAvg: this.params.showSliceSelAvg,
         },
         this.params.sliceLiveMode,
         this.params.channelMode,
@@ -1072,6 +1123,12 @@ export class SpectrogramRenderer {
         this.params.showSlicePeakPin,
         this.params.showSliceCorrStrip,
         Boolean(this.doc && this.doc.channels >= 2),
+        this.selectionMetrics,
+        effectiveBandpass,
+        this.params.sliceViewMode,
+        this.params.nebulaColorMode,
+        this.params.nebulaDecay,
+        this.params.nebulaShowHalo,
       );
 
     this.drawOverview(plot, hasDoc, sampleT);

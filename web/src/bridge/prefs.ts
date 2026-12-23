@@ -9,7 +9,14 @@ import type {
   VolumeUnit,
   WindowFunction,
 } from "./protocol";
-import type { OverviewMode, SliceLiveMode, SliceTilt } from "../renderer/spectrogram_renderer";
+import type {
+  NebulaColorMode,
+  NebulaDecayMode,
+  OverviewMode,
+  SliceLiveMode,
+  SliceTilt,
+  SliceViewMode,
+} from "../renderer/spectrogram_renderer";
 
 const PREFS_KEY = "tonemap.prefs.v1";
 
@@ -52,7 +59,12 @@ export interface PersistedPrefs {
   showSliceRight: boolean;
   showSlicePeakPin: boolean;
   showSliceCorrStrip: boolean;
+  showSliceSelAvg: boolean;
   sliceLiveMode: SliceLiveMode;
+  sliceViewMode: SliceViewMode;
+  nebulaColorMode: NebulaColorMode;
+  nebulaDecay: NebulaDecayMode;
+  nebulaShowHalo: boolean;
   sliceTilt: SliceTilt;
   volumePct: number;
   volumeUnit: VolumeUnit;
@@ -99,7 +111,12 @@ export const DEFAULT_PREFS: PersistedPrefs = {
   showSliceRight: false,
   showSlicePeakPin: true,
   showSliceCorrStrip: true,
+  showSliceSelAvg: true,
   sliceLiveMode: "single",
+  sliceViewMode: "rta",
+  nebulaColorMode: "freq",
+  nebulaDecay: "normal",
+  nebulaShowHalo: true,
   sliceTilt: 0,
   volumePct: 100,
   volumeUnit: "pct",
@@ -137,6 +154,9 @@ const VALID_COLORMAPS = new Set<ColormapId>([
 const VALID_SCALES = new Set<FrequencyScale>(["linear", "log", "mel"]);
 const VALID_OVERVIEW = new Set<OverviewMode>(["all", "wave", "lufs", "spec"]);
 const VALID_LIVE_MODE = new Set<SliceLiveMode>(["single", "lr", "ms"]);
+const VALID_VIEW_MODE = new Set<SliceViewMode>(["rta", "nebula"]);
+const VALID_NEBULA_COLOR = new Set<NebulaColorMode>(["freq", "pan"]);
+const VALID_NEBULA_DECAY = new Set<NebulaDecayMode>(["fast", "normal", "slow"]);
 const VALID_TRANSFORM = new Set<TransformMode>(["stft", "multires", "wavelet", "reassigned"]);
 const VALID_BIAS = new Set<AdaptiveBias>(["balanced", "transient", "frequency"]);
 const VALID_WIN_FN = new Set<WindowFunction>(["hann", "hamming", "blackman_harris", "kaiser", "flat_top"]);
@@ -224,9 +244,20 @@ export function parsePrefsJson(raw: string | null): PersistedPrefs {
       showSliceRight: bool(p["showSliceRight"], DEFAULT_PREFS.showSliceRight),
       showSlicePeakPin: bool(p["showSlicePeakPin"], DEFAULT_PREFS.showSlicePeakPin),
       showSliceCorrStrip: bool(p["showSliceCorrStrip"], DEFAULT_PREFS.showSliceCorrStrip),
+      showSliceSelAvg: bool(p["showSliceSelAvg"], DEFAULT_PREFS.showSliceSelAvg),
       sliceLiveMode: VALID_LIVE_MODE.has(p["sliceLiveMode"] as SliceLiveMode)
         ? (p["sliceLiveMode"] as SliceLiveMode)
         : DEFAULT_PREFS.sliceLiveMode,
+      sliceViewMode: VALID_VIEW_MODE.has(p["sliceViewMode"] as SliceViewMode)
+        ? (p["sliceViewMode"] as SliceViewMode)
+        : DEFAULT_PREFS.sliceViewMode,
+      nebulaColorMode: VALID_NEBULA_COLOR.has(p["nebulaColorMode"] as NebulaColorMode)
+        ? (p["nebulaColorMode"] as NebulaColorMode)
+        : DEFAULT_PREFS.nebulaColorMode,
+      nebulaDecay: VALID_NEBULA_DECAY.has(p["nebulaDecay"] as NebulaDecayMode)
+        ? (p["nebulaDecay"] as NebulaDecayMode)
+        : DEFAULT_PREFS.nebulaDecay,
+      nebulaShowHalo: bool(p["nebulaShowHalo"], DEFAULT_PREFS.nebulaShowHalo),
       sliceTilt: VALID_TILT.has(p["sliceTilt"] as number)
         ? (p["sliceTilt"] as SliceTilt)
         : DEFAULT_PREFS.sliceTilt,

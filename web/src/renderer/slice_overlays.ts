@@ -70,6 +70,15 @@ export interface SliceHoverOverlayParams {
   corrNyquistHz?: number;
 }
 
+export interface BandpassHighlightParams {
+  plot: PlotRect;
+  padX: number;
+  innerW: number;
+  viewport: Viewport;
+  bpLowHz: number;
+  bpHighHz: number;
+}
+
 /** Applies 1 kHz-anchored slope tilt calibration when active and above the noise floor sentinel. */
 export function applyTiltDb(rawDb: number, hz: number, tiltDbPerOct: number): number {
   return tiltDbPerOct > 0 && rawDb > -159
@@ -518,6 +527,85 @@ export function drawSliceHoverOverlay(ctx: CanvasRenderingContext2D, params: Sli
   } else {
     ctx.fillStyle = "#cbd5e1";
     ctx.fillText(line2, cardX + 6, cardY + 17);
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws the 1:1 frequency-aligned bandpass highlight band and out-of-band dimming veil
+ * on the 2D Slice canvas so Alt+Drag / Bandpass Solo frequency bounds mirror the spectrogram live.
+ */
+export function drawBandpassHighlightOverlay(
+  ctx: CanvasRenderingContext2D,
+  params: BandpassHighlightParams,
+): void {
+  const { plot, padX, innerW, viewport, bpLowHz, bpHighHz } = params;
+  if (plot.h < 8 || bpHighHz <= bpLowHz + 0.5) return;
+
+  const yTopRaw = plot.y + viewport.freqToPlotY(bpHighHz, plot.h);
+  const yBotRaw = plot.y + viewport.freqToPlotY(Math.max(0, bpLowHz), plot.h);
+  const y0 = Math.max(plot.y, Math.min(plot.y + plot.h, Math.min(yTopRaw, yBotRaw)));
+  const y1 = Math.max(plot.y, Math.min(plot.y + plot.h, Math.max(yTopRaw, yBotRaw)));
+  const bandH = y1 - y0;
+
+  ctx.save();
+  // Attenuate out-of-band frequencies above and below the passband
+  ctx.fillStyle = "rgba(5, 8, 15, 0.48)";
+  if (y0 > plot.y) {
+    ctx.fillRect(padX, plot.y, innerW, y0 - plot.y);
+  }
+  if (y1 < plot.y + plot.h) {
+    ctx.fillRect(padX, y1, innerW, plot.y + plot.h - y1);
+  }
+
+  if (bandH > 0.5) {
+    // Passband cyan highlight wash
+    ctx.fillStyle = "rgba(34, 211, 238, 0.085)";
+    ctx.fillRect(padX, y0, innerW, bandH);
+
+    // Crisp left-edge cyan passband rail
+    ctx.fillStyle = "rgba(34, 211, 238, 0.85)";
+    ctx.fillRect(padX, y0, 2, bandH);
+  }
+
+  // Passband cutoff lines (only draw when inside visible frequency window)
+  ctx.strokeStyle = "rgba(34, 211, 238, 0.72)";
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 3]);
+  if (yTopRaw >= plot.y && yTopRaw <= plot.y + plot.h) {
+    ctx.beginPath();
+    ctx.moveTo(padX, yTopRaw);
+    ctx.lineTo(padX + innerW, yTopRaw);
+    ctx.stroke();
+  }
+  if (yBotRaw >= plot.y && yBotRaw <= plot.y + plot.h) {
+    ctx.beginPath();
+    ctx.moveTo(padX, yBotRaw);
+    ctx.lineTo(padX + innerW, yBotRaw);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // Compact passband tag anchored inside the highlighted band when room permits
+  if (bandH >= 18) {
+    const tag = `BP ${formatFreqHz(bpLowHz)}–${formatFreqHz(bpHighHz)}`;
+    ctx.font = "600 8.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    const tw = ctx.measureText(tag).width + 8;
+    if (tw <= innerW - 6) {
+      const tx = padX + 5;
+      const ty = Math.min(y1 - 15, Math.max(plot.y + 3, y0 + 3));
+      ctx.fillStyle = "rgba(8, 25, 38, 0.84)";
+      ctx.strokeStyle = "rgba(34, 211, 238, 0.5)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(tx, ty, tw, 13, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#a5f3fc";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(tag, tx + 4, ty + 7);
+    }
   }
   ctx.restore();
 }

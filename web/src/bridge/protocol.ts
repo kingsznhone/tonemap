@@ -164,6 +164,37 @@ export interface AudioMetrics {
   authenticity?: AudioAuthenticity;
 }
 
+export interface SelectionMetrics {
+  docId: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  sampleRate: number;
+  channels: number;
+  nyquistHz: number;
+  integratedLufs: number;
+  truePeakDbfs: number;
+  samplePeakDbfs: number;
+  rmsDbfs: number;
+  crestDb: number;
+  clippedSamples: number;
+  /** 5-band Parseval energy %: [Sub 20-60, Bass 60-250, Mid 250-2k, High 2k-8k, Air 8k-20k] */
+  bandEnergyPct: number[];
+  /** 5-band Parseval RMS level in dBFS */
+  bandEnergyDb: number[];
+  hasFreqBand: boolean;
+  bpLowHz: number;
+  bpHighHz: number;
+  bandEnergyPctBox: number;
+  bandLufs: number;
+  bandTruePeakDbfs: number;
+  bandRmsDbfs: number;
+  avgSpectrumDb: number[];
+  sideSpectrumDb?: number[];
+  leftSpectrumDb?: number[];
+  rightSpectrumDb?: number[];
+}
+
 export type ComputeBackendKind = "cpu" | "vulkan_discrete" | "vulkan_integrated";
 
 export interface ComputeBackendInfo {

@@ -480,14 +480,15 @@ void VulkanContext::init() {
     }
     glslang_inited_ = true;
 
-    pipes.stft_win = create_pipe(shader_stft_window_pad_glsl(), 4, 20);
+    pipes.stft_win = create_pipe(shader_stft_window_pad_glsl(), 4, 24);
     pipes.stft_mag = create_pipe(shader_stft_mag_mel_glsl(), 3, 36);
     pipes.multires_blend = create_pipe(shader_multires_blend_glsl(), 6, 48);
     pipes.reassign_2d = create_pipe(shader_stft_reassign_2d_glsl(), 6, 64);
     pipes.mel_fin = create_pipe(shader_mel_finalize_glsl(), 5, 28);
     pipes.decimate2 = create_pipe(shader_decimate2_glsl(), 3, 8);
-    pipes.morlet_win = create_pipe(shader_morlet_window_glsl(), 4, 16);
+    pipes.morlet_win = create_pipe(shader_morlet_window_glsl(), 4, 20);
     pipes.morlet_eval = create_pipe(shader_morlet_eval_glsl(), 7, 56);
+    pipes.pcm_mix_slice = create_pipe(shader_pcm_mix_slice_glsl(), 2, 16);
 
     // Pre-upload constant 31-tap zero-phase FIR taps + tiny 256-byte dummy buffer
     const auto taps = tonemap::dsp::detail::make_decimate_fir_taps();
@@ -536,6 +537,7 @@ void VulkanContext::teardown() noexcept {
         destroy_p(pipes.decimate2);
         destroy_p(pipes.morlet_win);
         destroy_p(pipes.morlet_eval);
+        destroy_p(pipes.pcm_mix_slice);
 
         destroy_buf(bufs.fir_taps);
         destroy_buf(bufs.dummy);
@@ -885,9 +887,35 @@ void VulkanContext::readback_tile_u16(uint32_t width, uint32_t out_rows, Rendere
 }
 
 namespace {
-ResidentPcmKey make_resident_pcm_key(const AudioDecoder& decoder, const SpectrogramConfig& cfg) noexcept {
+constexpr uint8_t kSharedStereoChannelKey = 0xFFu;
+
+uint32_t stereo_pcm_mode_for_channel(ChannelMode mode) noexcept {
+    switch (mode) {
+        case ChannelMode::Left: return 1u;
+        case ChannelMode::Right: return 2u;
+        case ChannelMode::Side: return 4u;
+        case ChannelMode::MonoMix:
+        case ChannelMode::Mid:
+        case ChannelMode::StereoPan:
+        default:
+            return 3u;
+    }
+}
+
+ResidentPcmKey make_shared_stereo_key(const AudioDecoder& decoder) noexcept {
+    return ResidentPcmKey{
+        decoder.instance_id(),
+        decoder.active_stream_index(),
+        kSharedStereoChannelKey,
+        0u,
+    };
+}
+
+ResidentPcmKey make_mono_pcm_key(const AudioDecoder& decoder, const SpectrogramConfig& cfg) noexcept {
     const ChannelMode norm_mode =
-        (cfg.channel_mode == ChannelMode::StereoPan) ? ChannelMode::MonoMix : cfg.channel_mode;
+        (cfg.channel_mode == ChannelMode::StereoPan || cfg.channel_mode == ChannelMode::Mid)
+            ? ChannelMode::MonoMix
+            : cfg.channel_mode;
     return ResidentPcmKey{
         decoder.instance_id(),
         decoder.active_stream_index(),
@@ -912,12 +940,27 @@ VkDeviceSize compute_vram_pcm_budget(const VkPhysicalDeviceMemoryProperties& pro
 const GpuBuf* VulkanContext::find_resident_pcm_locked(
     const AudioDecoder& decoder,
     const SpectrogramConfig& cfg,
-    size_t& out_sample_count) noexcept {
-    const ResidentPcmKey key = make_resident_pcm_key(decoder, cfg);
+    size_t& out_sample_count,
+    uint32_t& out_pcm_mode) noexcept {
+    if (decoder.channels() == 2u && cfg.channel_mode != ChannelMode::ChannelIndex) {
+        const ResidentPcmKey skey = make_shared_stereo_key(decoder);
+        for (auto& entry : resident_pcm_lru_) {
+            if (entry.key == skey && entry.is_stereo_interleaved &&
+                entry.buf.buf != VK_NULL_HANDLE && entry.sample_count > 0) {
+                entry.last_used = ++resident_pcm_clock_;
+                out_sample_count = entry.sample_count;
+                out_pcm_mode = stereo_pcm_mode_for_channel(cfg.channel_mode);
+                return &entry.buf;
+            }
+        }
+    }
+    const ResidentPcmKey key = make_mono_pcm_key(decoder, cfg);
     for (auto& entry : resident_pcm_lru_) {
-        if (entry.key == key && entry.buf.buf != VK_NULL_HANDLE && entry.sample_count > 0) {
+        if (entry.key == key && !entry.is_stereo_interleaved &&
+            entry.buf.buf != VK_NULL_HANDLE && entry.sample_count > 0) {
             entry.last_used = ++resident_pcm_clock_;
             out_sample_count = entry.sample_count;
+            out_pcm_mode = 0u;
             return &entry.buf;
         }
     }
@@ -953,18 +996,24 @@ bool VulkanContext::ensure_resident_pcm(
     if (!ready() || decoder.exceeds_pcm_cache()) return false;
 
     const VkDeviceSize budget = compute_vram_pcm_budget(mem_props_);
-    const uint64_t max_samples = static_cast<uint64_t>(budget / sizeof(float));
     const int64_t est_total = decoder.total_samples();
-    if (est_total <= 0 || static_cast<uint64_t>(est_total) > max_samples) {
-        return false;
-    }
+    if (est_total <= 0) return false;
 
-    const ResidentPcmKey key = make_resident_pcm_key(decoder, cfg);
+    const uint64_t max_mono_samples = static_cast<uint64_t>(budget / sizeof(float));
+    if (static_cast<uint64_t>(est_total) > max_mono_samples) return false;
 
+    // Prefer a single shared interleaved stereo buffer in VRAM when 2ch stereo fits in budget,
+    // so switching W/A/S/D/X/Pan performs GPU in-shader mixing with 0 bytes PCIe upload.
+    const bool use_shared_stereo =
+        (decoder.channels() == 2u) &&
+        (cfg.channel_mode != ChannelMode::ChannelIndex) &&
+        (static_cast<uint64_t>(est_total) * 2ULL * sizeof(float) <= budget);
+
+    uint32_t unused_mode = 0u;
     // Fast path: already resident in VRAM LRU (zero decoding, zero PCIe traffic).
     {
         std::lock_guard<std::mutex> slock(submit_mutex_);
-        if (find_resident_pcm_locked(decoder, cfg, out_sample_count) != nullptr) {
+        if (find_resident_pcm_locked(decoder, cfg, out_sample_count, unused_mode) != nullptr) {
             return true;
         }
     }
@@ -975,31 +1024,58 @@ bool VulkanContext::ensure_resident_pcm(
 
     {
         std::lock_guard<std::mutex> slock(submit_mutex_);
-        if (find_resident_pcm_locked(decoder, cfg, out_sample_count) != nullptr) {
+        if (find_resident_pcm_locked(decoder, cfg, out_sample_count, unused_mode) != nullptr) {
             return true;
         }
     }
 
     const int64_t read_n = decoder.total_samples();
-    if (read_n <= 0 || static_cast<uint64_t>(read_n) > max_samples) return false;
+    if (read_n <= 0 || static_cast<uint64_t>(read_n) > max_mono_samples) return false;
+
+    const bool stereo_now =
+        use_shared_stereo && (static_cast<uint64_t>(read_n) * 2ULL * sizeof(float) <= budget);
 
     std::vector<float> full_pcm;
-    decoder.read_mono(0, static_cast<size_t>(read_n), cfg.channel_mode, cfg.channel_index, full_pcm);
-    if (is_cancelled && is_cancelled()) return false;
+    size_t frame_count = 0;
 
-    // Handle VBR containers whose exact total_samples() grew slightly upon reaching EOF.
-    const int64_t exact_total = decoder.total_samples();
-    if (exact_total > read_n) {
-        if (static_cast<uint64_t>(exact_total) > max_samples) return false;
-        std::vector<float> tail;
-        decoder.read_mono(read_n, static_cast<size_t>(exact_total - read_n), cfg.channel_mode, cfg.channel_index, tail);
+    if (stereo_now) {
+        full_pcm.resize(static_cast<size_t>(read_n) * 2u, 0.0f);
+        frame_count = decoder.read_stereo_interleaved(0, static_cast<size_t>(read_n), full_pcm.data());
         if (is_cancelled && is_cancelled()) return false;
-        full_pcm.insert(full_pcm.end(), tail.begin(), tail.end());
+        full_pcm.resize(frame_count * 2u);
+
+        const int64_t exact_total = decoder.total_samples();
+        if (exact_total > static_cast<int64_t>(frame_count)) {
+            if (static_cast<uint64_t>(exact_total) * 2ULL * sizeof(float) > budget) return false;
+            const size_t tail_req = static_cast<size_t>(exact_total - static_cast<int64_t>(frame_count));
+            std::vector<float> tail(tail_req * 2u, 0.0f);
+            const size_t tail_got = decoder.read_stereo_interleaved(
+                static_cast<int64_t>(frame_count), tail_req, tail.data());
+            if (is_cancelled && is_cancelled()) return false;
+            if (tail_got > 0) {
+                full_pcm.insert(full_pcm.end(), tail.begin(), tail.begin() + static_cast<ptrdiff_t>(tail_got * 2u));
+                frame_count += tail_got;
+            }
+        }
+    } else {
+        decoder.read_mono(0, static_cast<size_t>(read_n), cfg.channel_mode, cfg.channel_index, full_pcm);
+        if (is_cancelled && is_cancelled()) return false;
+
+        // Handle VBR containers whose exact total_samples() grew slightly upon reaching EOF.
+        const int64_t exact_total = decoder.total_samples();
+        if (exact_total > read_n) {
+            if (static_cast<uint64_t>(exact_total) > max_mono_samples) return false;
+            std::vector<float> tail;
+            decoder.read_mono(read_n, static_cast<size_t>(exact_total - read_n), cfg.channel_mode, cfg.channel_index, tail);
+            if (is_cancelled && is_cancelled()) return false;
+            full_pcm.insert(full_pcm.end(), tail.begin(), tail.end());
+        }
+        frame_count = full_pcm.size();
     }
 
-    if (full_pcm.empty() || full_pcm.size() > max_samples) return false;
-
     const VkDeviceSize total_bytes = full_pcm.size() * sizeof(float);
+    if (frame_count == 0 || total_bytes > budget) return false;
+
     std::lock_guard<std::mutex> slock(submit_mutex_);
     if (!ready() || (is_cancelled && is_cancelled())) return false;
 
@@ -1020,9 +1096,10 @@ bool VulkanContext::ensure_resident_pcm(
     }
 
     ResidentPcmEntry entry{};
-    entry.key = key;
-    entry.sample_count = full_pcm.size();
+    entry.key = stereo_now ? make_shared_stereo_key(decoder) : make_mono_pcm_key(decoder, cfg);
+    entry.sample_count = frame_count;
     entry.last_used = ++resident_pcm_clock_;
+    entry.is_stereo_interleaved = stereo_now;
 
     constexpr VkDeviceSize kUploadChunkBytes = 16ULL * 1024ULL * 1024ULL;
     const VkDeviceSize stg_chunk = std::min(total_bytes, kUploadChunkBytes);
@@ -1047,7 +1124,7 @@ bool VulkanContext::ensure_resident_pcm(
 
     resident_pcm_used_bytes_ += entry.buf.size;
     resident_pcm_lru_.push_back(std::move(entry));
-    out_sample_count = full_pcm.size();
+    out_sample_count = frame_count;
     return true;
 }
 

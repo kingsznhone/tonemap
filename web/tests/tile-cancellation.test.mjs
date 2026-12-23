@@ -345,3 +345,72 @@ test("TileManager accounts for both GPU VRAM and CPU bytes and enforces hard evi
   );
   assert.ok(manager.stats.vramMb < manager.stats.totalCacheMb, "totalCacheMb must include CPU bytes");
 });
+
+test("TileManager retains previous-generation tiles as a seamless backdrop until the new generation covers the viewport", () => {
+  let deletedTextures = 0;
+  const gl = {
+    MAX_TEXTURE_SIZE: 1,
+    getParameter: () => 16384,
+    deleteTexture: () => {
+      deletedTextures++;
+    },
+  };
+  const manager = new TileManager(
+    gl,
+    () => new Promise(() => {}),
+    () => {},
+  );
+  const lods = [{ lod: 0, tileWidth: 512, tileHeight: 128, numTiles: 1, totalColumns: 512, stepSec: 0.1 }];
+  manager.setDocument("doc-swap", 1, lods);
+  const oldTile = {
+    key: "doc-swap:1:0:0",
+    docId: "doc-swap",
+    generationId: 1,
+    lod: 0,
+    tileX: 0,
+    width: 512,
+    height: 128,
+    texHeight: 128,
+    startSec: 0,
+    stepSec: 0.1,
+    endSec: 51.2,
+    freqAxis: "linear",
+    freqMinHz: 0,
+    freqMaxHz: 24000,
+    isStereo: false,
+    texture: { id: "old" },
+    quantizedDb: new Uint16Array(4),
+    vramBytes: 1024,
+    cpuBytes: 1024,
+    byteSize: 2048,
+    lastUsedFrame: 1,
+  };
+  manager.cache.set(oldTile.key, oldTile);
+
+  // Switch to generation 2 on the same document: old tile must NOT be deleted yet and must draw as backdrop.
+  manager.setDocument("doc-swap", 2, lods);
+  assert.equal(deletedTextures, 0);
+  assert.equal(manager.stats.isTransitioning, true);
+  const mid = manager.requestVisibleTiles(0, 51.2, 512, 512);
+  assert.equal(mid.drawTiles.length, 1);
+  assert.equal(mid.drawTiles[0].generationId, 1);
+
+  // Rapidly switching to generation 3 before gen 2 arrives must preserve gen 1 backdrop without flashing black.
+  manager.setDocument("doc-swap", 3, lods);
+  assert.equal(deletedTextures, 0);
+  assert.equal(manager.stats.isTransitioning, true);
+
+  // Once generation 3 tile arrives covering the viewport, old backdrop is released cleanly.
+  const newTile = { ...oldTile, key: "doc-swap:3:0:0", generationId: 3, texture: { id: "new" } };
+  manager.cache.set(newTile.key, newTile);
+  const done = manager.requestVisibleTiles(0, 51.2, 512, 512);
+  assert.equal(done.drawTiles.length, 1);
+  assert.equal(done.drawTiles[0].generationId, 3);
+  assert.equal(manager.stats.isTransitioning, false);
+  assert.equal(deletedTextures, 1);
+
+  // Switching to a different document immediately clears all tiles.
+  manager.setDocument("doc-other", 1, lods);
+  assert.equal(deletedTextures, 2);
+  assert.equal(manager.stats.isTransitioning, false);
+});

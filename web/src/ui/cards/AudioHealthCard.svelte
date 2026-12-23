@@ -1,11 +1,21 @@
 <script lang="ts">
-  import type { AudioMetrics, AuthenticityVerdict } from "../../bridge/protocol";
+  import {
+    type AudioMetrics,
+    type AuthenticityVerdict,
+    type SelectionMetrics,
+    formatFreqHz,
+    formatTimeSec,
+  } from "../../bridge/protocol";
   import { i18n } from "../../i18n/i18n.svelte";
+  import type { SelectionBox } from "../../renderer/spectrogram_renderer";
   import SectionHeader from "./SectionHeader.svelte";
 
   interface Props {
     hasDoc: boolean;
     metrics: AudioMetrics | null;
+    selectionMetrics: SelectionMetrics | null;
+    selectionAnalyzing: boolean;
+    soloBox: SelectionBox | null;
     decodeProgress: number | null;
     clipIdx: number;
     showOverviewClips: boolean;
@@ -18,6 +28,9 @@
   let {
     hasDoc,
     metrics,
+    selectionMetrics,
+    selectionAnalyzing,
+    soloBox,
     decodeProgress,
     clipIdx,
     showOverviewClips,
@@ -26,6 +39,73 @@
     onToggleOverviewClips,
     onJumpClip,
   }: Props = $props();
+
+  const ENERGY_BANDS = [
+    {
+      key: "sub",
+      label: "Sub",
+      range: "20–60 Hz",
+      loHz: 20,
+      hiHz: 60,
+      color: "bg-indigo-400",
+      textCls: "text-indigo-300",
+    },
+    {
+      key: "bass",
+      label: "Bass",
+      range: "60–250 Hz",
+      loHz: 60,
+      hiHz: 250,
+      color: "bg-sky-400",
+      textCls: "text-sky-300",
+    },
+    {
+      key: "mid",
+      label: "Mid",
+      range: "250–2k Hz",
+      loHz: 250,
+      hiHz: 2000,
+      color: "bg-emerald-400",
+      textCls: "text-emerald-300",
+    },
+    {
+      key: "high",
+      label: "High",
+      range: "2k–8k Hz",
+      loHz: 2000,
+      hiHz: 8000,
+      color: "bg-amber-400",
+      textCls: "text-amber-300",
+    },
+    {
+      key: "air",
+      label: "Air",
+      range: "8k–20k Hz",
+      loHz: 8000,
+      hiHz: 20000,
+      color: "bg-pink-400",
+      textCls: "text-pink-300",
+    },
+  ] as const;
+
+  const energyBandRows = $derived(
+    ENERGY_BANDS.map((band, idx) => ({
+      key: band.key,
+      label: band.label,
+      range: band.range,
+      color: band.color,
+      textCls: band.textCls,
+      pct: selectionMetrics?.bandEnergyPct?.[idx] ?? 0,
+      db: selectionMetrics?.bandEnergyDb?.[idx] ?? -160,
+      inBp: !soloBox?.hasFreqBand || (soloBox.f1 > band.loHz && soloBox.f0 < band.hiHz),
+    })),
+  );
+
+  const selDeltaLufs = $derived.by(() => {
+    if (!selectionMetrics || !metrics) return null;
+    if (selectionMetrics.integratedLufs <= -69.5 || metrics.integratedLufs <= -69.5) return null;
+    return selectionMetrics.integratedLufs - metrics.integratedLufs;
+  });
   const clipCount = $derived(metrics?.clippedTimesSec?.length ?? 0);
   const channelRows = $derived.by(() => {
     const cm = metrics?.channelMetrics;
@@ -122,10 +202,19 @@
   <div class={collapsed ? "" : "mb-2.5"}>
     <SectionHeader title={i18n.t("sec.health")} {collapsed} onToggle={onToggleCollapse}>
       {#snippet badge()}
-        <span
-          class="text-[11px] font-semibold px-2 py-0.5 rounded border border-slate-400/20 bg-elevated text-slate-400"
-        >
-          {statusBadge}
+        <span class="inline-flex items-center gap-1.5">
+          {#if soloBox}
+            <span
+              class="text-[10px] font-semibold font-mono px-1.5 py-0.5 rounded border border-cyan-400/45 bg-cyan-500/15 text-cyan-200"
+            >
+              A-B
+            </span>
+          {/if}
+          <span
+            class="text-[11px] font-semibold px-2 py-0.5 rounded border border-slate-400/20 bg-elevated text-slate-400"
+          >
+            {statusBadge}
+          </span>
         </span>
       {/snippet}
     </SectionHeader>
@@ -134,6 +223,173 @@
   {#if !collapsed}
     {#if decodeProgress !== null && decodeProgress < 1}
       <progress class="w-full h-1.5 mb-2.5" max="100" value={Math.round(decodeProgress * 100)}></progress>
+    {/if}
+
+    {#if soloBox}
+      <div class="mb-2.5 p-2 rounded-md bg-cyan-950/20 border border-cyan-400/35">
+        <div class="mb-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span
+              class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-cyan-200 whitespace-nowrap"
+            >
+              <span
+                class={`w-1.5 h-1.5 rounded-full bg-cyan-400 shrink-0 ${selectionAnalyzing ? "animate-pulse" : ""}`}
+              ></span>
+              {i18n.t("sel.title")}
+            </span>
+            <span class="text-[10px] font-mono px-1.5 py-px rounded bg-cyan-400/12 text-cyan-200 shrink-0">
+              {(soloBox.t1 - soloBox.t0).toFixed(2)}s
+            </span>
+          </div>
+          <div class="text-[10px] font-mono text-cyan-200/70 mt-0.5 pl-3">
+            {formatTimeSec(soloBox.t0, true)} – {formatTimeSec(soloBox.t1, true)}
+          </div>
+        </div>
+
+        <dl class="grid grid-cols-3 gap-1.5 m-0 mb-2">
+          <div class="px-1.5 py-1.5 rounded bg-[#0c1420] border border-cyan-400/20 min-w-0">
+            <dt class="flex items-baseline justify-between gap-0.5 text-[9.5px] text-slate-400 mb-0.5">
+              <span class="truncate">{i18n.t("sel.lufs")}</span>
+              {#if selDeltaLufs !== null}
+                <span
+                  class={`font-mono text-[9px] shrink-0 ${
+                    selDeltaLufs >= 0.5
+                      ? "text-amber-300"
+                      : selDeltaLufs <= -0.5
+                        ? "text-sky-300"
+                        : "text-slate-500"
+                  }`}
+                  title={i18n.t("sel.deltaTip")}
+                >
+                  {selDeltaLufs >= 0 ? `+${selDeltaLufs.toFixed(1)}` : selDeltaLufs.toFixed(1)}
+                </span>
+              {/if}
+            </dt>
+            <dd class="m-0 text-[12px] font-semibold font-mono whitespace-nowrap text-slate-100">
+              {selectionMetrics ? selectionMetrics.integratedLufs.toFixed(1) : "—"}
+              <span class="text-[9px] font-normal text-slate-400">LU</span>
+            </dd>
+          </div>
+
+          <div class="px-1.5 py-1.5 rounded bg-[#0c1420] border border-cyan-400/20 min-w-0">
+            <dt class="text-[9.5px] text-slate-400 mb-0.5 truncate">{i18n.t("metrics.tpShort")}</dt>
+            <dd
+              class={`m-0 text-[12px] font-semibold font-mono whitespace-nowrap ${
+                selectionMetrics
+                  ? selectionMetrics.truePeakDbfs > -0.1
+                    ? "text-rose-400"
+                    : "text-emerald-400"
+                  : "text-slate-300"
+              }`}
+              title={selectionMetrics
+                ? `${i18n.t("metrics.spShort")}: ${selectionMetrics.samplePeakDbfs.toFixed(2)} dBFS`
+                : undefined}
+            >
+              {selectionMetrics ? selectionMetrics.truePeakDbfs.toFixed(2) : "—"}
+              <span class="text-[9px] font-normal text-slate-400">dB</span>
+            </dd>
+          </div>
+
+          <div class="px-1.5 py-1.5 rounded bg-[#0c1420] border border-cyan-400/20 min-w-0">
+            <dt class="text-[9.5px] text-slate-400 mb-0.5 truncate">
+              {selectionMetrics && selectionMetrics.clippedSamples > 0
+                ? i18n.t("metrics.clipShort")
+                : i18n.t("sel.crest")}
+            </dt>
+            {#if selectionMetrics && selectionMetrics.clippedSamples > 0}
+              <dd class="m-0 text-[12px] font-semibold font-mono whitespace-nowrap text-rose-400">
+                {selectionMetrics.clippedSamples.toLocaleString()}
+              </dd>
+            {:else}
+              <dd
+                class="m-0 text-[12px] font-semibold font-mono whitespace-nowrap text-slate-100"
+                title={selectionMetrics ? `RMS: ${selectionMetrics.rmsDbfs.toFixed(1)} dBFS` : undefined}
+              >
+                {selectionMetrics ? selectionMetrics.crestDb.toFixed(1) : "—"}
+                <span class="text-[9px] font-normal text-slate-400">dB</span>
+              </dd>
+            {/if}
+          </div>
+        </dl>
+
+        <!-- 5-Band Spectral Energy Share (full-band over A-B time range; highlights bands overlapping BP) -->
+        <div>
+          <div class="flex items-center justify-between text-[10px] text-slate-400 mb-1">
+            <span>{i18n.t("sel.bandEnergy")}</span>
+            {#if selectionMetrics}
+              <span class="font-mono text-slate-500">RMS {selectionMetrics.rmsDbfs.toFixed(1)} dB</span>
+            {/if}
+          </div>
+          <div
+            class="flex h-2 w-full rounded-full overflow-hidden bg-slate-900/90 border border-slate-400/15"
+          >
+            {#each energyBandRows as band (band.key)}
+              {#if band.pct > 0.2}
+                <div
+                  class={`${band.color} h-full transition-all duration-150 ${band.inBp ? "opacity-100" : "opacity-25"}`}
+                  style={`width: ${band.pct.toFixed(2)}%`}
+                  title={`${band.label} (${band.range}): ${band.pct.toFixed(1)}% · ${band.db.toFixed(1)} dBFS`}
+                ></div>
+              {/if}
+            {/each}
+          </div>
+          <div class="grid grid-cols-5 gap-0.5 mt-1 text-center font-mono">
+            {#each energyBandRows as band (band.key)}
+              <div
+                class={`leading-tight py-0.5 rounded transition-opacity ${
+                  soloBox.hasFreqBand
+                    ? band.inBp
+                      ? "bg-cyan-400/12 ring-1 ring-cyan-400/30"
+                      : "opacity-40"
+                    : ""
+                }`}
+                title={`${band.label} (${band.range}): ${band.pct.toFixed(1)}% · ${band.db.toFixed(1)} dBFS`}
+              >
+                <div class={`text-[9px] font-semibold ${band.textCls}`}>{band.label}</div>
+                <div class="text-[10px] text-slate-200">
+                  {selectionMetrics
+                    ? `${band.pct >= 9.95 ? Math.round(band.pct) : band.pct.toFixed(1)}%`
+                    : "—"}
+                </div>
+              </div>
+            {/each}
+          </div>
+        </div>
+
+        {#if soloBox.hasFreqBand}
+          <div class="mt-2 pt-1.5 border-t border-cyan-400/20 font-mono">
+            <div class="flex items-center justify-between gap-2 text-[10.5px]">
+              <span class="text-cyan-300 font-semibold whitespace-nowrap">
+                BP {formatFreqHz(soloBox.f0)}–{formatFreqHz(soloBox.f1)}
+              </span>
+              <span class="text-cyan-200 font-semibold shrink-0" title={i18n.t("sel.bpShareTip")}>
+                {selectionMetrics?.hasFreqBand ? `${selectionMetrics.bandEnergyPctBox.toFixed(1)}%` : "—"}
+              </span>
+            </div>
+            {#if selectionMetrics?.hasFreqBand}
+              <div class="flex items-center justify-between gap-2 mt-1 text-[10px] text-slate-300">
+                <span title={i18n.t("sel.bpLufsTip")}>
+                  <span class="text-slate-500">LUFS</span>
+                  {selectionMetrics.bandLufs.toFixed(1)}
+                </span>
+                <span
+                  class={selectionMetrics.bandTruePeakDbfs > -0.1
+                    ? "text-rose-400 font-semibold"
+                    : "text-emerald-300"}
+                  title={i18n.t("sel.bpTpTip")}
+                >
+                  <span class="text-slate-500 font-normal">TP</span>
+                  {selectionMetrics.bandTruePeakDbfs.toFixed(1)} dB
+                </span>
+                <span class="text-slate-400">
+                  <span class="text-slate-500">RMS</span>
+                  {selectionMetrics.bandRmsDbfs.toFixed(1)}
+                </span>
+              </div>
+            {/if}
+          </div>
+        {/if}
+      </div>
     {/if}
 
     <!-- Row 1: Integrated LUFS, EBU R128 LRA, and Dynamic Range (DR) -->

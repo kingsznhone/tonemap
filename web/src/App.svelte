@@ -12,6 +12,7 @@
     type FrequencyScale,
     type LodInfo,
     type MeterRangeDb,
+    type SelectionMetrics,
     type SpectrogramConfig,
     type VolumeUnit,
     clampZeroPadForWindow,
@@ -23,12 +24,15 @@
   import { i18n } from "./i18n/i18n.svelte";
   import {
     type CrosshairReadout,
+    type NebulaColorMode,
+    type NebulaDecayMode,
     type OverviewMode,
     type RendererDiagnostics,
     SLICE_TILT_OPTIONS,
     type SelectionBox,
     type SliceLiveMode,
     type SliceTilt,
+    type SliceViewMode,
     SpectrogramRenderer,
   } from "./renderer/spectrogram_renderer";
   import { createDemoDocumentMeta, makeSyntheticDemoTile } from "./renderer/synthetic_demo";
@@ -60,6 +64,8 @@
   let activeDoc = $state<AudioDocumentMeta | null>(null);
   let currentLodLevels = $state<LodInfo[]>([]);
   let metrics = $state<AudioMetrics | null>(null);
+  let selectionMetrics = $state<SelectionMetrics | null>(null);
+  let selectionAnalyzing = $state(false);
   let decodeProgress = $state<number | null>(null);
   let playing = $state(false);
   let isDemoMode = $state(false);
@@ -86,7 +92,12 @@
   let showSliceRight = $state(initialPrefs.showSliceRight);
   let showSlicePeakPin = $state(initialPrefs.showSlicePeakPin);
   let showSliceCorrStrip = $state(initialPrefs.showSliceCorrStrip);
+  let showSliceSelAvg = $state(initialPrefs.showSliceSelAvg);
   let sliceLiveMode = $state<SliceLiveMode>(initialPrefs.sliceLiveMode);
+  let sliceViewMode = $state<SliceViewMode>(initialPrefs.sliceViewMode);
+  let nebulaColorMode = $state<NebulaColorMode>(initialPrefs.nebulaColorMode);
+  let nebulaDecay = $state<NebulaDecayMode>(initialPrefs.nebulaDecay);
+  let nebulaShowHalo = $state(initialPrefs.nebulaShowHalo);
   let showOverview = $state(initialPrefs.showOverview);
   let overviewMode = $state<OverviewMode>(initialPrefs.overviewMode);
   let showOverviewClips = $state(initialPrefs.showOverviewClips);
@@ -181,6 +192,7 @@
     cachedTiles: 0,
     vramMb: 0,
     inflightCount: 0,
+    isTransitioning: false,
   });
 
   const activeLodWindowSize = $derived(
@@ -225,7 +237,12 @@
       showSliceRight,
       showSlicePeakPin,
       showSliceCorrStrip,
+      showSliceSelAvg,
       sliceLiveMode,
+      sliceViewMode,
+      nebulaColorMode,
+      nebulaDecay,
+      nebulaShowHalo,
       sliceTilt,
       volumePct,
       volumeUnit,
@@ -291,9 +308,49 @@
 
   let openReqSeq = 0;
   let configReqSeq = 0;
+  let selectionReqSeq = 0;
+  let selectionAnalyzeTimer = 0;
   let openingDocId: string | null = null;
   const pendingMetricsByDoc = new Map<string, AudioMetrics>();
   const pendingProgressByDoc = new Map<string, number>();
+
+  function clearSelectionAnalysis(): void {
+    ++selectionReqSeq;
+    window.clearTimeout(selectionAnalyzeTimer);
+    selectionMetrics = null;
+    selectionAnalyzing = false;
+    renderer?.setSelectionMetrics(null);
+  }
+
+  function scheduleSelectionAnalyze(box: SelectionBox, immediate: boolean): void {
+    if (!activeDoc || isDemoMode || !client.isNativeHost) return;
+    const docId = activeDoc.docId;
+    const slope = bandpassSlopeDb;
+    const bpLo = box.hasFreqBand ? box.f0 : 0;
+    const bpHi = box.hasFreqBand ? box.f1 : 0;
+    window.clearTimeout(selectionAnalyzeTimer);
+    const run = () => {
+      if (activeDoc?.docId !== docId) return;
+      const seq = ++selectionReqSeq;
+      selectionAnalyzing = true;
+      void client
+        .analyzeSelection(docId, box.t0, box.t1, bpLo, bpHi, slope)
+        .then((m) => {
+          if (seq !== selectionReqSeq || activeDoc?.docId !== docId) return;
+          selectionMetrics = m;
+          selectionAnalyzing = false;
+          renderer?.setSelectionMetrics(m);
+        })
+        .catch(() => {
+          if (seq === selectionReqSeq) selectionAnalyzing = false;
+        });
+    };
+    if (immediate) {
+      run();
+    } else {
+      selectionAnalyzeTimer = window.setTimeout(run, 160);
+    }
+  }
 
   async function openPath(filePath: string): Promise<void> {
     if (!filePath) return;
@@ -305,6 +362,7 @@
     pendingMetricsByDoc.clear();
     pendingProgressByDoc.clear();
     window.clearTimeout(configDebounceTimer);
+    clearSelectionAnalysis();
     isDemoMode = false;
     liveMessage = i18n.t("status.opening", { name: filePath.split(/[\\/]/).pop() ?? filePath });
     try {
@@ -395,6 +453,7 @@
     pendingMetricsByDoc.clear();
     pendingProgressByDoc.clear();
     window.clearTimeout(configDebounceTimer);
+    clearSelectionAnalysis();
     if (activeDoc && !isDemoMode && client.isNativeHost) {
       void client.closeDocument(activeDoc.docId).catch(() => {});
     }
@@ -583,6 +642,7 @@
     if (!activeDoc || !soloBox) return;
     const docId = activeDoc.docId;
     soloBox = null;
+    clearSelectionAnalysis();
     lastLiveBpF0 = -1;
     lastLiveBpF1 = -1;
     lastLiveSelT0 = -1;
@@ -607,6 +667,7 @@
     bandpassSlopeDb = slope;
     if (activeDoc && !isDemoMode && soloBox && soloBox.hasFreqBand) {
       void client.setBandpass(activeDoc.docId, true, soloBox.f0, soloBox.f1, slope).catch(() => {});
+      scheduleSelectionAnalyze(soloBox, true);
     }
   }
 
@@ -760,9 +821,46 @@
     renderer?.updateParams({ showSliceCorrStrip });
   }
 
+  function toggleSliceSelAvg(): void {
+    showSliceSelAvg = !showSliceSelAvg;
+    renderer?.updateParams({ showSliceSelAvg });
+  }
+
   function setSliceLiveMode(mode: SliceLiveMode): void {
     sliceLiveMode = mode;
     renderer?.updateParams({ sliceLiveMode: mode });
+  }
+
+  function setSliceViewMode(mode: SliceViewMode): void {
+    if (sliceViewMode === mode) return;
+    sliceViewMode = mode;
+    renderer?.updateParams({ sliceViewMode: mode });
+    sliceFrozen = renderer?.isSliceFrozen(mode) ?? false;
+  }
+
+  function toggleSliceViewMode(): void {
+    setSliceViewMode(sliceViewMode === "rta" ? "nebula" : "rta");
+  }
+
+  function setNebulaColorMode(mode: NebulaColorMode): void {
+    if (nebulaColorMode === mode) return;
+    nebulaColorMode = mode;
+    renderer?.updateParams({ nebulaColorMode: mode });
+  }
+
+  function toggleNebulaColorMode(): void {
+    setNebulaColorMode(nebulaColorMode === "freq" ? "pan" : "freq");
+  }
+
+  function setNebulaDecay(decay: NebulaDecayMode): void {
+    if (nebulaDecay === decay) return;
+    nebulaDecay = decay;
+    renderer?.updateParams({ nebulaDecay: decay });
+  }
+
+  function toggleNebulaShowHalo(): void {
+    nebulaShowHalo = !nebulaShowHalo;
+    renderer?.updateParams({ nebulaShowHalo });
   }
 
   function setSliceTilt(tilt: SliceTilt): void {
@@ -960,6 +1058,7 @@
             cachedTiles: d.cachedTiles,
             vramMb: d.vramMb,
             inflightCount: d.inflightCount,
+            isTransitioning: Boolean(d.isTransitioning),
           };
         },
         onSeekClick: (tSec) => handleSeekAction(tSec),
@@ -971,6 +1070,7 @@
         onSelectionPreview: (box, immediate) => {
           if (!activeDoc) return;
           soloBox = box;
+          scheduleSelectionAnalyze(box, false);
           if (!isDemoMode) {
             const docId = activeDoc.docId;
             const nowMs = performance.now();
@@ -1007,6 +1107,7 @@
         onLoopBandSelect: (box, isEdit) => {
           if (!activeDoc) return;
           soloBox = box;
+          scheduleSelectionAnalyze(box, true);
           lastLiveSelT0 = box.t0;
           lastLiveSelT1 = box.t1;
           liveMessage = box.hasFreqBand
@@ -1072,7 +1173,12 @@
       showSliceRight,
       showSlicePeakPin,
       showSliceCorrStrip,
+      showSliceSelAvg,
       sliceLiveMode,
+      sliceViewMode,
+      nebulaColorMode,
+      nebulaDecay,
+      nebulaShowHalo,
       sliceTilt,
       overviewMode,
       showOverviewClips,
@@ -1221,6 +1327,7 @@
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", syncResponsiveInspector);
       ro.disconnect();
+      window.clearTimeout(selectionAnalyzeTimer);
       frameCache.clear();
       renderer?.destroy();
       renderer = null;
@@ -1299,6 +1406,7 @@
             hasDoc={Boolean(activeDoc)}
             isNativeHost={client.isNativeHost}
             isDraggingFile={dragDepth > 0}
+            isTransitioning={Boolean(diag.isTransitioning)}
             {soloBox}
             onOpenDialog={triggerOpenDialog}
             onLoadDemo={loadDemoSignal}
@@ -1342,7 +1450,9 @@
         rangeDb={meterRangeDb}
         {playing}
         {showSlice}
+        {sliceViewMode}
         {sliceTilt}
+        {nebulaColorMode}
         {sliceFrozen}
         getSampleTime={() => renderer?.getPlayheadTime() ?? 0}
         fetchRta={(id, t, sig) => frameCache.getRtaFrame(id, t, !showSlice, sig)}
@@ -1352,7 +1462,9 @@
         onSetRangeDb={(r) => {
           meterRangeDb = r;
         }}
+        onToggleSliceViewMode={toggleSliceViewMode}
         onCycleSliceTilt={cycleSliceTilt}
+        onToggleNebulaColorMode={toggleNebulaColorMode}
         onToggleSliceFreeze={handleToggleSliceFreeze}
         onSliceContextMenu={(cx, cy) => sliceContextMenu.openAt(cx, cy)}
       />
@@ -1372,6 +1484,8 @@
         {gamma}
         {stft}
         {metrics}
+        {selectionMetrics}
+        {selectionAnalyzing}
         {decodeProgress}
         {clipIdx}
         {showOverviewClips}
@@ -1417,6 +1531,7 @@
       metrics?.rightSpectrumDb &&
       metrics.rightSpectrumDb.length > 1,
     )}
+    viewMode={sliceViewMode}
     liveMode={sliceLiveMode}
     {showEnvelope}
     showPeak={showSlicePeak}
@@ -1426,8 +1541,13 @@
     showRight={showSliceRight}
     showPeakPin={showSlicePeakPin}
     showCorrStrip={showSliceCorrStrip}
+    showSelAvg={showSliceSelAvg}
     tilt={sliceTilt}
+    {nebulaColorMode}
+    {nebulaDecay}
+    {nebulaShowHalo}
     frozen={sliceFrozen}
+    onSetViewMode={setSliceViewMode}
     onSetLiveMode={setSliceLiveMode}
     onToggleEnvelope={toggleSliceEnvelope}
     onTogglePeak={toggleSlicePeak}
@@ -1437,7 +1557,11 @@
     onToggleRight={toggleSliceRight}
     onTogglePeakPin={toggleSlicePeakPin}
     onToggleCorrStrip={toggleSliceCorrStrip}
+    onToggleSelAvg={toggleSliceSelAvg}
     onSetTilt={setSliceTilt}
+    onSetNebulaColorMode={setNebulaColorMode}
+    onSetNebulaDecay={setNebulaDecay}
+    onToggleNebulaShowHalo={toggleNebulaShowHalo}
     onToggleFreeze={handleToggleSliceFreeze}
   />
 

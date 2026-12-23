@@ -5,6 +5,7 @@
     AudioMetrics,
     BandpassSlopeDb,
     ColormapId,
+    SelectionMetrics,
     SpectrogramConfig,
     StereoScopeFrame,
     VolumeUnit,
@@ -33,6 +34,8 @@
     gamma: number;
     stft: SpectrogramConfig;
     metrics: AudioMetrics | null;
+    selectionMetrics: SelectionMetrics | null;
+    selectionAnalyzing: boolean;
     decodeProgress: number | null;
     clipIdx: number;
     showOverviewClips: boolean;
@@ -78,6 +81,8 @@
     gamma,
     stft,
     metrics,
+    selectionMetrics,
+    selectionAnalyzing,
     decodeProgress,
     clipIdx,
     showOverviewClips,
@@ -142,6 +147,9 @@
   <AudioHealthCard
     {hasDoc}
     {metrics}
+    {selectionMetrics}
+    {selectionAnalyzing}
+    {soloBox}
     {decodeProgress}
     {clipIdx}
     {showOverviewClips}

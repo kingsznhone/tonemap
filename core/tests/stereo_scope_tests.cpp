@@ -277,3 +277,49 @@ TEST_CASE("Stereo RTA per-frequency correlation strip separates in-phase low ban
 
     REQUIRE(engine.close_document(meta->doc_id));
 }
+
+TEST_CASE("A-B selection analysis computes local LUFS, 5-band energy shares, bandpass share, and selection average spectrum", "[selection]") {
+    ScopeFixture fixture(48000, "dualband");
+    tonemap::Engine engine;
+    const auto meta = engine.open_document(fixture.utf8_path(), nullptr, false);
+    REQUIRE(meta.has_value());
+
+    // 1. Analyze 0.05s..0.45s with bandpass box isolating the 100 Hz tone [50, 300 Hz]
+    const auto sel = engine.analyze_selection(meta->doc_id, 0.05, 0.45, 50.0, 300.0, 24u);
+    REQUIRE(sel.has_value());
+    REQUIRE(sel->duration_sec == Catch::Approx(0.40).margin(0.01));
+    REQUIRE(sel->integrated_lufs > -25.0);
+    REQUIRE(sel->integrated_lufs < 0.0);
+    REQUIRE(sel->true_peak_dbfs >= sel->sample_peak_dbfs - 0.05);
+    REQUIRE(sel->crest_db > 1.0);
+
+    // Equal-amplitude 100 Hz (Bass 60-250 Hz) + 4 kHz (High 2k-8k Hz) => ~50% Bass, ~50% High
+    REQUIRE(sel->band_energy_pct[0] < 1.0);
+    REQUIRE(sel->band_energy_pct[1] == Catch::Approx(50.0).margin(3.0));
+    REQUIRE(sel->band_energy_pct[2] < 1.0);
+    REQUIRE(sel->band_energy_pct[3] == Catch::Approx(50.0).margin(3.0));
+    REQUIRE(sel->band_energy_pct[4] < 1.0);
+
+    // Bandpass box [50, 300 Hz] captures ~50% of total energy and isolates the 100 Hz tone
+    REQUIRE(sel->has_freq_band);
+    REQUIRE(sel->band_energy_pct_box == Catch::Approx(50.0).margin(3.0));
+    REQUIRE(sel->band_lufs < sel->integrated_lufs - 1.5);
+    REQUIRE(sel->band_true_peak_dbfs < sel->true_peak_dbfs - 2.0);
+
+    // Selection average spectrum: 100 Hz in-phase -> Mid peak, 4 kHz anti-phase -> Side peak
+    REQUIRE(sel->avg_spectrum_db.size() == 2049u);
+    REQUIRE(sel->side_spectrum_db.size() == 2049u);
+    const uint32_t bin_100 = static_cast<uint32_t>(std::lround(100.0 * 4096.0 / 48000.0));
+    const uint32_t bin_4k = static_cast<uint32_t>(std::lround(4000.0 * 4096.0 / 48000.0));
+    REQUIRE(sel->avg_spectrum_db[bin_100] > -20.0f);
+    REQUIRE(sel->side_spectrum_db[bin_4k] > -20.0f);
+    REQUIRE(sel->avg_spectrum_db[bin_4k] < sel->side_spectrum_db[bin_4k] - 25.0f);
+
+    // 2. Short snippet (< 400 ms) falls back cleanly to ungated K-weighted RMS loudness
+    const auto short_sel = engine.analyze_selection(meta->doc_id, 0.10, 0.25);
+    REQUIRE(short_sel.has_value());
+    REQUIRE(!short_sel->has_freq_band);
+    REQUIRE(short_sel->integrated_lufs == Catch::Approx(sel->integrated_lufs).margin(1.5));
+
+    REQUIRE(engine.close_document(meta->doc_id));
+}

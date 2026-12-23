@@ -75,8 +75,8 @@ DispatchResult run_morlet_direct_fft(
     const double sr_d = static_cast<double>(sr);
     const double inv_n_fft = 1.0 / static_cast<double>(n_fft);
 
-    // Pick VRAM-bounded chunk size (<= 16 MB per FFT batch -> fits inside pre-warmed 20 MB bufs.fft_0)
-    const uint32_t max_chunk_ffts = (n_fft <= 16384u) ? 256u : ((n_fft <= 32768u) ? 128u : 64u);
+    // Pick VRAM-bounded chunk size (<= 32 MB per FFT batch -> halves 192 kHz 65536-pt submit/fence roundtrips)
+    const uint32_t max_chunk_ffts = (n_fft <= 16384u) ? 256u : 128u;
     const uint32_t chunk_cols = std::max(1u, std::min(width, max_chunk_ffts / coarse_subs));
 
     // Gather PCM outside GPU lock:
@@ -196,8 +196,9 @@ DispatchResult run_morlet_direct_fft(
 
     const GpuBuf* pcm_buf = nullptr;
     size_t pcm_samples = full_pcm.size();
+    uint32_t pcm_mode = 0u;
     if (use_resident) {
-        pcm_buf = ctx.find_resident_pcm_locked(decoder, cfg, pcm_samples);
+        pcm_buf = ctx.find_resident_pcm_locked(decoder, cfg, pcm_samples, pcm_mode);
         if (pcm_buf == nullptr) return DispatchResult::FallbackCpu;
     } else {
         pcm_buf = &ctx.bufs.oct[0];
@@ -269,7 +270,8 @@ DispatchResult run_morlet_direct_fft(
             const uint32_t pcm_len_u = (use_resident || direct_pcm_upload)
                 ? static_cast<uint32_t>(pcm_samples)
                 : (b_ffts * n_fft);
-            struct MPc { uint32_t numFfts, nOct, halfN, pcmLen; } mpc{b_ffts, n_fft, half_fft, pcm_len_u};
+            struct MPc { uint32_t numFfts, nOct, halfN, pcmLen, pcmMode; } mpc{
+                b_ffts, n_fft, half_fft, pcm_len_u, pcm_mode};
             VkDescriptorSet ds = ctx.alloc_ds(
                 ctx.pipes.morlet_win,
                 {pcm_buf, &ctx.bufs.starts, &ctx.bufs.tukey, &ctx.bufs.fft_0});
@@ -606,8 +608,9 @@ DispatchResult run_morlet(
     if (!ctx.ready()) return DispatchResult::FallbackCpu;
 
     const GpuBuf* resident_buf = nullptr;
+    uint32_t resident_pcm_mode = 0u;
     if (use_resident) {
-        resident_buf = ctx.find_resident_pcm_locked(decoder, cfg, resident_samples);
+        resident_buf = ctx.find_resident_pcm_locked(decoder, cfg, resident_samples, resident_pcm_mode);
         if (resident_buf == nullptr) return DispatchResult::FallbackCpu;
     }
 
@@ -641,27 +644,22 @@ DispatchResult run_morlet(
         ctx.ensure_device_buf(ctx.bufs.oct[o], static_cast<VkDeviceSize>(oct_lens[o]) * sizeof(float));
     }
 
-    // Step A: populate oct[0] (VRAM-to-VRAM copy if resident, else PCIe upload), upload tukey + inv_e,
+    // Step A: populate oct[0] (in-VRAM mix/extract if resident, else PCIe upload), upload tukey + inv_e,
     // clear grids, and run GPU 31-tap FIR octave decimation pyramid.
     {
         VkCommandBuffer cmd = ctx.begin_cmd();
         VkDeviceSize cur = 0;
         if (use_resident && resident_buf != nullptr) {
-            const int64_t res_n = static_cast<int64_t>(resident_samples);
-            const int64_t req_end = read_start + static_cast<int64_t>(oct0_samples);
-            const int64_t ov_beg = std::max<int64_t>(0, read_start);
-            const int64_t ov_end = std::min<int64_t>(res_n, req_end);
-            if (ov_beg > read_start || ov_end < req_end) {
-                vkCmdFillBuffer(cmd, ctx.bufs.oct[0].buf, 0, oct0_samples * sizeof(float), 0u);
-                VulkanContext::barrier_compute(cmd);
-            }
-            if (ov_end > ov_beg) {
-                VkBufferCopy cp{};
-                cp.srcOffset = static_cast<VkDeviceSize>(ov_beg) * sizeof(float);
-                cp.dstOffset = static_cast<VkDeviceSize>(ov_beg - read_start) * sizeof(float);
-                cp.size = static_cast<VkDeviceSize>(ov_end - ov_beg) * sizeof(float);
-                vkCmdCopyBuffer(cmd, resident_buf->buf, ctx.bufs.oct[0].buf, 1, &cp);
-            }
+            struct SlicePc { int32_t readStart; uint32_t outLen, pcmLen, pcmMode; } spc{
+                static_cast<int32_t>(read_start),
+                static_cast<uint32_t>(oct0_samples),
+                static_cast<uint32_t>(resident_samples),
+                resident_pcm_mode};
+            VkDescriptorSet ds = ctx.alloc_ds(ctx.pipes.pcm_mix_slice, {resident_buf, &ctx.bufs.oct[0]});
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.pcm_mix_slice.pipe);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.pcm_mix_slice.layout, 0, 1, &ds, 0, nullptr);
+            vkCmdPushConstants(cmd, ctx.pipes.pcm_mix_slice.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(spc), &spc);
+            vkCmdDispatch(cmd, (static_cast<uint32_t>(oct0_samples) + 255u) / 256u, 1, 1);
         } else {
             ctx.upload_buf(cmd, ctx.bufs.oct[0], pcm.data(), pcm.size() * sizeof(float), cur);
         }
@@ -710,7 +708,8 @@ DispatchResult run_morlet(
 
         // Morlet centered-phase Tukey window
         {
-            struct MPc { uint32_t numFfts, nOct, halfN, pcmLen; } mpc{num_ffts, n_oct, half_n, oct_lens[od.oct]};
+            struct MPc { uint32_t numFfts, nOct, halfN, pcmLen, pcmMode; } mpc{
+                num_ffts, n_oct, half_n, oct_lens[od.oct], 0u};
             VkDescriptorSet ds = ctx.alloc_ds(
                 ctx.pipes.morlet_win,
                 {&ctx.bufs.oct[od.oct], &ctx.bufs.starts, &ctx.bufs.tukey, &ctx.bufs.fft_0});

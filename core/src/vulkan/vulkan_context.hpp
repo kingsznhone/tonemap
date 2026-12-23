@@ -133,6 +133,7 @@ struct VulkanPipelines {
     ComputePipe decimate2{};
     ComputePipe morlet_win{};
     ComputePipe morlet_eval{};
+    ComputePipe pcm_mix_slice{};
 };
 
 struct VulkanBuffers {
@@ -186,6 +187,7 @@ struct ResidentPcmEntry {
     GpuBuf buf{};
     size_t sample_count = 0;
     uint64_t last_used = 0;
+    bool is_stereo_interleaved = false;
 };
 
 inline constexpr VkDeviceSize kMaxResidentGpuPcmBudgetBytes = 512ULL * 1024ULL * 1024ULL;  // 512 MB VRAM LRU cap
@@ -235,10 +237,12 @@ public:
         size_t& out_sample_count);
 
     /// Looks up the resident PCM buffer while holding `submit_mutex()`. Returns nullptr on miss.
+    /// Sets `out_pcm_mode`: 0=mono, 1=stereo->L, 2=stereo->R, 3=stereo->Mid/Mix, 4=stereo->Side.
     [[nodiscard]] const GpuBuf* find_resident_pcm_locked(
         const AudioDecoder& decoder,
         const SpectrogramConfig& cfg,
-        size_t& out_sample_count) noexcept;
+        size_t& out_sample_count,
+        uint32_t& out_pcm_mode) noexcept;
 
     /// Frees resident PCM LRU entries belonging to `decoder_id` (or all entries when 0).
     void invalidate_resident_pcm(uint64_t decoder_id = 0) noexcept;

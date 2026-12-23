@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ChannelMode, MeterRangeDb, StereoRtaFrame } from "../../bridge/protocol";
   import { i18n } from "../../i18n/i18n.svelte";
-  import type { SliceTilt } from "../../renderer/spectrogram_renderer";
+  import type { NebulaColorMode, SliceTilt, SliceViewMode } from "../../renderer/spectrogram_renderer";
   import LevelMeter from "./LevelMeter.svelte";
 
   interface Props {
@@ -13,13 +13,17 @@
     rangeDb: MeterRangeDb;
     playing: boolean;
     showSlice: boolean;
+    sliceViewMode: SliceViewMode;
     sliceTilt: SliceTilt;
+    nebulaColorMode: NebulaColorMode;
     sliceFrozen: boolean;
     getSampleTime: () => number;
     fetchRta: (docId: string, timeSec: number, signal?: AbortSignal) => Promise<StereoRtaFrame | null>;
     onToggleFollowChannel: () => void;
     onSetRangeDb: (range: MeterRangeDb) => void;
+    onToggleSliceViewMode: () => void;
     onCycleSliceTilt: () => void;
+    onToggleNebulaColorMode: () => void;
     onToggleSliceFreeze: () => void;
     onSliceContextMenu: (clientX: number, clientY: number) => void;
   }
@@ -33,13 +37,17 @@
     rangeDb,
     playing,
     showSlice,
+    sliceViewMode,
     sliceTilt,
+    nebulaColorMode,
     sliceFrozen,
     getSampleTime,
     fetchRta,
     onToggleFollowChannel,
     onSetRangeDb,
+    onToggleSliceViewMode,
     onCycleSliceTilt,
+    onToggleNebulaColorMode,
     onToggleSliceFreeze,
     onSliceContextMenu,
   }: Props = $props();
@@ -70,20 +78,57 @@
         onSliceContextMenu(ev.clientX, ev.clientY);
       }}
     >
-      <span class="text-slate-300 font-medium truncate min-w-0">{i18n.t("slice.title")}</span>
-      <span class="inline-flex items-center gap-1 shrink-0">
-        <button
-          type="button"
-          class={`w-10.5 py-0.5 rounded border text-[10.5px] font-mono text-center cursor-pointer transition-colors ${
-            sliceTilt > 0
-              ? "border-violet-400/60 bg-violet-500/20 text-violet-200"
-              : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+      <button
+        type="button"
+        class={`inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded border text-[10.5px] font-medium truncate min-w-0 cursor-pointer transition-colors ${
+          sliceViewMode === "nebula"
+            ? "border-fuchsia-400/55 bg-gradient-to-r from-cyan-500/18 via-violet-500/18 to-fuchsia-500/18 text-fuchsia-100"
+            : "border-slate-400/20 bg-elevated text-slate-200 hover:text-white hover:border-slate-400/35"
+        }`}
+        aria-pressed={sliceViewMode === "nebula"}
+        title={i18n.t("slice.viewMode.tip")}
+        onclick={onToggleSliceViewMode}
+      >
+        <span
+          class={`w-1.5 h-1.5 rounded-full shrink-0 ${
+            sliceViewMode === "nebula"
+              ? "bg-gradient-to-tr from-amber-400 via-cyan-400 to-fuchsia-400 shadow-[0_0_6px_rgba(232,121,249,0.7)]"
+              : "bg-sky-400/80"
           }`}
-          title={i18n.t("slice.tilt.tip")}
-          onclick={onCycleSliceTilt}
-        >
-          {sliceTilt > 0 ? `+${sliceTilt}` : "0 dB"}
-        </button>
+          aria-hidden="true"
+        ></span>
+        <span class="truncate">
+          {sliceViewMode === "nebula" ? i18n.t("slice.view.nebula") : i18n.t("slice.title")}
+        </span>
+      </button>
+      <span class="inline-flex items-center gap-1 shrink-0">
+        {#if sliceViewMode === "nebula"}
+          <button
+            type="button"
+            class={`w-10.5 py-0.5 rounded border text-[10.5px] font-medium text-center truncate cursor-pointer transition-colors ${
+              nebulaColorMode === "pan"
+                ? "border-sky-400/60 bg-gradient-to-r from-sky-500/18 via-amber-500/16 to-rose-500/18 text-sky-100"
+                : "border-fuchsia-400/50 bg-fuchsia-500/15 text-fuchsia-200 hover:text-white"
+            }`}
+            title={i18n.t("nebula.color.tip")}
+            onclick={onToggleNebulaColorMode}
+          >
+            {nebulaColorMode === "pan" ? "LCR" : i18n.t("nebula.color.freqShort")}
+          </button>
+        {:else}
+          <button
+            type="button"
+            class={`w-10.5 py-0.5 rounded border text-[10.5px] font-mono text-center cursor-pointer transition-colors ${
+              sliceTilt > 0
+                ? "border-violet-400/60 bg-violet-500/20 text-violet-200"
+                : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+            }`}
+            title={i18n.t("slice.tilt.tip")}
+            onclick={onCycleSliceTilt}
+          >
+            {sliceTilt > 0 ? `+${sliceTilt}` : "0 dB"}
+          </button>
+        {/if}
         <button
           type="button"
           class={`w-12.5 py-0.5 rounded border text-[10.5px] font-medium text-center truncate cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${

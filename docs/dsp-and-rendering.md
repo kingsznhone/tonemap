@@ -28,7 +28,7 @@
 
 ### 1.3 经典固定窗 STFT（`stft`）、Per-LOD 缩放自适应窗长与紧凑 Mel 瓦片
 - 严格相干增益 $G_c = \sum w[n]$ 幅值标定（`0 dBFS` 正弦波精确读作 `0.0 dBFS`）；默认窗长按采样率归一化至约 `85 ms`（`≤12 kHz → 1024`，`≤24 kHz → 2048`，`≤48 kHz → 4096`，`≤96 kHz → 8192`，`≤192 kHz → 16384`，`>192 kHz → 32768`）；
-- **Per-LOD 缩放自适应窗长**（STFT / 三段多分辨率共用，GUI 默认开启）：直接在 `build_lod_pyramid()` 中为每一层 `LodInfo` 绑定窗长（按逻辑 CSS 视口宽度 `1200 px` 对齐可视跨度：`<0.75 s ÷4`、`0.75–3 s ÷2`、`3–20 s 1×`、`>20 s ×2`，叠加 `Balanced 1× / Transient ÷2 / Frequency ×2` 偏好，钳位在 `128–32768`），避免高分屏 DPI 提前缩窗；
+- **Per-LOD 缩放自适应窗长**（STFT / 三段多分辨率共用，GUI 默认开启）：直接在 `build_lod_pyramid()` 中为每一层 `LodInfo` 绑定窗长（按逻辑 CSS 视口宽度 `1200 px` 对齐可视跨度：`<3 s ÷2`、`3–20 s 1×`、`>20 s ×2`，叠加 `Balanced 1× / Transient ÷2 / Frequency ×2` 偏好——默认最深止步于 `÷2`（42.7 ms）保持精细谐波，瞬态优先最深可达 `÷4`（21.3 ms），钳位在 `128–32768`），避免高分屏 DPI 提前缩窗与最深 LOD 突然变糙；
 - **2D 时频重分配（`reassigned_2d`，GUI 默认开启）**：基于 Auger–Flandrin 三窗 FFT（$g$、$g'$、$t\cdot g$）与帕塞瓦尔 $\text{ENBW}$ 标定，CPU 侧采用每工作线程复用缓冲（`ThreadReassignScratch`，避免缩放时大块内存反复页错误）与列优先环形滑窗，GPU 侧采用分块 `VkFFT` + 标准 `atomicCompSwap` 浮点原子累加，配套瓦片左右 `halo` 消缝与 12% 基底融合；
 - **紧凑 2048 行 Mel 瓦片（`FreqAxisMapping::Mel`）与 `8×` 零填充解锁**：支持 `128–32768` 窗长与 `1×/2×/4×/8×` 零填充（总 FFT 最高 **`262144`**）。当 `num_bins > 2049`（`FFT >= 8192`）时，后端通过峰值保留 `MelProjectionLut` 投影为 `512 × 2048` 紧凑 Mel 瓦片（单块固定 `<= 2 MB`），绕开 WebGL2 纹理高度与显存限制。
 
