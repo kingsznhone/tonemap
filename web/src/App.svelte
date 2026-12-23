@@ -825,6 +825,11 @@
   }
 
   function toggleSliceViewMode(): void {
+    if (!showSlice) {
+      showSlice = true;
+      setSliceViewMode("nebula");
+      return;
+    }
     setSliceViewMode(sliceViewMode === "rta" ? "nebula" : "rta");
   }
 
@@ -1257,6 +1262,7 @@
       onToggleTransformFamily: toggleTransformFamily,
       onSelectChannelMonitor: selectChannelMonitor,
       onToggleStereoPan: toggleStereoPan,
+      onToggleSliceViewMode: toggleSliceViewMode,
       onPanTime: (fraction) => renderer?.panTimeByFraction(fraction),
       onPanFreq: (fraction) => renderer?.panFreqByFraction(fraction),
       onSeekDelta: seekByDelta,

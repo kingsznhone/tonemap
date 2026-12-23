@@ -9,7 +9,7 @@ For candidate future ideas and unscheduled backlog items, see [docs/roadmap.md](
 
 ### Added
 - **Aurora Spatial Spectrogram（极光空间频谱）**：
-  - 将底部「2D 断面」升级为交互切换按钮（同步支持右键菜单与偏好持久化），一键在 **2D 断面（RTA）** 与 **极光声场（Aurora，横轴 `L–C–R` 声像 × 纵轴 1:1 频率对齐）** 之间切换；
+  - 将底部「2D 断面」升级为交互切换按钮（支持快捷键 **`C`**、右键菜单切换与偏好持久化），一键在 **2D 断面（RTA）** 与 **极光声场（Aurora，横轴 `L–C–R` 声像 × 纵轴 1:1 频率对齐）** 之间切换；
   - 提供专属极光右键配置菜单与底部着色快切按钮：支持 **频率彩虹** 与 **声像 L/C/R**（与主图声像热图同源左电光青 · 中暖琥珀金 · 右珊瑚洋红）双色模式、**快 / 标准 / 慢** 三档余辉衰减与 **极光辉光** 开关；
   - 采用双缓冲乒乓余辉彻底消除 240 Hz 高刷屏下的 8-bit Alpha 截断灰影，结合低能量平滑归中与全频段贯穿细丝，完整联动频率缩放、`Alt+Drag` 带通高亮、冻结（`冻结`）与悬停声像/相位读数。
 - **A-B Selection-Linked 2D Slice & Local Acoustic Metrics (`selection.analyze`)**：

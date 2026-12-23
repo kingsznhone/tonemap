@@ -230,7 +230,8 @@ export const FR_DICT: Record<TranslationKey, string> = {
   "slice.peakPin": "Repère de pic fréquentiel",
   "slice.corrStrip": "Bande de corrélation",
   "slice.view.nebula": "Aurora",
-  "slice.viewMode.tip": "Basculer entre Coupe 2D (RTA) et Spectrogramme spatial Aurora (G–C–D × Fréquence)",
+  "slice.viewMode.tip":
+    "Basculer entre Coupe 2D (RTA) et Spectrogramme spatial Aurora (G–C–D × Fréquence) (C)",
   "nebula.colorMode": "Coloration",
   "nebula.color.freq": "Fréquence",
   "nebula.color.freqShort": "Fréq",
@@ -264,6 +265,7 @@ export const FR_DICT: Record<TranslationKey, string> = {
   "sc.loop": "Lecture en boucle",
   "sc.channel": "Écoute canal (Mid/G/Mix/D/Side)",
   "sc.stereoPan": "Basculer la vue panoramique",
+  "sc.sliceView": "Basculer Coupe 2D / Aurora",
   "sc.panTime": "Défiler la timeline (+Shift Fin)",
   "sc.seekAudio": "Avancer / Reculer ±5s (+Shift ±1s)",
   "sc.panArrows": "Déplacer la vue 2D (+Shift Fin)",

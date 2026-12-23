@@ -230,7 +230,8 @@ export const DE_DICT: Record<TranslationKey, string> = {
   "slice.peakPin": "Peak-Frequenz-Marker",
   "slice.corrStrip": "Phasenkorrelationsleiste",
   "slice.view.nebula": "Aurora",
-  "slice.viewMode.tip": "Zwischen 2D-Schnitt (RTA) und Aurora-Raumspektrogramm (L–C–R × Frequenz) wechseln",
+  "slice.viewMode.tip":
+    "Zwischen 2D-Schnitt (RTA) und Aurora-Raumspektrogramm (L–C–R × Frequenz) wechseln (C)",
   "nebula.colorMode": "Kurvenfärbung",
   "nebula.color.freq": "Frequenz",
   "nebula.color.freqShort": "Freq",
@@ -264,6 +265,7 @@ export const DE_DICT: Record<TranslationKey, string> = {
   "sc.loop": "Loop-Wiedergabe umschalten",
   "sc.channel": "Kanal-Monitor (Mid/L/Mix/R/Side)",
   "sc.stereoPan": "Stereo-Pan-Ansicht umschalten",
+  "sc.sliceView": "2D-Schnitt / Aurora wechseln",
   "sc.panTime": "Zeitachse verschieben (+Shift Fein)",
   "sc.seekAudio": "Springen ±5s (+Shift ±1s)",
   "sc.panArrows": "2D-Ansicht verschieben (+Shift Fein)",

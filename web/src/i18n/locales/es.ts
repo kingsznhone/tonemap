@@ -231,7 +231,8 @@ export const ES_DICT: Record<TranslationKey, string> = {
   "slice.peakPin": "Etiqueta de pico de frecuencia",
   "slice.corrStrip": "Banda de correlación",
   "slice.view.nebula": "Aurora",
-  "slice.viewMode.tip": "Alternar entre Corte 2D (RTA) y Espectrograma espacial Aurora (I–C–D × Frecuencia)",
+  "slice.viewMode.tip":
+    "Alternar entre Corte 2D (RTA) y Espectrograma espacial Aurora (I–C–D × Frecuencia) (C)",
   "nebula.colorMode": "Color de curva",
   "nebula.color.freq": "Frecuencia",
   "nebula.color.freqShort": "Frec",
@@ -265,6 +266,7 @@ export const ES_DICT: Record<TranslationKey, string> = {
   "sc.loop": "Alternar bucle",
   "sc.channel": "Monitor de canal (Mid/I/Mix/D/Side)",
   "sc.stereoPan": "Alternar vista de paneo estéreo",
+  "sc.sliceView": "Alternar Corte 2D / Aurora",
   "sc.panTime": "Desplazar línea de tiempo (+Shift Fino)",
   "sc.seekAudio": "Saltar ±5s (+Shift ±1s)",
   "sc.panArrows": "Desplazar vista 2D (+Shift Fino)",

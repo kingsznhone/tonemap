@@ -45,6 +45,9 @@
         <kbd class={kbdCls}>V</kbd><span>{i18n.t("sc.stereoPan")}</span>
       </li>
       <li class="flex justify-between items-center">
+        <kbd class={kbdCls}>C</kbd><span>{i18n.t("sc.sliceView")}</span>
+      </li>
+      <li class="flex justify-between items-center">
         <kbd class={kbdCls}>← / →</kbd><span>{i18n.t("sc.seekAudio")}</span>
       </li>
       <li class="flex justify-between items-center">

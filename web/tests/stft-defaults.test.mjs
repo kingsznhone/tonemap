@@ -206,6 +206,7 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
   let harmonicPins = 0;
   let grids = 0;
   let stereoPans = 0;
+  let sliceViews = 0;
   const channels = [];
   const pans = [];
   const freqPans = [];
@@ -230,6 +231,9 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
     },
     onToggleStereoPan: () => {
       stereoPans++;
+    },
+    onToggleSliceViewMode: () => {
+      sliceViews++;
     },
     onPanTime: (f) => {
       pans.push(f);
@@ -492,6 +496,23 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
   });
   assert.equal(prevented, true);
   assert.equal(grids, 1);
+
+  // C toggles 2D Slice / Aurora Spatial Spectrogram
+  prevented = false;
+  handler({
+    target: null,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    key: "c",
+    code: "KeyC",
+    preventDefault: () => {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, true);
+  assert.equal(sliceViews, 1);
 
   prevented = false;
   handler({

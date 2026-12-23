@@ -16,6 +16,7 @@ interface ShortcutHandlers {
   onToggleGrid?: () => void;
   onSelectChannelMonitor?: (mode: ChannelMonitorTarget) => void;
   onToggleStereoPan?: () => void;
+  onToggleSliceViewMode?: () => void;
   onPanTime?: (fraction: number) => void;
   onPanFreq?: (fraction: number) => void;
   onSeekDelta?: (deltaSec: number) => void;
@@ -168,6 +169,15 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       ev.preventDefault();
       blurToolbarButton();
       h.onToggleStereoPan();
+    } else if (
+      noMod &&
+      !ev.shiftKey &&
+      h.onToggleSliceViewMode &&
+      (ev.code === "KeyC" || ev.key.toLowerCase() === "c")
+    ) {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onToggleSliceViewMode();
     } else if (noMod && h.onSeekDelta && ev.key === "ArrowLeft") {
       ev.preventDefault();
       blurToolbarButton();
