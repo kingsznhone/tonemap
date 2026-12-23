@@ -14,6 +14,7 @@ import type {
   NebulaDecayMode,
   OverviewMode,
   SliceLiveMode,
+  SlicePeakPinCount,
   SliceTilt,
   SliceViewMode,
 } from "../renderer/spectrogram_renderer";
@@ -58,6 +59,7 @@ export interface PersistedPrefs {
   showSliceLeft: boolean;
   showSliceRight: boolean;
   showSlicePeakPin: boolean;
+  slicePeakPinCount: SlicePeakPinCount;
   sliceLiveMode: SliceLiveMode;
   sliceViewMode: SliceViewMode;
   nebulaColorMode: NebulaColorMode;
@@ -108,6 +110,7 @@ export const DEFAULT_PREFS: PersistedPrefs = {
   showSliceLeft: false,
   showSliceRight: false,
   showSlicePeakPin: true,
+  slicePeakPinCount: 1,
   sliceLiveMode: "single",
   sliceViewMode: "rta",
   nebulaColorMode: "freq",
@@ -153,6 +156,7 @@ const VALID_LIVE_MODE = new Set<SliceLiveMode>(["single", "lr", "ms"]);
 const VALID_VIEW_MODE = new Set<SliceViewMode>(["rta", "nebula"]);
 const VALID_NEBULA_COLOR = new Set<NebulaColorMode>(["freq", "pan"]);
 const VALID_NEBULA_DECAY = new Set<NebulaDecayMode>(["fast", "normal", "slow"]);
+const VALID_PEAK_PIN_COUNT = new Set<SlicePeakPinCount>([1, 2, 3]);
 const VALID_TRANSFORM = new Set<TransformMode>(["stft", "multires", "wavelet", "reassigned"]);
 const VALID_BIAS = new Set<AdaptiveBias>(["balanced", "transient", "frequency"]);
 const VALID_WIN_FN = new Set<WindowFunction>(["hann", "hamming", "blackman_harris", "kaiser", "flat_top"]);
@@ -239,6 +243,9 @@ export function parsePrefsJson(raw: string | null): PersistedPrefs {
       showSliceLeft: bool(p["showSliceLeft"], DEFAULT_PREFS.showSliceLeft),
       showSliceRight: bool(p["showSliceRight"], DEFAULT_PREFS.showSliceRight),
       showSlicePeakPin: bool(p["showSlicePeakPin"], DEFAULT_PREFS.showSlicePeakPin),
+      slicePeakPinCount: VALID_PEAK_PIN_COUNT.has(p["slicePeakPinCount"] as SlicePeakPinCount)
+        ? (p["slicePeakPinCount"] as SlicePeakPinCount)
+        : DEFAULT_PREFS.slicePeakPinCount,
       sliceLiveMode: VALID_LIVE_MODE.has(p["sliceLiveMode"] as SliceLiveMode)
         ? (p["sliceLiveMode"] as SliceLiveMode)
         : DEFAULT_PREFS.sliceLiveMode,

@@ -80,13 +80,16 @@
     >
       <button
         type="button"
-        class={`inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded border text-[10.5px] font-medium truncate min-w-0 cursor-pointer transition-colors ${
-          sliceViewMode === "nebula"
-            ? "border-fuchsia-400/55 bg-gradient-to-r from-cyan-500/18 via-violet-500/18 to-fuchsia-500/18 text-fuchsia-100"
-            : "border-slate-400/20 bg-elevated text-slate-200 hover:text-white hover:border-slate-400/35"
+        class={`inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded border text-[10.5px] font-medium truncate min-w-0 transition-colors ${
+          channels <= 1
+            ? "border-slate-400/15 bg-elevated/70 text-slate-300 cursor-default"
+            : sliceViewMode === "nebula"
+              ? "border-fuchsia-400/55 bg-fuchsia-500/18 text-fuchsia-100 cursor-pointer"
+              : "border-slate-400/20 bg-elevated text-slate-200 hover:text-white hover:border-slate-400/35 cursor-pointer"
         }`}
-        aria-pressed={sliceViewMode === "nebula"}
-        title={i18n.t("slice.viewMode.tip")}
+        disabled={channels <= 1}
+        aria-pressed={channels > 1 && sliceViewMode === "nebula"}
+        title={channels > 1 ? i18n.t("slice.viewMode.tip") : i18n.t("slice.title")}
         onclick={onToggleSliceViewMode}
       >
         <span
@@ -107,13 +110,13 @@
             type="button"
             class={`w-10.5 py-0.5 rounded border text-[10.5px] font-medium text-center truncate cursor-pointer transition-colors ${
               nebulaColorMode === "pan"
-                ? "border-sky-400/60 bg-gradient-to-r from-sky-500/18 via-amber-500/16 to-rose-500/18 text-sky-100"
+                ? "border-sky-400/60 bg-sky-500/18 text-sky-100"
                 : "border-fuchsia-400/50 bg-fuchsia-500/15 text-fuchsia-200 hover:text-white"
             }`}
             title={i18n.t("nebula.color.tip")}
             onclick={onToggleNebulaColorMode}
           >
-            {nebulaColorMode === "pan" ? "LCR" : i18n.t("nebula.color.freqShort")}
+            {nebulaColorMode === "pan" ? i18n.t("nebula.color.pan") : i18n.t("nebula.color.freqShort")}
           </button>
         {:else}
           <button

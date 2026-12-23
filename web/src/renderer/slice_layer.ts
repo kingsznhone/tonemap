@@ -17,6 +17,7 @@ export const SLICE_TILT_OPTIONS = [0, 1.5, 3, 4.5, 6, 7.5] as const;
 export type SliceTilt = (typeof SLICE_TILT_OPTIONS)[number];
 export type SliceLiveMode = "single" | "lr" | "ms";
 export type SliceViewMode = "rta" | "nebula";
+export type SlicePeakPinCount = 1 | 2 | 3;
 export type { NebulaColorMode, NebulaDecayMode };
 
 export interface SliceCurveVisibility {
@@ -208,6 +209,7 @@ export class SliceLayer {
     nebulaColorMode: NebulaColorMode = "freq",
     nebulaDecay: NebulaDecayMode = "normal",
     nebulaShowHalo = true,
+    peakPinCount: SlicePeakPinCount = 1,
   ): void {
     const hasCorrStrip = hasDoc && showCorrStrip && isStereoDoc;
     if (
@@ -766,6 +768,7 @@ export class SliceLayer {
         tiltDbPerOct: this.tiltDbPerOct,
         curves: activeCurves,
         dbToX,
+        maxPeaks: peakPinCount,
       });
     }
 

@@ -4,6 +4,7 @@
     type NebulaColorMode,
     type NebulaDecayMode,
     type SliceLiveMode,
+    type SlicePeakPinCount,
     type SliceViewMode,
   } from "../../renderer/spectrogram_renderer";
 
@@ -20,6 +21,7 @@
     showLeft: boolean;
     showRight: boolean;
     showPeakPin: boolean;
+    peakPinCount: SlicePeakPinCount;
     nebulaColorMode: NebulaColorMode;
     nebulaDecay: NebulaDecayMode;
     nebulaShowHalo: boolean;
@@ -32,6 +34,7 @@
     onToggleLeft: () => void;
     onToggleRight: () => void;
     onTogglePeakPin: () => void;
+    onSetPeakPinCount: (count: SlicePeakPinCount) => void;
     onSetNebulaColorMode: (mode: NebulaColorMode) => void;
     onSetNebulaDecay: (decay: NebulaDecayMode) => void;
     onToggleNebulaShowHalo: () => void;
@@ -50,6 +53,7 @@
     showLeft,
     showRight,
     showPeakPin,
+    peakPinCount,
     nebulaColorMode,
     nebulaDecay,
     nebulaShowHalo,
@@ -62,6 +66,7 @@
     onToggleLeft,
     onToggleRight,
     onTogglePeakPin,
+    onSetPeakPinCount,
     onSetNebulaColorMode,
     onSetNebulaDecay,
     onToggleNebulaShowHalo,
@@ -73,8 +78,8 @@
 
   function clampMenuPosition(): void {
     if (!menuEl) return;
-    const w = menuEl.offsetWidth || 224;
-    const h = menuEl.offsetHeight || 260;
+    const w = menuEl.offsetWidth || 236;
+    const h = menuEl.offsetHeight || 220;
     const left = Math.max(8, Math.min(desiredX, window.innerWidth - w - 8));
     const top = Math.max(8, Math.min(desiredY, window.innerHeight - h - 8));
     menuEl.style.left = `${left}px`;
@@ -113,47 +118,50 @@
   const itemCls =
     "flex items-center justify-between gap-3 w-full min-h-8 px-2.5 py-1.5 border-0 rounded-md bg-transparent text-slate-100 text-[12.5px] text-left cursor-pointer whitespace-nowrap hover:bg-hover focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:-outline-offset-2";
   const sepCls = "h-px my-1 bg-slate-400/20";
+  const PEAK_COUNTS: readonly SlicePeakPinCount[] = [1, 2, 3];
 </script>
 
 <div
   bind:this={menuEl}
   popover="auto"
   id="slice-context-menu"
-  class="fixed m-0 inset-auto p-1.5 min-w-52 rounded-lg border border-slate-400/35 bg-surface/96 text-slate-100 shadow-2xl"
+  class="fixed m-0 inset-auto p-1.5 min-w-58 rounded-lg border border-slate-400/35 bg-surface/96 text-slate-100 shadow-2xl"
 >
   <div role="menu" tabindex="-1" aria-label={i18n.t("slice.title")}>
-    <div class="grid grid-cols-2 gap-1 px-1.5 py-1">
-      <button
-        type="button"
-        role="menuitemradio"
-        aria-checked={viewMode === "rta"}
-        class={`py-1 px-1.5 rounded border text-[11px] font-medium cursor-pointer transition-colors ${
-          viewMode === "rta"
-            ? "border-sky-400/70 bg-sky-500/20 text-sky-100"
-            : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
-        }`}
-        onclick={() => onSetViewMode("rta")}
-      >
-        {i18n.t("slice.title")}
-      </button>
-      <button
-        type="button"
-        role="menuitemradio"
-        aria-checked={viewMode === "nebula"}
-        class={`py-1 px-1.5 rounded border text-[11px] font-medium cursor-pointer transition-colors ${
-          viewMode === "nebula"
-            ? "border-fuchsia-400/70 bg-fuchsia-500/20 text-fuchsia-100"
-            : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
-        }`}
-        onclick={() => onSetViewMode("nebula")}
-      >
-        {i18n.t("slice.view.nebula")}
-      </button>
-    </div>
+    {#if isStereo}
+      <div class="grid grid-cols-2 gap-1 px-1.5 py-1">
+        <button
+          type="button"
+          role="menuitemradio"
+          aria-checked={viewMode === "rta"}
+          class={`py-1 px-1.5 rounded border text-[11px] font-medium cursor-pointer transition-colors ${
+            viewMode === "rta"
+              ? "border-sky-400/70 bg-sky-500/20 text-sky-100"
+              : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+          }`}
+          onclick={() => onSetViewMode("rta")}
+        >
+          {i18n.t("slice.title")}
+        </button>
+        <button
+          type="button"
+          role="menuitemradio"
+          aria-checked={viewMode === "nebula"}
+          class={`py-1 px-1.5 rounded border text-[11px] font-medium cursor-pointer transition-colors ${
+            viewMode === "nebula"
+              ? "border-fuchsia-400/70 bg-fuchsia-500/20 text-fuchsia-100"
+              : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+          }`}
+          onclick={() => onSetViewMode("nebula")}
+        >
+          {i18n.t("slice.view.nebula")}
+        </button>
+      </div>
 
-    <div role="separator" class={sepCls}></div>
+      <div role="separator" class={sepCls}></div>
+    {/if}
 
-    {#if viewMode === "nebula"}
+    {#if isStereo && viewMode === "nebula"}
       <div class="px-2 pt-0.5 text-[10.5px] text-slate-400">{i18n.t("nebula.colorMode")}</div>
       <div class="grid grid-cols-2 gap-1 px-1.5 py-1">
         <button
@@ -175,55 +183,12 @@
           aria-checked={nebulaColorMode === "pan"}
           class={`py-1 px-1.5 rounded border text-[11px] font-medium cursor-pointer transition-colors ${
             nebulaColorMode === "pan"
-              ? "border-sky-400/70 bg-gradient-to-r from-sky-500/20 via-amber-500/18 to-rose-500/20 text-sky-100"
+              ? "border-sky-400/70 bg-sky-500/20 text-sky-100"
               : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
           }`}
           onclick={() => onSetNebulaColorMode("pan")}
         >
           {i18n.t("nebula.color.pan")}
-        </button>
-      </div>
-
-      <div class="px-2 pt-1 text-[10.5px] text-slate-400">{i18n.t("nebula.decay")}</div>
-      <div class="grid grid-cols-3 gap-1 px-1.5 py-1">
-        <button
-          type="button"
-          role="menuitemradio"
-          aria-checked={nebulaDecay === "fast"}
-          class={`py-1 px-1.5 rounded border text-[11px] font-medium cursor-pointer transition-colors ${
-            nebulaDecay === "fast"
-              ? "border-violet-400/70 bg-violet-500/20 text-violet-100"
-              : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
-          }`}
-          onclick={() => onSetNebulaDecay("fast")}
-        >
-          {i18n.t("nebula.decay.fast")}
-        </button>
-        <button
-          type="button"
-          role="menuitemradio"
-          aria-checked={nebulaDecay === "normal"}
-          class={`py-1 px-1.5 rounded border text-[11px] font-medium cursor-pointer transition-colors ${
-            nebulaDecay === "normal"
-              ? "border-violet-400/70 bg-violet-500/20 text-violet-100"
-              : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
-          }`}
-          onclick={() => onSetNebulaDecay("normal")}
-        >
-          {i18n.t("nebula.decay.normal")}
-        </button>
-        <button
-          type="button"
-          role="menuitemradio"
-          aria-checked={nebulaDecay === "slow"}
-          class={`py-1 px-1.5 rounded border text-[11px] font-medium cursor-pointer transition-colors ${
-            nebulaDecay === "slow"
-              ? "border-violet-400/70 bg-violet-500/20 text-violet-100"
-              : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
-          }`}
-          onclick={() => onSetNebulaDecay("slow")}
-        >
-          {i18n.t("nebula.decay.slow")}
         </button>
       </div>
 
@@ -248,6 +213,48 @@
           {nebulaShowHalo ? "✓" : ""}
         </span>
       </button>
+
+      <div class="grid grid-cols-3 gap-1 px-1.5 pt-0.5 pb-1">
+        <button
+          type="button"
+          role="menuitemradio"
+          aria-checked={nebulaShowHalo && nebulaDecay === "fast"}
+          class={`py-1 px-1.5 rounded border text-[11px] font-medium cursor-pointer transition-colors ${
+            nebulaShowHalo && nebulaDecay === "fast"
+              ? "border-violet-400/70 bg-violet-500/20 text-violet-100"
+              : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+          }`}
+          onclick={() => onSetNebulaDecay("fast")}
+        >
+          {i18n.t("nebula.decay.fast")}
+        </button>
+        <button
+          type="button"
+          role="menuitemradio"
+          aria-checked={nebulaShowHalo && nebulaDecay === "normal"}
+          class={`py-1 px-1.5 rounded border text-[11px] font-medium cursor-pointer transition-colors ${
+            nebulaShowHalo && nebulaDecay === "normal"
+              ? "border-violet-400/70 bg-violet-500/20 text-violet-100"
+              : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+          }`}
+          onclick={() => onSetNebulaDecay("normal")}
+        >
+          {i18n.t("nebula.decay.normal")}
+        </button>
+        <button
+          type="button"
+          role="menuitemradio"
+          aria-checked={nebulaShowHalo && nebulaDecay === "slow"}
+          class={`py-1 px-1.5 rounded border text-[11px] font-medium cursor-pointer transition-colors ${
+            nebulaShowHalo && nebulaDecay === "slow"
+              ? "border-violet-400/70 bg-violet-500/20 text-violet-100"
+              : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+          }`}
+          onclick={() => onSetNebulaDecay("slow")}
+        >
+          {i18n.t("nebula.decay.slow")}
+        </button>
+      </div>
     {:else}
       {#if isStereo}
         <div class="grid grid-cols-3 gap-1 px-1.5 py-1">
@@ -295,144 +302,220 @@
         <div role="separator" class={sepCls}></div>
       {/if}
 
-      <button
-        type="button"
-        role="menuitemcheckbox"
-        aria-checked={showEnvelope}
-        class={itemCls}
-        onclick={onToggleEnvelope}
-      >
-        <span class="font-medium">{i18n.t("btn.env")}</span>
-        <span class={`font-mono text-[11px] ${showEnvelope ? "text-amber-300" : "text-slate-500"}`}>
-          {showEnvelope ? "✓" : ""}
-        </span>
-      </button>
+      {#if hasSide || hasLR}
+        <div class="grid grid-cols-[minmax(0,1fr)_minmax(0,1.45fr)] gap-1.5 px-1.5 py-1 items-stretch">
+          <div class="flex flex-col justify-end gap-1 pb-[5px]">
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={showEnvelope}
+              class={`flex items-center justify-center gap-1 h-6.5 px-1.5 rounded border text-[11px] font-medium cursor-pointer transition-colors ${
+                showEnvelope
+                  ? "border-amber-400/60 bg-amber-500/18 text-amber-100"
+                  : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+              }`}
+              onclick={onToggleEnvelope}
+            >
+              <span class={`font-mono text-[10px] ${showEnvelope ? "text-amber-300" : "text-slate-600"}`}>
+                {showEnvelope ? "✓" : "○"}
+              </span>
+              <span class="truncate">{i18n.t("btn.env")}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={showEnvelope && showPeak}
+              class={`flex items-center justify-center gap-1.5 h-6.5 px-1.5 rounded border text-[11px] font-medium cursor-pointer transition-colors ${
+                showEnvelope && showPeak
+                  ? "border-amber-400/55 bg-amber-500/14 text-slate-100"
+                  : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+              }`}
+              onclick={onTogglePeak}
+            >
+              <span
+                class={`w-2 h-2 rounded-full bg-amber-500 shrink-0 ${showEnvelope && showPeak ? "" : "opacity-30"}`}
+              ></span>
+              <span class="truncate">{i18n.t("slice.peak")}</span>
+            </button>
+          </div>
+
+          <div class="rounded-md border border-slate-400/20 bg-slate-900/55 p-1">
+            <div class="text-[9.5px] text-slate-400 text-center leading-none mb-1 font-medium">
+              {i18n.t("slice.avg")}
+            </div>
+            <div class="grid grid-cols-2 gap-1">
+              {#if hasLR}
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={showEnvelope && showLeft}
+                  title={`${i18n.t("slice.left")} · ${i18n.t("slice.avg")}`}
+                  class={`flex items-center justify-center gap-1 h-6.5 px-1 rounded border text-[11px] font-mono cursor-pointer transition-colors ${
+                    showEnvelope && showLeft
+                      ? "border-sky-400/65 bg-sky-500/20 text-sky-100"
+                      : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+                  }`}
+                  onclick={onToggleLeft}
+                >
+                  <span
+                    class={`w-1.5 h-1.5 rounded-full bg-sky-400 ${showEnvelope && showLeft ? "" : "opacity-30"}`}
+                  ></span>
+                  <span>L</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={showEnvelope && showRight}
+                  title={`${i18n.t("slice.right")} · ${i18n.t("slice.avg")}`}
+                  class={`flex items-center justify-center gap-1 h-6.5 px-1 rounded border text-[11px] font-mono cursor-pointer transition-colors ${
+                    showEnvelope && showRight
+                      ? "border-pink-400/65 bg-pink-500/20 text-pink-100"
+                      : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+                  }`}
+                  onclick={onToggleRight}
+                >
+                  <span
+                    class={`w-1.5 h-1.5 rounded-full bg-pink-400 ${showEnvelope && showRight ? "" : "opacity-30"}`}
+                  ></span>
+                  <span>R</span>
+                </button>
+              {/if}
+
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={showEnvelope && showAvg}
+                title={`Mid (L+R) · ${i18n.t("slice.avg")}`}
+                class={`flex items-center justify-center gap-1 h-6.5 px-1 rounded border text-[11px] font-mono cursor-pointer transition-colors ${
+                  showEnvelope && showAvg
+                    ? "border-emerald-400/65 bg-emerald-500/20 text-emerald-100"
+                    : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+                }`}
+                onclick={onToggleAvg}
+              >
+                <span
+                  class={`w-1.5 h-1.5 rounded-full bg-emerald-400 ${showEnvelope && showAvg ? "" : "opacity-30"}`}
+                ></span>
+                <span>M</span>
+              </button>
+
+              {#if hasSide}
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={showEnvelope && showSide}
+                  title={`${i18n.t("slice.side")} (L−R) · ${i18n.t("slice.avg")}`}
+                  class={`flex items-center justify-center gap-1 h-6.5 px-1 rounded border text-[11px] font-mono cursor-pointer transition-colors ${
+                    showEnvelope && showSide
+                      ? "border-red-400/65 bg-red-500/20 text-red-100"
+                      : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+                  }`}
+                  onclick={onToggleSide}
+                >
+                  <span
+                    class={`w-1.5 h-1.5 rounded-full bg-red-400 ${showEnvelope && showSide ? "" : "opacity-30"}`}
+                  ></span>
+                  <span>S</span>
+                </button>
+              {/if}
+            </div>
+          </div>
+        </div>
+      {:else}
+        <div class="grid grid-cols-3 gap-1 px-1.5 py-1">
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={showEnvelope}
+            class={`flex items-center justify-center gap-1 py-1 px-1.5 rounded border text-[11px] font-medium cursor-pointer transition-colors ${
+              showEnvelope
+                ? "border-amber-400/60 bg-amber-500/18 text-amber-100"
+                : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+            }`}
+            onclick={onToggleEnvelope}
+          >
+            <span class={`font-mono text-[10px] ${showEnvelope ? "text-amber-300" : "text-slate-600"}`}>
+              {showEnvelope ? "✓" : "○"}
+            </span>
+            <span class="truncate">{i18n.t("btn.env")}</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={showEnvelope && showPeak}
+            class={`flex items-center justify-center gap-1 py-1 px-1.5 rounded border text-[11px] font-medium cursor-pointer transition-colors ${
+              showEnvelope && showPeak
+                ? "border-amber-400/55 bg-amber-500/14 text-slate-100"
+                : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+            }`}
+            onclick={onTogglePeak}
+          >
+            <span
+              class={`w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0 ${showEnvelope && showPeak ? "" : "opacity-30"}`}
+            ></span>
+            <span class="truncate">{i18n.t("slice.peak")}</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={showEnvelope && showAvg}
+            class={`flex items-center justify-center gap-1 py-1 px-1.5 rounded border text-[11px] font-medium cursor-pointer transition-colors ${
+              showEnvelope && showAvg
+                ? "border-emerald-400/65 bg-emerald-500/20 text-emerald-100"
+                : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+            }`}
+            onclick={onToggleAvg}
+          >
+            <span
+              class={`w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0 ${showEnvelope && showAvg ? "" : "opacity-30"}`}
+            ></span>
+            <span class="truncate">{i18n.t("slice.avg")}</span>
+          </button>
+        </div>
+      {/if}
 
       <div role="separator" class={sepCls}></div>
 
-      <button
-        type="button"
-        role="menuitemcheckbox"
-        aria-checked={showEnvelope && showPeak}
-        class={itemCls}
-        onclick={onTogglePeak}
-      >
-        <span class="inline-flex items-center gap-2">
-          <span class={`w-2 h-2 rounded-full bg-amber-500 ${showEnvelope && showPeak ? "" : "opacity-30"}`}
-          ></span>
-          <span class={showEnvelope && showPeak ? "text-slate-100" : "text-slate-400"}>
-            {i18n.t("slice.peak")}
-          </span>
-        </span>
-        <span
-          class={`font-mono text-[11px] ${showEnvelope && showPeak ? "text-amber-300" : "text-slate-500"}`}
-        >
-          {showEnvelope && showPeak ? "✓" : ""}
-        </span>
-      </button>
-
-      <button
-        type="button"
-        role="menuitemcheckbox"
-        aria-checked={showEnvelope && showAvg}
-        class={itemCls}
-        onclick={onToggleAvg}
-      >
-        <span class="inline-flex items-center gap-2">
-          <span class={`w-2 h-2 rounded-full bg-emerald-400 ${showEnvelope && showAvg ? "" : "opacity-30"}`}
-          ></span>
-          <span class={showEnvelope && showAvg ? "text-slate-100" : "text-slate-400"}>
-            {hasSide ? "Mid (L+R)" : i18n.t("slice.avg")}
-          </span>
-        </span>
-        <span
-          class={`font-mono text-[11px] ${showEnvelope && showAvg ? "text-emerald-300" : "text-slate-500"}`}
-        >
-          {showEnvelope && showAvg ? "✓" : ""}
-        </span>
-      </button>
-
-      {#if hasSide}
+      <div class="flex items-center justify-between gap-2 px-1 py-0.5">
         <button
           type="button"
           role="menuitemcheckbox"
-          aria-checked={showEnvelope && showSide}
-          class={itemCls}
-          onclick={onToggleSide}
+          aria-checked={showPeakPin}
+          class="inline-flex items-center gap-1.5 py-1 px-1.5 rounded border-0 bg-transparent text-[12px] cursor-pointer hover:bg-hover transition-colors min-w-0"
+          onclick={onTogglePeakPin}
         >
-          <span class="inline-flex items-center gap-2">
-            <span class={`w-2 h-2 rounded-full bg-red-400 ${showEnvelope && showSide ? "" : "opacity-30"}`}
-            ></span>
-            <span class={showEnvelope && showSide ? "text-slate-100" : "text-slate-400"}>
-              {i18n.t("slice.side")} (L−R)
-            </span>
-          </span>
           <span
-            class={`font-mono text-[11px] ${showEnvelope && showSide ? "text-red-300" : "text-slate-500"}`}
+            class={`font-mono text-[11px] w-3 text-center shrink-0 ${showPeakPin ? "text-amber-300" : "text-slate-600"}`}
           >
-            {showEnvelope && showSide ? "✓" : ""}
+            {showPeakPin ? "✓" : ""}
           </span>
-        </button>
-      {/if}
-
-      {#if hasLR}
-        <button
-          type="button"
-          role="menuitemcheckbox"
-          aria-checked={showEnvelope && showLeft}
-          class={itemCls}
-          onclick={onToggleLeft}
-        >
-          <span class="inline-flex items-center gap-2">
-            <span class={`w-2 h-2 rounded-full bg-sky-400 ${showEnvelope && showLeft ? "" : "opacity-30"}`}
-            ></span>
-            <span class={showEnvelope && showLeft ? "text-slate-100" : "text-slate-400"}>
-              {i18n.t("slice.left")}
-            </span>
-          </span>
-          <span
-            class={`font-mono text-[11px] ${showEnvelope && showLeft ? "text-sky-300" : "text-slate-500"}`}
-          >
-            {showEnvelope && showLeft ? "✓" : ""}
+          <span class={`truncate ${showPeakPin ? "text-slate-100" : "text-slate-400"}`}>
+            {i18n.t("slice.peakPin")}
           </span>
         </button>
 
-        <button
-          type="button"
-          role="menuitemcheckbox"
-          aria-checked={showEnvelope && showRight}
-          class={itemCls}
-          onclick={onToggleRight}
-        >
-          <span class="inline-flex items-center gap-2">
-            <span class={`w-2 h-2 rounded-full bg-pink-400 ${showEnvelope && showRight ? "" : "opacity-30"}`}
-            ></span>
-            <span class={showEnvelope && showRight ? "text-slate-100" : "text-slate-400"}>
-              {i18n.t("slice.right")}
-            </span>
-          </span>
-          <span
-            class={`font-mono text-[11px] ${showEnvelope && showRight ? "text-pink-300" : "text-slate-500"}`}
-          >
-            {showEnvelope && showRight ? "✓" : ""}
-          </span>
-        </button>
-      {/if}
-
-      <div role="separator" class={sepCls}></div>
-
-      <button
-        type="button"
-        role="menuitemcheckbox"
-        aria-checked={showPeakPin}
-        class={itemCls}
-        onclick={onTogglePeakPin}
-      >
-        <span>{i18n.t("slice.peakPin")}</span>
-        <span class={`font-mono text-[11px] ${showPeakPin ? "text-amber-300" : "text-slate-500"}`}>
-          {showPeakPin ? "✓" : ""}
-        </span>
-      </button>
+        <div class="inline-flex items-center gap-1 shrink-0">
+          {#each PEAK_COUNTS as count (count)}
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-checked={showPeakPin && peakPinCount === count}
+              class={`w-6 py-0.5 rounded border text-[11px] font-mono text-center cursor-pointer transition-colors ${
+                showPeakPin && peakPinCount === count
+                  ? "border-amber-400/70 bg-amber-500/20 text-amber-200 font-semibold"
+                  : "border-slate-400/20 bg-elevated text-slate-400 hover:text-slate-100"
+              }`}
+              onclick={() => onSetPeakPinCount(count)}
+            >
+              {count}
+            </button>
+          {/each}
+        </div>
+      </div>
     {/if}
   </div>
 </div>

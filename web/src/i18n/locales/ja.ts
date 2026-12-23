@@ -232,7 +232,7 @@ export const JA_DICT: Record<TranslationKey, string> = {
   "nebula.colorMode": "カラーモード",
   "nebula.color.freq": "周波数レインボー",
   "nebula.color.freqShort": "虹色",
-  "nebula.color.pan": "定位 L/C/R",
+  "nebula.color.pan": "定位",
   "nebula.color.tip": "オーロラ配色を切替：周波数レインボー / 定位 L・C・R",
   "nebula.decay": "残光減衰",
   "nebula.decay.fast": "速い",

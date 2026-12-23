@@ -38,6 +38,7 @@ export interface PeakAnnotationParams {
   tiltDbPerOct: number;
   curves: SliceActiveCurveData;
   dbToX: (db: number) => number;
+  maxPeaks?: 1 | 2 | 3;
 }
 
 export interface CorrelationStripParams {
@@ -290,44 +291,110 @@ export function drawRefSlopeOverlay(ctx: CanvasRenderingContext2D, params: RefSl
   ctx.fillText(refTag, padX + innerW - 6, plot.y + 11.5);
 }
 
-/** Draws the static peak frequency pin and compact pill along the active curve. */
+/** Scans the visible frequency range (>= 20 Hz) to find up to `maxPeaks` separated local maxima. */
+export function findVisibleCurvePeaks(
+  curves: SliceActiveCurveData,
+  viewport: Viewport,
+  plot: PlotRect,
+  tiltDbPerOct: number,
+  minDb: number,
+  maxPeaks: 1 | 2 | 3 = 1,
+): SliceCurvePeak[] {
+  if (curves.bins <= 1 || plot.h <= 20) return [];
+  if (maxPeaks === 1) {
+    const single = findVisibleCurvePeak(curves, viewport, plot, tiltDbPerOct, minDb);
+    return single ? [single] : [];
+  }
+
+  const scanN = Math.min(Math.round(plot.h), 320);
+  const rawVals = new Float32Array(scanN + 1);
+  const hzVals = new Float32Array(scanN + 1);
+  for (let i = 0; i <= scanN; i++) {
+    const py = (i / scanN) * plot.h;
+    const hz = viewport.screenYToFreq(py, plot.h);
+    hzVals[i] = hz;
+    rawVals[i] = hz >= 20 ? sampleActiveCurvesRawDb(curves, hz) : -160;
+  }
+
+  const candidates: SliceCurvePeak[] = [];
+  for (let i = 0; i <= scanN; i++) {
+    const v = rawVals[i]!;
+    if (v <= minDb) continue;
+    const prev = i > 0 ? rawVals[i - 1]! : -161;
+    const next = i < scanN ? rawVals[i + 1]! : -161;
+    if (v >= prev && v >= next && (v > prev || v > next)) {
+      const hz = hzVals[i]!;
+      const py = (i / scanN) * plot.h;
+      candidates.push({
+        rawDb: v,
+        tiltedDb: applyTiltDb(v, hz, tiltDbPerOct),
+        hz,
+        plotY: py,
+      });
+    }
+  }
+
+  if (candidates.length === 0) {
+    const single = findVisibleCurvePeak(curves, viewport, plot, tiltDbPerOct, minDb);
+    return single ? [single] : [];
+  }
+
+  candidates.sort((a, b) => b.rawDb - a.rawDb);
+  const minSepPx = Math.max(24, plot.h * 0.055);
+  const picked: SliceCurvePeak[] = [];
+  for (const c of candidates) {
+    if (picked.every((p) => Math.abs(p.plotY - c.plotY) >= minSepPx)) {
+      picked.push(c);
+      if (picked.length >= maxPeaks) break;
+    }
+  }
+  return picked;
+}
+
+/** Draws up to 1..3 static peak frequency pins and non-overlapping compact pills along the active curve. */
 export function drawPeakAnnotation(ctx: CanvasRenderingContext2D, params: PeakAnnotationParams): void {
-  const { plot, padX, innerW, viewport, floorDb, tiltDbPerOct, curves, dbToX } = params;
-  const peak = findVisibleCurvePeak(curves, viewport, plot, tiltDbPerOct, floorDb + 10);
-  if (!peak) return;
+  const { plot, padX, innerW, viewport, floorDb, tiltDbPerOct, curves, dbToX, maxPeaks = 1 } = params;
+  const peaks = findVisibleCurvePeaks(curves, viewport, plot, tiltDbPerOct, floorDb + 10, maxPeaks);
+  if (peaks.length === 0) return;
 
-  const px = dbToX(peak.tiltedDb);
-  const py = plot.y + peak.plotY;
-
-  ctx.fillStyle = "#fbbf24";
-  ctx.beginPath();
-  ctx.arc(px, py, 2.8, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = "rgba(11, 14, 21, 0.9)";
-  ctx.lineWidth = 1;
-  ctx.stroke();
-
-  const pkLabel = `${formatFreqHz(peak.hz)} · ${peak.rawDb.toFixed(1)} dB`;
   ctx.font = "600 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-  const tw = ctx.measureText(pkLabel).width;
-  const boxW = tw + 8;
-  const boxH = 15;
-  let bx = px - boxW - 6;
-  if (bx < padX + 2) bx = Math.min(padX + innerW - boxW - 2, px + 6);
-  const by = Math.max(plot.y + 3, Math.min(plot.y + plot.h - boxH - 3, py - boxH * 0.5));
-
-  ctx.fillStyle = "rgba(11, 14, 21, 0.84)";
-  ctx.strokeStyle = "rgba(251, 191, 36, 0.45)";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.roundRect(bx, by, boxW, boxH, 3);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = "#fde68a";
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.fillText(pkLabel, bx + 4, by + boxH * 0.5 + 0.5);
+  const boxH = 15;
+
+  // Draw secondary peaks first so the #1 primary peak always renders cleanly on top
+  for (let idx = peaks.length - 1; idx >= 0; idx--) {
+    const peak = peaks[idx]!;
+    const isPrimary = idx === 0;
+    const px = dbToX(peak.tiltedDb);
+    const py = plot.y + peak.plotY;
+
+    ctx.fillStyle = isPrimary ? "#fbbf24" : "rgba(251, 191, 36, 0.72)";
+    ctx.beginPath();
+    ctx.arc(px, py, isPrimary ? 2.8 : 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(11, 14, 21, 0.9)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    const pkLabel = `${formatFreqHz(peak.hz)} · ${peak.rawDb.toFixed(1)} dB`;
+    const tw = ctx.measureText(pkLabel).width;
+    const boxW = tw + 8;
+    let bx = px - boxW - 6;
+    if (bx < padX + 2) bx = Math.min(padX + innerW - boxW - 2, px + 6);
+    const by = Math.max(plot.y + 3, Math.min(plot.y + plot.h - boxH - 3, py - boxH * 0.5));
+
+    ctx.fillStyle = isPrimary ? "rgba(11, 14, 21, 0.86)" : "rgba(11, 14, 21, 0.76)";
+    ctx.strokeStyle = isPrimary ? "rgba(251, 191, 36, 0.5)" : "rgba(251, 191, 36, 0.28)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, boxW, boxH, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = isPrimary ? "#fde68a" : "rgba(253, 230, 138, 0.82)";
+    ctx.fillText(pkLabel, bx + 4, by + boxH * 0.5 + 0.5);
+  }
 }
 
 /** Linearly samples a linear-axis correlation spectrum [-1, +1] at `hz`. */

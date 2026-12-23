@@ -232,7 +232,7 @@ export const KO_DICT: Record<TranslationKey, string> = {
   "nebula.colorMode": "곡선 색상",
   "nebula.color.freq": "주파수 레인보우",
   "nebula.color.freqShort": "주파수",
-  "nebula.color.pan": "패닝 L/C/R",
+  "nebula.color.pan": "패닝",
   "nebula.color.tip": "오로라 색상 전환: 주파수 레인보우 / 스테레오 패닝 L·C·R",
   "nebula.decay": "잔광 감쇠",
   "nebula.decay.fast": "빠름",

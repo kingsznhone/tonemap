@@ -31,6 +31,7 @@
     SLICE_TILT_OPTIONS,
     type SelectionBox,
     type SliceLiveMode,
+    type SlicePeakPinCount,
     type SliceTilt,
     type SliceViewMode,
     SpectrogramRenderer,
@@ -91,6 +92,7 @@
   let showSliceLeft = $state(initialPrefs.showSliceLeft);
   let showSliceRight = $state(initialPrefs.showSliceRight);
   let showSlicePeakPin = $state(initialPrefs.showSlicePeakPin);
+  let slicePeakPinCount = $state<SlicePeakPinCount>(initialPrefs.slicePeakPinCount);
   let sliceLiveMode = $state<SliceLiveMode>(initialPrefs.sliceLiveMode);
   let sliceViewMode = $state<SliceViewMode>(initialPrefs.sliceViewMode);
   let nebulaColorMode = $state<NebulaColorMode>(initialPrefs.nebulaColorMode);
@@ -197,7 +199,9 @@
     currentLodLevels[diag.targetLod]?.windowSize || currentLodLevels[0]?.windowSize || stft.windowSize,
   );
   const clippedTimes = $derived(metrics?.clippedTimesSec ?? []);
+  const isMonoDoc = $derived(Boolean(activeDoc && activeDoc.channels <= 1));
   const isStereoDoc = $derived((activeDoc?.channels ?? 0) >= 2);
+  const effectiveSliceViewMode = $derived<SliceViewMode>(isMonoDoc ? "rta" : sliceViewMode);
   const hasSideSpectrum = $derived(Boolean(metrics?.sideSpectrumDb && metrics.sideSpectrumDb.length > 1));
   const hasLrSpectrum = $derived(
     Boolean(
@@ -234,6 +238,7 @@
       showSliceLeft,
       showSliceRight,
       showSlicePeakPin,
+      slicePeakPinCount,
       sliceLiveMode,
       sliceViewMode,
       nebulaColorMode,
@@ -395,6 +400,7 @@
       renderer?.updateParams({
         channelMode: stft.channelMode,
         stereoPanMode: stft.channelMode === "stereo_pan",
+        sliceViewMode: meta.channels <= 1 ? "rta" : sliceViewMode,
       });
       const configured = await client.configureSpectrogram(meta.docId, stft);
       if (reqSeq !== openReqSeq) {
@@ -812,12 +818,19 @@
     renderer?.updateParams({ showSlicePeakPin });
   }
 
+  function setSlicePeakPinCount(count: SlicePeakPinCount): void {
+    slicePeakPinCount = count;
+    if (!showSlicePeakPin) showSlicePeakPin = true;
+    renderer?.updateParams({ showSlicePeakPin: true, slicePeakPinCount: count });
+  }
+
   function setSliceLiveMode(mode: SliceLiveMode): void {
     sliceLiveMode = mode;
     renderer?.updateParams({ sliceLiveMode: mode });
   }
 
   function setSliceViewMode(mode: SliceViewMode): void {
+    if (isMonoDoc && mode === "nebula") return;
     if (sliceViewMode === mode) return;
     sliceViewMode = mode;
     renderer?.updateParams({ sliceViewMode: mode });
@@ -825,6 +838,7 @@
   }
 
   function toggleSliceViewMode(): void {
+    if (isMonoDoc) return;
     if (!showSlice) {
       showSlice = true;
       setSliceViewMode("nebula");
@@ -844,9 +858,9 @@
   }
 
   function setNebulaDecay(decay: NebulaDecayMode): void {
-    if (nebulaDecay === decay) return;
     nebulaDecay = decay;
-    renderer?.updateParams({ nebulaDecay: decay });
+    if (!nebulaShowHalo) nebulaShowHalo = true;
+    renderer?.updateParams({ nebulaDecay: decay, nebulaShowHalo: true });
   }
 
   function toggleNebulaShowHalo(): void {
@@ -1163,10 +1177,11 @@
       showSliceLeft,
       showSliceRight,
       showSlicePeakPin,
+      slicePeakPinCount,
       showSliceCorrStrip: true,
       showSliceSelAvg: true,
       sliceLiveMode,
-      sliceViewMode,
+      sliceViewMode: effectiveSliceViewMode,
       nebulaColorMode,
       nebulaDecay,
       nebulaShowHalo,
@@ -1442,7 +1457,7 @@
         rangeDb={meterRangeDb}
         {playing}
         {showSlice}
-        {sliceViewMode}
+        sliceViewMode={effectiveSliceViewMode}
         {sliceTilt}
         {nebulaColorMode}
         {sliceFrozen}
@@ -1522,7 +1537,7 @@
       metrics?.rightSpectrumDb &&
       metrics.rightSpectrumDb.length > 1,
     )}
-    viewMode={sliceViewMode}
+    viewMode={effectiveSliceViewMode}
     liveMode={sliceLiveMode}
     {showEnvelope}
     showPeak={showSlicePeak}
@@ -1531,6 +1546,7 @@
     showLeft={showSliceLeft}
     showRight={showSliceRight}
     showPeakPin={showSlicePeakPin}
+    peakPinCount={slicePeakPinCount}
     {nebulaColorMode}
     {nebulaDecay}
     {nebulaShowHalo}
@@ -1543,6 +1559,7 @@
     onToggleLeft={toggleSliceLeft}
     onToggleRight={toggleSliceRight}
     onTogglePeakPin={toggleSlicePeakPin}
+    onSetPeakPinCount={setSlicePeakPinCount}
     onSetNebulaColorMode={setNebulaColorMode}
     onSetNebulaDecay={setNebulaDecay}
     onToggleNebulaShowHalo={toggleNebulaShowHalo}

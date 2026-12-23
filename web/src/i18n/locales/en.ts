@@ -233,7 +233,7 @@ export const EN_DICT = {
   "nebula.colorMode": "Curve Coloring",
   "nebula.color.freq": "Frequency",
   "nebula.color.freqShort": "Freq",
-  "nebula.color.pan": "Pan L/C/R",
+  "nebula.color.pan": "Pan",
   "nebula.color.tip": "Switch Aurora coloring: Frequency Rainbow / Stereo Pan L·C·R",
   "nebula.decay": "Trail Decay",
   "nebula.decay.fast": "Fast",

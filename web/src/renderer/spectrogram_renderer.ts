@@ -20,6 +20,7 @@ import {
   SLICE_TILT_OPTIONS,
   SliceLayer,
   type SliceLiveMode,
+  type SlicePeakPinCount,
   type SliceTilt,
   type SliceViewMode,
 } from "./slice_layer";
@@ -29,7 +30,15 @@ import { type OverviewMode, OverviewStripLayer } from "./waveform_strip";
 import { WebGLLayer } from "./webgl_layer";
 
 export { SLICE_TILT_OPTIONS };
-export type { NebulaColorMode, NebulaDecayMode, OverviewMode, SliceLiveMode, SliceTilt, SliceViewMode };
+export type {
+  NebulaColorMode,
+  NebulaDecayMode,
+  OverviewMode,
+  SliceLiveMode,
+  SlicePeakPinCount,
+  SliceTilt,
+  SliceViewMode,
+};
 export type RtaFetcher = (
   docId: string,
   timeSec: number,
@@ -51,6 +60,7 @@ export interface ToneMapParams {
   showSliceLeft: boolean;
   showSliceRight: boolean;
   showSlicePeakPin: boolean;
+  slicePeakPinCount: SlicePeakPinCount;
   showSliceCorrStrip: boolean;
   showSliceSelAvg: boolean;
   sliceLiveMode: SliceLiveMode;
@@ -160,6 +170,7 @@ export class SpectrogramRenderer {
     showSliceLeft: false,
     showSliceRight: false,
     showSlicePeakPin: true,
+    slicePeakPinCount: 1,
     showSliceCorrStrip: true,
     showSliceSelAvg: true,
     sliceLiveMode: "single",
@@ -1132,6 +1143,7 @@ export class SpectrogramRenderer {
         this.params.nebulaColorMode,
         this.params.nebulaDecay,
         this.params.nebulaShowHalo,
+        this.params.slicePeakPinCount,
       );
 
     this.drawOverview(plot, hasDoc, sampleT);

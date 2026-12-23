@@ -232,7 +232,7 @@ export const ZH_TW_DICT: Record<TranslationKey, string> = {
   "nebula.colorMode": "曲線著色",
   "nebula.color.freq": "頻率彩虹",
   "nebula.color.freqShort": "彩虹",
-  "nebula.color.pan": "聲像 L/C/R",
+  "nebula.color.pan": "聲像",
   "nebula.color.tip": "切換極光曲線著色：頻率彩虹 / 聲像 L·C·R（與主圖聲像熱圖同色）",
   "nebula.decay": "餘暉衰減",
   "nebula.decay.fast": "快",

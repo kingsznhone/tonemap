@@ -236,7 +236,7 @@ export const DE_DICT: Record<TranslationKey, string> = {
   "nebula.colorMode": "Kurvenfärbung",
   "nebula.color.freq": "Frequenz",
   "nebula.color.freqShort": "Freq",
-  "nebula.color.pan": "Pan L/C/R",
+  "nebula.color.pan": "Pan",
   "nebula.color.tip": "Aurora-Färbung wechseln: Frequenz-Regenbogen / Stereo-Pan L·C·R",
   "nebula.decay": "Nachleuchten",
   "nebula.decay.fast": "Schnell",
