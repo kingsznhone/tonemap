@@ -145,6 +145,27 @@
     })),
   );
 
+  let peakDisplayMode = $state<"tp" | "sp">("tp");
+
+  function togglePeakDisplayMode(): void {
+    peakDisplayMode = peakDisplayMode === "tp" ? "sp" : "tp";
+  }
+
+  function formatSelectionSpan(sec: number): string {
+    if (sec >= 3600) {
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      const s = Math.floor(sec % 60);
+      return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    }
+    if (sec >= 60) {
+      const m = Math.floor(sec / 60);
+      const s = (sec % 60).toFixed(1);
+      return `${m}m ${s}s`;
+    }
+    return `${sec.toFixed(2)}s`;
+  }
+
   const selDeltaLufs = $derived.by(() => {
     if (!selectionMetrics || !metrics) return null;
     if (selectionMetrics.integratedLufs <= -69.5 || metrics.integratedLufs <= -69.5) return null;
@@ -152,7 +173,7 @@
   });
   const clipCount = $derived(metrics?.clippedTimesSec?.length ?? 0);
   const channelRows = $derived.by(() => {
-    const cm = metrics?.channelMetrics;
+    const cm = soloBox ? selectionMetrics?.channelMetrics : metrics?.channelMetrics;
     if (!cm || cm.length === 0) return [];
     if (cm.length === 1) {
       const m = cm[0]!;
@@ -160,6 +181,7 @@
         {
           label: "M",
           colorCls: "text-slate-200",
+          rmsDbfs: m.rmsDbfs ?? (soloBox ? selectionMetrics?.rmsDbfs : metrics?.rmsDbfs) ?? -160,
           truePeakDbfs: m.truePeakDbfs,
           samplePeakDbfs: m.samplePeakDbfs,
           clippedSamples: m.clippedSamples,
@@ -169,6 +191,7 @@
     return cm.slice(0, 2).map((row, idx) => ({
       label: idx === 0 ? "L" : "R",
       colorCls: idx === 0 ? "text-sky-300" : "text-pink-300",
+      rmsDbfs: row.rmsDbfs ?? -160,
       truePeakDbfs: row.truePeakDbfs,
       samplePeakDbfs: row.samplePeakDbfs,
       clippedSamples: row.clippedSamples,
@@ -246,20 +269,22 @@
   <div class={collapsed ? "" : "mb-2.5"}>
     <SectionHeader title={i18n.t("sec.health")} {collapsed} onToggle={onToggleCollapse}>
       {#snippet badge()}
-        <span class="inline-flex items-center gap-1.5">
-          {#if soloBox}
+        {#if soloBox}
+          <span
+            class="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded border border-cyan-400/45 bg-cyan-500/15 text-cyan-200"
+          >
             <span
-              class="text-[10px] font-semibold font-mono px-1.5 py-0.5 rounded border border-cyan-400/45 bg-cyan-500/15 text-cyan-200"
-            >
-              A-B
-            </span>
-          {/if}
+              class={`w-1.5 h-1.5 rounded-full bg-cyan-400 shrink-0 ${selectionAnalyzing ? "animate-pulse" : ""}`}
+            ></span>
+            {i18n.t("sel.title")}
+          </span>
+        {:else}
           <span
             class="text-[11px] font-semibold px-2 py-0.5 rounded border border-slate-400/20 bg-elevated text-slate-400"
           >
             {statusBadge}
           </span>
-        </span>
+        {/if}
       {/snippet}
     </SectionHeader>
   </div>
@@ -271,19 +296,14 @@
 
     {#if soloBox}
       <div
-        class="mb-2 px-2 py-1 rounded-md bg-cyan-950/30 border border-cyan-400/35 flex items-center justify-between gap-1.5 font-mono text-[10px]"
+        class="mb-2 px-2 py-1 rounded-md bg-cyan-950/30 border border-cyan-400/35 flex items-center justify-between gap-1.5 font-mono text-[10.5px]"
       >
-        <span class="inline-flex items-center gap-1.5 text-cyan-200 min-w-0 truncate">
-          <span
-            class={`w-1.5 h-1.5 rounded-full bg-cyan-400 shrink-0 ${selectionAnalyzing ? "animate-pulse" : ""}`}
-          ></span>
-          <span class="truncate">
-            {formatTimeSec(soloBox.t0, true)} – {formatTimeSec(soloBox.t1, true)}
-          </span>
+        <span class="text-cyan-200 min-w-0 truncate">
+          {formatTimeSec(soloBox.t0, soloBox.t1 < 3600)} – {formatTimeSec(soloBox.t1, soloBox.t1 < 3600)}
         </span>
         <span class="inline-flex items-center gap-1 shrink-0">
-          <span class="px-1 py-px rounded bg-cyan-400/15 text-cyan-200">
-            {(soloBox.t1 - soloBox.t0).toFixed(2)}s
+          <span class="px-1.5 py-px rounded bg-cyan-400/15 text-cyan-200 text-[10px]">
+            {formatSelectionSpan(soloBox.t1 - soloBox.t0)}
           </span>
           <button
             type="button"
@@ -298,97 +318,93 @@
       </div>
     {/if}
 
-    <!-- Row 1: Unified 3-column metrics (full track normally; overridden in-place when A-B selection is active) -->
-    {#if soloBox}
-      <dl class="grid grid-cols-3 gap-1.5 m-0 mb-2">
-        <div class="px-2 py-2 rounded-md bg-[#0c1420] border border-cyan-400/30 min-w-0">
-          <dt class="flex items-baseline justify-between gap-0.5 text-[10px] text-slate-400 mb-0.5">
-            <span class="font-mono">LUFS</span>
-            {#if selDeltaLufs !== null}
-              <span
-                class={`font-mono text-[9.5px] shrink-0 ${
-                  selDeltaLufs >= 0.5
-                    ? "text-amber-300"
-                    : selDeltaLufs <= -0.5
-                      ? "text-sky-300"
-                      : "text-slate-500"
-                }`}
-                title={i18n.t("sel.deltaTip")}
-              >
-                {selDeltaLufs >= 0 ? `+${selDeltaLufs.toFixed(1)}` : selDeltaLufs.toFixed(1)}
-              </span>
-            {/if}
-          </dt>
-          <dd class="m-0 text-[12.5px] font-semibold font-mono whitespace-nowrap text-slate-100">
-            {selectionMetrics ? selectionMetrics.integratedLufs.toFixed(1) : "—"}
-            <span class="text-[9.5px] font-normal text-slate-400">LU</span>
-          </dd>
-        </div>
-
-        <div class="px-2 py-2 rounded-md bg-[#0c1420] border border-cyan-400/30 min-w-0">
-          <dt class="text-[10px] text-slate-400 mb-0.5 truncate">{i18n.t("metrics.tpShort")}</dt>
-          <dd
-            class={`m-0 text-[12.5px] font-semibold font-mono whitespace-nowrap ${
-              selectionMetrics
-                ? selectionMetrics.truePeakDbfs > -0.1
-                  ? "text-rose-400"
-                  : "text-emerald-400"
-                : "text-slate-300"
-            }`}
-            title={selectionMetrics
-              ? `${i18n.t("metrics.spShort")}: ${selectionMetrics.samplePeakDbfs.toFixed(2)} dBFS`
-              : undefined}
-          >
-            {selectionMetrics ? selectionMetrics.truePeakDbfs.toFixed(2) : "—"}
-            <span class="text-[9.5px] font-normal text-slate-400">dB</span>
-          </dd>
-        </div>
-
-        <div class="px-2 py-2 rounded-md bg-[#0c1420] border border-cyan-400/30 min-w-0">
-          <dt class="text-[10px] text-slate-400 mb-0.5 truncate">
-            {selectionMetrics && selectionMetrics.clippedSamples > 0
-              ? i18n.t("metrics.clipShort")
-              : i18n.t("sel.crest")}
-          </dt>
-          {#if selectionMetrics && selectionMetrics.clippedSamples > 0}
-            <dd class="m-0 text-[12.5px] font-semibold font-mono whitespace-nowrap text-rose-400">
-              {selectionMetrics.clippedSamples.toLocaleString()}
-            </dd>
-          {:else}
-            <dd
-              class="m-0 text-[12.5px] font-semibold font-mono whitespace-nowrap text-slate-100"
-              title={selectionMetrics ? `RMS: ${selectionMetrics.rmsDbfs.toFixed(1)} dBFS` : undefined}
+    <!-- Row 1: Unified 2x2 core metrics grid (full track normally; overridden in-place when A-B selection is active) -->
+    <dl class="grid grid-cols-2 gap-1.5 m-0 mb-2">
+      <div
+        class={`px-2.5 py-2 rounded-md border min-w-0 ${
+          soloBox ? "bg-[#0c1420] border-cyan-400/30" : "bg-elevated border-slate-400/15"
+        }`}
+      >
+        <dt class="flex items-baseline justify-between gap-1 text-[10.5px] text-slate-400 mb-0.5">
+          <span class="truncate">{i18n.t("metrics.lufs")}</span>
+          {#if soloBox && selDeltaLufs !== null}
+            <span
+              class={`font-mono text-[10px] shrink-0 ${
+                selDeltaLufs >= 0.5
+                  ? "text-amber-300"
+                  : selDeltaLufs <= -0.5
+                    ? "text-sky-300"
+                    : "text-slate-500"
+              }`}
+              title={i18n.t("sel.deltaTip")}
             >
-              {selectionMetrics ? selectionMetrics.crestDb.toFixed(1) : "—"}
-              <span class="text-[9.5px] font-normal text-slate-400">dB</span>
-            </dd>
+              {selDeltaLufs >= 0 ? `+${selDeltaLufs.toFixed(1)}` : selDeltaLufs.toFixed(1)}
+            </span>
           {/if}
-        </div>
-      </dl>
-    {:else}
-      <dl class="grid grid-cols-3 gap-1.5 m-0 mb-2">
-        <div class="px-2 py-2 rounded-md bg-elevated border border-slate-400/15">
-          <dt class="text-[10.5px] text-slate-400 mb-0.5 truncate">{i18n.t("metrics.lufs")}</dt>
-          <dd class="m-0 text-[12.5px] font-semibold font-mono whitespace-nowrap">
-            {metrics ? `${metrics.integratedLufs.toFixed(1)}` : "—"}
-            <span class="text-[10px] font-normal text-slate-400">LUFS</span>
-          </dd>
-        </div>
-        <div class="px-2 py-2 rounded-md bg-elevated border border-slate-400/15">
-          <dt class="text-[10.5px] text-slate-400 mb-0.5 truncate">{i18n.t("metrics.lra")}</dt>
-          <dd class="m-0 text-[12.5px] font-semibold font-mono whitespace-nowrap">
-            {metrics && metrics.loudnessRangeLu !== undefined ? `${metrics.loudnessRangeLu.toFixed(1)}` : "—"}
-            <span class="text-[10px] font-normal text-slate-400">LU</span>
-          </dd>
-        </div>
-        <div class="px-2 py-2 rounded-md bg-elevated border border-slate-400/15">
-          <dt class="text-[10.5px] text-slate-400 mb-0.5 truncate">{i18n.t("metrics.dr")}</dt>
-          <dd class="m-0 text-[12.5px] font-semibold font-mono whitespace-nowrap">
+        </dt>
+        <dd class="m-0 text-[13px] font-semibold font-mono whitespace-nowrap text-slate-100">
+          {#if soloBox}
+            {selectionMetrics ? selectionMetrics.integratedLufs.toFixed(1) : "—"}
+          {:else}
+            {metrics ? metrics.integratedLufs.toFixed(1) : "—"}
+          {/if}
+          <span class="text-[10px] font-normal text-slate-400">LUFS</span>
+        </dd>
+      </div>
+
+      <div
+        class={`px-2.5 py-2 rounded-md border min-w-0 ${
+          soloBox ? "bg-[#0c1420] border-cyan-400/30" : "bg-elevated border-slate-400/15"
+        }`}
+      >
+        <dt class="text-[10.5px] text-slate-400 mb-0.5 truncate">{i18n.t("metrics.lra")}</dt>
+        <dd class="m-0 text-[13px] font-semibold font-mono whitespace-nowrap text-slate-100">
+          {#if soloBox}
+            {selectionMetrics &&
+            selectionMetrics.loudnessRangeLu !== undefined &&
+            selectionMetrics.loudnessRangeLu >= 0
+              ? selectionMetrics.loudnessRangeLu.toFixed(1)
+              : "—"}
+          {:else}
+            {metrics && metrics.loudnessRangeLu !== undefined ? metrics.loudnessRangeLu.toFixed(1) : "—"}
+          {/if}
+          <span class="text-[10px] font-normal text-slate-400">LU</span>
+        </dd>
+      </div>
+
+      <div
+        class={`px-2.5 py-2 rounded-md border min-w-0 ${
+          soloBox ? "bg-[#0c1420] border-cyan-400/30" : "bg-elevated border-slate-400/15"
+        }`}
+      >
+        <dt class="text-[10.5px] text-slate-400 mb-0.5 truncate">{i18n.t("sel.crest")}</dt>
+        <dd class="m-0 text-[13px] font-semibold font-mono whitespace-nowrap text-slate-100">
+          {#if soloBox}
+            {selectionMetrics ? selectionMetrics.crestDb.toFixed(1) : "—"}
+          {:else}
+            {metrics && metrics.crestDb !== undefined ? metrics.crestDb.toFixed(1) : "—"}
+          {/if}
+          <span class="text-[10px] font-normal text-slate-400">dB</span>
+        </dd>
+      </div>
+
+      <div
+        class={`px-2.5 py-2 rounded-md border min-w-0 ${
+          soloBox ? "bg-[#0c1420] border-cyan-400/30" : "bg-elevated border-slate-400/15"
+        }`}
+      >
+        <dt class="text-[10.5px] text-slate-400 mb-0.5 truncate">{i18n.t("metrics.dr")}</dt>
+        <dd class="m-0 text-[13px] font-semibold font-mono whitespace-nowrap text-slate-100">
+          {#if soloBox}
+            {selectionMetrics && selectionMetrics.drScore !== undefined && selectionMetrics.drScore >= 0
+              ? `DR ${selectionMetrics.drScore.toFixed(1)}`
+              : "DR —"}
+          {:else}
             {metrics ? `DR ${metrics.drScore.toFixed(1)}` : "DR —"}
-          </dd>
-        </div>
-      </dl>
-    {/if}
+          {/if}
+        </dd>
+      </div>
+    </dl>
 
     <!-- Row 2: Always-on 5-Band Spectral Energy Distribution (full track normally; A-B selection + BP highlight when selected) -->
     <div
@@ -470,14 +486,20 @@
       {/if}
     </div>
 
-    <!-- Row 2: Per-channel True Peak / Sample Peak / Clipped table + Overview Clip Pins switch -->
-    <div class="rounded-md bg-elevated border border-slate-400/15 overflow-hidden">
+    <!-- Row 3: Peaks & Clips table (CH | RMS | True Peak <-> Peak | Clips) + Overview Clip Pins switch -->
+    <div
+      class={`rounded-md border overflow-hidden ${
+        soloBox ? "bg-[#0c1420] border-cyan-400/30" : "bg-elevated border-slate-400/15"
+      }`}
+    >
       <div
-        class="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-slate-400/15 bg-[#0d111a] text-[10.5px] text-slate-400"
+        class={`flex items-center justify-between gap-2 px-2.5 py-1.5 border-b text-[10.5px] text-slate-400 ${
+          soloBox ? "border-cyan-400/20 bg-cyan-950/25" : "border-slate-400/15 bg-[#0d111a]"
+        }`}
       >
         <span class="font-medium truncate">{i18n.t("metrics.chTable")}</span>
         <span class="inline-flex items-center gap-2 shrink-0">
-          {#if clipCount > 0}
+          {#if !soloBox && clipCount > 0}
             <span class="inline-flex items-center gap-1">
               <span class="text-rose-300 font-mono">
                 {clipIdx >= 0 ? `${clipIdx + 1}/${clipCount}` : `${clipCount}`}
@@ -546,8 +568,20 @@
         <thead>
           <tr class="text-[10px] text-slate-500 border-b border-slate-400/10">
             <th class="text-left font-medium py-1 pl-2.5 pr-1">CH</th>
-            <th class="text-right font-medium py-1 px-1">{i18n.t("metrics.tpShort")}</th>
-            <th class="text-right font-medium py-1 px-1">{i18n.t("metrics.spShort")}</th>
+            <th class="text-right font-medium py-1 px-1">RMS</th>
+            <th class="text-right font-medium py-1 px-1">
+              <button
+                type="button"
+                class="inline-flex items-center gap-0.5 bg-transparent border-0 p-0 text-[10px] font-medium font-mono text-slate-300 hover:text-cyan-300 cursor-pointer transition-colors"
+                title={i18n.t("metrics.peakToggle.tip")}
+                onclick={togglePeakDisplayMode}
+              >
+                <span>
+                  {peakDisplayMode === "tp" ? i18n.t("metrics.tpShort") : i18n.t("metrics.spShort")}
+                </span>
+                <span class="text-[9px] text-slate-500" aria-hidden="true">⇄</span>
+              </button>
+            </th>
             <th class="text-right font-medium py-1 pl-1 pr-2.5">{i18n.t("metrics.clipShort")}</th>
           </tr>
         </thead>
@@ -556,15 +590,26 @@
             {#each channelRows as row (row.label)}
               <tr class="border-t border-slate-400/10">
                 <td class={`py-1.5 pl-2.5 pr-1 font-semibold ${row.colorCls}`}>{row.label}</td>
-                <td
-                  class={`py-1.5 px-1 text-right ${row.truePeakDbfs > -0.1 ? "text-rose-400 font-semibold" : "text-emerald-400"}`}
-                >
-                  {row.truePeakDbfs.toFixed(2)}
+                <td class="py-1.5 px-1 text-right text-slate-300">
+                  {row.rmsDbfs > -159.5 ? row.rmsDbfs.toFixed(1) : "—"}
                 </td>
-                <td
-                  class={`py-1.5 px-1 text-right ${row.samplePeakDbfs > -0.1 ? "text-amber-300" : "text-slate-200"}`}
-                >
-                  {row.samplePeakDbfs.toFixed(2)}
+                <td class="py-1.5 px-1 text-right">
+                  <button
+                    type="button"
+                    class={`bg-transparent border-0 p-0 font-mono text-[11px] cursor-pointer hover:underline ${
+                      peakDisplayMode === "tp"
+                        ? row.truePeakDbfs > -0.1
+                          ? "text-rose-400 font-semibold"
+                          : "text-emerald-400"
+                        : row.samplePeakDbfs > -0.1
+                          ? "text-amber-300 font-semibold"
+                          : "text-slate-200"
+                    }`}
+                    title={`${i18n.t("metrics.tpShort")}: ${row.truePeakDbfs.toFixed(2)} dBTP · ${i18n.t("metrics.spShort")}: ${row.samplePeakDbfs.toFixed(2)} dBFS (${i18n.t("metrics.peakToggle.tip")})`}
+                    onclick={togglePeakDisplayMode}
+                  >
+                    {peakDisplayMode === "tp" ? row.truePeakDbfs.toFixed(2) : row.samplePeakDbfs.toFixed(2)}
+                  </button>
                 </td>
                 <td
                   class={`py-1.5 pl-1 pr-2.5 text-right ${row.clippedSamples > 0 ? "text-rose-400 font-semibold" : "text-slate-400"}`}
@@ -576,10 +621,10 @@
           {:else}
             <tr>
               <td class="py-1.5 pl-2.5 pr-1 text-slate-500">—</td>
+              <td class="py-1.5 px-1 text-right text-slate-500">—</td>
               <td class="py-1.5 px-1 text-right text-slate-500">
                 {metrics ? metrics.truePeakDbfs.toFixed(2) : "—"}
               </td>
-              <td class="py-1.5 px-1 text-right text-slate-500">—</td>
               <td class="py-1.5 pl-1 pr-2.5 text-right text-slate-500">
                 {metrics ? metrics.clippedSamples.toLocaleString() : "—"}
               </td>

@@ -136,6 +136,7 @@ export interface AudioAuthenticity {
 export interface ChannelAudioMetrics {
   truePeakDbfs: number;
   samplePeakDbfs: number;
+  rmsDbfs?: number;
   clippedSamples: number;
 }
 
@@ -144,6 +145,8 @@ export interface AudioMetrics {
   integratedLufs: number;
   loudnessRangeLu?: number;
   truePeakDbfs: number;
+  rmsDbfs?: number;
+  crestDb?: number;
   drScore: number;
   clippedSamples: number;
   channelMetrics?: ChannelAudioMetrics[];
@@ -173,11 +176,14 @@ export interface SelectionMetrics {
   channels: number;
   nyquistHz: number;
   integratedLufs: number;
+  loudnessRangeLu?: number;
   truePeakDbfs: number;
   samplePeakDbfs: number;
   rmsDbfs: number;
   crestDb: number;
+  drScore?: number;
   clippedSamples: number;
+  channelMetrics?: ChannelAudioMetrics[];
   /** 5-band Parseval energy %: [Sub 20-60, Bass 60-250, Mid 250-2k, High 2k-8k, Air 8k-20k] */
   bandEnergyPct: number[];
   /** 5-band Parseval RMS level in dBFS */

@@ -14,7 +14,7 @@ For candidate future ideas and unscheduled backlog items, see [docs/roadmap.md](
   - 采用双缓冲乒乓余辉彻底消除 240 Hz 高刷屏下的 8-bit Alpha 截断灰影，结合低能量平滑归中与全频段贯穿细丝，完整联动频率缩放、`Alt+Drag` 带通高亮、冻结（`冻结`）与悬停声像/相位读数。
 - **A-B Selection-Linked 2D Slice & Local Acoustic Metrics (`selection.analyze`)**：
   - **2D 断面三态合一选区平均与频带高亮阴影**：2D 断面主曲线（`单线` / `L/R` / `M/S`）实现播放实时瞬态、暂停悬停频谱图即时瞬态、暂停离图且存在 A-B 选区时自动切换为 **A-B 选区平均谱（`A-B AVG`）** 三态合一，同步支持 `L/R` 与 `M/S` 双线选区平均、悬停读数、主峰标注与 `冻结` 快照；`Alt+Drag` 带通框选与拖拽扫频时，2D 断面同步以 `240 FPS` 零延迟绘制与频谱图 1:1 纵轴对齐的通带高亮与带外压暗阴影。
-  - **全曲 / 选区原位统一音频体检与 5 频段能量占比**：「音频体检」卡片常驻展示 **Sub (20–60 Hz) / Bass (60–250 Hz) / Mid (250–2k Hz) / High (2k–8k Hz) / Air (8k–20k Hz)** 五段能量占比堆叠条；框选 A-B 区间时无需新增叠层卡片，顶部 3 格核心指标与 5 频段能量条自动原位青色高亮覆写为选区 ITU-R BS.1770-4 响度（附 `±ΔLU`）、8× True Peak、波峰因数/削波数与选区能量占比，带通框选时同步高亮通带并显示带通 LUFS / TP / RMS。
+  - **全曲 / 选区原位同构音频体检面板**：「音频体检」升级为宽敞的 **2×2 核心指标网格（积分响度 / LRA / 波峰因数 / DR）**、常驻 5 频段能量占比彩条与 **`峰值与削波` 表（`CH | RMS | 真峰值⇄峰值 | 削波`，点击列头或数值一键切换真峰值/样本峰值）**；框选 A-B 区间时全卡原位青色高亮覆写为选区数据（`≥ 3 s` 同步计算选区 LRA / DR 及分声道 RMS 与峰值），零页面跳动。
 - **Full-Stack Startup Prewarm & Disk `VkPipelineCache`**：后台预热补齐 `1024×1024`（Wavelet 2D 放大 halo）与 `4096×512 × 3`（STFT 2D 重分配三路）VkFFT 计划、CPU FFTW3 `4096 / 8192` 计划以及 `16 MB / 4 MB` 持久化 Staging 缓冲；接入磁盘持久化 `VkPipelineCache`（覆盖全部自研着色器与 VkFFT），二次启动冷编译大幅加速。
 - **Zero-Black-Screen Dual-Generation Tile Swap**：`TileManager` 在同文档切换声道（`W/A/S/D/X/V`）、变换算法或窗长时不再清空屏幕纹理，改为保留旧代瓦片平滑垫底并在新代瓦片就绪后逐块覆盖与统一回收，配合顶部 2 px 细亮条彻底消除切图黑屏闪烁。
 - **GPU In-Shader Stereo Mixing & 192 kHz High-Rate Speedup**：Vulkan 常驻 PCM 显存池升级为立体声交错共享上传（整轨 `L/R` 仅上传一次，由 `stft_window_pad` / `morlet_window` / `pcm_mix_slice` 着色器原地混音 `L / R / Mid / Side`，`W/A/S/D/X/V` 切换实现 0 字节 PCIe 上传与 0 ms CPU 混音）；同步收紧 192 kHz 粗粒度 STFT/Multi-Res 冗余子帧并扩大 65536-pt 小波单批提交规模。

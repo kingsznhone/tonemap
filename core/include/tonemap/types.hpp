@@ -185,6 +185,7 @@ struct AudioAuthenticity {
 struct ChannelAudioMetrics {
     double true_peak_dbfs = -160.0;
     double sample_peak_dbfs = -160.0;
+    double rms_dbfs = -160.0;
     uint64_t clipped_samples = 0;
 };
 
@@ -193,6 +194,8 @@ struct AudioMetrics {
     double integrated_lufs = -70.0;
     double loudness_range_lu = 0.0;
     double true_peak_dbfs = -160.0;
+    double rms_dbfs = -160.0;
+    double crest_db = 0.0;
     double dr_score = 0.0;
     uint64_t clipped_samples = 0;
     std::vector<ChannelAudioMetrics> channel_metrics;
@@ -224,11 +227,14 @@ struct SelectionMetrics {
 
     // Full-band time-selection loudness & dynamics
     double integrated_lufs = -70.0;
+    double loudness_range_lu = -1.0;  // >= 0 when selection >= 3 s; -1.0 if too short for EBU LRA
     double true_peak_dbfs = -160.0;
     double sample_peak_dbfs = -160.0;
     double rms_dbfs = -160.0;
     double crest_db = 0.0;
+    double dr_score = -1.0;           // >= 0 when selection >= 3 s; -1.0 if too short for TT-DR
     uint64_t clipped_samples = 0;
+    std::vector<ChannelAudioMetrics> channel_metrics;
 
     // 5-band Parseval energy distribution: [Sub 20-60, Bass 60-250, Mid 250-2k, High 2k-8k, Air 8k-20k]
     std::array<double, 5> band_energy_pct{};

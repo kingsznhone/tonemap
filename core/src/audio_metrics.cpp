@@ -435,6 +435,7 @@ std::optional<AudioMetrics> compute_audio_metrics(
     TruePeakDetector tp(ch);
     uint64_t clipped_samples = 0;
     std::vector<float> ch_sample_peak(ch, 0.0f);
+    std::vector<double> ch_sum_sq(ch, 0.0);
     std::vector<uint64_t> ch_clipped_samples(ch, 0u);
     uint64_t total_frames_seen = 0;
     std::vector<double> raw_clip_times;
@@ -633,9 +634,11 @@ std::optional<AudioMetrics> compute_audio_metrics(
                 const double kw = hp[c].process(shelf[c].process(static_cast<double>(s)));
                 sub_energy[c] += kw * kw;
 
-                // DR stats
+                // DR stats & per-channel RMS
                 const double ds = static_cast<double>(s);
-                dr_sq_acc[c] += ds * ds;
+                const double ds2 = ds * ds;
+                dr_sq_acc[c] += ds2;
+                ch_sum_sq[c] += ds2;
                 const double ads = std::abs(ds);
                 if (ads > dr_peak_acc[c]) dr_peak_acc[c] = ads;
             }
@@ -774,11 +777,24 @@ std::optional<AudioMetrics> compute_audio_metrics(
     m.clipped_samples = clipped_samples;
     m.true_peak_dbfs = 20.0 * std::log10(std::max<double>(tp.max_peak, 1e-8));
     m.channel_metrics.resize(ch);
+    double total_sum_sq = 0.0;
+    double max_sample_peak_lin = 0.0;
+    const double frames_denom = static_cast<double>(std::max<uint64_t>(1u, total_frames_seen));
     for (uint32_t c = 0; c < ch; ++c) {
         m.channel_metrics[c].true_peak_dbfs = 20.0 * std::log10(std::max<double>(tp.ch_max_peak[c], 1e-8));
         m.channel_metrics[c].sample_peak_dbfs = 20.0 * std::log10(std::max<double>(ch_sample_peak[c], 1e-8));
+        m.channel_metrics[c].rms_dbfs =
+            20.0 * std::log10(std::max<double>(std::sqrt(ch_sum_sq[c] / frames_denom), 1e-8));
         m.channel_metrics[c].clipped_samples = ch_clipped_samples[c];
+        total_sum_sq += ch_sum_sq[c];
+        if (static_cast<double>(ch_sample_peak[c]) > max_sample_peak_lin) {
+            max_sample_peak_lin = static_cast<double>(ch_sample_peak[c]);
+        }
     }
+    const double total_rms_lin = std::sqrt(total_sum_sq / std::max<double>(1.0, frames_denom * static_cast<double>(ch)));
+    m.rms_dbfs = 20.0 * std::log10(std::max(total_rms_lin, 1e-8));
+    const double max_sample_peak_db = 20.0 * std::log10(std::max(max_sample_peak_lin, 1e-8));
+    m.crest_db = std::max(0.0, max_sample_peak_db - m.rms_dbfs);
 
     // Integrated LUFS (400 ms overlapping blocks = 4 x 100 ms sub-blocks)
     if (sub_block_mean_sq.size() >= 4) {
@@ -1085,6 +1101,16 @@ std::optional<SelectionMetrics> compute_selection_metrics(
     float sample_peak = 0.0f;
     double sum_sq = 0.0;
     uint64_t clipped_samples = 0u;
+    std::array<float, 2> ch_sample_peak{0.0f, 0.0f};
+    std::array<double, 2> ch_sum_sq{0.0, 0.0};
+    std::array<uint64_t, 2> ch_clipped{0u, 0u};
+
+    const uint32_t dr_block_len = std::max(1u, sr * 3u);
+    std::array<double, 2> dr_sq_acc{0.0, 0.0};
+    std::array<double, 2> dr_peak_acc{0.0, 0.0};
+    uint32_t dr_count = 0u;
+    std::array<std::vector<double>, 2> dr_rms_blocks;
+    std::array<std::vector<double>, 2> dr_peak_blocks;
 
     std::array<Biquad, 2> bp_shelf{make_k_weight_shelf(sr), make_k_weight_shelf(sr)};
     std::array<Biquad, 2> bp_hp{make_k_weight_highpass(sr), make_k_weight_highpass(sr)};
@@ -1114,10 +1140,19 @@ std::optional<SelectionMetrics> compute_selection_metrics(
             {
                 const float al = std::abs(l);
                 if (al > sample_peak) sample_peak = al;
-                if (al >= 0.9999f) ++clipped_samples;
-                sum_sq += static_cast<double>(l) * static_cast<double>(l);
+                if (al > ch_sample_peak[0]) ch_sample_peak[0] = al;
+                if (al >= 0.9999f) {
+                    ++clipped_samples;
+                    ++ch_clipped[0];
+                }
+                const double dl = static_cast<double>(l);
+                const double dl2 = dl * dl;
+                sum_sq += dl2;
+                ch_sum_sq[0] += dl2;
+                dr_sq_acc[0] += dl2;
+                if (static_cast<double>(al) > dr_peak_acc[0]) dr_peak_acc[0] = static_cast<double>(al);
                 tp.push(0u, l);
-                const double kw = hp[0].process(shelf[0].process(static_cast<double>(l)));
+                const double kw = hp[0].process(shelf[0].process(dl));
                 const double kw2 = kw * kw;
                 sub_energy[0] += kw2;
                 total_kw_energy += kw2;
@@ -1126,13 +1161,34 @@ std::optional<SelectionMetrics> compute_selection_metrics(
             if (is_stereo) {
                 const float ar = std::abs(r);
                 if (ar > sample_peak) sample_peak = ar;
-                if (ar >= 0.9999f) ++clipped_samples;
-                sum_sq += static_cast<double>(r) * static_cast<double>(r);
+                if (ar > ch_sample_peak[1]) ch_sample_peak[1] = ar;
+                if (ar >= 0.9999f) {
+                    ++clipped_samples;
+                    ++ch_clipped[1];
+                }
+                const double dr = static_cast<double>(r);
+                const double dr2 = dr * dr;
+                sum_sq += dr2;
+                ch_sum_sq[1] += dr2;
+                dr_sq_acc[1] += dr2;
+                if (static_cast<double>(ar) > dr_peak_acc[1]) dr_peak_acc[1] = static_cast<double>(ar);
                 tp.push(1u, r);
-                const double kw = hp[1].process(shelf[1].process(static_cast<double>(r)));
+                const double kw = hp[1].process(shelf[1].process(dr));
                 const double kw2 = kw * kw;
                 sub_energy[1] += kw2;
                 total_kw_energy += kw2;
+            }
+
+            ++dr_count;
+            if (dr_count >= dr_block_len) {
+                const double inv_dr = 1.0 / static_cast<double>(dr_count);
+                for (uint32_t c = 0; c < eff_ch; ++c) {
+                    dr_rms_blocks[c].push_back(std::sqrt(dr_sq_acc[c] * inv_dr));
+                    dr_peak_blocks[c].push_back(dr_peak_acc[c]);
+                    dr_sq_acc[c] = 0.0;
+                    dr_peak_acc[c] = 0.0;
+                }
+                dr_count = 0u;
             }
 
             ++sub_count;
@@ -1197,6 +1253,86 @@ std::optional<SelectionMetrics> compute_selection_metrics(
     out.rms_dbfs = 20.0 * std::log10(std::max(rms_lin, 1e-8));
     out.crest_db = std::max(0.0, out.sample_peak_dbfs - out.rms_dbfs);
     out.clipped_samples = clipped_samples;
+
+    out.channel_metrics.resize(eff_ch);
+    const double frames_d = static_cast<double>(std::max<uint64_t>(1u, frames_done));
+    for (uint32_t c = 0; c < eff_ch; ++c) {
+        out.channel_metrics[c].true_peak_dbfs = 20.0 * std::log10(std::max<double>(tp.ch_max_peak[c], 1e-8));
+        out.channel_metrics[c].sample_peak_dbfs = 20.0 * std::log10(std::max<double>(ch_sample_peak[c], 1e-8));
+        out.channel_metrics[c].rms_dbfs =
+            20.0 * std::log10(std::max<double>(std::sqrt(ch_sum_sq[c] / frames_d), 1e-8));
+        out.channel_metrics[c].clipped_samples = ch_clipped[c];
+    }
+
+    // Selection EBU Tech 3342 LRA when >= 3.0 s (30 x 100 ms sub-blocks)
+    if (sub_block_mean_sq.size() >= 30u) {
+        const size_t n_sub = sub_block_mean_sq.size();
+        constexpr size_t win_sub = 30u;
+        std::vector<double> prefix(n_sub + 1u, 0.0);
+        for (size_t i = 0; i < n_sub; ++i) {
+            prefix[i + 1u] = prefix[i] + sub_block_mean_sq[i];
+        }
+        std::vector<double> st_z;
+        std::vector<double> st_l;
+        st_z.reserve(n_sub - win_sub + 1u);
+        st_l.reserve(n_sub - win_sub + 1u);
+        for (size_t i = 0; i + win_sub <= n_sub; ++i) {
+            const double mean_z = (prefix[i + win_sub] - prefix[i]) / static_cast<double>(win_sub);
+            const double lufs = -0.691 + 10.0 * std::log10(std::max(mean_z, 1e-12));
+            if (lufs > -70.0) {
+                st_z.push_back(mean_z);
+                st_l.push_back(lufs);
+            }
+        }
+        if (!st_z.empty()) {
+            const double mean_z_abs =
+                std::accumulate(st_z.begin(), st_z.end(), 0.0) / static_cast<double>(st_z.size());
+            const double rel_gate = -0.691 + 10.0 * std::log10(std::max(mean_z_abs, 1e-12)) - 20.0;
+            std::vector<double> gated;
+            gated.reserve(st_l.size());
+            for (double l : st_l) {
+                if (l > rel_gate) gated.push_back(l);
+            }
+            if (gated.size() >= 2u) {
+                std::sort(gated.begin(), gated.end());
+                const auto pct = [&](double p) -> double {
+                    const double pos = p * static_cast<double>(gated.size() - 1u);
+                    const size_t i0 = static_cast<size_t>(std::floor(pos));
+                    const size_t i1 = std::min(gated.size() - 1u, i0 + 1u);
+                    const double frac = pos - static_cast<double>(i0);
+                    return gated[i0] * (1.0 - frac) + gated[i1] * frac;
+                };
+                out.loudness_range_lu = std::max(0.0, pct(0.95) - pct(0.10));
+            }
+        }
+    }
+
+    // Selection TT-DR when >= 1 full 3.0 s block is present
+    if (!dr_rms_blocks[0].empty()) {
+        double dr_sum = 0.0;
+        uint32_t dr_valid_ch = 0u;
+        for (uint32_t c = 0; c < eff_ch; ++c) {
+            auto& rms_v = dr_rms_blocks[c];
+            auto& pk_v = dr_peak_blocks[c];
+            if (rms_v.empty()) continue;
+            std::sort(rms_v.begin(), rms_v.end(), std::greater<double>());
+            std::sort(pk_v.begin(), pk_v.end(), std::greater<double>());
+            const size_t top_n = std::max<size_t>(1u, rms_v.size() / 5u);
+            double top_sq = 0.0;
+            for (size_t i = 0; i < top_n; ++i) {
+                top_sq += rms_v[i] * rms_v[i];
+            }
+            const double top_rms = std::sqrt(top_sq / static_cast<double>(top_n));
+            const double ref_peak = pk_v.size() >= 2u ? pk_v[1] : pk_v[0];
+            if (top_rms > 1e-7 && ref_peak > 1e-7) {
+                dr_sum += 20.0 * std::log10(ref_peak / top_rms);
+                ++dr_valid_ch;
+            }
+        }
+        if (dr_valid_ch > 0u) {
+            out.dr_score = std::max(0.0, dr_sum / static_cast<double>(dr_valid_ch));
+        }
+    }
 
     if (has_bp) {
         out.has_freq_band = true;

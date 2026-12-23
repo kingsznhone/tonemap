@@ -406,6 +406,15 @@ std::optional<std::string> RpcDispatcher::handle_message(const std::string& json
                 band_pct.push_back(m.band_energy_pct[b]);
                 band_db.push_back(m.band_energy_db[b]);
             }
+            json ch_arr = json::array();
+            for (const auto& cm : m.channel_metrics) {
+                ch_arr.push_back({
+                    {"truePeakDbfs", cm.true_peak_dbfs},
+                    {"samplePeakDbfs", cm.sample_peak_dbfs},
+                    {"rmsDbfs", cm.rms_dbfs},
+                    {"clippedSamples", cm.clipped_samples},
+                });
+            }
             return make_ok(id, {
                 {"docId", m.doc_id},
                 {"startSec", m.start_sec},
@@ -415,11 +424,14 @@ std::optional<std::string> RpcDispatcher::handle_message(const std::string& json
                 {"channels", m.channels},
                 {"nyquistHz", m.nyquist_hz},
                 {"integratedLufs", m.integrated_lufs},
+                {"loudnessRangeLu", m.loudness_range_lu},
                 {"truePeakDbfs", m.true_peak_dbfs},
                 {"samplePeakDbfs", m.sample_peak_dbfs},
                 {"rmsDbfs", m.rms_dbfs},
                 {"crestDb", m.crest_db},
+                {"drScore", m.dr_score},
                 {"clippedSamples", m.clipped_samples},
+                {"channelMetrics", std::move(ch_arr)},
                 {"bandEnergyPct", std::move(band_pct)},
                 {"bandEnergyDb", std::move(band_db)},
                 {"hasFreqBand", m.has_freq_band},
@@ -486,6 +498,7 @@ std::string RpcDispatcher::make_metrics_event(const AudioMetrics& m) {
         ch_arr.push_back({
             {"truePeakDbfs", cm.true_peak_dbfs},
             {"samplePeakDbfs", cm.sample_peak_dbfs},
+            {"rmsDbfs", cm.rms_dbfs},
             {"clippedSamples", cm.clipped_samples},
         });
     }
@@ -496,6 +509,8 @@ std::string RpcDispatcher::make_metrics_event(const AudioMetrics& m) {
             {"integratedLufs", m.integrated_lufs},
             {"loudnessRangeLu", m.loudness_range_lu},
             {"truePeakDbfs", m.true_peak_dbfs},
+            {"rmsDbfs", m.rms_dbfs},
+            {"crestDb", m.crest_db},
             {"drScore", m.dr_score},
             {"clippedSamples", m.clipped_samples},
             {"channelMetrics", std::move(ch_arr)},
