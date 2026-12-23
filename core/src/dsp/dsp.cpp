@@ -149,15 +149,11 @@ StereoRtaSpectra compute_stereo_rta_spectra(
     out.right_db.resize(bins, kDbMin);
     out.corr.resize(bins, 0.0f);
 
-    const float inv_gc = static_cast<float>(1.0 / std::max(win.coherent_gain, 1e-12));
-    const float inv_gc_two = 2.0f * inv_gc;
-
     std::vector<double> pref_ll(static_cast<size_t>(bins) + 1u, 0.0);
     std::vector<double> pref_rr(static_cast<size_t>(bins) + 1u, 0.0);
     std::vector<double> pref_re_lr(static_cast<size_t>(bins) + 1u, 0.0);
 
     for (uint32_t k = 0; k < bins; ++k) {
-        const float scale = (k == 0 || (bins > 1 && k + 1 == bins)) ? inv_gc : inv_gc_two;
         const float l_re = spec_l[k][0];
         const float l_im = spec_l[k][1];
         const float r_re = bufs.out[k][0];
@@ -172,15 +168,21 @@ StereoRtaSpectra compute_stereo_rta_spectra(
         const float mm = m_re * m_re + m_im * m_im;
         const float ss = s_re * s_re + s_im * s_im;
 
-        out.left_db[k] = 20.0f * std::log10(std::max(std::sqrt(ll) * scale, detail::kMinLinearAmp));
-        out.right_db[k] = 20.0f * std::log10(std::max(std::sqrt(rr) * scale, detail::kMinLinearAmp));
-        out.mid_db[k] = 20.0f * std::log10(std::max(std::sqrt(mm) * scale, detail::kMinLinearAmp));
-        out.side_db[k] = 20.0f * std::log10(std::max(std::sqrt(ss) * scale, detail::kMinLinearAmp));
+        out.left_db[k] = ll;
+        out.right_db[k] = rr;
+        out.mid_db[k] = mm;
+        out.side_db[k] = ss;
 
         pref_ll[k + 1] = pref_ll[k] + static_cast<double>(ll);
         pref_rr[k + 1] = pref_rr[k] + static_cast<double>(rr);
         pref_re_lr[k + 1] = pref_re_lr[k] + (static_cast<double>(l_re) * r_re + static_cast<double>(l_im) * r_im);
     }
+
+    // Vectorized 8-wide AVX2+FMA power -> dBFS conversion across all 4 stereo RTA curves
+    detail::fft_power_to_db_inplace(out.left_db.data(), bins, win.coherent_gain);
+    detail::fft_power_to_db_inplace(out.right_db.data(), bins, win.coherent_gain);
+    detail::fft_power_to_db_inplace(out.mid_db.data(), bins, win.coherent_gain);
+    detail::fft_power_to_db_inplace(out.side_db.data(), bins, win.coherent_gain);
 
     // Per-bin real cross-spectral correlation aggregated over a fractional-octave neighborhood
     // (3 bins at low frequencies, widening to ~+/- 1/18 oct at high frequencies for noise stability).

@@ -11,6 +11,8 @@
     followChannel: boolean;
     rangeDb: MeterRangeDb;
     playing: boolean;
+    /** When true (2D Slice visible), SpectrogramRenderer feeds live playback TMR1 frames directly via pushPlaybackFrame. */
+    externalRtaDriven?: boolean;
     getSampleTime: () => number;
     fetchRta: (docId: string, timeSec: number, signal?: AbortSignal) => Promise<StereoRtaFrame | null>;
     onToggleFollowChannel: () => void;
@@ -24,6 +26,7 @@
     followChannel,
     rangeDb,
     playing,
+    externalRtaDriven = false,
     getSampleTime,
     fetchRta,
     onToggleFollowChannel,
@@ -180,6 +183,14 @@
     const maxPeak = isSingleBar || !frame.isStereo ? targetPeak[0] : Math.max(targetPeak[0], targetPeak[1]);
     if (maxPeak >= -0.05) clipped = true;
     readoutDb = maxPeak > minDb ? maxPeak : null;
+  }
+
+  let lastExternalPushMs = 0;
+
+  export function pushPlaybackFrame(frameDocId: string, frame: StereoRtaFrame): void {
+    if (!playing || !docId || frameDocId !== docId) return;
+    measureFrame(frame);
+    lastExternalPushMs = performance.now();
   }
 
   onMount(() => {
@@ -351,7 +362,15 @@
 
       if (playing) {
         const tSec = getSampleTime();
-        if (!inflight && sampling.shouldRequest(docId, tSec, true, visible && !document.hidden, now)) {
+        // When 2D Slice is visible, SpectrogramRenderer is the single TMR1 owner and pushes
+        // every playback frame directly via pushPlaybackFrame() — zero duplicate IPC or timestamp drift.
+        // Fall back to meter-only polling only when 2D Slice is hidden or stalled (> 250 ms without push).
+        const useLocalPoll = !externalRtaDriven || now - lastExternalPushMs > 250;
+        if (
+          useLocalPoll &&
+          !inflight &&
+          sampling.shouldRequest(docId, tSec, true, visible && !document.hidden, now)
+        ) {
           inflight = true;
           const reqDoc = docId;
           const requestedMs = performance.now();

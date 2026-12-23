@@ -51,17 +51,25 @@
     onToggleSliceFreeze,
     onSliceContextMenu,
   }: Props = $props();
+
+  let levelMeterRef: LevelMeter;
+
+  export function pushPlaybackRtaFrame(frameDocId: string, frame: StereoRtaFrame): void {
+    levelMeterRef?.pushPlaybackFrame(frameDocId, frame);
+  }
 </script>
 
 <!-- Bottom dock row: [1] Horizontal Mono/Stereo Level Meter | [2] 2D Slice Legend & Controls -->
 <div class="flex h-10 bg-[#090c13] border-t border-slate-400/15 shrink-0">
   <LevelMeter
+    bind:this={levelMeterRef}
     {docId}
     {channels}
     {channelMode}
     {followChannel}
     {rangeDb}
     {playing}
+    externalRtaDriven={showSlice}
     {getSampleTime}
     {fetchRta}
     {onToggleFollowChannel}

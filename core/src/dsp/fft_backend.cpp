@@ -381,4 +381,30 @@ void fft_complex_to_db(
     fft_complex_to_db_scalar(spectrum, bins, coherent_gain, out_db);
 }
 
+void fft_power_to_db_inplace(
+    float* power_inout,
+    uint32_t bins,
+    double coherent_gain) noexcept {
+    if (bins == 0u) return;
+#if defined(TONEMAP_HAS_AVX2_FFT) && TONEMAP_HAS_AVX2_FFT
+    if (cpu_supports_avx2_fma() && bins >= 10u) {
+        fft_power_to_db_inplace_avx2(power_inout, bins, coherent_gain);
+        return;
+    }
+#endif
+    const float inv_gc = static_cast<float>(1.0 / std::max(coherent_gain, 1e-12));
+    const float inv_gc_sq = inv_gc * inv_gc;
+    const float inv_gc_two_sq = 4.0f * inv_gc_sq;
+    constexpr float kMinPowLocal = kMinLinearAmpLocal * kMinLinearAmpLocal;
+
+    power_inout[0] = 10.0f * std::log10(std::max(power_inout[0] * inv_gc_sq, kMinPowLocal));
+    for (uint32_t k = 1u; k + 1u < bins; ++k) {
+        power_inout[k] = 10.0f * std::log10(std::max(power_inout[k] * inv_gc_two_sq, kMinPowLocal));
+    }
+    if (bins > 1u) {
+        const uint32_t last = bins - 1u;
+        power_inout[last] = 10.0f * std::log10(std::max(power_inout[last] * inv_gc_sq, kMinPowLocal));
+    }
+}
+
 }  // namespace tonemap::dsp::detail

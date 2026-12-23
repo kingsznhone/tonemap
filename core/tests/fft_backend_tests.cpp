@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "dsp/fft_backend.hpp"
+#include "tonemap/audio_metrics.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,6 +11,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 namespace {
@@ -179,7 +182,89 @@ TEST_CASE("AVX2 8-wide fft_complex_to_db matches scalar reference within 1e-4 dB
         }
         INFO("bins=" << bins << " max_db_err=" << max_err);
         REQUIRE(max_err < 1e-4f);
+
+        // Also verify in-place power -> dBFS matches scalar reference within 1e-4 dB
+        std::vector<float> pow_in(bins, 0.0f);
+        for (uint32_t k = 0; k < bins; ++k) {
+            pow_in[k] = spec[k][0] * spec[k][0] + spec[k][1] * spec[k][1];
+        }
+        fft_power_to_db_inplace(pow_in.data(), bins, coherent_gain);
+        float max_pow_err = 0.0f;
+        for (uint32_t k = 0; k < bins; ++k) {
+            const float err = std::abs(pow_in[k] - db_ref[k]);
+            if (err > max_pow_err) max_pow_err = err;
+        }
+        INFO("bins=" << bins << " max_pow_db_err=" << max_pow_err);
+        REQUIRE(max_pow_err < 1e-4f);
     }
+}
+
+TEST_CASE("Single-pass compute_selection_metrics and SelectionFullBandCache match uncached baseline", "[dsp][metrics]") {
+    // 1.8 s stereo 48 kHz WAV (> 65536 frames so FFT windows straddle streaming chunk boundaries!)
+    const auto tmp = std::filesystem::temp_directory_path() / "tonemap_sel_cache_parity.wav";
+    constexpr uint32_t sr = 48000u;
+    constexpr uint32_t num_samples = 86400u;  // 1.8 s
+    constexpr uint16_t channels = 2u;
+    constexpr uint16_t bps = 16u;
+    const uint32_t data_bytes = num_samples * channels * (bps / 8u);
+    {
+        std::ofstream ofs(tmp, std::ios::binary);
+        auto wu16 = [&ofs](uint16_t v) { ofs.write(reinterpret_cast<const char*>(&v), 2); };
+        auto wu32 = [&ofs](uint32_t v) { ofs.write(reinterpret_cast<const char*>(&v), 4); };
+        ofs.write("RIFF", 4); wu32(36u + data_bytes);
+        ofs.write("WAVEfmt ", 8); wu32(16u); wu16(1u); wu16(channels);
+        wu32(sr); wu32(sr * channels * (bps / 8u)); wu16(channels * (bps / 8u)); wu16(bps);
+        ofs.write("data", 4); wu32(data_bytes);
+        for (uint32_t i = 0; i < num_samples; ++i) {
+            const double t = static_cast<double>(i) / static_cast<double>(sr);
+            const double l = 0.35 * std::sin(kTwoPi * 220.0 * t) + 0.25 * std::sin(kTwoPi * 2400.0 * t);
+            const double r = 0.25 * std::sin(kTwoPi * 220.0 * t) + 0.35 * std::sin(kTwoPi * 6000.0 * t);
+            const int16_t sl = static_cast<int16_t>(std::lround(l * 32767.0));
+            const int16_t sr_s = static_cast<int16_t>(std::lround(r * 32767.0));
+            ofs.write(reinterpret_cast<const char*>(&sl), 2);
+            ofs.write(reinterpret_cast<const char*>(&sr_s), 2);
+        }
+    }
+
+    const auto u8 = tmp.u8string();
+    const std::string path_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+    tonemap::AudioDecoder dec;
+    std::string err;
+    REQUIRE(dec.open(path_utf8, &err));
+
+    tonemap::SelectionFullBandCache cache;
+    // 1) Initial full-band call populates cache
+    auto full_cached = tonemap::compute_selection_metrics(dec, "doc-1", 0.05, 1.75, 0.0, 0.0, 24u, &cache);
+    REQUIRE(full_cached.has_value());
+    REQUIRE(!full_cached->has_freq_band);
+    REQUIRE(full_cached->avg_spectrum_db.size() == 2049u);
+
+    // 2) Same [t0, t1], now sweeping a bandpass box [1000, 4000] Hz -> hits cache fast path!
+    auto bp_cached = tonemap::compute_selection_metrics(dec, "doc-1", 0.05, 1.75, 1000.0, 4000.0, 24u, &cache);
+    auto bp_uncached = tonemap::compute_selection_metrics(dec, "doc-1", 0.05, 1.75, 1000.0, 4000.0, 24u, nullptr);
+    REQUIRE(bp_cached.has_value());
+    REQUIRE(bp_uncached.has_value());
+    REQUIRE(bp_cached->has_freq_band);
+
+    REQUIRE(bp_cached->integrated_lufs == Catch::Approx(bp_uncached->integrated_lufs).margin(1e-6));
+    REQUIRE(bp_cached->true_peak_dbfs == Catch::Approx(bp_uncached->true_peak_dbfs).margin(1e-6));
+    REQUIRE(bp_cached->band_lufs == Catch::Approx(bp_uncached->band_lufs).margin(1e-6));
+    REQUIRE(bp_cached->band_true_peak_dbfs == Catch::Approx(bp_uncached->band_true_peak_dbfs).margin(1e-6));
+    REQUIRE(bp_cached->band_rms_dbfs == Catch::Approx(bp_uncached->band_rms_dbfs).margin(1e-6));
+    REQUIRE(bp_cached->band_energy_pct_box == Catch::Approx(bp_uncached->band_energy_pct_box).margin(1e-6));
+    REQUIRE(bp_cached->avg_spectrum_db.size() == bp_uncached->avg_spectrum_db.size());
+    for (size_t k = 0; k < bp_cached->avg_spectrum_db.size(); ++k) {
+        REQUIRE(bp_cached->avg_spectrum_db[k] == Catch::Approx(bp_uncached->avg_spectrum_db[k]).margin(1e-4f));
+    }
+
+    // 3) Returning to full-band on same [t0, t1] hits cache with zero recomputation
+    auto full_again = tonemap::compute_selection_metrics(dec, "doc-1", 0.05, 1.75, 0.0, 0.0, 24u, &cache);
+    REQUIRE(full_again.has_value());
+    REQUIRE(!full_again->has_freq_band);
+    REQUIRE(full_again->integrated_lufs == Catch::Approx(full_cached->integrated_lufs).margin(1e-6));
+
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
 }
 
 TEST_CASE("Benchmark AVX2+FMA vs PFFFT fallback and vectorized complex_to_db", "[.][bench][fft]") {

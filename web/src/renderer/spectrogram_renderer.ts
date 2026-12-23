@@ -119,6 +119,8 @@ export interface RendererCallbacks {
     maxTx: number,
     rtaLod: number,
   ) => void;
+  /** Emitted whenever a live playback TMR1 frame arrives, allowing LevelMeter to reuse it with zero extra IPC. */
+  onPlaybackRtaFrame?: (docId: string, frame: StereoRtaFrame) => void;
 }
 
 /**
@@ -1190,6 +1192,9 @@ export class SpectrogramRenderer {
           this.rtaFrame = frame;
           this.rtaDocId = reqDocId;
           this.dirty = true;
+          if (this.anchor?.playing) {
+            this.callbacks.onPlaybackRtaFrame?.(reqDocId, frame);
+          }
         }
       })
       .catch(() => {

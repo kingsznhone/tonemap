@@ -78,6 +78,13 @@ void fft_complex_to_db_scalar(
     double coherent_gain,
     float* out_db) noexcept;
 
+/// Converts unscaled squared magnitudes |X[k]|^2 in-place to single-sided calibrated dBFS.
+/// Dispatches to 8-wide AVX2+FMA fast_log2 on supported x86-64 CPUs.
+void fft_power_to_db_inplace(
+    float* power_inout,
+    uint32_t bins,
+    double coherent_gain) noexcept;
+
 #if defined(TONEMAP_HAS_AVX2_FFT) && TONEMAP_HAS_AVX2_FFT
 /// Internal AVX2+FMA hooks implemented in fft_avx2.cpp (compiled with /arch:AVX2 or -mavx2 -mfma).
 [[nodiscard]] std::unique_ptr<FftR2cPlan> create_avx2_r2c_plan(uint32_t fft_size);
@@ -86,6 +93,10 @@ void fft_complex_to_db_avx2(
     uint32_t bins,
     double coherent_gain,
     float* out_db) noexcept;
+void fft_power_to_db_inplace_avx2(
+    float* power_inout,
+    uint32_t bins,
+    double coherent_gain) noexcept;
 #endif
 
 }  // namespace tonemap::dsp::detail

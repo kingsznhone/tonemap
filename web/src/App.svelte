@@ -59,6 +59,7 @@
   let overviewCanvas = $state<HTMLCanvasElement | undefined>(undefined);
   let contextMenu: ContextMenu;
   let sliceContextMenu: SliceContextMenu;
+  let bottomDock: BottomDock;
   let renderer = $state.raw<SpectrogramRenderer | null>(null);
   let resizeObserver = $state<ResizeObserver | null>(null);
 
@@ -1159,6 +1160,9 @@
         onViewportTilesChanged: (docId, gen, lod, minTx, maxTx, rtaLod) => {
           if (!isDemoMode) client.notifyActiveViewport(docId, gen, lod, minTx, maxTx, rtaLod);
         },
+        onPlaybackRtaFrame: (docId, frame) => {
+          bottomDock?.pushPlaybackRtaFrame(docId, frame);
+        },
       },
     );
     renderer.updateParams({
@@ -1449,6 +1453,7 @@
       </div>
 
       <BottomDock
+        bind:this={bottomDock}
         hasDoc={Boolean(activeDoc)}
         docId={activeDoc && !isDemoMode ? activeDoc.docId : null}
         channels={activeDoc?.channels ?? 2}

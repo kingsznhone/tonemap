@@ -1028,4 +1028,42 @@ void fft_complex_to_db_avx2(
     }
 }
 
+void fft_power_to_db_inplace_avx2(
+    float* power_inout,
+    uint32_t bins,
+    double coherent_gain) noexcept {
+    if (bins == 0u) return;
+
+    const float inv_gc = static_cast<float>(1.0 / std::max(coherent_gain, 1e-12));
+    const float inv_gc_sq = inv_gc * inv_gc;
+    const float inv_gc_two_sq = 4.0f * inv_gc_sq;
+
+    // DC (k = 0)
+    power_inout[0] = 10.0f * std::log10(std::max(power_inout[0] * inv_gc_sq, kMinPowerLocal));
+
+    // Interior bins k in [1, bins - 2]: 8-wide AVX2+FMA log2
+    const __m256 v_scale2 = _mm256_set1_ps(inv_gc_two_sq);
+    const __m256 v_min_pow = _mm256_set1_ps(kMinPowerLocal);
+    const __m256 v_ten_log10_2 = _mm256_set1_ps(3.010299956639812f);
+
+    uint32_t k = 1u;
+    const uint32_t interior_end = (bins > 1u) ? (bins - 1u) : 1u;
+    for (; k + 8u <= interior_end; k += 8u) {
+        const __m256 mag2 = _mm256_loadu_ps(power_inout + k);
+        const __m256 p = _mm256_max_ps(_mm256_mul_ps(mag2, v_scale2), v_min_pow);
+        const __m256 db = _mm256_mul_ps(fast_log2_avx2(p), v_ten_log10_2);
+        _mm256_storeu_ps(power_inout + k, db);
+    }
+
+    for (; k < interior_end; ++k) {
+        power_inout[k] = 10.0f * std::log10(std::max(power_inout[k] * inv_gc_two_sq, kMinPowerLocal));
+    }
+
+    // Nyquist (k = bins - 1)
+    if (bins > 1u) {
+        const uint32_t last = bins - 1u;
+        power_inout[last] = 10.0f * std::log10(std::max(power_inout[last] * inv_gc_sq, kMinPowerLocal));
+    }
+}
+
 }  // namespace tonemap::dsp::detail

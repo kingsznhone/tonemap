@@ -198,6 +198,7 @@ struct DocumentState {
     std::atomic<int32_t> view_rta_lod{-1};
     std::atomic<bool> closed{false};
     std::thread metrics_thread;
+    SelectionFullBandCache selection_cache;
 
     ~DocumentState() {
         closed.store(true, std::memory_order_release);
@@ -592,7 +593,7 @@ std::optional<SelectionMetrics> Engine::analyze_selection(
     auto doc = impl_->find_doc(doc_id);
     if (!doc || doc->closed.load(std::memory_order_acquire)) return std::nullopt;
     return compute_selection_metrics(
-        *doc->decoder, doc_id, start_sec, end_sec, bp_low_hz, bp_high_hz, bp_slope_db);
+        *doc->decoder, doc_id, start_sec, end_sec, bp_low_hz, bp_high_hz, bp_slope_db, &doc->selection_cache);
 }
 
 std::vector<uint8_t> Engine::sample_stereo_scope(
