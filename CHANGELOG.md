@@ -5,6 +5,32 @@ For candidate future ideas and unscheduled backlog items, see [docs/roadmap.md](
 
 ---
 
+## [1.2.3] - 2026-12-24
+
+### Added
+- **Volume Output Overexposure & Float Headroom Guard（音量滑杆内置输出过曝预警与安全边界卡片）**：
+  - 将原「音频体检」卡内的超 `0 dBFS` 衰减提示迁至「播放与带通独听」音量滑杆正下方，统一按 `当前生效峰值 + 音量增益 dB` 实时判定输出余量；
+  - **超 0 dBFS 浮点文件**常驻显示安全减益边界（过曝态红卡警告，安全态绿卡常驻并可随时一键对齐至最大无削波安全上限）；**16/24-bit 定点文件**正常 `≤ 100%` 零占位，一旦拉高数字增益导致预计输出冲过 `0 dBFS` 即刻弹出红卡预警与一键压回上限（卡片收起时顶部音量徽章同步标红）；
+  - **带通独听智能联动**：启用带通独听时自动改用 `SelectionMetrics.bandTruePeakDbfs`（带通后实测峰值）判定，放大微弱孤立频段不再误报红卡。
+- **WebGL2 Context Loss Recovery（WebGL2 上下文丢失自动恢复）**：`WebGLLayer` 与 `SpectrogramRenderer` 新增 `webglcontextlost` / `webglcontextrestored` 处理，GPU 驱动重置后自动重建着色器、VAO、色板 LUT 并重拉瓦片，避免画面永久黑屏。
+
+### Changed
+- **Low-Power / Laptop Battery-Saver Rendering Overhaul（笔记本节能模式 2D 断面与主线程 6× 流畅度飞跃）**：
+  - **2D 断面 Canvas2D 合批与 LUT 化**：`drawCorrelationStrip` 由每帧 400–550 次独立 `fillStyle + fillRect` 改为 `1 × rows` 离屏 `ImageData` 单次 `putImageData + drawImage`；极光声场 `NebulaLayer` 改为 32 档预烘焙径向光晕 Sprite Atlas（每帧 `createRadialGradient` 分配降至 0）、32 桶星尘合批绘制与缓存纵向/横向 `LinearGradient` 6 档合批丝带；RTA / 相关性 / 极光统一缓存视口 `Y → Hz` 与倾斜补偿 LUT，C++ `compute_stereo_rta_spectra` 增加 `thread_local` 窗函数缓存；
+  - **消除高回报率鼠标移动 1000 Hz 布局抖动**：`InputController` 与 `SlicePane` 非拖拽改用 `ev.offsetX / offsetY`、拖拽复用 `pointerdown` 缓存 rect（移动期 `getBoundingClientRect()` 降至 0 次），光标样式赋值增加去重，十字准星计算合入 `renderFrame` 且底部状态栏 DOM 读数节流至 `~30 Hz`；
+  - **导览轨动态视口框与色标条缓存**：`OverviewStripLayer` 将视口琥珀框与外侧遮罩移出 `rebuildBackground()` 至动态层，彻底消除平滑跟随与缩放动画期间的 120–240 fps 全量导览背景重绘；`drawColorbar` 缓存 `1×256` 离屏色条；`StereoScopeRenderer` 缓存 3 路 2D 上下文并去除每帧 `getBoundingClientRect()`；
+  - **移除历史冗余预取与 `TileLruCache` 预序列化**：移除原生 RTA 播放下无用的最精细 `LOD_max` `prefetchPlayheadTile` 与端到端废弃的 `rtaLod` 协议字段；`TileLruCache` 改为缓存序列化后的 TMT1 线缆字节（命中仅回填 4 字节 `generation_id`）。
+- **Clarity-First Codebase Modularization & Dead-Code Cleanup（清晰优先的代码基线重构与演进死代码清理）**：
+  - **Web 端拆解与瘦身**：统一 5 处重复频率标尺数学至 `renderer/freq_scale.ts`；从 `SpectrogramRenderer` 拆出 `PlaybackClock`、`RtaFeedController`、`SliceInteractionController`；合并悬浮卡片与 MIDI 音高拆解逻辑；从 `App.svelte`（净减 356 行）与 3 个弹窗拆出 Svelte 5 `{@attach modalDialog}`、`formatters.ts`、`export_actions.ts` 与 `prefs_store.svelte.ts`；删除 0 引用孤儿组件 `ShortcutsCard.svelte` 及全 8 语种 **296 条废弃 i18n 词条**（测试扩展至 **52/52 通过**）；
+  - **C++ Core & Win32 Host 拆解**：将 2,188 行单文件 `audio_metrics.cpp` 拆入 `core/src/metrics/`（`metrics_internal.hpp`、`audio_metrics_full.cpp`、`audio_metrics_selection.cpp`、`audio_authenticity.cpp`）并去重 BS.1770 / EBU LRA / TT-DR；抽取 CPU/Vulkan 共用的 `MorletBankPlan` 与 `plan_morlet_sub_frames`；将 `win32_webview_host.cpp` 拆出 `win32_utf8.hpp`、`win32_uri_router.{hpp,cpp}` 与 `win32_dialogs.{hpp,cpp}`；移除 C++ 0 调用 `Engine::cancel_before()`、重复 `bessel_i0` / Wavelet helper、Mel 路径无用 `blend_lut`、无用 `TONEMAP_FFT_USE_VDSP` 及打包脚本硬编码个人路径。
+
+### Fixed
+- **Win32 Host STA COM & 安全加固**：UI 线程用 `req_id` 表托管 WebView2 STA `args`/`deferral` 杜绝跨线程 COM 释放，全部 WebView2 回调改捕获 `weak_ptr<AppState>` 并在退场注销事件与调用 `controller->Close()`；修复本地资源目录前缀穿越漏洞；`RpcDispatcher` 改为单次 JSON 解析路由并将 `tile.setViewport` 纳入 `try/catch`，校验 `export.png` 写盘状态与所有浮点参数 `std::isfinite`。
+- **C++ Core / Playback / DSP / CLI 边界修复**：`AudioDecoder::select_stream()` 改为临时上下文原子提交并补全 seek/isolated 路径 EOF 尾帧 flush 与视频流空包计数修复；`Engine::configure()` 切流前停播并清选区缓存、`Engine::shutdown()` 确定性调用 `vk::shutdown()`；`PlaybackEngine` 去重 `seek()`、修复选区缩尾过冲、极短循环 40 Hz 同步风暴与 `played_sample_pos` 竞态；7 处 `sub_frames > 1` 左边缘补齐 `-step_samples/2` 消缝；修复 Vulkan 5.1/7.1 `Mid` 缓存键别名、`fft_size=262144` 工作组上限与 OOM `VkBuffer` 泄漏；修复 `TruePeakDetector::reset_peaks()` 预热剪枝、`SelectionFullBandCache` 切流隔离、极低采样率/NaN 防护及 CLI `render` 无符号下溢与非法数值参数崩溃。
+- **前端交互与导出修复**：导出 PNG 与复制剪贴板补回 X 轴时间刻度与垂直网格线；修复 `Vectorscope` 播放期间最小化窗口后永久卡死并移除 60 Hz 死 `balance` 写入；修复 `[popover]` 菜单打开时全局快捷键穿透与工具栏方向键冲突、补全中文输入法 `ev.code` 兼容；修复 `openPath()` 失败残留旧频谱/体检数据、极光冻结态缩放/resize 变黑、`scheduleRtaFetch` 竞态及 `OverviewDock` / `InputController` `pointercancel` 卡死拖拽态。
+
+---
+
 ## [1.2.2] - 2026-12-24
 
 ### Added

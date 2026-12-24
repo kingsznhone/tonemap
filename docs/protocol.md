@@ -18,7 +18,7 @@
 | Method | 参数摘要 | 返回摘要 |
 | :--- | :--- | :--- |
 | `system.computeInfo` | `{}` | `ComputeBackendInfo`（`{ kind: "vulkan_discrete" \| "vulkan_integrated" \| "cpu", deviceName: string, apiVersion: string }`） |
-| `tile.setViewport` | `{ docId, generationId, lod, minTx, maxTx, rtaLod? }`（单向通知，无 `id`） | 无返回（实时中止跨缩放跳过或滑出视口的在途瓦片） |
+| `tile.setViewport` | `{ docId, generationId, lod, minTx, maxTx }`（单向通知，无 `id`） | 无返回（实时中止跨缩放跳过或滑出视口的在途瓦片） |
 | `dialog.openAudio` | `{ multiple?: boolean }` | `{ paths: string[] }` |
 | `document.open` | `{ path: string }` | `AudioDocumentMeta`（含 `docId`, `filePath`, `title`, `artist`, `album`, `durationSec`, `sampleRate`, `channels`, `bitDepth`, `bitrate`, `codec`, `streams[]`, `initialGenerationId`, `lodLevels[]`） |
 | `document.close` | `{ docId: string }` | `{ closed: boolean }` |

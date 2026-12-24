@@ -59,7 +59,7 @@
 - **响应式时间轴**：覆盖 `1 ms` 至 `24 h+` 步进梯度，`>= 1 小时` 自动切换 `H:MM:SS` 格式，结合实测文本像素宽度防重叠碰撞。
 - **2D 断面图、极光声场与分析覆盖层（`slice_layer.ts` + `slice_overlays.ts` + `slice_nebula.ts`）**：
   - 支持 `0 / +1.5 / +3 / +4.5 / +6 / +7.5 dB/oct @ 1 kHz` Tilt 倾斜校准、实时 RTA 弹道平滑（14 ms Attack / 85 ms Release）、Peak / Avg / Side / L / R 曲线、**三态合一主曲线**（播放实时瞬态 / 暂停悬停频谱图即时瞬态 / 暂停离图或按住 `Ctrl`/`Alt` 拖动选区时自动切为 A-B 选区平均谱）、右缘 `8 px` **全频段相位相关性色带（`φ`）**、以及跨曲绝对频率冻结快照（Freeze）；
-  - **极光空间频谱（Aurora，`slice_nebula.ts`）**：在 2D 面板内一键切换（`C`）为 `L–C–R × 频率` 空间频谱，支持频率彩虹与声像 L/C/R 双色模式、三档双缓冲乒乓无残影余辉与极光辉光开关（单声道自动隐藏禁用）；
+  - **极光空间频谱（Aurora，`slice_nebula.ts`）**：在 2D 面板内一键切换（`C`）为 `L–C–R × 频率` 空间频谱，支持频率彩虹与声像 L/C/R 双色模式、三档双缓冲乒乓无残影余辉与极光辉光开关（单声道自动隐藏禁用）；采用 32 档预烘焙径向光晕 Sprite Atlas、32 桶星尘粒子合批、缓存纵向/横向 `LinearGradient` 丝带与视口 `Y → Hz` LUT，搭配 `1 × rows` 离屏 `ImageData` 相位热力条，将单帧 Canvas2D 指令数压缩一个数量级以上；
   - **自动目标参考斜率走廊（`drawRefSlopeOverlay`）**：只要选择任意非零 Tilt 增益（`tiltDbPerOct > 0`），自动以 `refSlopeDbPerOct = -tiltDbPerOct` 锚定曲目 `500 Hz – 2 kHz` 平均能量（`computeRefSlopeAnchorDb`），绘制竖直紫色虚线目标中轴、半透明 **`±3 dB`** 音色平衡走廊以及右上角 `REF -<tilt>/oct ±3dB` 徽标（`0 dB` 时保持纯净无参考线）；
   - **Top 1 / 2 / 3 多主峰自动防重叠标注（`drawPeakAnnotation`）**：在可视频段（`≥ 20 Hz`）内自动检索主/次活动曲线最高 1–3 个局部极大峰并标注金色圆点与防重叠 `Hz · dB` 标签；
   - **断面悬停十字读数（`drawSliceHoverOverlay`）**：悬停时绘制虚线十字准星、曲线交点高亮圆与自适应避让浮窗，实时显示频率、12-TET 音高记号、曲线原始 `dBFS`、光标读数与该频点相位相关性 `φ`。
@@ -68,7 +68,7 @@
 
 ---
 
-## 5. ITU-R BS.1770-4 / EBU R128 计量、LRA 与无损提示性鉴定（`core/src/audio_metrics.cpp`）
+## 5. ITU-R BS.1770-4 / EBU R128 计量、LRA 与无损提示性鉴定（`core/src/metrics/`）
 
 后台单趟解码同步完成所有广播计量与真伪检测：
 
@@ -80,10 +80,10 @@
    - 基于 3.0 秒滑动响度块（100 ms 步进），经 `-70 LUFS` 绝对门与 **`-20 LU` 相对门**筛选后，按线性插值分位数计算 `P95 − P10`（单位 `LU`）。
 3. **8× 多相 Kaiser True Peak、逐声道指标、TT-DR 与 AVX2+FMA / 多核加速**：
    - 24 抽头 Kaiser 窗（$\beta = 6.5$）Sinc 8× 多相 FIR 插值器（7 个分数相位 `1/8 .. 7/8`），配合 **$O(1)$ 热区倒计时 Hölder $L_1$ 精确剪枝**（`hot_countdown[ch]`）、**双倍镜像连续环形缓冲**（`2 * kTaps`）、**3×8 AVX2+FMA 7 相点积核心 `true_peak_eval_7x24_avx2`** 及 **EOF 12 样本半延迟冲洗（`flush()`）**，精准捕获采样间峰值（ISP，实测官方 EBU Tech 3341 `seq-3341-15..18` 全部 `0.00 dBTP`、`seq-3341-19` `+3.01 dBTP`，全部 9 项误差 `≤ 0.13 dBTP`）；
-   - 立体声 50% 重叠包络 FFT 利用 DFT 线性性仅对 `L / R` 执行 2 次自研 AVX2+FMA R2C FFT，并由 8-wide 融合核心 `accumulate_stereo_env_avx2` 原地完成 `Mid / Side / L / R` dBFS 换算、峰值保持与均值累加；立体声热循环采用寄存器驻留 + `memcpy` 块级喂入 + 1/16 下采样 `std::countr_zero` 位深探针，将 192 kHz / 233 s Hi-Res 母带全曲体检压至 **`1.45 s` 冷解码 / `1.18 s` 温 RAM**（48 kHz 4 分钟常规曲目约 `0.35 s`）；
+   - 立体声 50% 重叠包络 FFT 利用 DFT 线性性仅对 `L / R` 执行 2 次自研 AVX2+FMA R2C FFT，并由 8-wide 融合核心 `accumulate_stereo_env_avx2` 原地完成 `Mid / Side / L / R` 线性功率 Welch RMS 均谱与峰值包络累加；立体声热循环采用寄存器驻留 + `memcpy` 块级喂入 + 质数 `1/17` 下采样 `std::countr_zero` 位深探针（兼容 `f32 / f64` 浮点与抗 `1/3/6 kHz` 周期相位混叠），将 192 kHz / 233 s Hi-Res 母带全曲体检压至 **`1.45 s` 冷解码 / `1.18 s` 温 RAM**（48 kHz 4 分钟常规曲目约 `0.35 s`）；
    - **长选区多核并行与全频段缓存（`compute_selection_metrics` + `SelectionFullBandCache`）**：将局部响度/真峰值与 2D 均谱 FFT 合并为单遍扫描，长选区（`≥ 262,144` 帧且命中 PCM RAM LRU）按精确 `100 ms` 子块边界切分给 `2..6` 核并行计算（192 kHz 233 s 全曲选区仅 **`453 ms`**、30 s 选区 **`36 ms`**），并缓存全频段选区结果以加速 `Alt+Drag` 扫频；
    - 输出全局与每声道 `channelMetrics[]`（`rmsDbfs`、`truePeakDbfs`、`samplePeakDbfs`、`clippedSamples`）、TT-DR 动态范围（严格遵循 AES17 `√2` 正弦标定）、以及带声道位掩码（`clippedChannelMasks[]`：`1=L, 2=R, 3=L+R`）的 100 ms 合并削波瞬态时间戳。
 4. **Hi-Res / 无损提示性鉴定**：
    - 识别原生有损编码（`lossy_native`）、低采样率窄带 `< 44.1 kHz`（`low_sample_rate`）、24-bit 量化网格低 16 位活跃度探针捕获 16-bit 补零伪装（`suspect_padded_bits`），以及 2048 点平滑峰值包络砖墙低通与 `24–42 kHz` 超声能量检测，输出 `verified_hires` / `verified_lossless` / `suspect_upsampled` / `suspect_transcode` / `inconclusive`。
 5. **实验室校准合规验证（`scripts/lab_calibration.py`）**：
-   - 覆盖 Suite A（BS.1770-4 / EBU R128 解析测试矢量、K 加权频响、双门控、Tech 3342 LRA、8× ISP True Peak、44.1–192 kHz 采样率不变性、L/R 隔离）、Suite B（粉红噪声 `-3 dB/oct` 与布朗噪声 `-6 dB/oct` 斜率验证，以及 Vulkan GPU vs CPU 2D-VQT PNG 像素级 **`0.00` u8 MAE** 一致性）、Suite C（Hi-Res/伪无损鉴定基准）与 Suite D（`materials/ebu-r128/` 官方 EBU Tech 3341 / 3342 WAV 测试集），全部 **55/55** 通过。
+   - 覆盖 Suite A（BS.1770-4 / EBU R128 解析测试矢量、K 加权频响、双门控、Tech 3342 LRA、8× ISP True Peak、44.1–192 kHz 采样率不变性、L/R 隔离）、Suite B（粉红噪声 `-3 dB/oct` 与布朗噪声 `-6 dB/oct` 斜率验证，以及 Vulkan GPU vs CPU 2D-VQT PNG 像素级 **`0.00` u8 MAE** 一致性）、Suite C（Hi-Res/伪无损鉴定基准）、Suite D（`materials/ebu-r128/` 官方 EBU Tech 3341 / 3342 WAV 测试集）与 Suite E（`f32 / f64` 超 0 dBFS、NaN/Inf 插值修复与真/伪浮点位深校验），全部 **71/71** 通过。

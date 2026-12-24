@@ -26,12 +26,13 @@ tonemap/
 ├── core/                      # 纯 C++20 引擎库、tonemap CLI 与 Catch2 单元测试
 │   ├── include/tonemap/       # 公共头文件（types.hpp / engine.hpp / dsp.hpp / audio_metrics.hpp 等）
 │   ├── src/
-│   │   ├── dsp/               # fft_backend · fft_avx2 · dsp_internal · dsp · dsp_stft · dsp_multires · dsp_wavelet
+│   │   ├── dsp/               # fft_backend · fft_avx2 · dsp_internal (MorletBankPlan) · dsp · dsp_stft · dsp_multires · dsp_wavelet
+│   │   ├── metrics/           # metrics_internal · audio_metrics_full · audio_metrics_selection · audio_authenticity
 │   │   ├── vulkan/            # vulkan_compute · vulkan_context · vulkan_stft · vulkan_wavelet · 9 GLSL 450 shaders
 │   │   ├── cli/               # cli_main · cli_common · cli_cmd_analyze · cli_cmd_render · cli_png_render · embedded skill
-│   │   └── *.cpp              # engine.cpp · audio_decoder.cpp · audio_metrics.cpp · playback_engine.cpp
+│   │   └── *.cpp              # engine.cpp · audio_decoder.cpp · playback_engine.cpp
 │   └── tests/                 # core_tests.cpp · stereo_scope_tests.cpp · fft_backend_tests.cpp · scope_benchmark.cpp
-├── host/                      # 原生桌面宿主（Win32 WebView2 + 内嵌前端资源 + .rc 版本信息 + serial_worker 测试）
+├── host/                      # 原生桌面宿主（Win32 WebView2 · win32_uri_router · win32_dialogs · win32_utf8 · rpc_dispatcher · 内嵌前端资源）
 ├── packaging/msix/            # MSIX 清单模板与多 DPI 商店资产生成器
 ├── scripts/
 │   ├── lab_calibration.py     # Wave 3 实验室声学校准与 BS.1770-4 / EBU R128 合规测试套件
@@ -40,12 +41,12 @@ tonemap/
 ├── skills/tonemap/SKILL.md    # 官方 Agent Skill（同时编译期自动内嵌至 tonemap CLI）
 ├── docs/                      # 架构、协议、DSP、CLI、开发指南、性能检查与 README 展示图
 └── web/                       # Svelte 5 + Tailwind v4 + TypeScript 7 WebGL2 前端
-    ├── tests/                 # Node 原生测试套件（42 项单元测试）
+    ├── tests/                 # Node 原生测试套件（52 项单元测试）
     └── src/
         ├── bridge/            # client.ts · protocol.ts · prefs.ts · frame_cache.ts (SharedFrameCache)
         ├── i18n/              # 8 语种模块化字典与系统语言检测
-        ├── renderer/          # 纯 TS WebGL2 / 覆盖层 / 平滑缩放动画 (`viewport_animator.ts`) / 播放头追踪 (`playhead_follow.ts`) / 断面 (`slice_layer.ts` + `slice_overlays.ts` + `slice_nebula.ts`) / 导览轨内核
-        └── ui/                # Inspector.svelte · shortcuts.ts · chrome/ · cards/ · menus/
+        ├── renderer/          # 纯 TS WebGL2 / 覆盖层 / 频率标尺 (`freq_scale.ts`) / 时钟 (`playback_clock.ts`) / RTA (`rta_feed.ts`) / 平滑缩放 (`viewport_animator.ts`) / 跟随 (`playhead_follow.ts`) / 断面 (`slice_*.ts`) / 导览轨内核
+        └── ui/                # Inspector.svelte · shortcuts.ts · prefs_store.svelte.ts · dialog_action.ts · export_actions.ts · formatters.ts · chrome/ · cards/ · menus/
 ```
 
 ---
@@ -54,7 +55,7 @@ tonemap/
 
 全仓库（C++ `tonemap` CLI / Windows `.exe` 文件属性 / MSIX 清单 / 前端关于弹窗 / 打包文件名）共用单一版本源，解析优先级如下：
 
-1. **环境变量 `TONEMAP_VERSION`**（最高优先级，自动去除可选前导 `v`，如 `TONEMAP_VERSION=v1.2.2` → `1.2.2`）；
+1. **环境变量 `TONEMAP_VERSION`**（最高优先级，自动去除可选前导 `v`，如 `TONEMAP_VERSION=v1.2.3` → `1.2.3`）；
 2. **仓库根目录 [`VERSION`](../VERSION)** 文件（本地开发默认读取）。
 
 ---
@@ -72,7 +73,7 @@ npm ci
 npm run format:check   # Prettier 格式校验（自动修复可用 npm run format）
 npm run lint           # oxlint --deny-warnings src tests
 npm run check          # svelte-check --tsconfig ./tsconfig.json
-npm test               # Node 单元测试（42/42 全部通过）
+npm test               # Node 单元测试（52/52 全部通过）
 npm run build          # svelte-check + vite build（产出 web/dist 供宿主内嵌）
 cd ..
 ```

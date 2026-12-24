@@ -13,7 +13,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/kingsznhone/tonemap/releases"><img src="https://img.shields.io/badge/version-v1.2.2-f59e0b?style=flat-square" alt="Version v1.2.2" /></a>
+    <a href="https://github.com/kingsznhone/tonemap/releases"><img src="https://img.shields.io/badge/version-v1.2.3-f59e0b?style=flat-square" alt="Version v1.2.3" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-10b981?style=flat-square" alt="License GPLv3" /></a>
     <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0284c7?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11" />
     <img src="https://img.shields.io/badge/Linux-x64%20CLI-475569?style=flat-square&logo=linux&logoColor=white" alt="Linux x64 CLI" />
@@ -141,7 +141,7 @@ All engineering specifications, build instructions, and architecture notes live 
 | [Wire & RPC Protocol](./docs/protocol.md) | JSON-RPC control plane and `tonemap://` binary tile / meter (`TMT1` / `TMT2` / `TMS1` / `TMR1`) specifications |
 | [CLI Guide](./docs/cli.md) | Complete `analyze` / `info` / `render` / `open` / `skill` / `version` usage, JSON schemas, and AI Agent workflows |
 | [Coding Standards](./docs/coding-standards.md) | C++20 / TypeScript conventions, cross-platform boundaries, and testing baselines |
-| [Changelog](./CHANGELOG.md) | Release history from v1.0.0 to v1.2.2 |
+| [Changelog](./CHANGELOG.md) | Release history from v1.0.0 to v1.2.3 |
 | [Roadmap & Backlog](./docs/roadmap.md) | Candidate future ideas & backlog (A/B compare, 5.1/7.1 surround monitor, Batch QC, macOS/Linux — unscheduled) |
 
 ---

@@ -1,6 +1,6 @@
 # Tonemap 系统架构设计
 
-本文档记录 **Tonemap**（v1.2.2 模块化架构）实际落地的三层跨平台架构、模块目录布局、线程模型、资源 LRU 生命周期、统一版本控制与打包分发方案。
+本文档记录 **Tonemap**（v1.2.3 模块化架构）实际落地的三层跨平台架构、模块目录布局、线程模型、资源 LRU 生命周期、统一版本控制与打包分发方案。
 
 ---
 
@@ -21,19 +21,22 @@
 | - web/src/bridge/:                                                    |
 |   client.ts · protocol.ts · prefs.ts · frame_cache.ts (SharedFrameCache)
 | - web/src/renderer/: 纯 TS 渲染内核（零框架依赖，rAF 零 GC 热路径）    |
-|   spectrogram_renderer.ts · webgl_layer.ts · tile_manager.ts ·        |
-|   overlay_layer.ts · slice_layer.ts · slice_overlays.ts ·             |
-|   slice_nebula.ts · waveform_strip.ts · axis_drawing.ts ·             |
-|   input_controller.ts · viewport.ts · viewport_animator.ts ·            |
-|   playhead_follow.ts · StereoScopeRenderer.ts · ScopeSampling.ts ·      |
-|   colormaps.ts · shaders.ts · png_export.ts · synthetic_demo.ts         |
-| - web/src/ui/: 薄协调器 + 按职责分目录组件                             |
-|   Inspector.svelte · shortcuts.ts                                     |
+|   spectrogram_renderer.ts · playback_clock.ts · rta_feed.ts ·         |
+|   slice_interaction.ts · freq_scale.ts · webgl_layer.ts ·             |
+|   tile_manager.ts · overlay_layer.ts · slice_layer.ts ·               |
+|   slice_overlays.ts · slice_nebula.ts · waveform_strip.ts ·           |
+|   axis_drawing.ts · input_controller.ts · viewport.ts ·               |
+|   viewport_animator.ts · playhead_follow.ts · StereoScopeRenderer.ts ·|
+|   ScopeSampling.ts · colormaps.ts · shaders.ts · png_export.ts ·      |
+|   synthetic_demo.ts                                                   |
+| - web/src/ui/: 薄协调器 + Svelte 5 领域模块 + 按职责分目录组件         |
+|   Inspector.svelte · shortcuts.ts · prefs_store.svelte.ts ·           |
+|   dialog_action.ts · export_actions.ts · formatters.ts                |
 |   chrome/: Toolbar · OverviewDock · BottomDock · LevelMeter ·         |
 |            SlicePane · StageOverlays · StatusBar                      |
 |   cards/:  SectionHeader · AudioInfoCard · ChannelMonitorCard ·       |
 |            Vectorscope · AudioHealthCard · PlaybackCard ·             |
-|            ToneMappingCard · StftConfigCard · ShortcutsCard           |
+|            ToneMappingCard · StftConfigCard                           |
 |   menus/:  ContextMenu · SliceContextMenu · LanguageMenu ·              |
 |            ShortcutsDialog · SettingsDialog · AboutDialog               |
 | - web/src/i18n/: 8 语种模块化本地化（自动匹配系统语言，默认回退英语）   |
@@ -42,17 +45,21 @@
 +-------------------------------+-----------------------v---------------+
 | Layer 2: host/ (C++20 桌面宿主 `tonemap-gui` + 内嵌 web/dist 资源)      |
 | - host/src/: main.cpp · platform_host.hpp · rpc_dispatcher.hpp/.cpp · |
-|              serial_worker.hpp · embedded_assets.hpp ·                |
+|              serial_worker.hpp · embedded_assets.hpp · win32_utf8.hpp |
+|              win32_uri_router.hpp/.cpp · win32_dialogs.hpp/.cpp ·     |
 |              win32_webview_host.cpp                                   |
 | - Win32 + Edge WebView2: HiDPI 居中、深色标题栏、强制 sRGB、          |
-|   常驻串行工作线程处理 scope/rta deferral、原生拖放与外部链接跳转       |
+|   UI 线程 req_id 表托管 STA COM deferral + 单次解析 RPC 路由、        |
+|   常驻串行工作线程处理 scope/rta、原生拖放与外部链接跳转                |
 | - macOS (WKWebView) / Linux (WebKitGTK) 宿主接口预留于 platform_host  |
 +-------------------------------^-----------------------+---------------+
                                 | C++ 进程内直接调用     |
 +-------------------------------+-----------------------v---------------+
 | Layer 1: core/ (`tonemap_core` 静态库 + `tonemap` CLI + `libpng`)     |
-| - core/src/: engine.cpp · audio_decoder.cpp · audio_metrics.cpp ·     |
-|              playback_engine.cpp                                      |
+| - core/src/: engine.cpp · audio_decoder.cpp · playback_engine.cpp     |
+| - core/src/metrics/: metrics_internal.hpp · audio_metrics_full.cpp ·  |
+|                      audio_metrics_selection.cpp ·                    |
+|                      audio_authenticity.cpp                           |
 | - core/src/dsp/: fft_backend.hpp/.cpp · fft_avx2.cpp · dsp_internal.hpp|
 |                  dsp.cpp · dsp_stft.cpp · dsp_multires.cpp ·           |
 |                  dsp_wavelet.cpp                                       |
@@ -71,7 +78,7 @@
 
 - **Host / UI 主线程**：仅处理 Win32 消息循环、WebView2 回调与异步结果派发，不执行重计算；`tonemap://scope/*` 与 `tonemap://rta/*` 经 `SerialWorker` 在独立工作线程执行 PCM 读取与 FFT/电平计算，再通过 WebView2 Deferral 回到界面线程完成响应。
 - **前端 `SharedFrameCache`（`web/src/bridge/frame_cache.ts`）与播放态单 IPC 复用**：以 `14 ms` 去重窗口（`DEFAULT_FRAME_DEDUP_MS = 14`）合并同一 `(docId, round(timeSec * 1000))` 帧的 `TMR1` 与 `TMS1` 请求并共享在途 Promise；播放期间开启 2D 断面时，`SpectrogramRenderer.onPlaybackRtaFrame` 直接把已取回的 `TMR1` 帧推送至 `LevelMeter`（`externalRtaDriven`），消除同帧重复 `TMR1` 拉取。
-- **单文档 `SelectionFullBandCache` 与长选区多核并行分片（`core/src/audio_metrics.cpp`）**：`compute_selection_metrics` 将局部响度/真峰值与 2D 均谱 FFT 合并为单遍扫描，对 `≥ 262,144` 帧且命中内存 PCM LRU 的长选区按精确 `100 ms` 边界切分至 `2..6` 核并行计算；同时为每个文档维护 1 项全频段选区缓存，使 `Alt+Drag` 频带扫频跳过全频段与 FFT 重算。
+- **单文档 `SelectionFullBandCache` 与长选区多核并行分片（`core/src/metrics/`）**：`compute_selection_metrics`（`audio_metrics_selection.cpp`）与全曲体检（`audio_metrics_full.cpp`）共用 `metrics_internal.hpp` 的 BS.1770 / EBU LRA / TT-DR / 8× TruePeak 内核，将局部响度/真峰值与 2D 均谱 FFT 合并为单遍扫描，对 `≥ 262,144` 帧且命中内存 PCM LRU 的长选区按精确 `100 ms` 边界切分至 `2..6` 核并行计算；同时为每个文档维护 1 项按 `(stream_index, s0, s1)` 隔离的全频段选区缓存，使 `Alt+Drag` 频带扫频跳过全频段与 FFT 重算。
 - **Core 工作线程池 + Vulkan Compute 自动探测与异步预热**：
   - 线程池大小钳位在 `[2, 6]`（半数逻辑核），采用 LIFO 调度优先响应最新在屏瓦片，并在 Windows 上设为 `THREAD_PRIORITY_BELOW_NORMAL` 防止重计算抢占 DWM / WebView2 合成；
   - 启动阶段由 `Engine::prewarm_compute_backend()` 通过 `std::call_once` 派生后台线程执行 `dsp::vk::prewarm()`，异步完成 `volk` 硬件探测（**原生独显 → 原生核显 → CPU AVX2+FMA / Apple vDSP / PFFFT 兜底**，严格过滤 `CPU`/`VIRTUAL_GPU` 及 Dozen/WARP/llvmpipe/SwiftShader 软渲染层）、磁盘持久化 `VkPipelineCache` 载入、9 个内嵌 GLSL 450 着色器 SPIR-V 编译、关键 VkFFT / CPU FFT 计划与持久化 Staging 缓冲预热，零阻塞首屏启动；
@@ -88,8 +95,8 @@
 
 1. **Core 缓存**：
    - `AudioDecoder` 默认维护 `512 MB` PCM 分块 LRU；当多小时音频总 PCM 超过 `512 MB` 且请求短窗口（`<= 65536` 样本）时直接走持久化 Seek 窗口直读，避免为取一帧硬解 10 秒块或冲垮 LRU；
-   - `Engine` 维护 **`1 GB`（`1024 MB`）** 瓦片 LRU，Key 为 **`(doc_id, config_hash, lod, tile_x)`**（改回历史配置可直接命中旧瓦片）；色板、Floor/Ceiling/Gamma、Mel/Lin/Log 切换均不触发后端重算。
-2. **WebGL2 前端瓦片池（联合显存 + CPU 账本硬上限 `512 MB`）**：
+   - `Engine` 维护预序列化线缆字节瓦片 LRU（GPU 感知动态预算：独显 **`256 MB`**、核显 **`384 MB`**、纯 CPU **`1024 MB`**），Key 为 **`(doc_id, config_hash, lod, tile_x)`**（命中仅回填 4 字节 `generation_id`，改回历史配置直接复用）；色板、Floor/Ceiling/Gamma、Mel/Lin/Log 切换均不触发后端重算。
+2. **WebGL2 前端瓦片池（GPU 感知联合显存 + CPU 账本上限：独显 `256 MB` / 核显 `320 MB` / CPU `512 MB`）**：
    - `TileManager` 维护纹理 LRU，**严格保护 `lod === 0` 概览瓦片、播放头预取 `playheadKeys` 与当前在屏 `visibleKeys` 不被驱逐**，并限制并发请求上限（`MAX_CONCURRENT_FETCHES = 6`）与淘汰时显式调用 `gl.deleteTexture`；
    - 每张瓦片保留轻量 CPU 视图（`Uint16Array` / `Uint8Array`），用于 0 延迟十字准星 `dBFS` / 声像读数与 2D 断面跨瓦片插值采样。
 
@@ -98,7 +105,7 @@
 ## 5. 统一版本控制与打包分发
 
 ### 5.1 单一版本源（`VERSION` + `TONEMAP_VERSION`）
-- 仓库根目录 [`VERSION`](../VERSION) 保存基准 SemVer（当前 `1.2.2`），构建时可通过环境变量 `TONEMAP_VERSION` 覆盖（自动剥离可选前导 `v`）。
+- 仓库根目录 [`VERSION`](../VERSION) 保存基准 SemVer（当前 `1.2.3`），构建时可通过环境变量 `TONEMAP_VERSION` 覆盖（自动剥离可选前导 `v`）。
 - **C++ 侧**（`CMakeLists.txt` → `TONEMAP_VERSION_STRING` + `host/resources/tonemap.rc.in`）：同时注入 `tonemap version` 与 Windows `tonemap-gui.exe` `VS_VERSION_INFO`。
 - **Node / Vite 侧**（`web/vite.config.ts` → `__APP_VERSION__`）：自动注入前端 `AboutDialog.svelte`。
 - **打包脚本与 CI**（`scripts/package-windows.ps1`、`scripts/install-dev-msix.ps1`、`cmake/ci-triplets/`、`test.yml` & `release.yml`）：测试（三平台）与打包（Windows + Linux）拆分且共享 vcpkg Release-only 二进制缓存，全平台统一 `1` 天 Artifact 保留；发布 GitHub Release 时自动提取 Tag SemVer 注入全链路，`release.yml` 在 Windows 上通过 `-SkipMsix` 产出便携双 EXE，并同步产出 Linux CLI 压缩包自动挂载至 Release；微软商店 `.msix` 仅在本地通过 `scripts/package-windows.ps1`（自动读取 git 忽略的 `packaging/msix/msstore.local.json`）打包；外部 Agent 可通过 `tonemap skill` 或 [`skills/tonemap/SKILL.md`](../skills/tonemap/SKILL.md) 获取官方 Skill。
