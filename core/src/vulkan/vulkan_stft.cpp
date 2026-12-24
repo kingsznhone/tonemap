@@ -174,6 +174,7 @@ DispatchResult run_stft_smooth(
             const uint32_t wg_x = static_cast<uint32_t>(
                 (static_cast<uint64_t>(num_ffts) * static_cast<uint64_t>(fft_size) + 255ULL) / 256ULL);
             vkCmdDispatch(cmd, wg_x, 1, 1);
+            VulkanContext::clear_r2c_unused_batches(cmd, ctx.bufs.fft_0, fft_size, num_ffts, fft_batch);
             VulkanContext::barrier_compute(cmd);
         }
 
@@ -390,6 +391,7 @@ DispatchResult run_stft_reassigned(
             VkDescriptorSet ds = ctx.alloc_ds(ctx.pipes.stft_win, {pcm_buf, wins[w], &ctx.bufs.starts, ffts[w]});
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.layout, 0, 1, &ds, 0, nullptr);
             vkCmdDispatch(cmd, wg_win, 1, 1);
+            VulkanContext::clear_r2c_unused_batches(cmd, *ffts[w], fft_size, bcols, fft_batch);
         }
         VulkanContext::barrier_compute(cmd);
 
@@ -660,6 +662,7 @@ DispatchResult run_multires_smooth(
             const uint32_t wg_x = static_cast<uint32_t>(
                 (static_cast<uint64_t>(num_ffts) * static_cast<uint64_t>(band_ffts[b]) + 255ULL) / 256ULL);
             vkCmdDispatch(cmd, wg_x, 1, 1);
+            VulkanContext::clear_r2c_unused_batches(cmd, *fft_bufs[b], band_ffts[b], num_ffts, fft_batch);
         }
         VulkanContext::barrier_compute(cmd);
 
@@ -918,6 +921,7 @@ DispatchResult run_multires_reassigned(
                 VkDescriptorSet ds = ctx.alloc_ds(ctx.pipes.stft_win, {pcm_buf, wins[w], &ctx.bufs.starts, ffts[w]});
                 vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.layout, 0, 1, &ds, 0, nullptr);
                 vkCmdDispatch(cmd, wg_win, 1, 1);
+                VulkanContext::clear_r2c_unused_batches(cmd, *ffts[w], bfft, bcols, fft_batch);
             }
             VulkanContext::barrier_compute(cmd);
 

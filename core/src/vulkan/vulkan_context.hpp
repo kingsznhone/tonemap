@@ -219,6 +219,16 @@ public:
     VkCommandBuffer begin_cmd();
     void submit_wait(VkCommandBuffer cmd);
     static void barrier_compute(VkCommandBuffer cmd) noexcept;
+    /// Zeroes unused trailing R2C batch slots `[used_batches, total_batches)` before `record_r2c`.
+    /// Prevents VkFFT's 2-for-1 paired-real R2C transform from pairing an odd final active batch
+    /// with stale complex FFT output left by prior tiles/octaves (which compounds by sqrt(N) per
+    /// pass and bleeds bright artifacts into the final tile column).
+    static void clear_r2c_unused_batches(
+        VkCommandBuffer cmd,
+        const GpuBuf& fft_buf,
+        uint32_t fft_size,
+        uint32_t used_batches,
+        uint32_t total_batches) noexcept;
 
     void upload_buf(VkCommandBuffer cmd, GpuBuf& dst, const void* src_data, size_t bytes, VkDeviceSize& stg_cursor);
     void upload_buf(VkCommandBuffer cmd, GpuBuf& dst, const void* src_data, size_t bytes);

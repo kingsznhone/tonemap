@@ -181,9 +181,12 @@ export class WebGLLayer {
     if (!hasDoc) return;
 
     const plotPxX = Math.round(plot.x * dpr);
-    const plotPxW = Math.max(1, Math.round(plot.w * dpr));
-    const plotPxH = Math.max(1, Math.round(plot.h * dpr));
-    const plotPxY = Math.max(0, this.canvas.height - Math.round((plot.y + plot.h) * dpr));
+    const plotPxRight = Math.round((plot.x + plot.w) * dpr);
+    const plotPxTop = Math.round(plot.y * dpr);
+    const plotPxBottom = Math.round((plot.y + plot.h) * dpr);
+    const plotPxW = Math.max(1, plotPxRight - plotPxX);
+    const plotPxH = Math.max(1, plotPxBottom - plotPxTop);
+    const plotPxY = Math.max(0, this.canvas.height - plotPxBottom);
 
     gl.viewport(plotPxX, plotPxY, plotPxW, plotPxH);
     gl.enable(gl.SCISSOR_TEST);

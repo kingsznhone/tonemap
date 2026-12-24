@@ -31,11 +31,14 @@ tonemap/
 │   │   ├── vulkan/            # vulkan_compute · vulkan_context · vulkan_stft · vulkan_wavelet · 9 GLSL 450 shaders
 │   │   ├── cli/               # cli_main · cli_common · cli_cmd_analyze · cli_cmd_render · cli_png_render · embedded skill
 │   │   └── *.cpp              # engine.cpp · audio_decoder.cpp · playback_engine.cpp
-│   └── tests/                 # core_tests.cpp · stereo_scope_tests.cpp · fft_backend_tests.cpp · scope_benchmark.cpp
+│   └── tests/                 # test_helpers.hpp · types_and_metrics · dsp_stft · dsp_wavelet · engine_playback · vulkan_compute · stereo_scope · fft_backend · scope_benchmark
 ├── host/                      # 原生桌面宿主（Win32 WebView2 · win32_uri_router · win32_dialogs · win32_utf8 · rpc_dispatcher · 内嵌前端资源）
 ├── packaging/msix/            # MSIX 清单模板与多 DPI 商店资产生成器
+├── tests/fixtures/weird_audio/# Git 跟踪的 12 份异常格式与极端信号合成样本（~668 KB，供 CI 回归）
 ├── scripts/
 │   ├── lab_calibration.py     # Wave 3 实验室声学校准与 BS.1770-4 / EBU R128 合规测试套件
+│   ├── weird_samples_test.py  # 异常格式/极端信号端到端与 GPU/CPU 差分回归套件（纯标准库，接入 CI）
+│   ├── generate_weird_fixtures.py # 合成 tests/fixtures/weird_audio/ 样本的复现脚本
 │   ├── package-windows.ps1    # Windows 便携单文件（GUI + CLI）与 MSIX 一键打包脚本
 │   └── install-dev-msix.ps1   # 本地开发者模式一键注册覆盖开发版 MSIX 脚本
 ├── skills/tonemap/SKILL.md    # 官方 Agent Skill（同时编译期自动内嵌至 tonemap CLI）

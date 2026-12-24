@@ -244,6 +244,7 @@ DispatchResult run_morlet_direct_fft(
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.morlet_win.layout, 0, 1, &ds, 0, nullptr);
             vkCmdPushConstants(cmd, ctx.pipes.morlet_win.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(mpc), &mpc);
             vkCmdDispatch(cmd, (b_ffts * n_fft + 255u) / 256u, 1, 1);
+            VulkanContext::clear_r2c_unused_batches(cmd, ctx.bufs.fft_0, n_fft, b_ffts, fixed_fft_batch);
             VulkanContext::barrier_compute(cmd);
         }
 
@@ -563,6 +564,7 @@ DispatchResult run_morlet(
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.morlet_win.layout, 0, 1, &ds, 0, nullptr);
             vkCmdPushConstants(cmd, ctx.pipes.morlet_win.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(mpc), &mpc);
             vkCmdDispatch(cmd, (num_ffts * n_oct + 255u) / 256u, 1, 1);
+            VulkanContext::clear_r2c_unused_batches(cmd, ctx.bufs.fft_0, n_oct, num_ffts, fft_batch);
             VulkanContext::barrier_compute(cmd);
         }
 

@@ -54,5 +54,8 @@ Thumbs.db
 *.ogg
 *.opus
 
+# Keep compact synthetic CI regression fixtures tracked in Git
+!/tests/fixtures/weird_audio/**
+
 # Local private config / Microsoft Store Partner Center identity
 *.local.json

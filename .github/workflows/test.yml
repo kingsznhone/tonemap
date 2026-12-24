@@ -178,6 +178,8 @@ jobs:
           cmd.exe /c $cmd
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\build\release\core\tonemap.exe version
+          python scripts/weird_samples_test.py --cli .\build\release\core\tonemap.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build & run Catch2 unit tests (macOS / Linux)
         if: runner.os != 'Windows'
@@ -201,3 +203,4 @@ jobs:
           fi
           ./build/release/core/tonemap version
           ctest --test-dir build/release --output-on-failure
+          python3 scripts/weird_samples_test.py --cli ./build/release/core/tonemap

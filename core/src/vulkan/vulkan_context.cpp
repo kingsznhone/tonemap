@@ -781,6 +781,24 @@ void VulkanContext::barrier_compute(VkCommandBuffer cmd) noexcept {
         0, 1, &mb, 0, nullptr, 0, nullptr);
 }
 
+void VulkanContext::clear_r2c_unused_batches(
+    VkCommandBuffer cmd,
+    const GpuBuf& fft_buf,
+    uint32_t fft_size,
+    uint32_t used_batches,
+    uint32_t total_batches) noexcept {
+    if (fft_buf.buf == VK_NULL_HANDLE || used_batches >= total_batches) return;
+    const VkDeviceSize stride_bytes = static_cast<VkDeviceSize>(fft_size + 2u) * sizeof(float);
+    const VkDeviceSize tail_off = static_cast<VkDeviceSize>(used_batches) * stride_bytes;
+    if (tail_off >= fft_buf.size) return;
+    const VkDeviceSize tail_bytes = std::min<VkDeviceSize>(
+        static_cast<VkDeviceSize>(total_batches - used_batches) * stride_bytes,
+        fft_buf.size - tail_off);
+    if (tail_bytes > 0u) {
+        vkCmdFillBuffer(cmd, fft_buf.buf, tail_off, tail_bytes, 0u);
+    }
+}
+
 void VulkanContext::upload_buf(
     VkCommandBuffer cmd,
     GpuBuf& dst,

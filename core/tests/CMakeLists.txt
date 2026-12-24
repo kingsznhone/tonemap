@@ -1,7 +1,11 @@
 find_package(Catch2 3 CONFIG REQUIRED)
 
 add_executable(tonemap_core_tests
-    core_tests.cpp
+    types_and_metrics_tests.cpp
+    dsp_stft_tests.cpp
+    dsp_wavelet_tests.cpp
+    engine_playback_tests.cpp
+    vulkan_compute_tests.cpp
     fft_backend_tests.cpp
     stereo_scope_tests.cpp
 )
