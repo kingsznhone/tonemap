@@ -76,6 +76,11 @@
   }
 
   function onKeyDown(ev: KeyboardEvent): void {
+    if (ev.key === "Escape") {
+      ev.stopPropagation();
+      close();
+      return;
+    }
     if ("focusGroup" in HTMLElement.prototype || !menuEl) return;
     const items = Array.from(menuEl.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([hidden])'));
     if (items.length === 0) return;

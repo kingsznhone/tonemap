@@ -2,13 +2,21 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
-import { Viewport } from "../src/renderer/viewport.ts";
 
 // Node requires explicit extensions for runtime imports; keep production bundler imports intact.
 const protocolUrl = JSON.stringify(new URL("../src/bridge/protocol.ts", import.meta.url).href);
-const overlaysSrc = (
-  await readFile(new URL("../src/renderer/slice_overlays.ts", import.meta.url), "utf8")
-).replace('"../bridge/protocol"', protocolUrl);
+const freqScaleUrl = JSON.stringify(new URL("../src/renderer/freq_scale.ts", import.meta.url).href);
+const viewportSrc = (await readFile(new URL("../src/renderer/viewport.ts", import.meta.url), "utf8")).replace(
+  '"./freq_scale"',
+  freqScaleUrl,
+);
+const { Viewport } = await import(
+  `data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(viewportSrc)).toString("base64")}`
+);
+
+const overlaysSrc = (await readFile(new URL("../src/renderer/slice_overlays.ts", import.meta.url), "utf8"))
+  .replace('"../bridge/protocol"', protocolUrl)
+  .replace('"./freq_scale"', freqScaleUrl);
 const overlaysDataUrl = `data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(overlaysSrc)).toString("base64")}`;
 const { drawCorrelationStrip } = await import(overlaysDataUrl);
 
@@ -320,6 +328,35 @@ test("NebulaLayer uses pre-baked sprite atlas, batched ribbon strokes, and cache
     assert.equal(offStats.radialGrad, 0, "zero per-frame createRadialGradient in pan mode");
     assert.equal(mainStats.linearGrad, 0, "pan LinearGradients cached across frames");
     assert.ok(mainStats.stroke <= 30, `expected <= 6 strokes/frame in pan mode, got ${mainStats.stroke / 5}`);
+
+    // Frozen Nebula must preserve its ribbon across resize, Y-zoom, colorMode and showHalo toggles
+    nebula.resize(300, 600, true);
+    vp.fMin = 100;
+    vp.fMax = 8000;
+    reset(mainStats);
+    nebula.render(mainCtx, {
+      plot: { x: 0, y: 16, w: 300, h: 560 },
+      dpr: 1,
+      padX: 8,
+      innerW: 260,
+      viewport: vp,
+      floorDb: -120,
+      ceilingDb: 0,
+      rtaFrame: null,
+      isPlaying: false,
+      hovering: false,
+      frozen: true,
+      dtSec: 1 / 60,
+      sampleTimeSec: 2.0,
+      hover: null,
+      colorMode: "freq",
+      decay: "normal",
+      showHalo: false,
+    });
+    assert.ok(
+      mainStats.stroke >= 2,
+      `expected frozen Nebula ribbon to stay rendered after resize/Y-zoom/toggle, got ${mainStats.stroke} strokes`,
+    );
   } finally {
     if (prevDoc === undefined) delete globalThis.document;
     else globalThis.document = prevDoc;

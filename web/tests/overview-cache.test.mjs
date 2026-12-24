@@ -56,22 +56,42 @@ test("overview playback and hover reuse waveform, loudness and clip geometry and
   assert.ok(blits() <= 12, `expected sub-pixel Overview redraw skipping, got ${blits()} blits`);
 });
 
-test("overview background updates for modes, loops, zoom, metrics, minimap and resize", () => {
-  const { layer, render, count, viewport, metrics } = setup();
+test("overview background updates for modes, loops, metrics, minimap and resize without rebuilding on zoom/pan", () => {
+  const { layer, render, count, blits, viewport, metrics } = setup();
   render();
   render(11, "wave");
   const loop = [12, 35];
   render(12, "wave", loop);
   loop[1] = 40;
   render(13, "wave", loop);
+  const rebuildsBeforeZoom = count();
+  const blitsBeforeZoom = blits();
   viewport.tStart = 5;
-  render(14, "wave", loop);
+  viewport.tEnd = 180;
+  render(13, "wave", loop, metrics, false);
+  assert.equal(count(), rebuildsBeforeZoom, "zooming tStart/tEnd must not rebuild static background");
+  assert.equal(blits(), blitsBeforeZoom + 1, "zooming tStart/tEnd must redraw dynamic amber viewport frame");
   render(15, "wave", loop, { ...metrics });
   layer.invalidateBackground();
   render(16, "wave", loop, metrics);
   layer.resize(900, 48);
   render(17, "wave", loop);
-  assert.equal(count(), 8);
+  assert.equal(count(), 7);
+});
+
+test("overview zooming and panning across 60 frames never triggers rebuildBackground", () => {
+  const { render, count, blits, viewport, metrics } = setup();
+  const steady = { ...metrics, shortTermLufs: [-14, -14, -14] };
+  render(10, "all", null, steady, false);
+  assert.equal(count(), 1);
+  const initialBlits = blits();
+  for (let i = 1; i <= 60; i++) {
+    viewport.tStart = i * 2;
+    viewport.tEnd = i * 2 + 40;
+    render(10, "all", null, steady, false);
+  }
+  assert.equal(count(), 1, "follow-lock panning/zooming must reuse cached overview background");
+  assert.ok(blits() > initialBlits + 30, "dynamic viewport box should still redraw as tStart/tEnd shift");
 });
 
 test("overview clip hit testing still uses original timestamps", () => {

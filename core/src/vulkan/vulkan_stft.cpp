@@ -60,7 +60,7 @@ DispatchResult run_stft_smooth(
     const int64_t first_center = static_cast<int64_t>(col_start) * step_samples;
     const int64_t last_center = static_cast<int64_t>(col_start + width - 1u) * step_samples +
         (sub_frames > 1u ? step_samples : 0);
-    int64_t read_start = first_center - half_win;
+    int64_t read_start = first_center - (sub_frames > 1u ? step_samples / 2 : 0) - half_win;
     const int64_t read_end = last_center + static_cast<int64_t>(win_len) - half_win;
     const size_t read_count = static_cast<size_t>(std::max<int64_t>(win_len, read_end - read_start));
 
@@ -102,11 +102,16 @@ DispatchResult run_stft_smooth(
         }
     }
 
-    // Compute VRAM-safe even column chunk size (must be even so 2-px packing aligns cleanly)
+    // Compute VRAM-safe and workgroup-X-safe even column chunk size (even so 2-px packing aligns cleanly)
     const VkDeviceSize bytes_per_col = static_cast<VkDeviceSize>(sub_frames) *
         static_cast<VkDeviceSize>(fft_size + 2u) * sizeof(float);
     uint32_t max_cols = static_cast<uint32_t>(std::max<VkDeviceSize>(2, kMaxFftChunkBytes / std::max<VkDeviceSize>(bytes_per_col, 1)));
-    max_cols = std::max(2u, max_cols & ~1u);
+    const uint64_t max_wg_invocations = static_cast<uint64_t>(ctx.max_compute_work_group_count_x()) * 256ULL;
+    const uint64_t inv_per_col = static_cast<uint64_t>(sub_frames) * static_cast<uint64_t>(fft_size);
+    const uint32_t max_wg_cols = static_cast<uint32_t>(
+        std::min<uint64_t>(max_cols, max_wg_invocations / std::max<uint64_t>(inv_per_col, 1ULL)));
+    max_cols = max_wg_cols & ~1u;
+    if (max_cols < 2u) return DispatchResult::FallbackCpu;
     const uint32_t chunk_cols = std::min(width, max_cols);
 
     std::lock_guard<std::mutex> lock(ctx.submit_mutex());
@@ -166,7 +171,9 @@ DispatchResult run_stft_smooth(
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.pipe);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.layout, 0, 1, &ds, 0, nullptr);
             vkCmdPushConstants(cmd, ctx.pipes.stft_win.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
-            vkCmdDispatch(cmd, (num_ffts * fft_size + 255u) / 256u, 1, 1);
+            const uint32_t wg_x = static_cast<uint32_t>(
+                (static_cast<uint64_t>(num_ffts) * static_cast<uint64_t>(fft_size) + 255ULL) / 256ULL);
+            vkCmdDispatch(cmd, wg_x, 1, 1);
             VulkanContext::barrier_compute(cmd);
         }
 
@@ -292,11 +299,13 @@ DispatchResult run_stft_reassigned(
         starts[c] = static_cast<int32_t>((center - half_win) - read_start);
     }
 
-    // Chunk columns so 3 * chunk * (fft_size + 2) * 4 <= 96 MB
+    // Chunk columns so 3 * chunk * (fft_size + 2) * 4 <= 96 MB and dispatch stays within maxComputeWorkGroupCount[0]
     const VkDeviceSize per_col_3 = 3ULL * static_cast<VkDeviceSize>(fft_size + 2u) * sizeof(float);
-    const uint32_t chunk_cols = std::min(
-        total_cols,
-        static_cast<uint32_t>(std::max<VkDeviceSize>(16, (96ULL * 1024u * 1024u) / std::max<VkDeviceSize>(per_col_3, 1))));
+    const uint32_t max_mem_cols = static_cast<uint32_t>(
+        std::max<VkDeviceSize>(16, (96ULL * 1024u * 1024u) / std::max<VkDeviceSize>(per_col_3, 1)));
+    const uint32_t max_wg_cols = static_cast<uint32_t>(std::max<uint64_t>(
+        1ULL, (static_cast<uint64_t>(ctx.max_compute_work_group_count_x()) * 256ULL) / std::max<uint64_t>(fft_size, 1ULL)));
+    const uint32_t chunk_cols = std::min(total_cols, std::min(max_mem_cols, max_wg_cols));
 
     std::lock_guard<std::mutex> lock(ctx.submit_mutex());
     if (is_cancelled && is_cancelled()) return DispatchResult::Cancelled;
@@ -373,7 +382,8 @@ DispatchResult run_stft_reassigned(
             bcols, win_len, fft_size, static_cast<uint32_t>(pcm_samples), c_base, pcm_mode};
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.pipe);
         vkCmdPushConstants(cmd, ctx.pipes.stft_win.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(wpc), &wpc);
-        const uint32_t wg_win = (bcols * fft_size + 255u) / 256u;
+        const uint32_t wg_win = static_cast<uint32_t>(
+            (static_cast<uint64_t>(bcols) * static_cast<uint64_t>(fft_size) + 255ULL) / 256ULL);
         const GpuBuf* wins[3] = {&ctx.bufs.win, &ctx.bufs.win_dg, &ctx.bufs.win_tg};
         GpuBuf* ffts[3] = {&ctx.bufs.fft_0, &ctx.bufs.fft_1, &ctx.bufs.fft_2};
         for (int w = 0; w < 3; ++w) {
@@ -479,7 +489,7 @@ DispatchResult run_multires_smooth(
     const int64_t first_center = static_cast<int64_t>(col_start) * step_samples;
     const int64_t last_center = static_cast<int64_t>(col_start + width - 1u) * step_samples +
         (sub_frames > 1u ? step_samples : 0);
-    int64_t read_start = first_center - half_max;
+    int64_t read_start = first_center - (sub_frames > 1u ? step_samples / 2 : 0) - half_max;
     const int64_t read_end = last_center + static_cast<int64_t>(max_win) - half_max;
     const size_t read_count = static_cast<size_t>(std::max<int64_t>(max_win, read_end - read_start));
 
@@ -561,7 +571,12 @@ DispatchResult run_multires_smooth(
     const VkDeviceSize bytes_per_col = static_cast<VkDeviceSize>(sub_frames) *
         static_cast<VkDeviceSize>(band_ffts[0] + band_ffts[1] + band_ffts[2] + 6u) * sizeof(float);
     uint32_t max_cols = static_cast<uint32_t>(std::max<VkDeviceSize>(2, (96ULL * 1024u * 1024u) / std::max<VkDeviceSize>(bytes_per_col, 1)));
-    max_cols = std::max(2u, max_cols & ~1u);
+    const uint64_t max_wg_invocations = static_cast<uint64_t>(ctx.max_compute_work_group_count_x()) * 256ULL;
+    const uint64_t inv_per_col = static_cast<uint64_t>(sub_frames) * static_cast<uint64_t>(max_fft);
+    const uint32_t max_wg_cols = static_cast<uint32_t>(
+        std::min<uint64_t>(max_cols, max_wg_invocations / std::max<uint64_t>(inv_per_col, 1ULL)));
+    max_cols = max_wg_cols & ~1u;
+    if (max_cols < 2u) return DispatchResult::FallbackCpu;
     const uint32_t chunk_cols = std::min(width, max_cols);
 
     std::lock_guard<std::mutex> lock(ctx.submit_mutex());
@@ -642,7 +657,9 @@ DispatchResult run_multires_smooth(
             VkDescriptorSet ds = ctx.alloc_ds(ctx.pipes.stft_win, {pcm_buf, win_bufs[b], &ctx.bufs.starts, fft_bufs[b]});
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.layout, 0, 1, &ds, 0, nullptr);
             vkCmdPushConstants(cmd, ctx.pipes.stft_win.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
-            vkCmdDispatch(cmd, (num_ffts * band_ffts[b] + 255u) / 256u, 1, 1);
+            const uint32_t wg_x = static_cast<uint32_t>(
+                (static_cast<uint64_t>(num_ffts) * static_cast<uint64_t>(band_ffts[b]) + 255ULL) / 256ULL);
+            vkCmdDispatch(cmd, wg_x, 1, 1);
         }
         VulkanContext::barrier_compute(cmd);
 
@@ -844,9 +861,11 @@ DispatchResult run_multires_reassigned(
         }
 
         const VkDeviceSize per_col_3 = 3ULL * static_cast<VkDeviceSize>(bfft + 2u) * sizeof(float);
-        const uint32_t chunk_cols = std::min(
-            total_cols,
-            static_cast<uint32_t>(std::max<VkDeviceSize>(16, (96ULL * 1024u * 1024u) / std::max<VkDeviceSize>(per_col_3, 1))));
+        const uint32_t max_mem_cols = static_cast<uint32_t>(
+            std::max<VkDeviceSize>(16, (96ULL * 1024u * 1024u) / std::max<VkDeviceSize>(per_col_3, 1)));
+        const uint32_t max_wg_cols = static_cast<uint32_t>(std::max<uint64_t>(
+            1ULL, (static_cast<uint64_t>(ctx.max_compute_work_group_count_x()) * 256ULL) / std::max<uint64_t>(bfft, 1ULL)));
+        const uint32_t chunk_cols = std::min(total_cols, std::min(max_mem_cols, max_wg_cols));
         const uint32_t max_batch = next_pow2_clamped(chunk_cols, 32u);
         const VkDeviceSize fft_bytes = static_cast<VkDeviceSize>(max_batch) * (bfft + 2u) * sizeof(float);
 
@@ -891,7 +910,8 @@ DispatchResult run_multires_reassigned(
                 bcols, wlen, bfft, static_cast<uint32_t>(pcm_samples), c_base, pcm_mode};
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ctx.pipes.stft_win.pipe);
             vkCmdPushConstants(cmd, ctx.pipes.stft_win.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(wpc), &wpc);
-            const uint32_t wg_win = (bcols * bfft + 255u) / 256u;
+            const uint32_t wg_win = static_cast<uint32_t>(
+                (static_cast<uint64_t>(bcols) * static_cast<uint64_t>(bfft) + 255ULL) / 256ULL);
             const GpuBuf* wins[3] = {&ctx.bufs.win, &ctx.bufs.win_dg, &ctx.bufs.win_tg};
             GpuBuf* ffts[3] = {&ctx.bufs.fft_0, &ctx.bufs.fft_1, &ctx.bufs.fft_2};
             for (int w = 0; w < 3; ++w) {

@@ -12,6 +12,8 @@ void prewarm() {}
 
 void invalidate_pcm_cache(uint64_t) noexcept {}
 
+void shutdown() noexcept {}
+
 void set_enabled(bool) noexcept {}
 bool is_enabled() noexcept { return false; }
 
@@ -44,11 +46,16 @@ void prewarm() {
 }
 
 void invalidate_pcm_cache(uint64_t decoder_id) noexcept {
-    if (!detail::VulkanContext::is_enabled()) return;
+    if (!detail::VulkanContext::is_enabled() || !detail::is_context_initialized()) return;
     auto& ctx = detail::get_context();
     if (ctx.ready()) {
         ctx.invalidate_resident_pcm(decoder_id);
     }
+}
+
+void shutdown() noexcept {
+    if (!detail::is_context_initialized()) return;
+    detail::get_context().shutdown();
 }
 
 void set_enabled(bool enabled) noexcept {

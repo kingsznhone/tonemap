@@ -1,23 +1,12 @@
 #include "embedded_assets.hpp"
 #include "platform_host.hpp"
 #include "tonemap/engine.hpp"
+#include "win32_utf8.hpp"
 
-#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <string>
 #include <vector>
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#include <shellapi.h>
-#endif
 
 namespace {
 
@@ -32,40 +21,18 @@ std::string find_web_dist_dir(const std::filesystem::path& exe_dir) {
     };
     for (const auto& c : candidates) {
         if (std::filesystem::is_regular_file(c / "index.html")) {
-            const auto u8 = std::filesystem::weakly_canonical(c).u8string();
-            return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+            return tonemap::host::utf8_from_path(std::filesystem::weakly_canonical(c));
         }
     }
     return {};
 }
-
-#ifdef _WIN32
-std::vector<std::string> get_utf8_args() {
-    std::vector<std::string> out;
-    int argc = 0;
-    LPWSTR* argv_w = CommandLineToArgvW(GetCommandLineW(), &argc);
-    if (!argv_w) return out;
-    for (int i = 0; i < argc; ++i) {
-        const std::wstring ws(argv_w[i]);
-        const int needed = WideCharToMultiByte(
-            CP_UTF8, 0, ws.data(), static_cast<int>(ws.size()), nullptr, 0, nullptr, nullptr);
-        std::string s(static_cast<size_t>(std::max(0, needed)), '\0');
-        if (needed > 0) {
-            WideCharToMultiByte(CP_UTF8, 0, ws.data(), static_cast<int>(ws.size()), s.data(), needed, nullptr, nullptr);
-        }
-        out.push_back(std::move(s));
-    }
-    LocalFree(argv_w);
-    return out;
-}
-#endif
 
 }  // namespace
 
 int main(int argc, char** argv) {
     std::vector<std::string> args;
 #ifdef _WIN32
-    args = get_utf8_args();
+    args = tonemap::host::get_utf8_args();
     (void)argc;
     (void)argv;
 #else
@@ -78,11 +45,7 @@ int main(int argc, char** argv) {
     std::filesystem::path exe_dir = std::filesystem::current_path();
     if (!args.empty()) {
         std::error_code ec;
-        auto p = std::filesystem::weakly_canonical(
-            std::filesystem::path(
-                reinterpret_cast<const char8_t*>(args[0].data()),
-                reinterpret_cast<const char8_t*>(args[0].data() + args[0].size())),
-            ec);
+        auto p = std::filesystem::weakly_canonical(tonemap::host::path_from_utf8(args[0]), ec);
         if (!ec && p.has_parent_path()) {
             exe_dir = p.parent_path();
         }
@@ -91,12 +54,22 @@ int main(int argc, char** argv) {
     for (size_t i = 1; i < args.size(); ++i) {
         if (args[i] == "--dev") {
             opts.dev_url = "http://localhost:5173";
-        } else if (args[i] == "--url" && i + 1 < args.size()) {
+        } else if (args[i] == "--url") {
+            if (i + 1 >= args.size()) {
+                std::cerr << "Tonemap: option --url requires a value.\n";
+                return 2;
+            }
             opts.dev_url = args[++i];
-        } else if (args[i] == "--web-dir" && i + 1 < args.size()) {
+        } else if (args[i] == "--web-dir") {
+            if (i + 1 >= args.size()) {
+                std::cerr << "Tonemap: option --web-dir requires a value.\n";
+                return 2;
+            }
             opts.web_dist_dir = args[++i];
         } else if (!args[i].empty() && args[i][0] != '-') {
             opts.initial_files.push_back(args[i]);
+        } else if (!args[i].empty()) {
+            std::cerr << "Tonemap: ignoring unknown option '" << args[i] << "'.\n";
         }
     }
 
@@ -106,8 +79,7 @@ int main(int argc, char** argv) {
             // sits directly beside the executable (convenient for dev hot-reload).
             const auto adjacent = exe_dir / "web_dist";
             if (std::filesystem::is_regular_file(adjacent / "index.html")) {
-                const auto u8 = std::filesystem::weakly_canonical(adjacent).u8string();
-                opts.web_dist_dir = std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+                opts.web_dist_dir = tonemap::host::utf8_from_path(std::filesystem::weakly_canonical(adjacent));
             }
         } else {
             opts.web_dist_dir = find_web_dist_dir(exe_dir);

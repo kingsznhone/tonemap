@@ -46,6 +46,7 @@ export class SharedFrameCache {
 
   private rtaEntry: SharedEntry<StereoRtaFrame> | null = null;
   private scopeEntry: SharedEntry<StereoScopeFrame> | null = null;
+  private readonly activeControllers = new Set<AbortController>();
 
   constructor(client: FrameCacheClient, options: SharedFrameCacheOptions = {}) {
     this.client = client;
@@ -75,6 +76,7 @@ export class SharedFrameCache {
         entry.refCount = Math.max(0, entry.refCount - 1);
         if (abortedByCaller && entry.inFlight && entry.refCount === 0) {
           onEvict();
+          this.activeControllers.delete(entry.controller);
           entry.controller.abort();
         }
       };
@@ -129,6 +131,7 @@ export class SharedFrameCache {
     }
 
     const controller = new AbortController();
+    this.activeControllers.add(controller);
     const entry: SharedEntry<StereoRtaFrame> = {
       key,
       hasSpectrum: !meterOnly,
@@ -142,11 +145,13 @@ export class SharedFrameCache {
     const req = this.client.fetchStereoRta(docId, timeSec, meterOnly, controller.signal);
     entry.promise = req.then(
       (frame) => {
+        this.activeControllers.delete(controller);
         entry.inFlight = false;
         entry.settledAtMs = this.now();
         return frame;
       },
       (err) => {
+        this.activeControllers.delete(controller);
         entry.inFlight = false;
         if (this.rtaEntry === entry) this.rtaEntry = null;
         throw err;
@@ -188,6 +193,7 @@ export class SharedFrameCache {
     }
 
     const controller = new AbortController();
+    this.activeControllers.add(controller);
     const entry: SharedEntry<StereoScopeFrame> = {
       key,
       hasSpectrum: false,
@@ -201,11 +207,13 @@ export class SharedFrameCache {
     const req = this.client.fetchStereoScope(docId, timeSec, controller.signal, bandpass);
     entry.promise = req.then(
       (frame) => {
+        this.activeControllers.delete(controller);
         entry.inFlight = false;
         entry.settledAtMs = this.now();
         return frame;
       },
       (err) => {
+        this.activeControllers.delete(controller);
         entry.inFlight = false;
         if (this.scopeEntry === entry) this.scopeEntry = null;
         throw err;
@@ -219,13 +227,13 @@ export class SharedFrameCache {
     });
   }
 
-  /** Invalidates all cached entries and aborts any in-flight fetches (e.g. on document or demo switch). */
+  /** Invalidates all cached entries and aborts all in-flight fetches (including superseded ones). */
   clear(): void {
-    const rta = this.rtaEntry;
-    const scope = this.scopeEntry;
     this.rtaEntry = null;
     this.scopeEntry = null;
-    if (rta?.inFlight) rta.controller.abort();
-    if (scope?.inFlight) scope.controller.abort();
+    for (const ctrl of this.activeControllers) {
+      ctrl.abort();
+    }
+    this.activeControllers.clear();
   }
 }

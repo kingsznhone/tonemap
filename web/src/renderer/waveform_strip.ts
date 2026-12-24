@@ -30,8 +30,6 @@ export class OverviewStripLayer {
     mode: OverviewMode;
     hasDoc: boolean;
     duration: number;
-    start: number;
-    end: number;
     loopStart: number | undefined;
     loopEnd: number | undefined;
     showClips: boolean;
@@ -42,6 +40,9 @@ export class OverviewStripLayer {
   private lastDrawState: {
     bgVersion: number;
     hasDoc: boolean;
+    isZoomed: boolean;
+    vx0Half: number;
+    vx1Half: number;
     pxHalf: number;
     hxHalf: number;
     hovering: boolean;
@@ -116,8 +117,6 @@ export class OverviewStripLayer {
       previous.mode !== mode ||
       previous.hasDoc !== hasDoc ||
       previous.duration !== viewport.durationSec ||
-      previous.start !== viewport.tStart ||
-      previous.end !== viewport.tEnd ||
       previous.loopStart !== loopRange?.[0] ||
       previous.loopEnd !== loopRange?.[1] ||
       previous.showClips !== showClips ||
@@ -142,8 +141,6 @@ export class OverviewStripLayer {
         mode,
         hasDoc,
         duration: viewport.durationSec,
-        start: viewport.tStart,
-        end: viewport.tEnd,
         loopStart: loopRange?.[0],
         loopEnd: loopRange?.[1],
         showClips,
@@ -159,6 +156,11 @@ export class OverviewStripLayer {
     const ch = this.canvas.height / dpr;
     const dur = Math.max(0.05, viewport.durationSec);
     const timeToX = (t: number): number => plot.x + Math.min(1, Math.max(0, t / dur)) * plot.w;
+    const isZoomed = hasDoc && viewport.tEnd - viewport.tStart < dur * 0.995;
+    const vx0 = isZoomed ? timeToX(viewport.tStart) : -1;
+    const vx1 = isZoomed ? timeToX(viewport.tEnd) : -1;
+    const vx0Half = isZoomed ? Math.round(vx0 * 2) : -1;
+    const vx1Half = isZoomed ? Math.round(vx1 * 2) : -1;
     const px = hasDoc ? timeToX(playheadSec) : -1;
     const hx = hasDoc && hovering ? timeToX(hoverTimeSec) : -1;
     const liveSt = hasDoc ? this.sampleShortTermLufsAt(metrics, sampleTimeSec) : null;
@@ -171,6 +173,9 @@ export class OverviewStripLayer {
       prevDraw &&
       prevDraw.bgVersion === this.bgVersion &&
       prevDraw.hasDoc === hasDoc &&
+      prevDraw.isZoomed === isZoomed &&
+      prevDraw.vx0Half === vx0Half &&
+      prevDraw.vx1Half === vx1Half &&
       prevDraw.pxHalf === pxHalf &&
       prevDraw.hxHalf === hxHalf &&
       prevDraw.hovering === hovering &&
@@ -183,6 +188,9 @@ export class OverviewStripLayer {
     this.lastDrawState = {
       bgVersion: this.bgVersion,
       hasDoc,
+      isZoomed,
+      vx0Half,
+      vx1Half,
       pxHalf,
       hxHalf,
       hovering,
@@ -204,6 +212,17 @@ export class OverviewStripLayer {
     ctx.beginPath();
     ctx.rect(plot.x, 1, plot.w, ch - 2);
     ctx.clip();
+
+    // 6. Dimmed outer regions + draggable amber viewport frame (dynamic so scroll/zoom skips bg rebuild)
+    if (isZoomed) {
+      ctx.fillStyle = "rgba(4, 6, 12, 0.58)";
+      ctx.fillRect(plot.x, 1, Math.max(0, vx0 - plot.x), ch - 2);
+      ctx.fillRect(vx1, 1, Math.max(0, plot.x + plot.w - vx1), ch - 2);
+
+      ctx.strokeStyle = "#f59e0b";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(vx0 + 0.5, 1.5, Math.max(5, vx1 - vx0 - 1), ch - 3);
+    }
 
     // 7. Playhead & hover hairline
     ctx.strokeStyle = "#22d3ee";
@@ -431,20 +450,6 @@ export class OverviewStripLayer {
         ctx.closePath();
         ctx.fill();
       }
-    }
-
-    // 6. Dimmed outer regions + draggable amber viewport frame
-    const vx0 = timeToX(viewport.tStart);
-    const vx1 = timeToX(viewport.tEnd);
-    const isZoomed = viewport.tEnd - viewport.tStart < dur * 0.995;
-    if (isZoomed) {
-      ctx.fillStyle = "rgba(4, 6, 12, 0.58)";
-      ctx.fillRect(plot.x, 1, Math.max(0, vx0 - plot.x), ch - 2);
-      ctx.fillRect(vx1, 1, Math.max(0, plot.x + plot.w - vx1), ch - 2);
-
-      ctx.strokeStyle = "#f59e0b";
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(vx0 + 0.5, 1.5, Math.max(5, vx1 - vx0 - 1), ch - 3);
     }
 
     ctx.restore();

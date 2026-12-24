@@ -1,9 +1,8 @@
 #include "rpc_dispatcher.hpp"
+#include "win32_utf8.hpp"
 
-#include <nlohmann/json.hpp>
-
+#include <cmath>
 #include <cstdint>
-#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -178,68 +177,86 @@ std::vector<uint8_t> decode_base64(const std::string& input) {
 RpcDispatcher::RpcDispatcher(Engine& engine, PlatformDialogs dialogs)
     : engine_(engine), dialogs_(std::move(dialogs)) {}
 
-bool RpcDispatcher::requires_ui_thread(const std::string& json_str) {
+RoutedRequest RpcDispatcher::parse_and_route(std::string_view json_str) {
+    RoutedRequest routed{};
     try {
-        const auto req = json::parse(json_str);
-        if (!req.is_object() || !req.contains("method")) {
-            return true;
-        }
-        const std::string method = req.value("method", "");
-        // Native Win32 modal file dialogs require the STA HWND UI thread.
-        if (method == "dialog.openAudio" || method == "export.png") {
-            return true;
-        }
-        // O(1) lock-free atomic hints/controls execute in <1 us without blocking UI.
-        if (method == "tile.setViewport" ||
-            method == "playback.setVolume" ||
-            method == "playback.setChannelMode") {
-            return true;
-        }
+        routed.request.payload = json::parse(json_str);
+    } catch (const std::exception& e) {
+        routed.target = RouteTarget::UiThread;
+        routed.request.parse_error = e.what();
+        return routed;
+    }
+
+    const auto& req = routed.request.payload;
+    if (!req.is_object() || !req.contains("method") || !req["method"].is_string()) {
+        routed.target = RouteTarget::UiThread;
+        return routed;
+    }
+
+    const std::string& method = req["method"].get_ref<const std::string&>();
+    // Native Win32 modal file dialogs require the STA HWND UI thread.
+    // O(1) lock-free atomic hints/controls execute in <1 us without blocking UI.
+    if (method == "dialog.openAudio" ||
+        method == "export.png" ||
+        method == "tile.setViewport" ||
+        method == "playback.setVolume" ||
+        method == "playback.setChannelMode") {
+        routed.target = RouteTarget::UiThread;
+    } else if (method == "selection.analyze") {
+        routed.target = RouteTarget::SelectionWorker;
+    } else {
         // Blocking/stateful engine RPCs (open, close, configure, play/pause/seek/bandpass/loop,
         // system.computeInfo) run on the host's FIFO SerialWorker off the WebView2 UI thread.
-        return false;
-    } catch (...) {
-        return true;
+        routed.target = RouteTarget::RpcWorker;
     }
+    return routed;
+}
+
+bool RpcDispatcher::requires_ui_thread(const std::string& json_str) {
+    return parse_and_route(json_str).target == RouteTarget::UiThread;
 }
 
 bool RpcDispatcher::is_selection_analyze(const std::string& json_str) {
-    try {
-        const auto req = json::parse(json_str);
-        return req.is_object() && req.value("method", "") == "selection.analyze";
-    } catch (...) {
-        return false;
-    }
+    return parse_and_route(json_str).target == RouteTarget::SelectionWorker;
 }
 
 std::optional<std::string> RpcDispatcher::handle_message(
     const std::string& json_str,
     const std::atomic<bool>* cancel_flag) {
-    json req;
-    try {
-        req = json::parse(json_str);
-    } catch (const std::exception& e) {
-        return make_err(0, "PARSE_ERROR", e.what()).dump();
+    const auto routed = parse_and_route(json_str);
+    return handle_request(routed.request, cancel_flag);
+}
+
+std::optional<std::string> RpcDispatcher::handle_request(
+    const ParsedRequest& parsed,
+    const std::atomic<bool>* cancel_flag) {
+    if (!parsed.parse_error.empty()) {
+        return make_err(0, "PARSE_ERROR", parsed.parse_error).dump();
     }
 
-    if (!req.is_object() || !req.contains("method")) {
+    const json& req = parsed.payload;
+    if (!req.is_object() || !req.contains("method") || !req["method"].is_string()) {
         return std::nullopt;
     }
 
-    const std::string method = req.value("method", "");
-    const json params = req.contains("params") && req["params"].is_object() ? req["params"] : json::object();
+    const std::string& method = req["method"].get_ref<const std::string&>();
+    const json empty_params = json::object();
+    const json& params = (req.contains("params") && req["params"].is_object()) ? req["params"] : empty_params;
 
     // Fire-and-forget viewport notification (no "id" / no reply needed) so C++ workers
     // abort tiles from skipped zoom LODs immediately with zero IPC roundtrip overhead.
     if (method == "tile.setViewport") {
-        const std::string doc_id = params.value("docId", "");
-        const uint32_t gen_id = params.value("generationId", 0u);
-        const int32_t lod = params.value("lod", -1);
-        const uint32_t min_tx = params.value("minTx", 0u);
-        const uint32_t max_tx = params.value("maxTx", 0xFFFFFFFFu);
-        const int32_t rta_lod = params.value("rtaLod", -1);
-        if (!doc_id.empty() && gen_id > 0u) {
-            engine_.set_active_viewport(doc_id, gen_id, lod, min_tx, max_tx, rta_lod);
+        try {
+            const std::string doc_id = params.value("docId", "");
+            const uint32_t gen_id = params.value("generationId", 0u);
+            const int32_t lod = params.value("lod", -1);
+            const uint32_t min_tx = params.value("minTx", 0u);
+            const uint32_t max_tx = params.value("maxTx", 0xFFFFFFFFu);
+            if (!doc_id.empty() && gen_id > 0u) {
+                engine_.set_active_viewport(doc_id, gen_id, lod, min_tx, max_tx);
+            }
+        } catch (const std::exception&) {
+            return std::nullopt;
         }
         return std::nullopt;
     }
@@ -248,7 +265,7 @@ std::optional<std::string> RpcDispatcher::handle_message(
         return std::nullopt;
     }
 
-    const json id = req["id"];
+    const json& id = req["id"];
 
     try {
         if (method == "system.computeInfo") {
@@ -307,6 +324,10 @@ std::optional<std::string> RpcDispatcher::handle_message(
             cfg.wavelet_q = cfg_json.value("waveletQ", 24.0f);
             cfg.wavelet_bins_per_octave = cfg_json.value("waveletBinsPerOctave", 72u);
             cfg.wavelet_vqt_gamma = cfg_json.value("waveletVqtGamma", 12.0f);
+            if (!std::isfinite(cfg.kaiser_beta) || !std::isfinite(cfg.overlap_ratio) ||
+                !std::isfinite(cfg.wavelet_q) || !std::isfinite(cfg.wavelet_vqt_gamma)) {
+                return make_err(id, "INVALID_PARAMS", "Spectrogram floating-point parameters must be finite").dump();
+            }
 
             std::string err;
             auto res = engine_.configure(doc_id, cfg, &err);
@@ -323,14 +344,21 @@ std::optional<std::string> RpcDispatcher::handle_message(
             const std::string doc_id = params.value("docId", "");
             std::optional<double> start_sec;
             if (params.contains("startSec") && params["startSec"].is_number()) {
-                start_sec = params["startSec"].get<double>();
+                const double s = params["startSec"].get<double>();
+                if (!std::isfinite(s)) {
+                    return make_err(id, "INVALID_PARAMS", "startSec must be finite").dump();
+                }
+                start_sec = s;
             }
             std::optional<std::pair<double, double>> loop_range;
             if (params.contains("loopRange")) {
                 if (params["loopRange"].is_array() && params["loopRange"].size() == 2) {
-                    loop_range = std::make_pair(
-                        params["loopRange"][0].get<double>(),
-                        params["loopRange"][1].get<double>());
+                    const double lo = params["loopRange"][0].get<double>();
+                    const double hi = params["loopRange"][1].get<double>();
+                    if (!std::isfinite(lo) || !std::isfinite(hi)) {
+                        return make_err(id, "INVALID_PARAMS", "loopRange values must be finite").dump();
+                    }
+                    loop_range = std::make_pair(lo, hi);
                 } else if (params["loopRange"].is_null()) {
                     loop_range = std::make_pair(0.0, 0.0);  // explicitly clear selection
                 }
@@ -353,6 +381,9 @@ std::optional<std::string> RpcDispatcher::handle_message(
             const std::string doc_id = params.value("docId", "");
             const double start_sec = params.value("startSec", 0.0);
             const double end_sec = params.value("endSec", 0.0);
+            if (!std::isfinite(start_sec) || !std::isfinite(end_sec)) {
+                return make_err(id, "INVALID_PARAMS", "startSec and endSec must be finite").dump();
+            }
             auto anchor = engine_.playback_set_selection_range(doc_id, start_sec, end_sec);
             return make_ok(id, serialize_anchor(anchor)).dump();
         }
@@ -366,6 +397,9 @@ std::optional<std::string> RpcDispatcher::handle_message(
         if (method == "playback.seek") {
             const std::string doc_id = params.value("docId", "");
             const double time_sec = params.value("timeSec", 0.0);
+            if (!std::isfinite(time_sec)) {
+                return make_err(id, "INVALID_PARAMS", "timeSec must be finite").dump();
+            }
             auto anchor = engine_.playback_seek(doc_id, time_sec);
             return make_ok(id, serialize_anchor(anchor)).dump();
         }
@@ -376,6 +410,9 @@ std::optional<std::string> RpcDispatcher::handle_message(
             const double low_hz = params.value("lowHz", 20.0);
             const double high_hz = params.value("highHz", 20000.0);
             const uint32_t slope_db = params.value("slopeDb", 24u);
+            if (!std::isfinite(low_hz) || !std::isfinite(high_hz)) {
+                return make_err(id, "INVALID_PARAMS", "lowHz and highHz must be finite").dump();
+            }
             const bool ok = engine_.playback_set_bandpass(doc_id, enabled, low_hz, high_hz, slope_db);
             return make_ok(id, {{"ok", ok}}).dump();
         }
@@ -388,6 +425,9 @@ std::optional<std::string> RpcDispatcher::handle_message(
 
         if (method == "playback.setVolume") {
             const float gain = params.value("gain", 1.0f);
+            if (!std::isfinite(gain)) {
+                return make_err(id, "INVALID_PARAMS", "gain must be finite").dump();
+            }
             engine_.playback_set_volume(gain);
             return make_ok(id, {{"ok", true}}).dump();
         }
@@ -399,6 +439,10 @@ std::optional<std::string> RpcDispatcher::handle_message(
             const double bp_low_hz = params.value("bpLowHz", 0.0);
             const double bp_high_hz = params.value("bpHighHz", 0.0);
             const uint32_t bp_slope_db = params.value("bpSlopeDb", 24u);
+            if (!std::isfinite(start_sec) || !std::isfinite(end_sec) ||
+                !std::isfinite(bp_low_hz) || !std::isfinite(bp_high_hz)) {
+                return make_err(id, "INVALID_PARAMS", "Selection analysis parameters must be finite").dump();
+            }
 
             auto res = engine_.analyze_selection(
                 doc_id, start_sec, end_sec, bp_low_hz, bp_high_hz, bp_slope_db, cancel_flag);
@@ -469,20 +513,23 @@ std::optional<std::string> RpcDispatcher::handle_message(
             if (!dialogs_.save_png_dialog) {
                 return make_err(id, "UNSUPPORTED", "Save dialog not available").dump();
             }
+            const auto bytes = decode_base64(base64_data);
+            if (bytes.empty()) {
+                return make_err(id, "INVALID_PARAMS", "Empty or invalid PNG image payload").dump();
+            }
             auto target = dialogs_.save_png_dialog(default_name);
             if (!target.has_value() || target->empty()) {
                 return make_ok(id, {{"savedPath", ""}}).dump();
             }
-            const auto bytes = decode_base64(base64_data);
-            std::ofstream ofs(
-                std::filesystem::path(
-                    reinterpret_cast<const char8_t*>(target->data()),
-                    reinterpret_cast<const char8_t*>(target->data() + target->size())),
-                std::ios::binary);
+            std::ofstream ofs(path_from_utf8(*target), std::ios::binary | std::ios::trunc);
             if (!ofs) {
                 return make_err(id, "IO_ERROR", "Failed to open target file for writing").dump();
             }
             ofs.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            ofs.flush();
+            if (!ofs.good()) {
+                return make_err(id, "IO_ERROR", "Failed while writing PNG file").dump();
+            }
             return make_ok(id, {{"savedPath", *target}}).dump();
         }
 

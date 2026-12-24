@@ -1,11 +1,11 @@
 <script lang="ts">
   import Keyboard from "@lucide/svelte/icons/keyboard";
   import X from "@lucide/svelte/icons/x";
-  import { onMount } from "svelte";
   import type { TranslationKey } from "../../i18n/locales/en";
   import { i18n } from "../../i18n/i18n.svelte";
+  import { modalDialog } from "../dialog_action";
 
-  type KeyCategory = "playback" | "view" | "monitor" | "nav" | "file";
+  type KeyCategory = "playback" | "view" | "monitor" | "nav";
 
   interface KeyBinding {
     combo: string;
@@ -54,13 +54,6 @@
       badge: "border-violet-400/45 bg-violet-500/15 text-violet-200",
       labelKey: "sc.cat.nav",
     },
-    file: {
-      key: "border-rose-400/50 bg-rose-500/12 text-rose-100 hover:bg-rose-500/22 hover:border-rose-300",
-      active: "ring-2 ring-rose-400/75 bg-rose-500/26 border-rose-300",
-      dot: "bg-rose-400",
-      badge: "border-rose-400/45 bg-rose-500/15 text-rose-200",
-      labelKey: "sc.cat.file",
-    },
   };
 
   const MAIN_ROWS: readonly KeyDef[][] = [
@@ -105,8 +98,7 @@
         label: "0",
         sub: "Fit",
         category: "nav",
-        ctrlOnly: true,
-        bindings: [{ combo: "Ctrl+0", descKey: "sc.resetZoom" }],
+        bindings: [{ combo: "0 / Ctrl+0", descKey: "sc.resetZoom" }],
       },
       {
         id: "minus",
@@ -381,51 +373,9 @@
     return "border-slate-700/45 bg-[#0e131e] text-slate-600 cursor-default";
   }
 
-  let triggerEl: HTMLButtonElement;
+  let triggerEl = $state<HTMLButtonElement | undefined>(undefined);
   let dialogEl: HTMLDialogElement;
   let selectedKey = $state<KeyDef | null>(null);
-
-  onMount(() => {
-    const hasInvokers = "commandForElement" in HTMLButtonElement.prototype;
-    const onFallbackClick = () => {
-      if (!dialogEl.open) dialogEl.showModal();
-    };
-    if (!hasInvokers) {
-      triggerEl.addEventListener("click", onFallbackClick);
-    }
-
-    const onClose = () => {
-      dialogEl.returnValue = "";
-      selectedKey = null;
-    };
-    dialogEl.addEventListener("close", onClose);
-
-    const hasClosedBy = "closedBy" in HTMLDialogElement.prototype;
-    let pressedOutside = false;
-    const isOutside = (ev: PointerEvent) => {
-      const r = dialogEl.getBoundingClientRect();
-      return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
-    };
-    const onPointerDown = (ev: PointerEvent) => {
-      pressedOutside = isOutside(ev);
-    };
-    const onPointerUp = (ev: PointerEvent) => {
-      if (pressedOutside && isOutside(ev)) dialogEl.close();
-    };
-    if (!hasClosedBy) {
-      dialogEl.addEventListener("pointerdown", onPointerDown);
-      dialogEl.addEventListener("pointerup", onPointerUp);
-    }
-
-    return () => {
-      if (!hasInvokers) triggerEl.removeEventListener("click", onFallbackClick);
-      dialogEl.removeEventListener("close", onClose);
-      if (!hasClosedBy) {
-        dialogEl.removeEventListener("pointerdown", onPointerDown);
-        dialogEl.removeEventListener("pointerup", onPointerUp);
-      }
-    };
-  });
 </script>
 
 <button
@@ -441,6 +391,12 @@
 
 <dialog
   bind:this={dialogEl}
+  {@attach modalDialog({
+    trigger: triggerEl,
+    onClose: () => {
+      selectedKey = null;
+    },
+  })}
   id="shortcuts-dialog"
   {...{ closedby: "any" } as Record<string, string>}
   aria-labelledby="shortcuts-title"

@@ -1,8 +1,10 @@
 import { type StereoRtaFrame } from "../bridge/protocol";
 import type { PlotRect } from "./axis_drawing";
 import {
+  drawSliceReadoutCard,
   formatFreqHzTabular,
   formatPitchNoteTabular,
+  phaseCorrelationColor,
   sampleCurveRawDb,
   sampleLinearSpectrum,
 } from "./slice_overlays";
@@ -190,7 +192,7 @@ export class NebulaLayer {
     this.trailCtxs = [ctx0, ctx1];
   }
 
-  resize(pw: number, ph: number): void {
+  resize(pw: number, ph: number, preserveRows = false): void {
     const w = Math.max(1, pw);
     const h = Math.max(1, ph);
     if (this.trailCanvases[0].width !== w || this.trailCanvases[0].height !== h) {
@@ -198,11 +200,11 @@ export class NebulaLayer {
       this.trailCanvases[0].height = h;
       this.trailCanvases[1].width = w;
       this.trailCanvases[1].height = h;
-      this.clearTrail();
+      this.clearTrail(preserveRows);
     }
   }
 
-  clearTrail(): void {
+  clearTrail(preserveRows = false): void {
     for (let k = 0; k < 2; k++) {
       this.trailCtxs[k]!.setTransform(1, 0, 0, 1, 0, 0);
       this.trailCtxs[k]!.clearRect(0, 0, this.trailCanvases[k]!.width, this.trailCanvases[k]!.height);
@@ -210,7 +212,9 @@ export class NebulaLayer {
     this.activeTrail = 0;
     this.epochAgeSec = 0;
     this.fadeAccumSec = 0;
-    this.smoothRows = 0;
+    if (!preserveRows) {
+      this.smoothRows = 0;
+    }
     this.lastSampleTimeSec = -1;
   }
 
@@ -377,7 +381,8 @@ export class NebulaLayer {
       this.lastViewportSig = vpSig;
       this.lastColorMode = colorMode;
       this.lastShowHalo = showHalo;
-      this.clearTrail();
+      // Preserve frozen normalized ribbon rows when resizing / Y-zooming / toggling display options
+      this.clearTrail(frozen);
     }
 
     const timing = decayTiming(decay);
@@ -397,7 +402,8 @@ export class NebulaLayer {
     const cx = padX + innerW * 0.5;
     const halfW = innerW * 0.48;
     const rows = Math.max(48, Math.min(240, Math.round(plot.h / 2)));
-    this.ensureRowLut(viewport, plot.h, rows);
+    const lutRows = frozen && this.smoothRows > 2 ? this.smoothRows : rows;
+    this.ensureRowLut(viewport, plot.h, lutRows);
 
     const hasSpectrum = Boolean(rtaFrame && rtaFrame.hasSpectrum && rtaFrame.bins > 1 && rtaFrame.midDb);
     const hasStereo = Boolean(hasSpectrum && rtaFrame?.isStereo && rtaFrame.leftDb && rtaFrame.rightDb);
@@ -791,63 +797,28 @@ export class NebulaLayer {
         ctx.stroke();
       }
 
-      const fontRow1 = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-      const fontRow2 = "500 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-      const freqStr = formatFreqHzTabular(hoverHz);
       const panText = formatPanLabel(measuredPan ?? cursorPan);
       const dbText = measuredDb !== null ? `${measuredDb.toFixed(1).padStart(6, " ")} dB` : "";
       const left2 = dbText ? `${panText} ${dbText}` : panText;
       const corrStr = hoverCorr !== null ? `φ ${hoverCorr >= 0 ? "+" : ""}${hoverCorr.toFixed(2)}` : "";
 
-      ctx.font = fontRow1;
-      const col1W1 = ctx.measureText("99.99 kHz").width;
-      const col2W1 = ctx.measureText("C#9 +50¢").width;
-      ctx.font = fontRow2;
-      const col1W2 = ctx.measureText("L 100% -140.0 dB").width;
-      const col2W2 = ctx.measureText("φ +1.00").width;
-
-      // Fixed 2-column layout so all 4 fields and card width stay dead steady while sweeping vertically
-      const padInner = 6;
-      const colGap = 8;
-      const leftColW = Math.max(col1W1, col1W2);
-      const rightColW = Math.max(col2W1, col2W2);
-      const cardW = Math.min(innerW - 4, Math.ceil(padInner * 2 + leftColW + colGap + rightColW));
-      const cardH = 31;
-      const cardX = padX + 2;
-      const nearTop = hoverPy < 52;
-      const cardY = nearTop ? plot.y + plot.h - cardH - 4 : plot.y + 4;
-
-      ctx.fillStyle = "rgba(9, 12, 19, 0.92)";
-      ctx.strokeStyle = "rgba(167, 139, 250, 0.55)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.roundRect(cardX, cardY, cardW, cardH, 4);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(cardX, cardY, cardW, cardH, 4);
-      ctx.clip();
-
-      const col1X = cardX + padInner;
-      const col2X = col1X + leftColW + colGap;
-
-      ctx.textAlign = "left";
-      ctx.textBaseline = "top";
-      ctx.font = fontRow1;
-      ctx.fillStyle = "#e0f2fe";
-      ctx.fillText(freqStr, col1X, cardY + 4);
-      ctx.fillText(pitch, col2X, cardY + 4);
-
-      ctx.font = fontRow2;
-      ctx.fillStyle = "#cbd5e1";
-      ctx.fillText(left2, col1X, cardY + 17);
-      if (hoverCorr !== null) {
-        ctx.fillStyle = hoverCorr < -0.2 ? "#fb7185" : hoverCorr < 0.2 ? "#fbbf24" : "#34d399";
-        ctx.fillText(corrStr, col2X, cardY + 17);
-      }
-      ctx.restore();
+      drawSliceReadoutCard(ctx, {
+        plot,
+        padX,
+        innerW,
+        hoverPy,
+        borderColor: "rgba(167, 139, 250, 0.55)",
+        row1Left: formatFreqHzTabular(hoverHz),
+        row1Right: pitch,
+        row2Left: left2,
+        row2Right: corrStr,
+        row2RightColor: hoverCorr !== null ? phaseCorrelationColor(hoverCorr) : "#94a3b8",
+        col1Align: "left",
+        colGap: 8,
+        layoutKey: "nebula",
+        sampleRow2Left: "L 100% -140.0 dB",
+        sampleRow2Right: "φ +1.00",
+      });
       ctx.restore();
     }
   }

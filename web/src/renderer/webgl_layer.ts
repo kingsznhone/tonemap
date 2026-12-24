@@ -42,30 +42,39 @@ function createProgram(gl: WebGL2RenderingContext): WebGLProgram {
 export class WebGLLayer {
   readonly gl: WebGL2RenderingContext;
   private readonly canvas: HTMLCanvasElement;
-  private readonly program: WebGLProgram;
-  private readonly vao: WebGLVertexArrayObject;
-  private readonly lutTex: WebGLTexture;
+  private readonly listenerAbort = new AbortController();
+  private currentColormap: ColormapId;
+  private contextLost = false;
+  private program: WebGLProgram | null = null;
+  private vao: WebGLVertexArrayObject | null = null;
+  private lutTex: WebGLTexture | null = null;
 
-  private readonly uTileRect: WebGLUniformLocation | null;
-  private readonly uTileTex: WebGLUniformLocation | null;
-  private readonly uNextTileTex: WebGLUniformLocation | null;
-  private readonly uHasNextTile: WebGLUniformLocation | null;
-  private readonly uColormapLut: WebGLUniformLocation | null;
-  private readonly uTexSize: WebGLUniformLocation | null;
-  private readonly uFloorDb: WebGLUniformLocation | null;
-  private readonly uCeilingDb: WebGLUniformLocation | null;
-  private readonly uGamma: WebGLUniformLocation | null;
-  private readonly uFreqScale: WebGLUniformLocation | null;
-  private readonly uFMin: WebGLUniformLocation | null;
-  private readonly uFMax: WebGLUniformLocation | null;
-  private readonly uNyquist: WebGLUniformLocation | null;
-  private readonly uTileAxisMode: WebGLUniformLocation | null;
-  private readonly uTileFMin: WebGLUniformLocation | null;
-  private readonly uTileFMax: WebGLUniformLocation | null;
-  private readonly uIsStereoTile: WebGLUniformLocation | null;
+  private uTileRect: WebGLUniformLocation | null = null;
+  private uTileTex: WebGLUniformLocation | null = null;
+  private uNextTileTex: WebGLUniformLocation | null = null;
+  private uHasNextTile: WebGLUniformLocation | null = null;
+  private uColormapLut: WebGLUniformLocation | null = null;
+  private uTexSize: WebGLUniformLocation | null = null;
+  private uFloorDb: WebGLUniformLocation | null = null;
+  private uCeilingDb: WebGLUniformLocation | null = null;
+  private uGamma: WebGLUniformLocation | null = null;
+  private uFreqScale: WebGLUniformLocation | null = null;
+  private uFMin: WebGLUniformLocation | null = null;
+  private uFMax: WebGLUniformLocation | null = null;
+  private uNyquist: WebGLUniformLocation | null = null;
+  private uTileAxisMode: WebGLUniformLocation | null = null;
+  private uTileFMin: WebGLUniformLocation | null = null;
+  private uTileFMax: WebGLUniformLocation | null = null;
+  private uIsStereoTile: WebGLUniformLocation | null = null;
 
-  constructor(canvas: HTMLCanvasElement, initialColormap: ColormapId) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    initialColormap: ColormapId,
+    onContextLost?: () => void,
+    onContextRestored?: () => void,
+  ) {
     this.canvas = canvas;
+    this.currentColormap = initialColormap;
     const gl = canvas.getContext("webgl2", {
       antialias: false,
       alpha: false,
@@ -75,37 +84,71 @@ export class WebGLLayer {
     if (!gl) throw new Error("WebGL2 is not available in this WebView.");
     this.gl = gl;
 
-    this.program = createProgram(gl);
+    this.initGpuResources();
+
+    const { signal } = this.listenerAbort;
+    canvas.addEventListener(
+      "webglcontextlost",
+      (ev) => {
+        ev.preventDefault();
+        this.contextLost = true;
+        this.program = null;
+        this.vao = null;
+        this.lutTex = null;
+        onContextLost?.();
+      },
+      { signal },
+    );
+    canvas.addEventListener(
+      "webglcontextrestored",
+      () => {
+        this.contextLost = false;
+        this.initGpuResources();
+        onContextRestored?.();
+      },
+      { signal },
+    );
+  }
+
+  private initGpuResources(): void {
+    const gl = this.gl;
+    if (gl.isContextLost()) return;
+
+    const program = createProgram(gl);
     const vao = gl.createVertexArray();
     if (!vao) throw new Error("Failed to create VAO");
-    this.vao = vao;
-
-    this.uTileRect = gl.getUniformLocation(this.program, "u_tileRect");
-    this.uTileTex = gl.getUniformLocation(this.program, "u_tileTex");
-    this.uNextTileTex = gl.getUniformLocation(this.program, "u_nextTileTex");
-    this.uHasNextTile = gl.getUniformLocation(this.program, "u_hasNextTile");
-    this.uColormapLut = gl.getUniformLocation(this.program, "u_colormapLut");
-    this.uTexSize = gl.getUniformLocation(this.program, "u_texSize");
-    this.uFloorDb = gl.getUniformLocation(this.program, "u_floorDb");
-    this.uCeilingDb = gl.getUniformLocation(this.program, "u_ceilingDb");
-    this.uGamma = gl.getUniformLocation(this.program, "u_gamma");
-    this.uFreqScale = gl.getUniformLocation(this.program, "u_freqScale");
-    this.uFMin = gl.getUniformLocation(this.program, "u_fMin");
-    this.uFMax = gl.getUniformLocation(this.program, "u_fMax");
-    this.uNyquist = gl.getUniformLocation(this.program, "u_nyquist");
-    this.uTileAxisMode = gl.getUniformLocation(this.program, "u_tileAxisMode");
-    this.uTileFMin = gl.getUniformLocation(this.program, "u_tileFMin");
-    this.uTileFMax = gl.getUniformLocation(this.program, "u_tileFMax");
-    this.uIsStereoTile = gl.getUniformLocation(this.program, "u_isStereoTile");
-
     const lutTex = gl.createTexture();
     if (!lutTex) throw new Error("Failed to create LUT texture");
+
+    this.program = program;
+    this.vao = vao;
     this.lutTex = lutTex;
-    this.uploadColormapLut(initialColormap);
+
+    this.uTileRect = gl.getUniformLocation(program, "u_tileRect");
+    this.uTileTex = gl.getUniformLocation(program, "u_tileTex");
+    this.uNextTileTex = gl.getUniformLocation(program, "u_nextTileTex");
+    this.uHasNextTile = gl.getUniformLocation(program, "u_hasNextTile");
+    this.uColormapLut = gl.getUniformLocation(program, "u_colormapLut");
+    this.uTexSize = gl.getUniformLocation(program, "u_texSize");
+    this.uFloorDb = gl.getUniformLocation(program, "u_floorDb");
+    this.uCeilingDb = gl.getUniformLocation(program, "u_ceilingDb");
+    this.uGamma = gl.getUniformLocation(program, "u_gamma");
+    this.uFreqScale = gl.getUniformLocation(program, "u_freqScale");
+    this.uFMin = gl.getUniformLocation(program, "u_fMin");
+    this.uFMax = gl.getUniformLocation(program, "u_fMax");
+    this.uNyquist = gl.getUniformLocation(program, "u_nyquist");
+    this.uTileAxisMode = gl.getUniformLocation(program, "u_tileAxisMode");
+    this.uTileFMin = gl.getUniformLocation(program, "u_tileFMin");
+    this.uTileFMax = gl.getUniformLocation(program, "u_tileFMax");
+    this.uIsStereoTile = gl.getUniformLocation(program, "u_isStereoTile");
+
+    this.uploadColormapLut(this.currentColormap);
   }
 
   uploadColormapLut(id: ColormapId): void {
+    this.currentColormap = id;
     const gl = this.gl;
+    if (this.contextLost || !this.lutTex || gl.isContextLost()) return;
     gl.bindTexture(gl.TEXTURE_2D, this.lutTex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -127,6 +170,9 @@ export class WebGLLayer {
     getNextTile?: (tile: GpuTile) => GpuTile | null,
   ): void {
     const gl = this.gl;
+    if (this.contextLost || !this.program || !this.vao || !this.lutTex || gl.isContextLost()) {
+      return;
+    }
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.disable(gl.SCISSOR_TEST);
     gl.clearColor(0.043, 0.051, 0.071, 1.0);
@@ -201,12 +247,19 @@ export class WebGLLayer {
   }
 
   flush(): void {
+    if (this.contextLost || this.gl.isContextLost()) return;
     this.gl.flush();
   }
 
   destroy(): void {
-    this.gl.deleteTexture(this.lutTex);
-    this.gl.deleteVertexArray(this.vao);
-    this.gl.deleteProgram(this.program);
+    this.listenerAbort.abort();
+    if (!this.contextLost && !this.gl.isContextLost()) {
+      if (this.lutTex) this.gl.deleteTexture(this.lutTex);
+      if (this.vao) this.gl.deleteVertexArray(this.vao);
+      if (this.program) this.gl.deleteProgram(this.program);
+    }
+    this.lutTex = null;
+    this.vao = null;
+    this.program = null;
   }
 }

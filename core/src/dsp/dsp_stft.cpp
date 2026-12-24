@@ -113,7 +113,7 @@ std::optional<RenderedTile> compute_tile_stft(
     const int64_t first_center = static_cast<int64_t>(col_start) * step_samples;
     const int64_t last_center = static_cast<int64_t>(col_start + width - 1) * step_samples +
         (sub_frames > 1 ? step_samples : 0);
-    const int64_t read_start = first_center - half_win;
+    const int64_t read_start = first_center - (sub_frames > 1u ? step_samples / 2 : 0) - half_win;
     const int64_t read_end = last_center + static_cast<int64_t>(win_len) - half_win;
     const size_t read_count = static_cast<size_t>(std::max<int64_t>(win_len, read_end - read_start));
     const bool sparse_read = (read_count > kMaxBatchPcmSamples);
@@ -243,7 +243,8 @@ std::optional<RenderedTile> compute_tile_stft_reassigned(
 
     constexpr size_t kMaxBatchPcmSamples = 4u * 1024u * 1024u;  // 16 MB max contiguous PCM per tile
     const int64_t first_center = static_cast<int64_t>(col_start) * step_samples;
-    const int64_t halo_first_center = (static_cast<int64_t>(col_start) - halo) * step_samples;
+    const int64_t halo_first_center = (static_cast<int64_t>(col_start) - halo) * step_samples -
+        (sub_frames > 1u ? step_samples / 2 : 0);
     const int64_t halo_last_center = (static_cast<int64_t>(col_start + width - 1u) + halo) * step_samples +
         (sub_frames > 1u ? step_samples : 0);
     const int64_t read_start = halo_first_center - half_win;

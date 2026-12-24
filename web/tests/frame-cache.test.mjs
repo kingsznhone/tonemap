@@ -86,3 +86,35 @@ test("SharedFrameCache: aborts underlying fetch only when all consumers abort or
   assert.equal(scopeSig?.aborted, true, "clear() must abort in-flight requests");
   await assert.rejects(pScope, { name: "AbortError" });
 });
+
+test("SharedFrameCache: clear() also aborts superseded in-flight requests", async () => {
+  const signals = [];
+  const client = {
+    fetchStereoRta(_docId, _timeSec, _meterOnly, signal) {
+      signals.push(signal);
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      });
+    },
+    fetchStereoScope(_docId, _timeSec, signal) {
+      signals.push(signal);
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      });
+    },
+  };
+
+  const cache = new SharedFrameCache(client);
+  // First request is meterOnly; second upgrades to full spectrum (superseding rtaEntry while #1 is still in flight)
+  const p1 = cache.getRtaFrame("doc1", 1.0, true);
+  const p2 = cache.getRtaFrame("doc1", 1.0, false);
+  const p3 = cache.getScopeFrame("doc1", 1.0);
+  const p4 = cache.getScopeFrame("doc1", 2.0);
+  assert.equal(signals.length, 4);
+
+  cache.clear();
+  for (const sig of signals) {
+    assert.equal(sig?.aborted, true, "every active and superseded controller must be aborted on clear()");
+  }
+  await Promise.all([p1, p2, p3, p4].map((p) => assert.rejects(p, { name: "AbortError" })));
+});

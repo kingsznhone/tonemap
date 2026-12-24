@@ -156,6 +156,20 @@ export class OverlayLayer {
     this.staticDirty = true;
   }
 
+  /** Draws dynamic X-axis time ticks & vertical grid onto an export canvas without dirtying `staticCanvas`. */
+  drawTimeAxisForExport(
+    ctx: CanvasRenderingContext2D,
+    plot: PlotRect,
+    dpr: number,
+    viewport: Viewport,
+    showGrid: boolean,
+  ): void {
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawTimeAxis(ctx, plot, viewport.tStart, viewport.tEnd, showGrid, (t, w) => viewport.timeToPlotX(t, w));
+    ctx.restore();
+  }
+
   private rebuildStatic(
     plot: PlotRect,
     cssWidth: number,

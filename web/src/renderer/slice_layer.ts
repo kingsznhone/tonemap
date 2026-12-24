@@ -1,5 +1,6 @@
 import type { AudioMetrics, ChannelMode, SelectionMetrics, StereoRtaFrame } from "../bridge/protocol";
 import type { PlotRect } from "./axis_drawing";
+import { hzToMel } from "./freq_scale";
 import { type NebulaColorMode, type NebulaDecayMode, NebulaLayer } from "./slice_nebula";
 import {
   type SliceActiveCurveData,
@@ -96,7 +97,7 @@ export class SliceLayer {
       this.canvas.height = ph;
       this.bgCanvas.width = pw;
       this.bgCanvas.height = ph;
-      this.nebula.resize(pw, ph);
+      this.nebula.resize(pw, ph, this.nebulaFrozen);
       this.bgDirty = true;
     }
   }
@@ -111,7 +112,7 @@ export class SliceLayer {
     this.corrSmoothBins = 0;
     this.lastLiveBins = 0;
     this.lastLiveHasSecondary = false;
-    this.nebula.clearTrail();
+    this.nebula.clearTrail(this.nebulaFrozen);
   }
 
   setTilt(tilt: SliceTilt): void {
@@ -131,10 +132,6 @@ export class SliceLayer {
 
   isFrozen(viewMode: SliceViewMode = "rta"): boolean {
     return viewMode === "nebula" ? this.nebulaFrozen : this.frozen !== null;
-  }
-
-  get hasFrozen(): boolean {
-    return this.frozen !== null || this.nebulaFrozen;
   }
 
   toggleFreeze(metrics: AudioMetrics | null, nyquistHz: number, viewMode: SliceViewMode = "rta"): boolean {
@@ -223,7 +220,7 @@ export class SliceLayer {
       nebulaColorMode !== this.lastBgNebulaColorMode
     ) {
       if (viewMode !== this.lastBgViewMode) {
-        this.nebula.clearTrail();
+        this.nebula.clearTrail(this.nebulaFrozen);
       }
       this.lastBgLiveMode = liveMode;
       this.lastBgChannelMode = channelMode;
@@ -441,8 +438,8 @@ export class SliceLayer {
       const selSide = selectionMetrics.sideSpectrumDb;
 
       if (liveMode === "lr" && selLeft && selRight && selLeft.length >= bins && selRight.length >= bins) {
-        this.rawBuf.set(selLeft.slice(0, bins));
-        this.rawBufB.set(selRight.slice(0, bins));
+        SliceLayer.copyIntoBuf(selLeft, this.rawBuf, bins);
+        SliceLayer.copyIntoBuf(selRight, this.rawBufB, bins);
         this.lastLiveHasSecondary = true;
         activeData = this.rawBuf;
         activeDataB = this.rawBufB;
@@ -478,8 +475,8 @@ export class SliceLayer {
           "rgba(56, 189, 248, 0.08)",
         );
       } else if (liveMode === "ms" && selSide && selSide.length >= bins) {
-        this.rawBuf.set(selectionMetrics.avgSpectrumDb.slice(0, bins));
-        this.rawBufB.set(selSide.slice(0, bins));
+        SliceLayer.copyIntoBuf(selectionMetrics.avgSpectrumDb, this.rawBuf, bins);
+        SliceLayer.copyIntoBuf(selSide, this.rawBufB, bins);
         this.lastLiveHasSecondary = true;
         activeData = this.rawBuf;
         activeDataB = this.rawBufB;
@@ -523,7 +520,7 @@ export class SliceLayer {
               : channelMode === "side" && selSide && selSide.length >= bins
                 ? selSide
                 : selectionMetrics.avgSpectrumDb;
-        this.rawBuf.set(singleSrc.slice(0, bins));
+        SliceLayer.copyIntoBuf(singleSrc, this.rawBuf, bins);
         this.lastLiveHasSecondary = false;
         activeData = this.rawBuf;
 
@@ -1074,6 +1071,12 @@ export class SliceLayer {
     ctx.restore();
   }
 
+  private static copyIntoBuf(src: ArrayLike<number>, dst: Float32Array, bins: number): void {
+    for (let i = 0; i < bins; i++) {
+      dst[i] = src[i] ?? -160;
+    }
+  }
+
   private ensureCurveLut(viewport: Viewport, plotH: number, samples: number): void {
     const sig = `${viewport.freqScale}:${viewport.fMin.toFixed(2)}:${viewport.fMax.toFixed(2)}:${plotH.toFixed(1)}:${samples}`;
     if (this.curveLutSig === sig) return;
@@ -1114,7 +1117,7 @@ export class SliceLayer {
     const tLo = isLogTile ? Math.max(1, axisMeta.freqMinHz) : 0;
     const tHi = isLogTile || isMelTile ? Math.max(1, axisMeta.freqMaxHz || nyq) : nyq;
     const invLogSpan = isLogTile ? 1 / Math.log(tHi / tLo) : 1;
-    const invMelMax = isMelTile ? 1 / Math.max(1e-6, 2595.0 * Math.log10(1.0 + tHi / 700.0)) : 1;
+    const invMelMax = isMelTile ? 1 / Math.max(1e-6, hzToMel(tHi)) : 1;
     const maxBin = len - 1;
     const linearScale = maxBin / nyq;
     const tilt = this.tiltDbPerOct;
@@ -1139,10 +1142,7 @@ export class SliceLayer {
         }
       } else if (isMelTile) {
         if (hz >= 0 && hz <= tHi * 1.02) {
-          const norm = Math.min(
-            1,
-            Math.max(0, 2595.0 * Math.log10(1.0 + Math.max(0, hz) / 700.0) * invMelMax),
-          );
+          const norm = Math.min(1, Math.max(0, hzToMel(hz) * invMelMax));
           const binF = norm * maxBin;
           const b0 = binF | 0;
           const b1 = b0 < maxBin ? b0 + 1 : maxBin;

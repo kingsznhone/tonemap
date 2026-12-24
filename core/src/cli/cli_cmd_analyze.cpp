@@ -75,7 +75,11 @@ int cmd_info_or_analyze(bool do_analyze, const std::vector<std::string>& args) {
             pretty_json = true;
         } else if (a == "-r" || a == "--recursive") {
             recursive = true;
-        } else if ((a == "-o" || a == "--output") && i + 1 < args.size()) {
+        } else if (a == "-o" || a == "--output") {
+            if (i + 1 >= args.size()) {
+                std::cerr << "Error: option " << a << " requires a value.\n";
+                return 2;
+            }
             output_path = args[++i];
         } else if (a == "-h" || a == "--help") {
             print_usage();

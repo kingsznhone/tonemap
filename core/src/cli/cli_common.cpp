@@ -72,6 +72,73 @@ double round3(double v) noexcept {
     return std::round(v * 1000.0) / 1000.0;
 }
 
+bool parse_uint_flag(
+    const char* flag_name,
+    const std::string& raw,
+    uint32_t& out,
+    uint32_t min_val,
+    uint32_t max_val) {
+    if (raw.empty() || !std::isdigit(static_cast<unsigned char>(raw[0]))) {
+        std::cerr << "Error: invalid integer value '" << raw << "' for " << flag_name << ".\n";
+        return false;
+    }
+    try {
+        size_t pos = 0;
+        const unsigned long long val = std::stoull(raw, &pos, 10);
+        if (pos != raw.size() ||
+            val < static_cast<unsigned long long>(min_val) ||
+            val > static_cast<unsigned long long>(max_val)) {
+            std::cerr << "Error: invalid integer value '" << raw << "' for " << flag_name << ".\n";
+            return false;
+        }
+        out = static_cast<uint32_t>(val);
+        return true;
+    } catch (const std::exception&) {
+        std::cerr << "Error: invalid integer value '" << raw << "' for " << flag_name << ".\n";
+        return false;
+    }
+}
+
+bool parse_float_flag(const char* flag_name, const std::string& raw, float& out) {
+    if (raw.empty() || std::isspace(static_cast<unsigned char>(raw[0]))) {
+        std::cerr << "Error: invalid numeric value '" << raw << "' for " << flag_name << ".\n";
+        return false;
+    }
+    try {
+        size_t pos = 0;
+        const float val = std::stof(raw, &pos);
+        if (pos != raw.size() || !std::isfinite(val)) {
+            std::cerr << "Error: invalid numeric value '" << raw << "' for " << flag_name << ".\n";
+            return false;
+        }
+        out = val;
+        return true;
+    } catch (const std::exception&) {
+        std::cerr << "Error: invalid numeric value '" << raw << "' for " << flag_name << ".\n";
+        return false;
+    }
+}
+
+bool parse_double_flag(const char* flag_name, const std::string& raw, double& out) {
+    if (raw.empty() || std::isspace(static_cast<unsigned char>(raw[0]))) {
+        std::cerr << "Error: invalid numeric value '" << raw << "' for " << flag_name << ".\n";
+        return false;
+    }
+    try {
+        size_t pos = 0;
+        const double val = std::stod(raw, &pos);
+        if (pos != raw.size() || !std::isfinite(val)) {
+            std::cerr << "Error: invalid numeric value '" << raw << "' for " << flag_name << ".\n";
+            return false;
+        }
+        out = val;
+        return true;
+    } catch (const std::exception&) {
+        std::cerr << "Error: invalid numeric value '" << raw << "' for " << flag_name << ".\n";
+        return false;
+    }
+}
+
 const char* backend_kind_to_string(ComputeBackendKind kind) noexcept {
     switch (kind) {
         case ComputeBackendKind::VulkanDiscrete: return "vulkan_discrete";
@@ -147,6 +214,8 @@ bool has_audio_extension(const std::filesystem::path& p) {
         ".caf", ".w64", ".rf64", ".au", ".snd", ".alac", ".ac3",
         ".eac3", ".dts", ".thd", ".mlp", ".mp2", ".m2a", ".wma",
         ".amr", ".oma", ".ra", ".mka",
+        // Video containers carrying audio tracks
+        ".mkv", ".mp4", ".mov", ".webm", ".avi", ".m4v", ".ts",
     };
     return std::find(kExts.begin(), kExts.end(), ext) != kExts.end();
 }

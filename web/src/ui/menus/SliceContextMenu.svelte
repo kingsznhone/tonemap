@@ -86,6 +86,28 @@
     menuEl.style.top = `${top}px`;
   }
 
+  function close(): void {
+    try {
+      menuEl?.hidePopover();
+    } catch {
+      // ignore if already closed
+    }
+  }
+
+  function onToggle(ev: Event): void {
+    const tev = ev as ToggleEvent;
+    if (tev.newState === "open") {
+      menuEl?.querySelector<HTMLElement>('[role="menu"]')?.focus({ preventScroll: true });
+    }
+  }
+
+  function onKeyDown(ev: KeyboardEvent): void {
+    if (ev.key === "Escape") {
+      ev.stopPropagation();
+      close();
+    }
+  }
+
   export function openAt(clientX: number, clientY: number): void {
     if (!menuEl) return;
     desiredX = clientX;
@@ -126,8 +148,9 @@
   popover="auto"
   id="slice-context-menu"
   class="fixed m-0 inset-auto p-1.5 w-62 rounded-lg border border-slate-400/35 bg-surface/96 text-slate-100 shadow-2xl"
+  ontoggle={onToggle}
 >
-  <div role="menu" tabindex="-1" aria-label={i18n.t("slice.title")}>
+  <div role="menu" tabindex="-1" aria-label={i18n.t("slice.title")} onkeydown={onKeyDown}>
     {#if isStereo}
       <div class="grid grid-cols-2 gap-1 px-1.5 py-1">
         <button

@@ -1,3 +1,7 @@
+if(NOT WIN32)
+    message(FATAL_ERROR "tonemap-gui native WebView host is only supported on Windows (set -DTONEMAP_BUILD_HOST=OFF on non-Windows platforms).")
+endif()
+
 find_package(nlohmann_json CONFIG REQUIRED)
 
 set(EMBEDDED_ASSETS_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/embedded_assets_generated.cpp")
@@ -45,6 +49,8 @@ if(WIN32)
         @ONLY
     )
     list(APPEND HOST_SOURCES
+        src/win32_dialogs.cpp
+        src/win32_uri_router.cpp
         src/win32_webview_host.cpp
         "${GENERATED_RC}"
     )
@@ -79,12 +85,12 @@ if(WIN32)
             advapi32
             user32
     )
-    # Keep console subsystem in Debug for diagnostics; Windows GUI subsystem in Release
+    # Keep console subsystem in Debug for diagnostics; Windows GUI subsystem in non-Debug configs
     set_target_properties(tonemap-gui PROPERTIES
-        WIN32_EXECUTABLE $<CONFIG:Release>
+        WIN32_EXECUTABLE $<NOT:$<CONFIG:Debug>>
     )
     if(MSVC)
-        target_link_options(tonemap-gui PRIVATE $<$<CONFIG:Release>:/ENTRY:mainCRTStartup>)
+        target_link_options(tonemap-gui PRIVATE $<$<NOT:$<CONFIG:Debug>>:/ENTRY:mainCRTStartup>)
     endif()
 endif()
 

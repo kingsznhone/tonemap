@@ -4,10 +4,9 @@ import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 
 // Node requires extensions for runtime imports. Keep the production bundler import intact.
-const source = (await readFile(new URL("../src/renderer/tile_manager.ts", import.meta.url), "utf8")).replace(
-  '"../bridge/protocol"',
-  JSON.stringify(new URL("../src/bridge/protocol.ts", import.meta.url).href),
-);
+const source = (await readFile(new URL("../src/renderer/tile_manager.ts", import.meta.url), "utf8"))
+  .replace('"../bridge/protocol"', JSON.stringify(new URL("../src/bridge/protocol.ts", import.meta.url).href))
+  .replace('"./freq_scale"', JSON.stringify(new URL("../src/renderer/freq_scale.ts", import.meta.url).href));
 const { TileManager } = await import(
   `data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(source)).toString("base64")}`
 );

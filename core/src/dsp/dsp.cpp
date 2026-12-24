@@ -9,23 +9,8 @@ namespace tonemap::dsp {
 
 namespace {
 
+using detail::bessel_i0;
 using detail::kTwoPi;
-
-double bessel_i0(double x) noexcept {
-    // Series expansion for modified Bessel function I0(x), accurate to < 1e-15 for x <= 25
-    double sum = 1.0;
-    double term = 1.0;
-    const double half_x = 0.5 * x;
-    const double half_x_sq = half_x * half_x;
-    for (int k = 1; k <= 50; ++k) {
-        term *= half_x_sq / (static_cast<double>(k) * static_cast<double>(k));
-        sum += term;
-        if (term < 1e-16 * sum) {
-            break;
-        }
-    }
-    return sum;
-}
 
 }  // namespace
 

@@ -38,12 +38,10 @@ int cmd_render(const std::vector<std::string>& args) {
             else { std::cerr << "Error: unknown --mode '" << *v << "'\n"; return 2; }
         } else if (a == "--window-size" || a == "--fft-size") {
             const auto* v = need_val("--window-size");
-            if (!v) return 2;
-            opts.window_size = static_cast<uint32_t>(std::stoul(*v));
+            if (!v || !parse_uint_flag("--window-size", *v, opts.window_size)) return 2;
         } else if (a == "--zero-pad") {
             const auto* v = need_val("--zero-pad");
-            if (!v) return 2;
-            opts.zero_pad_factor = static_cast<uint32_t>(std::stoul(*v));
+            if (!v || !parse_uint_flag("--zero-pad", *v, opts.zero_pad_factor, 1u)) return 2;
         } else if (a == "--adaptive") {
             opts.adaptive_window = true;
         } else if (a == "--adaptive-bias") {
@@ -60,8 +58,8 @@ int cmd_render(const std::vector<std::string>& args) {
             opts.reassigned_2d = false;
         } else if (a == "--bpo" || a == "--wavelet-bpo") {
             const auto* v = need_val("--bpo");
-            if (!v) return 2;
-            const uint32_t bpo = static_cast<uint32_t>(std::stoul(*v));
+            uint32_t bpo = 0;
+            if (!v || !parse_uint_flag("--bpo", *v, bpo)) return 2;
             if (bpo != 48u && bpo != 72u && bpo != 96u) {
                 std::cerr << "Error: --bpo must be one of 48, 72, or 96.\n";
                 return 2;
@@ -69,12 +67,18 @@ int cmd_render(const std::vector<std::string>& args) {
             opts.wavelet_bins_per_octave = bpo;
         } else if (a == "--wavelet-q") {
             const auto* v = need_val("--wavelet-q");
-            if (!v) return 2;
-            opts.wavelet_q = std::stof(*v);
+            if (!v || !parse_float_flag("--wavelet-q", *v, opts.wavelet_q)) return 2;
+            if (opts.wavelet_q <= 0.0f) {
+                std::cerr << "Error: --wavelet-q must be positive.\n";
+                return 2;
+            }
         } else if (a == "--vqt-gamma") {
             const auto* v = need_val("--vqt-gamma");
-            if (!v) return 2;
-            opts.wavelet_vqt_gamma = std::stof(*v);
+            if (!v || !parse_float_flag("--vqt-gamma", *v, opts.wavelet_vqt_gamma)) return 2;
+            if (opts.wavelet_vqt_gamma < 0.0f) {
+                std::cerr << "Error: --vqt-gamma must be non-negative.\n";
+                return 2;
+            }
         } else if (a == "--cpu") {
             opts.force_cpu = true;
         } else if (a == "--scale") {
@@ -100,40 +104,51 @@ int cmd_render(const std::vector<std::string>& args) {
             else { std::cerr << "Error: unknown --channel '" << *v << "'\n"; return 2; }
         } else if (a == "--width") {
             const auto* v = need_val("--width");
-            if (!v) return 2;
-            opts.width = static_cast<uint32_t>(std::stoul(*v));
+            if (!v || !parse_uint_flag("--width", *v, opts.width, 1u)) return 2;
         } else if (a == "--height") {
             const auto* v = need_val("--height");
-            if (!v) return 2;
-            opts.height = static_cast<uint32_t>(std::stoul(*v));
+            if (!v || !parse_uint_flag("--height", *v, opts.height, 1u)) return 2;
         } else if (a == "--floor") {
             const auto* v = need_val("--floor");
-            if (!v) return 2;
-            opts.floor_db = std::stod(*v);
+            if (!v || !parse_double_flag("--floor", *v, opts.floor_db)) return 2;
         } else if (a == "--ceiling") {
             const auto* v = need_val("--ceiling");
-            if (!v) return 2;
-            opts.ceiling_db = std::stod(*v);
+            if (!v || !parse_double_flag("--ceiling", *v, opts.ceiling_db)) return 2;
         } else if (a == "--gamma") {
             const auto* v = need_val("--gamma");
-            if (!v) return 2;
-            opts.gamma = std::stod(*v);
+            if (!v || !parse_double_flag("--gamma", *v, opts.gamma)) return 2;
+            if (opts.gamma <= 0.0) {
+                std::cerr << "Error: --gamma must be greater than 0.\n";
+                return 2;
+            }
         } else if (a == "--start") {
             const auto* v = need_val("--start");
-            if (!v) return 2;
-            opts.start_sec = std::stod(*v);
+            if (!v || !parse_double_flag("--start", *v, opts.start_sec)) return 2;
+            if (opts.start_sec < 0.0) {
+                std::cerr << "Error: --start must be non-negative.\n";
+                return 2;
+            }
         } else if (a == "--end") {
             const auto* v = need_val("--end");
-            if (!v) return 2;
-            opts.end_sec = std::stod(*v);
+            if (!v || !parse_double_flag("--end", *v, opts.end_sec)) return 2;
+            if (opts.end_sec < 0.0) {
+                std::cerr << "Error: --end must be non-negative.\n";
+                return 2;
+            }
         } else if (a == "--fmin") {
             const auto* v = need_val("--fmin");
-            if (!v) return 2;
-            opts.fmin_hz = std::stod(*v);
+            if (!v || !parse_double_flag("--fmin", *v, opts.fmin_hz)) return 2;
+            if (opts.fmin_hz < 0.0) {
+                std::cerr << "Error: --fmin must be non-negative.\n";
+                return 2;
+            }
         } else if (a == "--fmax") {
             const auto* v = need_val("--fmax");
-            if (!v) return 2;
-            opts.fmax_hz = std::stod(*v);
+            if (!v || !parse_double_flag("--fmax", *v, opts.fmax_hz)) return 2;
+            if (opts.fmax_hz <= 0.0) {
+                std::cerr << "Error: --fmax must be greater than 0.\n";
+                return 2;
+            }
         } else if (a == "--json") {
             json_mode = true;
         } else if (a == "--pretty") {
@@ -151,6 +166,17 @@ int cmd_render(const std::vector<std::string>& args) {
             std::cerr << "Error: unexpected positional argument '" << a << "'\n";
             return 2;
         }
+    }
+
+    if (opts.floor_db >= opts.ceiling_db) {
+        std::cerr << "Error: --floor (" << opts.floor_db << ") must be less than --ceiling ("
+                  << opts.ceiling_db << ").\n";
+        return 2;
+    }
+
+    if (opts.gamma <= 0.0) {
+        std::cerr << "Error: --gamma must be greater than 0.\n";
+        return 2;
     }
 
     if (opts.input_path.empty() || opts.output_png_path.empty()) {

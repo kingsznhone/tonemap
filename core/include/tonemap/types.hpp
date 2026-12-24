@@ -280,6 +280,9 @@ struct TileHeader {
 };
 
 [[nodiscard]] inline uint16_t encode_db(float db) noexcept {
+    if (!std::isfinite(db)) {
+        return (db > 0.0f) ? 65535u : 0u;
+    }
     const float norm = std::clamp((db - kDbMin) / kDbRange, 0.0f, 1.0f);
     return static_cast<uint16_t>(std::lround(norm * 65535.0f));
 }
@@ -436,6 +439,19 @@ struct TileHeader {
 }
 
 [[nodiscard]] inline SpectrogramConfig sanitize_config(SpectrogramConfig cfg) noexcept {
+    if (static_cast<uint8_t>(cfg.channel_mode) > static_cast<uint8_t>(ChannelMode::StereoPan)) {
+        cfg.channel_mode = ChannelMode::MonoMix;
+    }
+    if (static_cast<uint8_t>(cfg.transform_mode) > static_cast<uint8_t>(TransformMode::Reassigned)) {
+        cfg.transform_mode = TransformMode::Stft;
+    }
+    if (static_cast<uint8_t>(cfg.window_fn) > static_cast<uint8_t>(WindowFunction::FlatTop)) {
+        cfg.window_fn = WindowFunction::Hann;
+    }
+    if (static_cast<uint8_t>(cfg.adaptive_bias) > static_cast<uint8_t>(AdaptiveBias::Frequency)) {
+        cfg.adaptive_bias = AdaptiveBias::Balanced;
+    }
+
     // Clamp window_size to power of two in [kMinWindowSize, kMaxWindowSize] (128..32768)
     uint32_t ws = kMinWindowSize;
     while (ws < cfg.window_size && ws < kMaxWindowSize) {
@@ -447,20 +463,18 @@ struct TileHeader {
         cfg.zero_pad_factor != 4 && cfg.zero_pad_factor != 8) {
         cfg.zero_pad_factor = 1;
     }
-    // Keep FFT size within kMaxLinearFftSize (65536, e.g. 8192 x 8x padding);
+    // Keep FFT size within kMaxLinearFftSize (262144, e.g. 32768 x 8x padding);
     // tiles with > 2049 bins are projected onto compact 2048-row Mel grids on CPU.
     while (cfg.zero_pad_factor > 1 &&
            static_cast<uint64_t>(cfg.window_size) * static_cast<uint64_t>(cfg.zero_pad_factor) > kMaxLinearFftSize) {
         cfg.zero_pad_factor /= 2u;
     }
-    if (static_cast<uint8_t>(cfg.adaptive_bias) > static_cast<uint8_t>(AdaptiveBias::Frequency)) {
-        cfg.adaptive_bias = AdaptiveBias::Balanced;
-    }
-    cfg.kaiser_beta = std::clamp(cfg.kaiser_beta, 0.5f, 20.0f);
-    cfg.overlap_ratio = std::clamp(cfg.overlap_ratio, 0.5f, 0.9375f);
-    cfg.wavelet_q = std::clamp(cfg.wavelet_q, 4.0f, 48.0f);
+
+    cfg.kaiser_beta = std::isfinite(cfg.kaiser_beta) ? std::clamp(cfg.kaiser_beta, 0.5f, 20.0f) : 8.6f;
+    cfg.overlap_ratio = std::isfinite(cfg.overlap_ratio) ? std::clamp(cfg.overlap_ratio, 0.5f, 0.9375f) : 0.75f;
+    cfg.wavelet_q = std::isfinite(cfg.wavelet_q) ? std::clamp(cfg.wavelet_q, 4.0f, 48.0f) : 24.0f;
     cfg.wavelet_bins_per_octave = std::clamp(cfg.wavelet_bins_per_octave, 12u, 96u);
-    cfg.wavelet_vqt_gamma = std::clamp(cfg.wavelet_vqt_gamma, 0.0f, 40.0f);
+    cfg.wavelet_vqt_gamma = std::isfinite(cfg.wavelet_vqt_gamma) ? std::clamp(cfg.wavelet_vqt_gamma, 0.0f, 40.0f) : 12.0f;
     return cfg;
 }
 

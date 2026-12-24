@@ -2,14 +2,7 @@
   import { onMount } from "svelte";
   import { TonemapClient } from "./bridge/client";
   import { SharedFrameCache } from "./bridge/frame_cache";
-  import {
-    type CollapsedPanels,
-    DEFAULT_COLLAPSED_PANELS,
-    DEFAULT_PREFS,
-    type PanelSectionId,
-    loadPrefs,
-    savePrefs,
-  } from "./bridge/prefs";
+  import { savePrefs } from "./bridge/prefs";
   import {
     type AudioDocumentMeta,
     type AudioMetrics,
@@ -18,15 +11,12 @@
     type ComputeBackendInfo,
     type FrequencyScale,
     type LodInfo,
-    type MeterRangeDb,
     type SelectionMetrics,
     type SpectrogramConfig,
-    type VolumeUnit,
     clampZeroPadForWindow,
     defaultStftWindowSize,
     formatFreqHz,
     formatTimeSec,
-    formatTimestampFull,
   } from "./bridge/protocol";
   import { i18n } from "./i18n/i18n.svelte";
   import {
@@ -34,7 +24,6 @@
     type FollowMode,
     type NebulaColorMode,
     type NebulaDecayMode,
-    type OverviewMode,
     type RendererDiagnostics,
     SLICE_TILT_OPTIONS,
     type SelectionBox,
@@ -51,9 +40,17 @@
   import StageOverlays from "./ui/chrome/StageOverlays.svelte";
   import StatusBar from "./ui/chrome/StatusBar.svelte";
   import Toolbar from "./ui/chrome/Toolbar.svelte";
+  import {
+    type ExportActionDeps,
+    copyReadout,
+    copySpectrogramImage,
+    copyTimestamp,
+    exportPng,
+  } from "./ui/export_actions";
   import Inspector from "./ui/Inspector.svelte";
   import ContextMenu from "./ui/menus/ContextMenu.svelte";
   import SliceContextMenu from "./ui/menus/SliceContextMenu.svelte";
+  import { type SliceCurveKey, prefs } from "./ui/prefs_store.svelte";
   import { createShortcutHandler } from "./ui/shortcuts";
 
   const client = new TonemapClient();
@@ -84,90 +81,25 @@
   let dragDepth = $state(0);
   let liveMessage = $state("");
 
-  const initialPrefs = loadPrefs();
-  let colormap = $state<ColormapId>(initialPrefs.colormap);
-  let floorDb = $state(initialPrefs.floorDb);
-  let ceilingDb = $state(initialPrefs.ceilingDb);
-  let gamma = $state(initialPrefs.gamma);
-  let freqScale = $state<FrequencyScale>(initialPrefs.freqScale);
-  let showHarmonics = $state(initialPrefs.showHarmonics);
-  let harmonicSnap = $state(initialPrefs.harmonicSnap);
   let pinnedHarmonicHz = $state<number | null>(null);
-  let showGrid = $state(initialPrefs.showGrid);
-  let showEnvelope = $state(initialPrefs.showEnvelope);
-  let showSlicePeak = $state(initialPrefs.showSlicePeak);
-  let showSliceAvg = $state(initialPrefs.showSliceAvg);
-  let showSliceSide = $state(initialPrefs.showSliceSide);
-  let showSliceLeft = $state(initialPrefs.showSliceLeft);
-  let showSliceRight = $state(initialPrefs.showSliceRight);
-  let showSlicePeakPin = $state(initialPrefs.showSlicePeakPin);
-  let slicePeakPinCount = $state<SlicePeakPinCount>(initialPrefs.slicePeakPinCount);
-  let sliceLiveMode = $state<SliceLiveMode>(initialPrefs.sliceLiveMode);
-  let sliceViewMode = $state<SliceViewMode>(initialPrefs.sliceViewMode);
-  let nebulaColorMode = $state<NebulaColorMode>(initialPrefs.nebulaColorMode);
-  let nebulaDecay = $state<NebulaDecayMode>(initialPrefs.nebulaDecay);
-  let nebulaShowHalo = $state(initialPrefs.nebulaShowHalo);
-  let showOverview = $state(initialPrefs.showOverview);
-  let overviewMode = $state<OverviewMode>(initialPrefs.overviewMode);
-  let showOverviewClips = $state(initialPrefs.showOverviewClips);
-  let sliceTilt = $state<SliceTilt>(initialPrefs.sliceTilt);
   let sliceFrozen = $state(false);
   let clipIdx = $state(-1);
-  let showSlice = $state(initialPrefs.showSlice);
-  let showInspector = $state(initialPrefs.showInspector);
   let inspectorAutoHidden = false;
   let lastWindowWidth = typeof window !== "undefined" ? window.innerWidth : 1440;
   const INSPECTOR_AUTO_HIDE_PX = 960;
-  let collapsedPanels = $state<CollapsedPanels>({ ...initialPrefs.collapsedPanels });
-  let volumePct = $state(initialPrefs.volumePct);
-  let volumeUnit = $state<VolumeUnit>(initialPrefs.volumeUnit);
-  let clickAutoPlay = $state(initialPrefs.clickAutoPlay);
-  let bandpassSlopeDb = $state<BandpassSlopeDb>(initialPrefs.bandpassSlopeDb);
-  let meterFollowChannel = $state(initialPrefs.meterFollowChannel);
-  let meterRangeDb = $state<MeterRangeDb>(initialPrefs.meterRangeDb);
-  let loopEnabled = $state(initialPrefs.loopEnabled);
-  let followEnabled = $state(initialPrefs.followEnabled);
-  let followMode = $state<FollowMode>(initialPrefs.followMode);
-  let followLockRatio = $state(initialPrefs.followLockRatio);
-  let smoothAnimations = $state(initialPrefs.smoothAnimations);
 
-  let waveletReassigned2d = $state(initialPrefs.waveletReassigned2d);
-  let stftReassigned2d = $state(initialPrefs.stftReassigned2d);
-  const initialIsWavelet =
-    initialPrefs.transformMode === "wavelet" || initialPrefs.transformMode === "reassigned";
-
-  let stft = $state<SpectrogramConfig>({
-    streamIndex: 0,
-    channelMode: initialPrefs.channelMode,
-    transformMode: initialPrefs.transformMode,
-    windowSize: 4096,
-    zeroPadFactor: initialPrefs.zeroPadFactor,
-    adaptiveWindow: initialPrefs.adaptiveWindow,
-    adaptiveBias: initialPrefs.adaptiveBias,
-    reassigned2d: initialIsWavelet ? initialPrefs.waveletReassigned2d : initialPrefs.stftReassigned2d,
-    windowFn: initialPrefs.windowFn,
-    kaiserBeta: initialPrefs.kaiserBeta,
-    overlapRatio: initialPrefs.overlapRatio,
-    waveletQ: initialPrefs.waveletQ,
-    waveletBinsPerOctave: initialPrefs.waveletBinsPerOctave,
-    waveletVqtGamma: initialPrefs.waveletVqtGamma,
-  });
-  let windowSizeCustomized = false;
-  let preferStereoPan = $state(initialPrefs.channelMode === "stereo_pan");
-  let lastStftBase: "stft" | "multires" = initialPrefs.transformMode === "stft" ? "stft" : "multires";
-
-  $effect(() => {
-    if (stft.transformMode === "stft" || stft.transformMode === "multires") {
-      lastStftBase = stft.transformMode;
-    }
-  });
+  function syncRtaFetcher(): void {
+    renderer?.setRtaFetcher(
+      isDemoMode ? null : (id, tSec, signal) => frameCache.getRtaFrame(id, tSec, false, signal),
+    );
+  }
 
   function toggleTransformFamily(): void {
-    const isWavelet = stft.transformMode === "wavelet" || stft.transformMode === "reassigned";
+    const isWavelet = prefs.stft.transformMode === "wavelet" || prefs.stft.transformMode === "reassigned";
     if (isWavelet) {
-      handleStftChange({ transformMode: lastStftBase });
+      handleStftChange({ transformMode: prefs.lastStftBase });
     } else {
-      handleStftChange({ transformMode: waveletReassigned2d ? "reassigned" : "wavelet" });
+      handleStftChange({ transformMode: prefs.waveletReassigned2d ? "reassigned" : "wavelet" });
     }
   }
 
@@ -175,7 +107,7 @@
     const isMono = Boolean(activeDoc && activeDoc.channels <= 1);
     if (isMono && target !== "mono_mix") return;
     if (target === "mono_mix") {
-      handleStftChange({ channelMode: !isMono && preferStereoPan ? "stereo_pan" : "mono_mix" });
+      handleStftChange({ channelMode: !isMono && prefs.preferStereoPan ? "stereo_pan" : "mono_mix" });
     } else {
       handleStftChange({ channelMode: target });
     }
@@ -183,11 +115,11 @@
 
   function toggleStereoPan(): void {
     if (activeDoc && activeDoc.channels <= 1) return;
-    if (stft.channelMode === "stereo_pan") {
-      preferStereoPan = false;
+    if (prefs.stft.channelMode === "stereo_pan") {
+      prefs.preferStereoPan = false;
       handleStftChange({ channelMode: "mono_mix" });
     } else {
-      preferStereoPan = true;
+      prefs.preferStereoPan = true;
       handleStftChange({ channelMode: "stereo_pan" });
     }
   }
@@ -209,12 +141,12 @@
   });
 
   const activeLodWindowSize = $derived(
-    currentLodLevels[diag.targetLod]?.windowSize || currentLodLevels[0]?.windowSize || stft.windowSize,
+    currentLodLevels[diag.targetLod]?.windowSize || currentLodLevels[0]?.windowSize || prefs.stft.windowSize,
   );
   const clippedTimes = $derived(metrics?.clippedTimesSec ?? []);
   const isMonoDoc = $derived(Boolean(activeDoc && activeDoc.channels <= 1));
   const isStereoDoc = $derived((activeDoc?.channels ?? 0) >= 2);
-  const effectiveSliceViewMode = $derived<SliceViewMode>(isMonoDoc ? "rta" : sliceViewMode);
+  const effectiveSliceViewMode = $derived<SliceViewMode>(isMonoDoc ? "rta" : prefs.sliceViewMode);
   const hasSideSpectrum = $derived(Boolean(metrics?.sideSpectrumDb && metrics.sideSpectrumDb.length > 1));
   const hasLrSpectrum = $derived(
     Boolean(
@@ -229,60 +161,7 @@
 
   // Persist user preferences automatically across restarts (playback selection/playing state is intentionally excluded)
   $effect(() => {
-    savePrefs({
-      colormap,
-      floorDb,
-      ceilingDb,
-      gamma,
-      freqScale,
-      showGrid,
-      showHarmonics,
-      harmonicSnap,
-      showOverview,
-      overviewMode,
-      showOverviewClips,
-      showSlice,
-      showInspector: showInspector || inspectorAutoHidden,
-      collapsedPanels: { ...collapsedPanels },
-      showEnvelope,
-      showSlicePeak,
-      showSliceAvg,
-      showSliceSide,
-      showSliceLeft,
-      showSliceRight,
-      showSlicePeakPin,
-      slicePeakPinCount,
-      sliceLiveMode,
-      sliceViewMode,
-      nebulaColorMode,
-      nebulaDecay,
-      nebulaShowHalo,
-      sliceTilt,
-      volumePct,
-      volumeUnit,
-      clickAutoPlay,
-      bandpassSlopeDb,
-      meterFollowChannel,
-      meterRangeDb,
-      loopEnabled,
-      followEnabled,
-      followMode,
-      followLockRatio,
-      smoothAnimations,
-      channelMode: stft.channelMode,
-      transformMode: stft.transformMode,
-      adaptiveWindow: Boolean(stft.adaptiveWindow),
-      adaptiveBias: stft.adaptiveBias ?? "balanced",
-      waveletReassigned2d,
-      stftReassigned2d,
-      windowFn: stft.windowFn,
-      kaiserBeta: stft.kaiserBeta ?? 8.6,
-      zeroPadFactor: stft.zeroPadFactor,
-      overlapRatio: stft.overlapRatio,
-      waveletQ: stft.waveletQ ?? 24,
-      waveletBinsPerOctave: stft.waveletBinsPerOctave ?? 72,
-      waveletVqtGamma: stft.waveletVqtGamma ?? 12,
-    });
+    savePrefs(prefs.snapshot(inspectorAutoHidden));
   });
 
   // Automatically clear transient status-bar toast messages after 3.5 s
@@ -317,10 +196,10 @@
 
   // Resize canvases cleanly when toggling side panes / overview strip
   $effect(() => {
-    void showSlice;
-    void showInspector;
-    void showOverview;
-    renderer?.setOverviewCanvas(showOverview ? (overviewCanvas ?? null) : null);
+    void prefs.showSlice;
+    void prefs.showInspector;
+    void prefs.showOverview;
+    renderer?.setOverviewCanvas(prefs.showOverview ? (overviewCanvas ?? null) : null);
     queueMicrotask(() => renderer?.resize());
   });
 
@@ -343,7 +222,7 @@
   function scheduleSelectionAnalyze(box: SelectionBox, immediate: boolean): void {
     if (!activeDoc || isDemoMode || !client.isNativeHost) return;
     const docId = activeDoc.docId;
-    const slope = bandpassSlopeDb;
+    const slope = prefs.bandpassSlopeDb;
     const bpLo = box.hasFreqBand ? box.f0 : 0;
     const bpHi = box.hasFreqBand ? box.f1 : 0;
     window.clearTimeout(selectionAnalyzeTimer);
@@ -382,15 +261,21 @@
     window.clearTimeout(configDebounceTimer);
     clearSelectionAnalysis();
     isDemoMode = false;
+    syncRtaFetcher();
     liveMessage = i18n.t("status.opening", { name: filePath.split(/[\\/]/).pop() ?? filePath });
     try {
       const prevDoc = activeDoc;
       if (prevDoc) {
         activeDoc = null;
+        metrics = null;
+        decodeProgress = null;
+        currentLodLevels = [];
         playing = false;
         soloBox = null;
         pinnedHarmonicHz = null;
         clipIdx = -1;
+        sliceFrozen = false;
+        renderer?.clearDocument();
         void client.closeDocument(prevDoc.docId).catch(() => {});
       }
       frameCache.clear();
@@ -404,22 +289,24 @@
       // arriving during configureSpectrogram() are buffered instead of dropped (F-05).
       openingDocId = meta.docId;
 
-      const nextWindowSize = windowSizeCustomized ? stft.windowSize : defaultStftWindowSize(meta.sampleRate);
+      const nextWindowSize = prefs.windowSizeCustomized
+        ? prefs.stft.windowSize
+        : defaultStftWindowSize(meta.sampleRate);
       const nextChannelMode =
-        meta.channels <= 1 && stft.channelMode !== "mono_mix" ? "mono_mix" : stft.channelMode;
-      stft = {
-        ...stft,
+        meta.channels <= 1 && prefs.stft.channelMode !== "mono_mix" ? "mono_mix" : prefs.stft.channelMode;
+      prefs.stft = {
+        ...prefs.stft,
         streamIndex: meta.streams[0]?.index ?? 0,
         channelMode: nextChannelMode,
         windowSize: nextWindowSize,
-        zeroPadFactor: clampZeroPadForWindow(nextWindowSize, stft.zeroPadFactor),
+        zeroPadFactor: clampZeroPadForWindow(nextWindowSize, prefs.stft.zeroPadFactor),
       };
       renderer?.updateParams({
-        channelMode: stft.channelMode,
-        stereoPanMode: stft.channelMode === "stereo_pan",
-        sliceViewMode: meta.channels <= 1 ? "rta" : sliceViewMode,
+        channelMode: prefs.stft.channelMode,
+        stereoPanMode: prefs.stft.channelMode === "stereo_pan",
+        sliceViewMode: meta.channels <= 1 ? "rta" : prefs.sliceViewMode,
       });
-      const configured = await client.configureSpectrogram(meta.docId, stft);
+      const configured = await client.configureSpectrogram(meta.docId, { ...prefs.stft });
       if (reqSeq !== openReqSeq) {
         pendingMetricsByDoc.delete(meta.docId);
         pendingProgressByDoc.delete(meta.docId);
@@ -444,15 +331,17 @@
       pinnedHarmonicHz = null;
       clipIdx = -1;
       renderer?.setDocument(meta);
+      const effectiveMode: SliceViewMode = meta.channels <= 1 ? "rta" : prefs.sliceViewMode;
+      sliceFrozen = renderer?.isSliceFrozen(effectiveMode) ?? false;
       if (earlyMetrics) {
         renderer?.setMetrics(earlyMetrics);
       }
-      renderer?.setLoopEnabled(loopEnabled);
+      renderer?.setLoopEnabled(prefs.loopEnabled);
       if (client.isNativeHost) {
-        void client.setBandpass(meta.docId, false, 20, 20000, bandpassSlopeDb).catch(() => {});
-        void client.setLoopEnabled(meta.docId, loopEnabled).catch(() => {});
-        void client.setChannelMode(stft.channelMode).catch(() => {});
-        void client.setVolume(volumePct / 100).catch(() => {});
+        void client.setBandpass(meta.docId, false, 20, 20000, prefs.bandpassSlopeDb).catch(() => {});
+        void client.setLoopEnabled(meta.docId, prefs.loopEnabled).catch(() => {});
+        void client.setChannelMode(prefs.stft.channelMode).catch(() => {});
+        void client.setVolume(prefs.volumePct / 100).catch(() => {});
       }
       liveMessage = i18n.t("status.loaded", { name: meta.filePath.split(/[\\/]/).pop() ?? meta.filePath });
     } catch (err) {
@@ -478,6 +367,7 @@
     }
     frameCache.clear();
     isDemoMode = true;
+    syncRtaFetcher();
     const demoMeta = createDemoDocumentMeta();
     activeDoc = demoMeta;
     currentLodLevels = demoMeta.lodLevels;
@@ -488,6 +378,8 @@
     pinnedHarmonicHz = null;
     clipIdx = -1;
     renderer?.setDocument(demoMeta);
+    const effectiveMode: SliceViewMode = demoMeta.channels <= 1 ? "rta" : prefs.sliceViewMode;
+    sliceFrozen = renderer?.isSliceFrozen(effectiveMode) ?? false;
     liveMessage = i18n.t("status.demoLoaded");
   }
 
@@ -504,60 +396,32 @@
     }
   }
 
+  function getExportDeps(): ExportActionDeps {
+    return {
+      renderer,
+      client,
+      isDemoMode,
+      activeDoc,
+      t: (key, vars) => i18n.t(key, vars),
+    };
+  }
+
   async function handleExportPng(): Promise<void> {
-    if (!activeDoc || !renderer) return;
-    const dataUrl = await renderer.exportCompositePng();
-    if (!dataUrl) return;
-    const base = (activeDoc.filePath.split(/[\\/]/).pop() ?? "spectrogram").replace(/\.[^.]+$/, "");
-    if (client.isNativeHost) {
-      try {
-        const { savedPath } = await client.exportPng(`${base}-tonemap.png`, dataUrl);
-        if (savedPath) liveMessage = i18n.t("status.exported", { path: savedPath });
-      } catch (err) {
-        liveMessage = i18n.t("status.exportFailed", {
-          msg: err instanceof Error ? err.message : String(err),
-        });
-      }
-    } else {
-      const a = document.createElement("a");
-      a.href = dataUrl;
-      a.download = `${base}-tonemap.png`;
-      a.click();
-      liveMessage = i18n.t("status.downloaded");
-    }
+    const msg = await exportPng(getExportDeps());
+    if (msg) liveMessage = msg;
   }
 
   async function handleCopyImage(): Promise<void> {
-    if (!activeDoc || !renderer) return;
-    try {
-      const blob = await renderer.exportCompositeBlob();
-      if (!blob) throw new Error("Empty image");
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-      liveMessage = i18n.t("status.imageCopied");
-    } catch {
-      liveMessage = i18n.t("status.copyFailed");
-    }
+    const msg = await copySpectrogramImage(getExportDeps());
+    if (msg) liveMessage = msg;
   }
 
   async function handleCopyTimestamp(timeSec: number): Promise<void> {
-    const text = formatTimestampFull(timeSec);
-    try {
-      await navigator.clipboard.writeText(text);
-      liveMessage = i18n.t("status.timestampCopied", { time: text });
-    } catch {
-      liveMessage = i18n.t("status.copyFailed");
-    }
+    liveMessage = await copyTimestamp(timeSec, (key, vars) => i18n.t(key, vars));
   }
 
   async function handleCopyReadout(r: CrosshairReadout): Promise<void> {
-    const dbStr = r.db !== null ? `${r.db.toFixed(1)} dBFS` : "— dBFS";
-    const text = `${formatTimeSec(r.timeSec, true)} | ${formatFreqHz(r.freqHz)} (${r.pitch}) | ${dbStr}`;
-    try {
-      await navigator.clipboard.writeText(text);
-      liveMessage = i18n.t("status.readoutCopied");
-    } catch {
-      liveMessage = i18n.t("status.copyFailed");
-    }
+    liveMessage = await copyReadout(r, (key, vars) => i18n.t(key, vars));
   }
 
   let playbackReqSeq = 0;
@@ -576,17 +440,20 @@
     pendingSeekSec = null;
     const loopRange: [number, number] | null = soloBox ? [soloBox.t0, soloBox.t1] : null;
     // Always invoke playback.play so clicking anywhere after natural EOF reliably resumes audio!
-    void client.play(docId, timeSec, loopRange, loopEnabled).then((a) => {
-      if (seq !== playbackReqSeq || activeDoc?.docId !== docId) return;
-      playing = a.playing;
-      renderer?.setPlaybackAnchor(a);
-    });
+    void client
+      .play(docId, timeSec, loopRange, prefs.loopEnabled)
+      .then((a) => {
+        if (seq !== playbackReqSeq || activeDoc?.docId !== docId) return;
+        playing = a.playing;
+        renderer?.setPlaybackAnchor(a);
+      })
+      .catch(() => {});
   }
 
   function seekOnly(timeSec: number): void {
     if (!activeDoc) return;
     let t = Math.max(0, Math.min(activeDoc.durationSec, timeSec));
-    if (soloBox && loopEnabled && (t < soloBox.t0 || t >= soloBox.t1)) {
+    if (soloBox && prefs.loopEnabled && (t < soloBox.t0 || t >= soloBox.t1)) {
       t = soloBox.t0;
     }
     renderer?.setPlayheadTime(t);
@@ -599,7 +466,7 @@
 
   function handleSeekAction(timeSec: number): void {
     if (!activeDoc) return;
-    if (playing || clickAutoPlay) {
+    if (playing || prefs.clickAutoPlay) {
       playOrSeek(timeSec);
     } else {
       seekOnly(timeSec);
@@ -610,7 +477,7 @@
     if (!activeDoc || !renderer) return;
     const cur = renderer.getPlayheadTime();
     let target = cur + deltaSec;
-    if (soloBox && loopEnabled && soloBox.t1 > soloBox.t0) {
+    if (soloBox && prefs.loopEnabled && soloBox.t1 > soloBox.t0) {
       const span = soloBox.t1 - soloBox.t0;
       target = soloBox.t0 + ((((target - soloBox.t0) % span) + span) % span);
     } else {
@@ -624,21 +491,17 @@
   }
 
   function toggleOverviewClips(): void {
-    showOverviewClips = !showOverviewClips;
-    renderer?.updateParams({ showOverviewClips });
-  }
-
-  function togglePanelCollapse(id: PanelSectionId): void {
-    collapsedPanels = { ...collapsedPanels, [id]: !collapsedPanels[id] };
+    prefs.showOverviewClips = !prefs.showOverviewClips;
+    renderer?.updateParams({ showOverviewClips: prefs.showOverviewClips });
   }
 
   function toggleLoop(): void {
-    loopEnabled = !loopEnabled;
-    renderer?.setLoopEnabled(loopEnabled);
+    prefs.loopEnabled = !prefs.loopEnabled;
+    renderer?.setLoopEnabled(prefs.loopEnabled);
     if (activeDoc && !isDemoMode) {
-      void client.setLoopEnabled(activeDoc.docId, loopEnabled).catch(() => {});
+      void client.setLoopEnabled(activeDoc.docId, prefs.loopEnabled).catch(() => {});
     }
-    liveMessage = i18n.t(loopEnabled ? "status.loopOn" : "status.loopOff");
+    liveMessage = i18n.t(prefs.loopEnabled ? "status.loopOn" : "status.loopOff");
   }
 
   async function togglePlayback(): Promise<void> {
@@ -646,10 +509,14 @@
     if (playing) {
       const docId = activeDoc.docId;
       const seq = ++playbackReqSeq;
-      const a = await client.pause(docId);
-      if (seq !== playbackReqSeq || activeDoc?.docId !== docId) return;
-      playing = a.playing;
-      renderer?.setPlaybackAnchor(a);
+      try {
+        const a = await client.pause(docId);
+        if (seq !== playbackReqSeq || activeDoc?.docId !== docId) return;
+        playing = a.playing;
+        renderer?.setPlaybackAnchor(a);
+      } catch {
+        // ignore host RPC errors during teardown/close
+      }
     } else {
       const startT = pendingSeekSec ?? undefined;
       pendingSeekSec = null;
@@ -669,21 +536,24 @@
     renderer?.setLoopRange(null);
     renderer?.setBandpassRange(null);
     if (!isDemoMode) {
-      void client.setBandpass(docId, false, 20, 20000, bandpassSlopeDb).catch(() => {});
+      void client.setBandpass(docId, false, 20, 20000, prefs.bandpassSlopeDb).catch(() => {});
       if (playing) {
         const seq = ++playbackReqSeq;
-        void client.play(docId, undefined, null, loopEnabled).then((a) => {
-          if (seq !== playbackReqSeq || activeDoc?.docId !== docId) return;
-          playing = a.playing;
-          renderer?.setPlaybackAnchor(a);
-        });
+        void client
+          .play(docId, undefined, null, prefs.loopEnabled)
+          .then((a) => {
+            if (seq !== playbackReqSeq || activeDoc?.docId !== docId) return;
+            playing = a.playing;
+            renderer?.setPlaybackAnchor(a);
+          })
+          .catch(() => {});
       }
     }
     liveMessage = i18n.t("status.loopCleared");
   }
 
   function setBandpassSlope(slope: BandpassSlopeDb): void {
-    bandpassSlopeDb = slope;
+    prefs.bandpassSlopeDb = slope;
     if (activeDoc && !isDemoMode && soloBox && soloBox.hasFreqBand) {
       void client.setBandpass(activeDoc.docId, true, soloBox.f0, soloBox.f1, slope).catch(() => {});
       scheduleSelectionAnalyze(soloBox, true);
@@ -694,74 +564,74 @@
 
   function syncFollowToRenderer(): void {
     renderer?.setFollowConfig({
-      enabled: followEnabled,
-      mode: followMode,
-      lockRatio: followLockRatio,
+      enabled: prefs.followEnabled,
+      mode: prefs.followMode,
+      lockRatio: prefs.followLockRatio,
     });
   }
 
   function toggleFollow(): void {
-    followEnabled = !followEnabled;
+    prefs.followEnabled = !prefs.followEnabled;
     syncFollowToRenderer();
-    liveMessage = followEnabled
-      ? i18n.t(followMode === "page" ? "status.followOnPage" : "status.followOnLock")
+    liveMessage = prefs.followEnabled
+      ? i18n.t(prefs.followMode === "page" ? "status.followOnPage" : "status.followOnLock")
       : i18n.t("status.followOff");
   }
 
   function toggleFollowMode(): void {
-    followMode = followMode === "lock" ? "page" : "lock";
-    if (!followEnabled) {
-      followEnabled = true;
+    prefs.followMode = prefs.followMode === "lock" ? "page" : "lock";
+    if (!prefs.followEnabled) {
+      prefs.followEnabled = true;
     }
     syncFollowToRenderer();
-    liveMessage = i18n.t(followMode === "page" ? "status.followOnPage" : "status.followOnLock");
+    liveMessage = i18n.t(prefs.followMode === "page" ? "status.followOnPage" : "status.followOnLock");
   }
 
   function setFollowMode(mode: FollowMode): void {
-    followMode = mode;
+    prefs.followMode = mode;
     syncFollowToRenderer();
-    if (followEnabled) {
-      liveMessage = i18n.t(followMode === "page" ? "status.followOnPage" : "status.followOnLock");
+    if (prefs.followEnabled) {
+      liveMessage = i18n.t(prefs.followMode === "page" ? "status.followOnPage" : "status.followOnLock");
     }
   }
 
   function setFollowLockRatio(ratio: number): void {
-    followLockRatio = Math.min(0.9, Math.max(0.1, ratio));
+    prefs.followLockRatio = Math.min(0.9, Math.max(0.1, ratio));
     syncFollowToRenderer();
   }
 
   function toggleGrid(): void {
-    showGrid = !showGrid;
-    renderer?.updateParams({ showGrid });
+    prefs.showGrid = !prefs.showGrid;
+    renderer?.updateParams({ showGrid: prefs.showGrid });
   }
 
   function toggleHarmonics(): void {
-    showHarmonics = !showHarmonics;
-    if (!showHarmonics) {
+    prefs.showHarmonics = !prefs.showHarmonics;
+    if (!prefs.showHarmonics) {
       pinnedHarmonicHz = null;
       harmonicsBeforePin = null;
     }
-    renderer?.updateParams({ showHarmonics });
-    liveMessage = i18n.t(showHarmonics ? "status.harmonicsOn" : "status.harmonicsOff");
+    renderer?.updateParams({ showHarmonics: prefs.showHarmonics });
+    liveMessage = i18n.t(prefs.showHarmonics ? "status.harmonicsOn" : "status.harmonicsOff");
   }
 
   function toggleHarmonicSnap(): void {
-    harmonicSnap = !harmonicSnap;
-    if (harmonicSnap && !showHarmonics) {
-      showHarmonics = true;
+    prefs.harmonicSnap = !prefs.harmonicSnap;
+    if (prefs.harmonicSnap && !prefs.showHarmonics) {
+      prefs.showHarmonics = true;
     }
-    renderer?.updateParams({ showHarmonics, harmonicSnap });
-    liveMessage = i18n.t(harmonicSnap ? "status.harmonicSnapOn" : "status.harmonicSnapOff");
+    renderer?.updateParams({ showHarmonics: prefs.showHarmonics, harmonicSnap: prefs.harmonicSnap });
+    liveMessage = i18n.t(prefs.harmonicSnap ? "status.harmonicSnapOn" : "status.harmonicSnapOff");
   }
 
   function pinHarmonic(explicitHz?: number): void {
     if (!activeDoc || !renderer) return;
     const wasPinned = pinnedHarmonicHz !== null;
     if (!wasPinned) {
-      harmonicsBeforePin = showHarmonics;
+      harmonicsBeforePin = prefs.showHarmonics;
     }
-    if (!showHarmonics) {
-      showHarmonics = true;
+    if (!prefs.showHarmonics) {
+      prefs.showHarmonics = true;
       renderer.updateParams({ showHarmonics: true });
     }
     const pinned = renderer.togglePinHarmonic(explicitHz);
@@ -769,8 +639,8 @@
     if (pinned === null && harmonicsBeforePin !== null) {
       const restore = harmonicsBeforePin;
       harmonicsBeforePin = null;
-      if (showHarmonics !== restore) {
-        showHarmonics = restore;
+      if (prefs.showHarmonics !== restore) {
+        prefs.showHarmonics = restore;
         renderer.updateParams({ showHarmonics: restore });
       }
     }
@@ -786,8 +656,8 @@
       if (harmonicsBeforePin !== null) {
         const restore = harmonicsBeforePin;
         harmonicsBeforePin = null;
-        if (showHarmonics !== restore) {
-          showHarmonics = restore;
+        if (prefs.showHarmonics !== restore) {
+          prefs.showHarmonics = restore;
           renderer.updateParams({ showHarmonics: restore });
         }
       }
@@ -796,140 +666,93 @@
   }
 
   function setFrequencyScale(scale: FrequencyScale): void {
-    freqScale = scale;
+    prefs.freqScale = scale;
     renderer?.updateParams({ freqScale: scale });
     const labelKey = scale === "log" ? "scale.log" : scale === "mel" ? "scale.mel" : "scale.linear";
     liveMessage = i18n.t("status.scaleChanged", { scale: i18n.t(labelKey) });
   }
 
   function syncSliceCurves(): void {
-    renderer?.updateParams({
-      showEnvelope,
-      showSlicePeak,
-      showSliceAvg,
-      showSliceSide,
-      showSliceLeft,
-      showSliceRight,
-    });
+    renderer?.updateParams(prefs.sliceCurvesParams());
   }
 
   function toggleSliceEnvelope(): void {
-    showEnvelope = !showEnvelope;
+    prefs.showEnvelope = !prefs.showEnvelope;
     syncSliceCurves();
   }
 
-  function toggleSlicePeak(): void {
-    if (!showEnvelope) {
-      showEnvelope = true;
-      showSlicePeak = true;
+  function toggleSliceCurve(key: SliceCurveKey): void {
+    if (!prefs.showEnvelope) {
+      prefs.showEnvelope = true;
+      prefs[key] = true;
     } else {
-      showSlicePeak = !showSlicePeak;
-    }
-    syncSliceCurves();
-  }
-
-  function toggleSliceAvg(): void {
-    if (!showEnvelope) {
-      showEnvelope = true;
-      showSliceAvg = true;
-    } else {
-      showSliceAvg = !showSliceAvg;
-    }
-    syncSliceCurves();
-  }
-
-  function toggleSliceSide(): void {
-    if (!showEnvelope) {
-      showEnvelope = true;
-      showSliceSide = true;
-    } else {
-      showSliceSide = !showSliceSide;
-    }
-    syncSliceCurves();
-  }
-
-  function toggleSliceLeft(): void {
-    if (!showEnvelope) {
-      showEnvelope = true;
-      showSliceLeft = true;
-    } else {
-      showSliceLeft = !showSliceLeft;
-    }
-    syncSliceCurves();
-  }
-
-  function toggleSliceRight(): void {
-    if (!showEnvelope) {
-      showEnvelope = true;
-      showSliceRight = true;
-    } else {
-      showSliceRight = !showSliceRight;
+      prefs[key] = !prefs[key];
     }
     syncSliceCurves();
   }
 
   function toggleSlicePeakPin(): void {
-    showSlicePeakPin = !showSlicePeakPin;
-    renderer?.updateParams({ showSlicePeakPin });
+    prefs.showSlicePeakPin = !prefs.showSlicePeakPin;
+    renderer?.updateParams({ showSlicePeakPin: prefs.showSlicePeakPin });
   }
 
   function setSlicePeakPinCount(count: SlicePeakPinCount): void {
-    slicePeakPinCount = count;
-    if (!showSlicePeakPin) showSlicePeakPin = true;
+    prefs.slicePeakPinCount = count;
+    if (!prefs.showSlicePeakPin) prefs.showSlicePeakPin = true;
     renderer?.updateParams({ showSlicePeakPin: true, slicePeakPinCount: count });
   }
 
   function setSliceLiveMode(mode: SliceLiveMode): void {
-    sliceLiveMode = mode;
+    prefs.sliceLiveMode = mode;
     renderer?.updateParams({ sliceLiveMode: mode });
   }
 
   function setSliceViewMode(mode: SliceViewMode): void {
     if (isMonoDoc && mode === "nebula") return;
-    if (sliceViewMode === mode) return;
-    sliceViewMode = mode;
+    if (prefs.sliceViewMode === mode) return;
+    prefs.sliceViewMode = mode;
     renderer?.updateParams({ sliceViewMode: mode });
     sliceFrozen = renderer?.isSliceFrozen(mode) ?? false;
   }
 
   function toggleSliceViewMode(): void {
     if (isMonoDoc) return;
-    if (!showSlice) {
-      showSlice = true;
+    if (!prefs.showSlice) {
+      prefs.showSlice = true;
       setSliceViewMode("nebula");
       return;
     }
-    setSliceViewMode(sliceViewMode === "rta" ? "nebula" : "rta");
+    setSliceViewMode(prefs.sliceViewMode === "rta" ? "nebula" : "rta");
   }
 
   function setNebulaColorMode(mode: NebulaColorMode): void {
-    if (nebulaColorMode === mode) return;
-    nebulaColorMode = mode;
+    if (prefs.nebulaColorMode === mode) return;
+    prefs.nebulaColorMode = mode;
     renderer?.updateParams({ nebulaColorMode: mode });
   }
 
   function toggleNebulaColorMode(): void {
-    setNebulaColorMode(nebulaColorMode === "freq" ? "pan" : "freq");
+    setNebulaColorMode(prefs.nebulaColorMode === "freq" ? "pan" : "freq");
   }
 
   function setNebulaDecay(decay: NebulaDecayMode): void {
-    nebulaDecay = decay;
-    if (!nebulaShowHalo) nebulaShowHalo = true;
+    prefs.nebulaDecay = decay;
+    if (!prefs.nebulaShowHalo) prefs.nebulaShowHalo = true;
     renderer?.updateParams({ nebulaDecay: decay, nebulaShowHalo: true });
   }
 
   function toggleNebulaShowHalo(): void {
-    nebulaShowHalo = !nebulaShowHalo;
-    renderer?.updateParams({ nebulaShowHalo });
+    prefs.nebulaShowHalo = !prefs.nebulaShowHalo;
+    renderer?.updateParams({ nebulaShowHalo: prefs.nebulaShowHalo });
   }
 
   function setSliceTilt(tilt: SliceTilt): void {
-    sliceTilt = tilt;
-    renderer?.updateParams({ sliceTilt });
+    prefs.sliceTilt = tilt;
+    renderer?.updateParams({ sliceTilt: tilt });
   }
 
   function cycleSliceTilt(): void {
-    const idx = SLICE_TILT_OPTIONS.indexOf(sliceTilt);
+    const idx = SLICE_TILT_OPTIONS.indexOf(prefs.sliceTilt);
     const next = SLICE_TILT_OPTIONS[(idx + 1) % SLICE_TILT_OPTIONS.length] ?? 0;
     setSliceTilt(next);
   }
@@ -940,15 +763,15 @@
   }
 
   function cycleOverviewMode(): void {
-    overviewMode =
-      overviewMode === "all"
+    prefs.overviewMode =
+      prefs.overviewMode === "all"
         ? "wave"
-        : overviewMode === "wave"
+        : prefs.overviewMode === "wave"
           ? "lufs"
-          : overviewMode === "lufs"
+          : prefs.overviewMode === "lufs"
             ? "spec"
             : "all";
-    renderer?.updateParams({ overviewMode });
+    renderer?.updateParams({ overviewMode: prefs.overviewMode });
   }
 
   function formatClipChannelTag(idx: number): string {
@@ -969,7 +792,10 @@
     const t = clips[next]!;
     renderer.focusTimePoint(t, 0.45);
     if (playing && activeDoc && !isDemoMode) {
-      void client.seek(activeDoc.docId, t).then((a) => renderer?.setPlaybackAnchor(a));
+      void client
+        .seek(activeDoc.docId, t)
+        .then((a) => renderer?.setPlaybackAnchor(a))
+        .catch(() => {});
     }
     liveMessage = `${i18n.t("wave.clipJump", { idx: next + 1, total: clips.length })}${formatClipChannelTag(next)} @ ${formatTimeSec(t, true)}`;
   }
@@ -990,7 +816,10 @@
       if (idx >= 0) clipIdx = idx;
       renderer.focusTimePoint(hit.timeSec, 0.45);
       if (playing && activeDoc && !isDemoMode) {
-        void client.seek(activeDoc.docId, hit.timeSec).then((a) => renderer?.setPlaybackAnchor(a));
+        void client
+          .seek(activeDoc.docId, hit.timeSec)
+          .then((a) => renderer?.setPlaybackAnchor(a))
+          .catch(() => {});
       }
       if (idx >= 0) {
         liveMessage = `${i18n.t("wave.clipJump", { idx: idx + 1, total: clips.length })}${formatClipChannelTag(idx)} @ ${formatTimeSec(hit.timeSec, true)}`;
@@ -1008,128 +837,41 @@
   function handleToneChange(
     patch: Partial<{ colormap: ColormapId; floorDb: number; ceilingDb: number; gamma: number }>,
   ): void {
-    if (patch.colormap !== undefined) colormap = patch.colormap;
-    if (patch.floorDb !== undefined) floorDb = patch.floorDb;
-    if (patch.ceilingDb !== undefined) ceilingDb = patch.ceilingDb;
-    if (patch.gamma !== undefined) gamma = patch.gamma;
+    if (patch.colormap !== undefined) prefs.colormap = patch.colormap;
+    if (patch.floorDb !== undefined) prefs.floorDb = patch.floorDb;
+    if (patch.ceilingDb !== undefined) prefs.ceilingDb = patch.ceilingDb;
+    if (patch.gamma !== undefined) prefs.gamma = patch.gamma;
     renderer?.updateParams(patch);
   }
 
   function handleResetAllSettings(): void {
-    const d = DEFAULT_PREFS;
-    colormap = d.colormap;
-    floorDb = d.floorDb;
-    ceilingDb = d.ceilingDb;
-    gamma = d.gamma;
-    freqScale = d.freqScale;
-    showGrid = d.showGrid;
-    showHarmonics = d.showHarmonics;
-    harmonicSnap = d.harmonicSnap;
+    const nextStft = prefs.resetAll({
+      streamIndex: prefs.stft.streamIndex,
+      sampleRate: activeDoc?.sampleRate,
+    });
     pinnedHarmonicHz = null;
     harmonicsBeforePin = null;
     renderer?.clearPinnedHarmonic();
 
-    showOverview = d.showOverview;
-    overviewMode = d.overviewMode;
-    showOverviewClips = d.showOverviewClips;
-    showSlice = d.showSlice;
     const narrow = typeof window !== "undefined" && window.innerWidth < INSPECTOR_AUTO_HIDE_PX;
-    inspectorAutoHidden = narrow && d.showInspector;
-    showInspector = narrow ? false : d.showInspector;
-    collapsedPanels = { ...DEFAULT_COLLAPSED_PANELS };
+    inspectorAutoHidden = narrow && prefs.showInspector;
+    if (narrow) prefs.showInspector = false;
 
-    showEnvelope = d.showEnvelope;
-    showSlicePeak = d.showSlicePeak;
-    showSliceAvg = d.showSliceAvg;
-    showSliceSide = d.showSliceSide;
-    showSliceLeft = d.showSliceLeft;
-    showSliceRight = d.showSliceRight;
-    showSlicePeakPin = d.showSlicePeakPin;
-    slicePeakPinCount = d.slicePeakPinCount;
-    sliceLiveMode = d.sliceLiveMode;
-    sliceViewMode = d.sliceViewMode;
-    nebulaColorMode = d.nebulaColorMode;
-    nebulaDecay = d.nebulaDecay;
-    nebulaShowHalo = d.nebulaShowHalo;
-    sliceTilt = d.sliceTilt;
-
-    volumePct = d.volumePct;
-    volumeUnit = d.volumeUnit;
-    clickAutoPlay = d.clickAutoPlay;
-    bandpassSlopeDb = d.bandpassSlopeDb;
-    meterFollowChannel = d.meterFollowChannel;
-    meterRangeDb = d.meterRangeDb;
-    loopEnabled = d.loopEnabled;
-    followEnabled = d.followEnabled;
-    followMode = d.followMode;
-    followLockRatio = d.followLockRatio;
-    smoothAnimations = d.smoothAnimations;
-
-    preferStereoPan = false;
-    windowSizeCustomized = false;
-    waveletReassigned2d = d.waveletReassigned2d;
-    stftReassigned2d = d.stftReassigned2d;
-    lastStftBase = "multires";
-
-    const nextWindowSize = activeDoc ? defaultStftWindowSize(activeDoc.sampleRate) : 4096;
-    const nextStft: SpectrogramConfig = {
-      streamIndex: stft.streamIndex,
-      channelMode: d.channelMode,
-      transformMode: d.transformMode,
-      windowSize: nextWindowSize,
-      zeroPadFactor: clampZeroPadForWindow(nextWindowSize, d.zeroPadFactor),
-      adaptiveWindow: d.adaptiveWindow,
-      adaptiveBias: d.adaptiveBias,
-      reassigned2d: d.waveletReassigned2d,
-      windowFn: d.windowFn,
-      kaiserBeta: d.kaiserBeta,
-      overlapRatio: d.overlapRatio,
-      waveletQ: d.waveletQ,
-      waveletBinsPerOctave: d.waveletBinsPerOctave,
-      waveletVqtGamma: d.waveletVqtGamma,
-    };
-    stft = nextStft;
-
-    renderer?.updateParams({
-      colormap,
-      floorDb,
-      ceilingDb,
-      gamma,
-      freqScale,
-      showGrid,
-      showHarmonics,
-      harmonicSnap,
-      showEnvelope,
-      showSlicePeak,
-      showSliceAvg,
-      showSliceSide,
-      showSliceLeft,
-      showSliceRight,
-      showSlicePeakPin,
-      slicePeakPinCount,
-      sliceLiveMode,
-      sliceViewMode: isMonoDoc ? "rta" : sliceViewMode,
-      nebulaColorMode,
-      nebulaDecay,
-      nebulaShowHalo,
-      sliceTilt,
-      overviewMode,
-      showOverviewClips,
-      channelMode: nextStft.channelMode,
-      stereoPanMode: false,
-    });
-    renderer?.setLoopEnabled(loopEnabled);
-    renderer?.setSmoothAnimations(smoothAnimations);
+    renderer?.updateParams(prefs.toRendererParams(isMonoDoc));
+    const effectiveMode: SliceViewMode = isMonoDoc ? "rta" : prefs.sliceViewMode;
+    sliceFrozen = renderer?.isSliceFrozen(effectiveMode) ?? false;
+    renderer?.setLoopEnabled(prefs.loopEnabled);
+    renderer?.setSmoothAnimations(prefs.smoothAnimations);
     syncFollowToRenderer();
 
     if (client.isNativeHost && !isDemoMode) {
-      void client.setVolume(volumePct / 100).catch(() => {});
+      void client.setVolume(prefs.volumePct / 100).catch(() => {});
       void client.setChannelMode(nextStft.channelMode).catch(() => {});
       if (activeDoc) {
         const docId = activeDoc.docId;
-        void client.setLoopEnabled(docId, loopEnabled).catch(() => {});
+        void client.setLoopEnabled(docId, prefs.loopEnabled).catch(() => {});
         if (soloBox?.hasFreqBand) {
-          void client.setBandpass(docId, true, soloBox.f0, soloBox.f1, bandpassSlopeDb).catch(() => {});
+          void client.setBandpass(docId, true, soloBox.f0, soloBox.f1, prefs.bandpassSlopeDb).catch(() => {});
           scheduleSelectionAnalyze(soloBox, true);
         }
         window.clearTimeout(configDebounceTimer);
@@ -1149,58 +891,24 @@
   }
 
   function handleStftChange(patch: Partial<SpectrogramConfig>): void {
-    const prevMode = stft.transformMode;
-    const prevIsWavelet = prevMode === "wavelet" || prevMode === "reassigned";
-    if (patch.windowSize !== undefined) {
-      windowSizeCustomized = true;
-    }
-    const merged: SpectrogramConfig = { ...stft, ...patch };
-    const nextIsWavelet = merged.transformMode === "wavelet" || merged.transformMode === "reassigned";
-    if (prevIsWavelet !== nextIsWavelet) {
-      // Restore each transform family's independent 2D reassignment preference
-      if (nextIsWavelet) {
-        merged.reassigned2d = waveletReassigned2d;
-        merged.transformMode = waveletReassigned2d ? "reassigned" : "wavelet";
-      } else {
-        merged.reassigned2d = stftReassigned2d;
-      }
-    } else if (nextIsWavelet) {
-      waveletReassigned2d =
-        patch.reassigned2d !== undefined
-          ? Boolean(patch.reassigned2d)
-          : merged.transformMode === "reassigned";
-      merged.reassigned2d = waveletReassigned2d;
-      merged.transformMode = waveletReassigned2d ? "reassigned" : "wavelet";
-    } else if (patch.reassigned2d !== undefined) {
-      stftReassigned2d = Boolean(patch.reassigned2d);
-    }
-    if (!merged.adaptiveWindow) {
-      merged.zeroPadFactor = clampZeroPadForWindow(merged.windowSize, merged.zeroPadFactor);
-    }
-    stft = merged;
+    const { stft: merged, switchedToLogScale } = prefs.applyStftPatch(patch);
     if (patch.channelMode !== undefined) {
       renderer?.updateParams({
-        channelMode: stft.channelMode,
-        stereoPanMode: stft.channelMode === "stereo_pan",
+        channelMode: merged.channelMode,
+        stereoPanMode: merged.channelMode === "stereo_pan",
       });
       if (client.isNativeHost && !isDemoMode) {
-        void client.setChannelMode(stft.channelMode).catch(() => {});
+        void client.setChannelMode(merged.channelMode).catch(() => {});
       }
     }
-    // Auto-switch from Linear to Log when entering Wavelet / Synchrosqueezed mode
-    if (
-      (patch.transformMode === "wavelet" || patch.transformMode === "reassigned") &&
-      prevMode !== patch.transformMode &&
-      freqScale === "linear"
-    ) {
-      freqScale = "log";
+    if (switchedToLogScale) {
       renderer?.updateParams({ freqScale: "log" });
     }
     if (!activeDoc || isDemoMode) return;
     window.clearTimeout(configDebounceTimer);
     const reqDocId = activeDoc.docId;
     const reqCfgSeq = ++configReqSeq;
-    const reqStft = { ...stft };
+    const reqStft = { ...merged };
     configDebounceTimer = window.setTimeout(() => {
       if (reqCfgSeq !== configReqSeq || activeDoc?.docId !== reqDocId) return;
       void client
@@ -1256,7 +964,7 @@
         },
         onSeekClick: (tSec) => handleSeekAction(tSec),
         onShiftClick: (freqHz) => {
-          if (showHarmonics && freqHz >= 20) {
+          if (prefs.showHarmonics && freqHz >= 20) {
             pinHarmonic(freqHz);
           }
         },
@@ -1274,7 +982,7 @@
                 lastLiveBpMs = nowMs;
                 lastLiveBpF0 = box.f0;
                 lastLiveBpF1 = box.f1;
-                void client.setBandpass(docId, true, box.f0, box.f1, bandpassSlopeDb).catch(() => {});
+                void client.setBandpass(docId, true, box.f0, box.f1, prefs.bandpassSlopeDb).catch(() => {});
               }
             }
             if (playing) {
@@ -1317,87 +1025,62 @@
             if (box.hasFreqBand) {
               lastLiveBpF0 = box.f0;
               lastLiveBpF1 = box.f1;
-              void client.setBandpass(docId, true, box.f0, box.f1, bandpassSlopeDb).catch(() => {});
+              void client.setBandpass(docId, true, box.f0, box.f1, prefs.bandpassSlopeDb).catch(() => {});
             } else {
               lastLiveBpF0 = -1;
               lastLiveBpF1 = -1;
-              void client.setBandpass(docId, false, 20, 20000, bandpassSlopeDb).catch(() => {});
+              void client.setBandpass(docId, false, 20, 20000, prefs.bandpassSlopeDb).catch(() => {});
             }
             if (!isEdit) {
               const seq = ++playbackReqSeq;
-              void client.play(docId, box.t0, [box.t0, box.t1], loopEnabled).then((a) => {
-                if (seq !== playbackReqSeq || activeDoc?.docId !== docId) return;
-                playing = a.playing;
-                renderer?.setPlaybackAnchor(a);
-              });
+              void client
+                .play(docId, box.t0, [box.t0, box.t1], prefs.loopEnabled)
+                .then((a) => {
+                  if (seq !== playbackReqSeq || activeDoc?.docId !== docId) return;
+                  playing = a.playing;
+                  renderer?.setPlaybackAnchor(a);
+                })
+                .catch(() => {});
             } else if (playing) {
               // Editing an active selection while playing: update loop bounds atomically via
               // setSelectionRange so releasing inside the active selection never triggers a
               // re-anchor/filter-reset click, while still jumping to t0 if dragged outside.
               const seq = ++playbackReqSeq;
-              void client.setSelectionRange(docId, box.t0, box.t1).then((a) => {
-                if (seq !== playbackReqSeq || activeDoc?.docId !== docId) return;
-                playing = a.playing;
-                renderer?.setPlaybackAnchor(a);
-              });
+              void client
+                .setSelectionRange(docId, box.t0, box.t1)
+                .then((a) => {
+                  if (seq !== playbackReqSeq || activeDoc?.docId !== docId) return;
+                  playing = a.playing;
+                  renderer?.setPlaybackAnchor(a);
+                })
+                .catch(() => {});
             }
           }
         },
         onContextMenu: (cx, cy, snap) => contextMenu.openAt(cx, cy, snap),
-        onViewportTilesChanged: (docId, gen, lod, minTx, maxTx, rtaLod) => {
-          if (!isDemoMode) client.notifyActiveViewport(docId, gen, lod, minTx, maxTx, rtaLod);
+        onViewportTilesChanged: (docId, gen, lod, minTx, maxTx) => {
+          if (!isDemoMode) client.notifyActiveViewport(docId, gen, lod, minTx, maxTx);
         },
         onPlaybackRtaFrame: (docId, frame) => {
           bottomDock?.pushPlaybackRtaFrame(docId, frame);
         },
         onFollowYield: () => {
-          if (!followEnabled) return;
-          followEnabled = false;
+          if (!prefs.followEnabled) return;
+          prefs.followEnabled = false;
           liveMessage = i18n.t("status.followOff");
         },
       },
     );
-    renderer.updateParams({
-      colormap,
-      floorDb,
-      ceilingDb,
-      gamma,
-      freqScale,
-      showGrid,
-      showHarmonics,
-      harmonicSnap,
-      showEnvelope,
-      showSlicePeak,
-      showSliceAvg,
-      showSliceSide,
-      showSliceLeft,
-      showSliceRight,
-      showSlicePeakPin,
-      slicePeakPinCount,
-      showSliceCorrStrip: true,
-      showSliceSelAvg: true,
-      sliceLiveMode,
-      sliceViewMode: effectiveSliceViewMode,
-      nebulaColorMode,
-      nebulaDecay,
-      nebulaShowHalo,
-      sliceTilt,
-      overviewMode,
-      showOverviewClips,
-      channelMode: stft.channelMode,
-      stereoPanMode: stft.channelMode === "stereo_pan",
-    });
-    renderer.setLoopEnabled(loopEnabled);
-    renderer.setSmoothAnimations(smoothAnimations);
+    renderer.updateParams(prefs.toRendererParams(isMonoDoc));
+    renderer.setLoopEnabled(prefs.loopEnabled);
+    renderer.setSmoothAnimations(prefs.smoothAnimations);
     syncFollowToRenderer();
-    renderer.setOverviewCanvas(showOverview ? (overviewCanvas ?? null) : null);
-    renderer.setRtaFetcher((id, tSec, signal) =>
-      isDemoMode ? Promise.resolve(null) : frameCache.getRtaFrame(id, tSec, false, signal),
-    );
+    renderer.setOverviewCanvas(prefs.showOverview ? (overviewCanvas ?? null) : null);
+    syncRtaFetcher();
 
     if (client.isNativeHost) {
-      void client.setChannelMode(stft.channelMode).catch(() => {});
-      void client.setVolume(volumePct / 100).catch(() => {});
+      void client.setChannelMode(prefs.stft.channelMode).catch(() => {});
+      void client.setVolume(prefs.volumePct / 100).catch(() => {});
       void client
         .getComputeInfo()
         .then((info) => {
@@ -1479,14 +1162,14 @@
       onToggleStereoPan: toggleStereoPan,
       onToggleSliceViewMode: toggleSliceViewMode,
       onToggleWaveStrip: () => {
-        showOverview = !showOverview;
+        prefs.showOverview = !prefs.showOverview;
       },
       onToggleSlice: () => {
-        showSlice = !showSlice;
+        prefs.showSlice = !prefs.showSlice;
       },
       onToggleInspector: () => {
         inspectorAutoHidden = false;
-        showInspector = !showInspector;
+        prefs.showInspector = !prefs.showInspector;
       },
       onPanTime: (fraction) => renderer?.panTimeByFraction(fraction),
       onPanFreq: (fraction) => renderer?.panFreqByFraction(fraction),
@@ -1503,21 +1186,21 @@
     const syncResponsiveInspector = () => {
       const w = window.innerWidth;
       if (w < INSPECTOR_AUTO_HIDE_PX && lastWindowWidth >= INSPECTOR_AUTO_HIDE_PX) {
-        if (showInspector) {
+        if (prefs.showInspector) {
           inspectorAutoHidden = true;
-          showInspector = false;
+          prefs.showInspector = false;
         }
       } else if (w >= INSPECTOR_AUTO_HIDE_PX && lastWindowWidth < INSPECTOR_AUTO_HIDE_PX) {
         if (inspectorAutoHidden) {
           inspectorAutoHidden = false;
-          showInspector = true;
+          prefs.showInspector = true;
         }
       }
       lastWindowWidth = w;
     };
-    if (window.innerWidth < INSPECTOR_AUTO_HIDE_PX && showInspector) {
+    if (window.innerWidth < INSPECTOR_AUTO_HIDE_PX && prefs.showInspector) {
       inspectorAutoHidden = true;
-      showInspector = false;
+      prefs.showInspector = false;
     }
 
     let pointerActiveSelect: HTMLSelectElement | null = null;
@@ -1569,10 +1252,12 @@
       window.removeEventListener("change", onWindowChange, true);
       window.removeEventListener("resize", syncResponsiveInspector);
       ro.disconnect();
+      window.clearTimeout(configDebounceTimer);
       window.clearTimeout(selectionAnalyzeTimer);
       frameCache.clear();
       renderer?.destroy();
       renderer = null;
+      client.destroy?.();
     };
   });
 </script>
@@ -1581,19 +1266,19 @@
   <Toolbar
     doc={activeDoc}
     {playing}
-    {loopEnabled}
-    {followEnabled}
-    {followMode}
-    {freqScale}
-    stereoPanMode={stft.channelMode === "stereo_pan"}
-    {showHarmonics}
-    {harmonicSnap}
+    loopEnabled={prefs.loopEnabled}
+    followEnabled={prefs.followEnabled}
+    followMode={prefs.followMode}
+    freqScale={prefs.freqScale}
+    stereoPanMode={prefs.stft.channelMode === "stereo_pan"}
+    showHarmonics={prefs.showHarmonics}
+    harmonicSnap={prefs.harmonicSnap}
     harmonicPinned={pinnedHarmonicHz !== null}
-    {showGrid}
-    showWaveStrip={showOverview}
-    {showSlice}
-    {showInspector}
-    {smoothAnimations}
+    showGrid={prefs.showGrid}
+    showWaveStrip={prefs.showOverview}
+    showSlice={prefs.showSlice}
+    showInspector={prefs.showInspector}
+    smoothAnimations={prefs.smoothAnimations}
     {computeBackend}
     onOpen={triggerOpenDialog}
     onExport={handleExportPng}
@@ -1610,18 +1295,18 @@
     onToggleHarmonicSnap={toggleHarmonicSnap}
     onToggleGrid={toggleGrid}
     onToggleWaveStrip={() => {
-      showOverview = !showOverview;
+      prefs.showOverview = !prefs.showOverview;
     }}
     onToggleSlice={() => {
-      showSlice = !showSlice;
+      prefs.showSlice = !prefs.showSlice;
     }}
     onToggleInspector={() => {
       inspectorAutoHidden = false;
-      showInspector = !showInspector;
+      prefs.showInspector = !prefs.showInspector;
     }}
     onToggleSmoothAnimations={() => {
-      smoothAnimations = !smoothAnimations;
-      renderer?.setSmoothAnimations(smoothAnimations);
+      prefs.smoothAnimations = !prefs.smoothAnimations;
+      renderer?.setSmoothAnimations(prefs.smoothAnimations);
     }}
     onResetAllSettings={handleResetAllSettings}
     onSelectLocale={() => {
@@ -1631,11 +1316,11 @@
 
   <div class="flex min-h-0 min-w-0">
     <main class="flex flex-col flex-1 min-w-0 min-h-0">
-      {#if showOverview}
+      {#if prefs.showOverview}
         <OverviewDock
           hasDoc={Boolean(activeDoc)}
-          {overviewMode}
-          {showSlice}
+          overviewMode={prefs.overviewMode}
+          showSlice={prefs.showSlice}
           clippedCount={clippedTimes.length}
           {clipIdx}
           bind:canvasEl={overviewCanvas}
@@ -1685,7 +1370,7 @@
         </div>
 
         <SlicePane
-          visible={showSlice}
+          visible={prefs.showSlice}
           bind:paneEl={slicePaneEl}
           bind:canvasEl={sliceCanvas}
           onContextMenu={(cx, cy) => sliceContextMenu.openAt(cx, cy)}
@@ -1708,22 +1393,22 @@
         hasDoc={Boolean(activeDoc)}
         docId={activeDoc && !isDemoMode ? activeDoc.docId : null}
         channels={activeDoc?.channels ?? 2}
-        channelMode={stft.channelMode}
-        followChannel={meterFollowChannel}
-        rangeDb={meterRangeDb}
+        channelMode={prefs.stft.channelMode}
+        followChannel={prefs.meterFollowChannel}
+        rangeDb={prefs.meterRangeDb}
         {playing}
-        {showSlice}
+        showSlice={prefs.showSlice}
         sliceViewMode={effectiveSliceViewMode}
-        {sliceTilt}
-        {nebulaColorMode}
+        sliceTilt={prefs.sliceTilt}
+        nebulaColorMode={prefs.nebulaColorMode}
         {sliceFrozen}
         getSampleTime={() => renderer?.getPlayheadTime() ?? 0}
-        fetchRta={(id, t, sig) => frameCache.getRtaFrame(id, t, !showSlice, sig)}
+        fetchRta={(id, t, sig) => frameCache.getRtaFrame(id, t, !prefs.showSlice, sig)}
         onToggleFollowChannel={() => {
-          meterFollowChannel = !meterFollowChannel;
+          prefs.meterFollowChannel = !prefs.meterFollowChannel;
         }}
         onSetRangeDb={(r) => {
-          meterRangeDb = r;
+          prefs.meterRangeDb = r;
         }}
         onToggleSliceViewMode={toggleSliceViewMode}
         onCycleSliceTilt={cycleSliceTilt}
@@ -1733,7 +1418,7 @@
       />
     </main>
 
-    {#if showInspector}
+    {#if prefs.showInspector}
       <Inspector
         doc={activeDoc}
         hasDoc={Boolean(activeDoc)}
@@ -1741,24 +1426,25 @@
         sampleRate={activeDoc?.sampleRate ?? 48000}
         activeWindowSize={activeLodWindowSize}
         {playing}
-        {colormap}
-        {floorDb}
-        {ceilingDb}
-        {gamma}
-        {stft}
+        colormap={prefs.colormap}
+        floorDb={prefs.floorDb}
+        ceilingDb={prefs.ceilingDb}
+        gamma={prefs.gamma}
+        stft={prefs.stft}
+        lastStftBase={prefs.lastStftBase}
         {metrics}
         {selectionMetrics}
         {selectionAnalyzing}
         {decodeProgress}
         {clipIdx}
-        {showOverviewClips}
-        {collapsedPanels}
-        {volumePct}
-        {volumeUnit}
-        {clickAutoPlay}
-        {followMode}
-        {followLockRatio}
-        {bandpassSlopeDb}
+        showOverviewClips={prefs.showOverviewClips}
+        collapsedPanels={prefs.collapsedPanels}
+        volumePct={prefs.volumePct}
+        volumeUnit={prefs.volumeUnit}
+        clickAutoPlay={prefs.clickAutoPlay}
+        followMode={prefs.followMode}
+        followLockRatio={prefs.followLockRatio}
+        bandpassSlopeDb={prefs.bandpassSlopeDb}
         {soloBox}
         getSampleTime={() => renderer?.getActiveSampleTime() ?? 0}
         fetchScope={(id, t, sig, bp) => frameCache.getScopeFrame(id, t, sig, bp)}
@@ -1767,23 +1453,23 @@
         onStftChange={handleStftChange}
         onSelectChannelMonitor={selectChannelMonitor}
         onToggleOverviewClips={toggleOverviewClips}
-        onTogglePanelCollapse={togglePanelCollapse}
+        onTogglePanelCollapse={(id) => prefs.togglePanelCollapse(id)}
         onJumpClip={jumpClip}
         onVolumeChange={(pct) => {
-          volumePct = pct;
-          if (client.isNativeHost) void client.setVolume(pct / 100);
+          prefs.volumePct = pct;
+          if (client.isNativeHost) void client.setVolume(pct / 100).catch(() => {});
         }}
         onTrimVolume={(pct) => {
-          volumePct = pct;
-          if (client.isNativeHost) void client.setVolume(pct / 100);
+          prefs.volumePct = pct;
+          if (client.isNativeHost) void client.setVolume(pct / 100).catch(() => {});
           const db = pct > 0 ? (20 * Math.log10(pct / 100)).toFixed(1) : "-∞";
           liveMessage = i18n.t("status.floatTrimApplied", { pct, db });
         }}
         onToggleVolumeUnit={() => {
-          volumeUnit = volumeUnit === "pct" ? "db" : "pct";
+          prefs.volumeUnit = prefs.volumeUnit === "pct" ? "db" : "pct";
         }}
         onToggleClickAutoPlay={() => {
-          clickAutoPlay = !clickAutoPlay;
+          prefs.clickAutoPlay = !prefs.clickAutoPlay;
         }}
         onSetFollowMode={setFollowMode}
         onSetFollowLockRatio={setFollowLockRatio}
@@ -1795,35 +1481,30 @@
 
   <SliceContextMenu
     bind:this={sliceContextMenu}
-    isStereo={(activeDoc?.channels ?? 0) >= 2}
-    hasSide={Boolean(metrics?.sideSpectrumDb && metrics.sideSpectrumDb.length > 1)}
-    hasLR={Boolean(
-      metrics?.leftSpectrumDb &&
-      metrics.leftSpectrumDb.length > 1 &&
-      metrics?.rightSpectrumDb &&
-      metrics.rightSpectrumDb.length > 1,
-    )}
+    isStereo={isStereoDoc}
+    hasSide={hasSideSpectrum}
+    hasLR={hasLrSpectrum}
     viewMode={effectiveSliceViewMode}
-    liveMode={sliceLiveMode}
-    {showEnvelope}
-    showPeak={showSlicePeak}
-    showAvg={showSliceAvg}
-    showSide={showSliceSide}
-    showLeft={showSliceLeft}
-    showRight={showSliceRight}
-    showPeakPin={showSlicePeakPin}
-    peakPinCount={slicePeakPinCount}
-    {nebulaColorMode}
-    {nebulaDecay}
-    {nebulaShowHalo}
+    liveMode={prefs.sliceLiveMode}
+    showEnvelope={prefs.showEnvelope}
+    showPeak={prefs.showSlicePeak}
+    showAvg={prefs.showSliceAvg}
+    showSide={prefs.showSliceSide}
+    showLeft={prefs.showSliceLeft}
+    showRight={prefs.showSliceRight}
+    showPeakPin={prefs.showSlicePeakPin}
+    peakPinCount={prefs.slicePeakPinCount}
+    nebulaColorMode={prefs.nebulaColorMode}
+    nebulaDecay={prefs.nebulaDecay}
+    nebulaShowHalo={prefs.nebulaShowHalo}
     onSetViewMode={setSliceViewMode}
     onSetLiveMode={setSliceLiveMode}
     onToggleEnvelope={toggleSliceEnvelope}
-    onTogglePeak={toggleSlicePeak}
-    onToggleAvg={toggleSliceAvg}
-    onToggleSide={toggleSliceSide}
-    onToggleLeft={toggleSliceLeft}
-    onToggleRight={toggleSliceRight}
+    onTogglePeak={() => toggleSliceCurve("showSlicePeak")}
+    onToggleAvg={() => toggleSliceCurve("showSliceAvg")}
+    onToggleSide={() => toggleSliceCurve("showSliceSide")}
+    onToggleLeft={() => toggleSliceCurve("showSliceLeft")}
+    onToggleRight={() => toggleSliceCurve("showSliceRight")}
     onTogglePeakPin={toggleSlicePeakPin}
     onSetPeakPinCount={setSlicePeakPinCount}
     onSetNebulaColorMode={setNebulaColorMode}

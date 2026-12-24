@@ -66,7 +66,6 @@ struct ComputePipe {
     VkDescriptorSetLayout dsl = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkPipeline pipe = VK_NULL_HANDLE;
-    uint32_t num_bindings = 0;
 };
 
 struct MelRowSpanGpu {
@@ -210,6 +209,7 @@ public:
     [[nodiscard]] static bool is_enabled() noexcept;
 
     [[nodiscard]] std::mutex& submit_mutex() noexcept { return submit_mutex_; }
+    [[nodiscard]] uint32_t max_compute_work_group_count_x() const noexcept { return max_compute_work_group_count_x_; }
 
     void ensure_device_buf(GpuBuf& b, VkDeviceSize sz);
     void ensure_staging_in(VkDeviceSize sz);
@@ -302,19 +302,19 @@ private:
     VkPipelineCache pipe_cache_ = VK_NULL_HANDLE;
     VkFence fence_ = VK_NULL_HANDLE;
     VkPhysicalDeviceMemoryProperties mem_props_{};
-    VkPhysicalDeviceProperties dev_props_{};
+    uint32_t max_compute_work_group_count_x_ = 65535u;
     bool glslang_inited_ = false;
 
     std::mutex submit_mutex_;
     std::mutex pcm_upload_mutex_;
     std::vector<ResidentPcmEntry> resident_pcm_lru_;
-    VkDeviceSize resident_pcm_budget_bytes_ = kMaxResidentGpuPcmBudgetBytes;
     VkDeviceSize resident_pcm_used_bytes_ = 0;
     uint64_t resident_pcm_clock_ = 0;
     uint64_t fft_lru_clock_ = 0;
     std::unordered_map<PlanKey, std::unique_ptr<CachedFftPlan, CachedFftPlanDeleter>, PlanKeyHash> fft_plans_;
 };
 
+[[nodiscard]] bool is_context_initialized() noexcept;
 [[nodiscard]] VulkanContext& get_context();
 
 // STFT / MultiRes compute entry points (implemented in vulkan_stft.cpp)

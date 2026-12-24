@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
 #include <deque>
 #include <limits>
@@ -49,21 +50,13 @@ struct TileCacheKeyHash {
     }
 };
 
-struct CachedTilePayload {
-    TileHeader header{};
-    std::vector<uint16_t> quantized_db;
-    std::vector<uint8_t> stereo_pan;
-
-    [[nodiscard]] size_t memory_bytes() const noexcept {
-        return sizeof(TileHeader) + quantized_db.size() * sizeof(uint16_t) + stereo_pan.size();
-    }
-};
-
 class TileLruCache {
 public:
+    using WireBytesPtr = std::shared_ptr<const std::vector<uint8_t>>;
+
     explicit TileLruCache(size_t max_bytes) : max_bytes_(max_bytes) {}
 
-    std::shared_ptr<const CachedTilePayload> get(const TileCacheKey& key) {
+    WireBytesPtr get(const TileCacheKey& key) {
         std::lock_guard<std::mutex> lock(mutex_);
         auto it = map_.find(key);
         if (it == map_.end()) return nullptr;
@@ -71,21 +64,22 @@ public:
         return it->second->second;
     }
 
-    void put(const TileCacheKey& key, std::shared_ptr<CachedTilePayload> payload) {
+    void put(const TileCacheKey& key, WireBytesPtr wire_bytes) {
+        if (!wire_bytes) return;
         std::lock_guard<std::mutex> lock(mutex_);
-        const size_t bytes = payload->memory_bytes();
+        const size_t bytes = wire_bytes->size();
         auto it = map_.find(key);
         if (it != map_.end()) {
-            current_bytes_ -= it->second->second->memory_bytes();
+            current_bytes_ -= it->second->second->size();
             list_.erase(it->second);
             map_.erase(it);
         }
-        list_.emplace_front(key, std::move(payload));
+        list_.emplace_front(key, std::move(wire_bytes));
         map_[key] = list_.begin();
         current_bytes_ += bytes;
         while (current_bytes_ > max_bytes_ && list_.size() > 1) {
             auto& back = list_.back();
-            current_bytes_ -= back.second->memory_bytes();
+            current_bytes_ -= back.second->size();
             map_.erase(back.first);
             list_.pop_back();
         }
@@ -96,7 +90,7 @@ public:
         max_bytes_ = std::max<size_t>(max_bytes, 32ULL * 1024 * 1024);
         while (current_bytes_ > max_bytes_ && list_.size() > 1) {
             auto& back = list_.back();
-            current_bytes_ -= back.second->memory_bytes();
+            current_bytes_ -= back.second->size();
             map_.erase(back.first);
             list_.pop_back();
         }
@@ -106,7 +100,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         for (auto it = list_.begin(); it != list_.end();) {
             if (it->first.doc_id == doc_id) {
-                current_bytes_ -= it->second->memory_bytes();
+                current_bytes_ -= it->second->size();
                 map_.erase(it->first);
                 it = list_.erase(it);
             } else {
@@ -119,7 +113,7 @@ private:
     size_t max_bytes_;
     size_t current_bytes_ = 0;
     std::mutex mutex_;
-    using ListType = std::list<std::pair<TileCacheKey, std::shared_ptr<CachedTilePayload>>>;
+    using ListType = std::list<std::pair<TileCacheKey, WireBytesPtr>>;
     ListType list_;
     std::unordered_map<TileCacheKey, ListType::iterator, TileCacheKeyHash> map_;
 };
@@ -201,12 +195,10 @@ struct DocumentState {
     uint64_t config_hash = 0;
     std::vector<LodInfo> lod_levels;
     std::atomic<uint32_t> active_generation{1};
-    std::atomic<uint32_t> min_valid_generation{1};
     std::atomic<uint32_t> view_generation{0};
     std::atomic<int32_t> view_lod{-1};
     std::atomic<uint32_t> view_min_tx{0};
     std::atomic<uint32_t> view_max_tx{std::numeric_limits<uint32_t>::max()};
-    std::atomic<int32_t> view_rta_lod{-1};
     std::atomic<bool> closed{false};
     std::thread metrics_thread;
     SelectionFullBandCache selection_cache;
@@ -233,7 +225,8 @@ struct Engine::Impl {
     std::unordered_map<std::string, std::shared_ptr<DocumentState>> docs;
     std::atomic<uint64_t> next_doc_num{1};
     std::atomic<uint32_t> next_generation{1};
-    std::once_flag prewarm_once;
+    std::mutex prewarm_mutex;
+    bool prewarm_started = false;
     std::thread gpu_prewarm_thread;
     std::atomic<bool> shutting_down{false};
     // Declared LAST so C++ reverse-order destruction always stops & joins tile workers
@@ -266,13 +259,21 @@ struct Engine::Impl {
         // 2. Stop and join all tile worker threads BEFORE any member state is destroyed.
         tile_pool.shutdown();
 
-        // 3. Join async Vulkan prewarm and background metrics threads.
-        if (gpu_prewarm_thread.joinable()) {
-            gpu_prewarm_thread.join();
+        // 3. Join async Vulkan prewarm and background metrics threads, and release GPU PCM caches.
+        std::thread prewarm_to_join;
+        {
+            std::lock_guard<std::mutex> lock(prewarm_mutex);
+            prewarm_to_join = std::move(gpu_prewarm_thread);
+        }
+        if (prewarm_to_join.joinable()) {
+            prewarm_to_join.join();
         }
         for (auto& doc : to_close) {
             if (doc->metrics_thread.joinable()) {
                 doc->metrics_thread.join();
+            }
+            if (doc->decoder) {
+                dsp::vk::invalidate_pcm_cache(doc->decoder->instance_id());
             }
         }
     }
@@ -297,8 +298,7 @@ struct Engine::Impl {
             return {TileStatus::NotFound, {}};
         }
 
-        if (generation_id < doc->min_valid_generation.load(std::memory_order_acquire) ||
-            generation_id != doc->active_generation.load(std::memory_order_acquire)) {
+        if (generation_id != doc->active_generation.load(std::memory_order_acquire)) {
             return {TileStatus::StaleGeneration, {}};
         }
 
@@ -317,11 +317,13 @@ struct Engine::Impl {
 
         const TileCacheKey key{doc_id, cfg_hash, lod, tile_x};
         if (auto cached = tile_cache.get(key)) {
-            TileHeader hdr = cached->header;
-            hdr.generation_id = generation_id;
-            auto bytes = cached->stereo_pan.empty()
-                ? serialize_tile(hdr, cached->quantized_db)
-                : serialize_stereo_tile(hdr, cached->quantized_db, cached->stereo_pan);
+            std::vector<uint8_t> bytes = *cached;
+            if (bytes.size() >= 8u) {
+                bytes[4] = static_cast<uint8_t>(generation_id & 0xFFu);
+                bytes[5] = static_cast<uint8_t>((generation_id >> 8) & 0xFFu);
+                bytes[6] = static_cast<uint8_t>((generation_id >> 16) & 0xFFu);
+                bytes[7] = static_cast<uint8_t>((generation_id >> 24) & 0xFFu);
+            }
             return {TileStatus::Ok, std::move(bytes)};
         }
 
@@ -330,8 +332,6 @@ struct Engine::Impl {
             if (doc->view_generation.load(std::memory_order_acquire) != generation_id) return false;
             const int32_t cur_lod = doc->view_lod.load(std::memory_order_relaxed);
             if (cur_lod < 0) return false;
-            const int32_t rta_lod = doc->view_rta_lod.load(std::memory_order_relaxed);
-            if (rta_lod >= 0 && static_cast<uint32_t>(rta_lod) == lod) return false;
             if (static_cast<uint32_t>(cur_lod) != lod) return true;
             const uint32_t lo = doc->view_min_tx.load(std::memory_order_relaxed);
             const uint32_t hi = doc->view_max_tx.load(std::memory_order_relaxed);
@@ -345,7 +345,6 @@ struct Engine::Impl {
         auto is_cancelled = [&doc, generation_id, &is_tile_obsolete]() noexcept -> bool {
             return doc->closed.load(std::memory_order_acquire) ||
                    generation_id != doc->active_generation.load(std::memory_order_acquire) ||
-                   generation_id < doc->min_valid_generation.load(std::memory_order_acquire) ||
                    is_tile_obsolete();
         };
 
@@ -354,15 +353,10 @@ struct Engine::Impl {
             return {is_cancelled() ? TileStatus::Cancelled : TileStatus::NotFound, {}};
         }
 
-        auto payload = std::make_shared<CachedTilePayload>();
-        payload->header = rendered->header;
-        payload->quantized_db = std::move(rendered->quantized_db);
-        payload->stereo_pan = std::move(rendered->stereo_pan);
-
-        auto serialized = payload->stereo_pan.empty()
-            ? serialize_tile(payload->header, payload->quantized_db)
-            : serialize_stereo_tile(payload->header, payload->quantized_db, payload->stereo_pan);
-        tile_cache.put(key, std::move(payload));
+        auto serialized = rendered->stereo_pan.empty()
+            ? serialize_tile(rendered->header, rendered->quantized_db)
+            : serialize_stereo_tile(rendered->header, rendered->quantized_db, rendered->stereo_pan);
+        tile_cache.put(key, std::make_shared<const std::vector<uint8_t>>(serialized));
         return {TileStatus::Ok, std::move(serialized)};
     }
 };
@@ -373,13 +367,16 @@ Engine::Engine(size_t pcm_cache_bytes, size_t tile_cache_bytes)
 Engine::~Engine() {
     // Drain & join all background threads BEFORE std::unique_ptr<Impl>::~unique_ptr()
     // resets impl_ to nullptr (libc++ nulls the stored pointer prior to invoking delete).
-    shutdown();
+    if (impl_) {
+        impl_->shutdown();
+    }
 }
 
 void Engine::shutdown() {
     if (impl_) {
         impl_->shutdown();
     }
+    dsp::vk::shutdown();
 }
 
 void Engine::set_callbacks(EngineCallbacks callbacks) {
@@ -429,7 +426,6 @@ std::optional<AudioDocumentMeta> Engine::open_document(
 
     const uint32_t init_gen = impl_->next_generation.fetch_add(1, std::memory_order_relaxed);
     doc->active_generation.store(init_gen, std::memory_order_release);
-    doc->min_valid_generation.store(init_gen, std::memory_order_release);
 
     AudioDocumentMeta meta = decoder->meta();
     meta.doc_id = doc->doc_id;
@@ -438,33 +434,36 @@ std::optional<AudioDocumentMeta> Engine::open_document(
 
     {
         std::lock_guard<std::mutex> lock(impl_->docs_mutex);
+        if (impl_->shutting_down.load(std::memory_order_acquire)) {
+            if (error_out) *error_out = "Engine is shutting down";
+            return std::nullopt;
+        }
         impl_->docs[doc->doc_id] = doc;
-    }
+        if (compute_metrics_bg) {
+            Impl* impl = impl_.get();
+            doc->metrics_thread = std::thread([impl, doc]() {
+                auto progress_fn = [impl, id = doc->doc_id](double ratio) {
+                    if (impl->shutting_down.load(std::memory_order_acquire)) return;
+                    std::function<void(const std::string&, double)> cb;
+                    {
+                        std::lock_guard<std::mutex> cb_lock(impl->cb_mutex);
+                        cb = impl->callbacks.on_progress;
+                    }
+                    if (cb) cb(id, ratio);
+                };
 
-    if (compute_metrics_bg) {
-        Impl* impl = impl_.get();
-        doc->metrics_thread = std::thread([impl, doc]() {
-            auto progress_fn = [impl, id = doc->doc_id](double ratio) {
-                if (impl->shutting_down.load(std::memory_order_acquire)) return;
-                std::function<void(const std::string&, double)> cb;
-                {
-                    std::lock_guard<std::mutex> lock(impl->cb_mutex);
-                    cb = impl->callbacks.on_progress;
+                auto metrics = compute_audio_metrics(*doc->decoder, doc->doc_id, doc->closed, progress_fn);
+                if (metrics.has_value() && !doc->closed.load(std::memory_order_acquire) &&
+                    !impl->shutting_down.load(std::memory_order_acquire)) {
+                    std::function<void(const AudioMetrics&)> cb;
+                    {
+                        std::lock_guard<std::mutex> cb_lock(impl->cb_mutex);
+                        cb = impl->callbacks.on_metrics;
+                    }
+                    if (cb) cb(*metrics);
                 }
-                if (cb) cb(id, ratio);
-            };
-
-            auto metrics = compute_audio_metrics(*doc->decoder, doc->doc_id, doc->closed, progress_fn);
-            if (metrics.has_value() && !doc->closed.load(std::memory_order_acquire) &&
-                !impl->shutting_down.load(std::memory_order_acquire)) {
-                std::function<void(const AudioMetrics&)> cb;
-                {
-                    std::lock_guard<std::mutex> lock(impl->cb_mutex);
-                    cb = impl->callbacks.on_metrics;
-                }
-                if (cb) cb(*metrics);
-            }
-        });
+            });
+        }
     }
 
     return meta;
@@ -484,9 +483,16 @@ std::optional<ConfigureResult> Engine::configure(
 
     std::lock_guard<std::mutex> lock(doc->state_mutex);
     if (cfg.stream_index != doc->config.stream_index) {
+        impl_->playback.stop_if_document(doc_id);
+        {
+            std::lock_guard<std::mutex> sc_lock(doc->selection_cache.mutex);
+            doc->selection_cache.valid = false;
+            doc->selection_cache.parseval_bins.clear();
+        }
         if (!doc->decoder->select_stream(cfg.stream_index, error_out)) {
             return std::nullopt;
         }
+        dsp::vk::invalidate_pcm_cache(doc->decoder->instance_id());
     }
 
     const uint32_t new_gen = impl_->next_generation.fetch_add(1, std::memory_order_relaxed);
@@ -494,11 +500,8 @@ std::optional<ConfigureResult> Engine::configure(
     doc->config_hash = hash_spectrogram_config(cfg);
     doc->lod_levels = dsp::build_lod_pyramid(doc->decoder->total_samples(), doc->decoder->sample_rate(), cfg);
     doc->active_generation.store(new_gen, std::memory_order_release);
-    doc->min_valid_generation.store(new_gen, std::memory_order_release);
     doc->view_generation.store(0u, std::memory_order_release);
     doc->view_lod.store(-1, std::memory_order_release);
-    doc->view_rta_lod.store(-1, std::memory_order_release);
-    impl_->playback.set_channel_mode(cfg.channel_mode);
 
     ConfigureResult res{};
     res.generation_id = new_gen;
@@ -506,24 +509,12 @@ std::optional<ConfigureResult> Engine::configure(
     return res;
 }
 
-uint32_t Engine::cancel_before(const std::string& doc_id, uint32_t before_generation_id) {
-    auto doc = impl_->find_doc(doc_id);
-    if (!doc) return 0;
-
-    uint32_t prev = doc->min_valid_generation.load(std::memory_order_acquire);
-    while (prev < before_generation_id &&
-           !doc->min_valid_generation.compare_exchange_weak(prev, before_generation_id, std::memory_order_acq_rel)) {
-    }
-    return before_generation_id > prev ? (before_generation_id - prev) : 0u;
-}
-
 void Engine::set_active_viewport(
     const std::string& doc_id,
     uint32_t generation_id,
     int32_t lod,
     uint32_t min_tx,
-    uint32_t max_tx,
-    int32_t rta_lod) {
+    uint32_t max_tx) {
     auto doc = impl_->find_doc(doc_id);
     if (!doc || doc->closed.load(std::memory_order_acquire)) return;
     if (generation_id != doc->active_generation.load(std::memory_order_acquire)) return;
@@ -531,7 +522,6 @@ void Engine::set_active_viewport(
     doc->view_lod.store(lod, std::memory_order_relaxed);
     doc->view_min_tx.store(min_tx, std::memory_order_relaxed);
     doc->view_max_tx.store(max_tx, std::memory_order_relaxed);
-    doc->view_rta_lod.store(rta_lod, std::memory_order_relaxed);
     doc->view_generation.store(generation_id, std::memory_order_release);
 }
 
@@ -616,6 +606,7 @@ std::vector<uint8_t> Engine::sample_stereo_scope(
     double bp_low_hz,
     double bp_high_hz,
     uint32_t bp_slope_db) {
+    if (!std::isfinite(time_sec)) return {};
     auto doc = impl_->find_doc(doc_id);
     if (!doc || doc->closed.load(std::memory_order_acquire)) return {};
 
@@ -624,10 +615,12 @@ std::vector<uint8_t> Engine::sample_stereo_scope(
     // Keep every sample in a 25 ms window, including high-sample-rate sources.
     // The hard cap bounds payloads to 128 KiB for unusually high sample rates.
     const uint32_t window_frames = std::clamp(sr / 40u, 64u, 16384u);
-    const int64_t center = static_cast<int64_t>(std::llround(std::max(0.0, time_sec) * static_cast<double>(sr)));
+    const double safe_time = std::clamp(time_sec, 0.0, 1.0e9);
+    const int64_t center = static_cast<int64_t>(std::llround(safe_time * static_cast<double>(sr)));
     const int64_t start = std::max<int64_t>(0, center - static_cast<int64_t>(window_frames / 2u));
 
-    const bool use_bp = (bp_high_hz > 1.0 && bp_high_hz > bp_low_hz + 1.0);
+    const bool use_bp = std::isfinite(bp_low_hz) && std::isfinite(bp_high_hz) &&
+                        (bp_high_hz > 1.0 && bp_high_hz > bp_low_hz + 1.0);
     std::vector<float> interleaved;
     size_t read = 0;
 
@@ -704,6 +697,7 @@ std::vector<uint8_t> Engine::sample_stereo_rta(
     const std::string& doc_id,
     double time_sec,
     bool meter_only) {
+    if (!std::isfinite(time_sec)) return {};
     auto doc = impl_->find_doc(doc_id);
     if (!doc || doc->closed.load(std::memory_order_acquire)) return {};
 
@@ -713,7 +707,8 @@ std::vector<uint8_t> Engine::sample_stereo_rta(
     const uint32_t rta_window = (sr > 96000u) ? 8192u : 4096u;
     const uint32_t read_frames = meter_only ? meter_frames : std::max(rta_window, meter_frames);
 
-    const int64_t center = static_cast<int64_t>(std::llround(std::max(0.0, time_sec) * static_cast<double>(sr)));
+    const double safe_time = std::clamp(time_sec, 0.0, 1.0e9);
+    const int64_t center = static_cast<int64_t>(std::llround(safe_time * static_cast<double>(sr)));
     const int64_t raw_start = center - static_cast<int64_t>(read_frames / 2u);
     const size_t lead_pad = (raw_start < 0) ? static_cast<size_t>(-raw_start) : 0u;
     const int64_t fetch_start = std::max<int64_t>(0, raw_start);
@@ -866,21 +861,22 @@ ComputeBackendInfo Engine::compute_backend_info() const {
 }
 
 void Engine::prewarm_compute_backend() {
-    if (impl_->shutting_down.load(std::memory_order_acquire)) return;
-    std::call_once(impl_->prewarm_once, [this]() {
-        impl_->gpu_prewarm_thread = std::thread([this]() {
-            dsp::prewarm_cpu_plans();
-            dsp::vk::prewarm();
-            if (impl_->shutting_down.load(std::memory_order_acquire)) return;
-            // Hardware Vulkan GPUs recompute 512-col tiles in a few ms, so tighten the C++
-            // tile cache budget to save ~640–768 MB RAM while keeping 1 GB on CPU-only systems.
-            const auto info = dsp::compute_backend_info();
-            if (info.kind == ComputeBackendKind::VulkanDiscrete) {
-                impl_->tile_cache.set_max_bytes(256ULL * 1024 * 1024);
-            } else if (info.kind == ComputeBackendKind::VulkanIntegrated) {
-                impl_->tile_cache.set_max_bytes(384ULL * 1024 * 1024);
-            }
-        });
+    std::lock_guard<std::mutex> lock(impl_->prewarm_mutex);
+    if (impl_->prewarm_started || impl_->shutting_down.load(std::memory_order_acquire)) return;
+    impl_->prewarm_started = true;
+    Impl* impl = impl_.get();
+    impl_->gpu_prewarm_thread = std::thread([impl]() {
+        dsp::prewarm_cpu_plans();
+        dsp::vk::prewarm();
+        if (impl->shutting_down.load(std::memory_order_acquire)) return;
+        // Hardware Vulkan GPUs recompute 512-col tiles in a few ms, so tighten the C++
+        // tile cache budget to save ~640–768 MB RAM while keeping 1 GB on CPU-only systems.
+        const auto info = dsp::compute_backend_info();
+        if (info.kind == ComputeBackendKind::VulkanDiscrete) {
+            impl->tile_cache.set_max_bytes(256ULL * 1024 * 1024);
+        } else if (info.kind == ComputeBackendKind::VulkanIntegrated) {
+            impl->tile_cache.set_max_bytes(384ULL * 1024 * 1024);
+        }
     });
 }
 

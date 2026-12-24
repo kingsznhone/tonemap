@@ -32,6 +32,7 @@
     ceilingDb: number;
     gamma: number;
     stft: SpectrogramConfig;
+    lastStftBase: "stft" | "multires";
     metrics: AudioMetrics | null;
     selectionMetrics: SelectionMetrics | null;
     selectionAnalyzing: boolean;
@@ -84,6 +85,7 @@
     ceilingDb,
     gamma,
     stft,
+    lastStftBase,
     metrics,
     selectionMetrics,
     selectionAnalyzing,
@@ -207,6 +209,7 @@
 
   <StftConfigCard
     {stft}
+    {lastStftBase}
     {sampleRate}
     {activeWindowSize}
     collapsed={collapsedPanels.engine}

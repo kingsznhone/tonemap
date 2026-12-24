@@ -3,25 +3,24 @@ import type { DragVisualState } from "./overlay_layer";
 import type { SelectionBox } from "./spectrogram_renderer";
 import type { Viewport } from "./viewport";
 
-export type ViewportChangeKind =
-  "pan_both" | "pan_time" | "zoom_time" | "zoom_time_locked" | "box_zoom" | "freq_only";
+export type ViewportChangeKind = "pan_both" | "pan_time" | "freq_only";
 
 interface InputHost {
   hasDocument(): boolean;
   getPlotRect(): PlotRect;
   getViewport(): Viewport;
   getActiveSelection(): SelectionBox | null;
-  getTimeZoomAnchorSec?(): number | null;
-  onCancelViewportAnim?(axis: "time" | "freq" | "both"): void;
+  getTimeZoomAnchorSec(): number | null;
+  onCancelViewportAnim(axis: "time" | "freq" | "both"): void;
   onViewportChanged(kind?: ViewportChangeKind): void;
-  onSmoothPanTime?(deltaSec: number): void;
-  onSmoothZoomTime?(factor: number, anchorSec: number, lockPlayhead: boolean): void;
-  onSmoothZoomFreq?(factor: number, anchorHz: number): void;
-  onSmoothBoxZoom?(t0: number, t1: number, fLo: number, fHi: number): void;
+  onSmoothPanTime(deltaSec: number): void;
+  onSmoothZoomTime(factor: number, anchorSec: number, lockPlayhead: boolean): void;
+  onSmoothZoomFreq(factor: number, anchorHz: number): void;
+  onSmoothBoxZoom(t0: number, t1: number, fLo: number, fHi: number): void;
   onPointerHover(plotX: number, plotY: number): void;
   onPointerLeave(): void;
   onSeekClick(timeSec: number): void;
-  onShiftClick?(freqHz: number): void;
+  onShiftClick(freqHz: number): void;
   onSelectionMovePreview(box: SelectionBox, immediate?: boolean): void;
   onLoopBandSelect(box: SelectionBox, isEdit: boolean): void;
   onRightClick(clientX: number, clientY: number, plotX: number, plotY: number): void;
@@ -160,7 +159,7 @@ export class InputController {
   private moveCurSel: SelectionBox | null = null;
   private dragMoved = false;
   private selectionModHeld = false;
-  private readonly cleanupWindowListeners: () => void;
+  private readonly listenerAbort = new AbortController();
 
   readonly dragVisual: DragVisualState = {
     active: false,
@@ -176,12 +175,12 @@ export class InputController {
   constructor(overlay: HTMLCanvasElement, host: InputHost) {
     this.overlay = overlay;
     this.host = host;
-    this.cleanupWindowListeners = this.bindWindowModifiers();
+    this.bindWindowModifiers();
     this.bind();
   }
 
   destroy(): void {
-    this.cleanupWindowListeners();
+    this.listenerAbort.abort();
   }
 
   /** True while holding Ctrl/Alt (or actively dragging a selection) so 2D slice stays on A-B AVG instead of mouse instant. */
@@ -202,21 +201,17 @@ export class InputController {
     }
   }
 
-  private bindWindowModifiers(): () => void {
+  private bindWindowModifiers(): void {
+    const { signal } = this.listenerAbort;
     const syncFromKey = (ev: KeyboardEvent) => {
       this.setSelectionModHeld(ev.ctrlKey || ev.metaKey || ev.altKey);
     };
     const clearMod = () => {
       this.setSelectionModHeld(false);
     };
-    window.addEventListener("keydown", syncFromKey);
-    window.addEventListener("keyup", syncFromKey);
-    window.addEventListener("blur", clearMod);
-    return () => {
-      window.removeEventListener("keydown", syncFromKey);
-      window.removeEventListener("keyup", syncFromKey);
-      window.removeEventListener("blur", clearMod);
-    };
+    window.addEventListener("keydown", syncFromKey, { signal });
+    window.addEventListener("keyup", syncFromKey, { signal });
+    window.addEventListener("blur", clearMod, { signal });
   }
 
   cancelActiveDrag(): boolean {
@@ -230,6 +225,7 @@ export class InputController {
     this.moveCurSel = null;
     this.dragMoved = false;
     this.syncDragVisual();
+    this.setCursor("crosshair");
     this.host.onDirty();
     return true;
   }
@@ -408,6 +404,7 @@ export class InputController {
 
   private bind(): void {
     const el = this.overlay;
+    const { signal } = this.listenerAbort;
 
     el.addEventListener(
       "wheel",
@@ -422,329 +419,333 @@ export class InputController {
 
         if (ev.shiftKey && !ev.altKey && !ev.ctrlKey) {
           const delta = (ev.deltaY > 0 ? 1 : -1) * (vp.tEnd - vp.tStart) * 0.12;
-          if (this.host.onSmoothPanTime) {
-            this.host.onSmoothPanTime(delta);
-          } else {
-            vp.tStart += delta;
-            vp.tEnd += delta;
-            vp.clamp();
-            this.host.onViewportChanged("pan_time");
-          }
+          this.host.onSmoothPanTime(delta);
           return;
         }
 
         const factor = ev.deltaY > 0 ? 1.22 : 1 / 1.22;
         if (ev.altKey || mx < 0) {
           const anchorHz = vp.screenYToFreq(Math.min(plot.h, Math.max(0, my)), plot.h);
-          if (this.host.onSmoothZoomFreq) {
-            this.host.onSmoothZoomFreq(factor, anchorHz);
-          } else {
-            vp.zoomFreq(factor, anchorHz);
-            this.host.onViewportChanged("freq_only");
-          }
+          this.host.onSmoothZoomFreq(factor, anchorHz);
         } else {
-          const lockedAnchor = this.host.getTimeZoomAnchorSec?.() ?? null;
+          const lockedAnchor = this.host.getTimeZoomAnchorSec();
           const anchorT =
             lockedAnchor !== null ? lockedAnchor : vp.plotXToTime(Math.min(plot.w, Math.max(0, mx)), plot.w);
-          if (this.host.onSmoothZoomTime) {
-            this.host.onSmoothZoomTime(factor, anchorT, lockedAnchor !== null);
+          this.host.onSmoothZoomTime(factor, anchorT, lockedAnchor !== null);
+        }
+      },
+      { passive: false, signal },
+    );
+
+    el.addEventListener(
+      "pointerdown",
+      (ev: PointerEvent) => {
+        if (!this.host.hasDocument() || ev.button !== 0) return;
+        const rect = el.getBoundingClientRect();
+        this.dragRectLeft = rect.left;
+        this.dragRectTop = rect.top;
+        const plot = this.host.getPlotRect();
+        const mx = ev.clientX - rect.left - plot.x;
+        const my = ev.clientY - rect.top - plot.y;
+
+        const onFreqAxis = mx < 0 && mx >= -plot.x && my >= 0 && my <= plot.h;
+        const onTimeAxis = my > plot.h && mx >= 0 && mx <= plot.w;
+        const inPlot = mx >= 0 && mx <= plot.w && my >= 0 && my <= plot.h;
+        if (!inPlot && !onFreqAxis && !onTimeAxis) return;
+
+        const vp = this.host.getViewport();
+        el.setPointerCapture(ev.pointerId);
+        if (onFreqAxis) {
+          this.host.onCancelViewportAnim("freq");
+        } else if (onTimeAxis) {
+          this.host.onCancelViewportAnim("time");
+        } else if (!ev.shiftKey && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+          this.host.onCancelViewportAnim("both");
+        }
+        this.dragStartX = mx;
+        this.dragStartY = my;
+        this.dragCurX = Math.min(plot.w, Math.max(0, mx));
+        this.dragCurY = Math.min(plot.h, Math.max(0, my));
+        this.origTStart = vp.tStart;
+        this.origTEnd = vp.tEnd;
+        this.origFMin = vp.fMin;
+        this.origFMax = vp.fMax;
+        this.moveOrigSel = null;
+        this.moveCurSel = null;
+        this.dragMoved = false;
+
+        if (onFreqAxis) {
+          this.dragMode = "pan_freq";
+        } else if (onTimeAxis) {
+          this.dragMode = "pan_time";
+        } else if (ev.shiftKey) {
+          this.dragMode = "box_zoom";
+        } else if (ev.altKey || ev.ctrlKey || ev.metaKey) {
+          const sel = this.host.getActiveSelection();
+          const clickT = vp.plotXToTime(mx, plot.w);
+          const clickHz = vp.screenYToFreq(my, plot.h);
+          const hit = sel ? this.hitTestSelection(sel, mx, my, plot) : "none";
+          if (sel && hit !== "none") {
+            this.dragMode = hit === "move" ? "move_selection" : "resize_selection";
+            this.resizeHandle = hit;
+            this.moveOrigSel = { ...sel };
+            this.moveCurSel = { ...sel };
+            this.moveStartTime = clickT;
+            this.moveStartFreq = clickHz;
+          } else if (ev.altKey) {
+            this.dragMode = "loop_band";
           } else {
-            vp.zoomTime(factor, anchorT);
-            this.host.onViewportChanged(lockedAnchor !== null ? "zoom_time_locked" : "zoom_time");
+            this.dragMode = "time_select";
+          }
+        } else {
+          this.dragMode = "pan";
+        }
+
+        this.syncDragVisual();
+        this.setSelectionModHeld(ev.altKey || ev.ctrlKey || ev.metaKey);
+        this.updateCursor(mx, my, plot, ev.altKey || ev.ctrlKey || ev.metaKey);
+        this.host.onDirty();
+      },
+      { signal },
+    );
+
+    el.addEventListener(
+      "pointermove",
+      (ev: PointerEvent) => {
+        const plot = this.host.getPlotRect();
+        // Avoid calling getBoundingClientRect() on high-rate pointermove (500-1000 Hz)
+        // to prevent forced synchronous layout thrashing against DOM updates.
+        const mx = this.dragMode !== "none" ? ev.clientX - this.dragRectLeft - plot.x : ev.offsetX - plot.x;
+        const my = this.dragMode !== "none" ? ev.clientY - this.dragRectTop - plot.y : ev.offsetY - plot.y;
+
+        if (this.dragMode !== "none" && this.host.hasDocument()) {
+          const dx = mx - this.dragStartX;
+          const dy = my - this.dragStartY;
+          if (Math.abs(dx) > 3 || Math.abs(dy) > 3) this.dragMoved = true;
+          this.dragCurX = Math.min(plot.w, Math.max(0, mx));
+          this.dragCurY = Math.min(plot.h, Math.max(0, my));
+          this.syncDragVisual();
+
+          if (this.dragMoved) {
+            if (this.dragMode === "pan") {
+              this.host
+                .getViewport()
+                .panFromOrigin(
+                  this.origTStart,
+                  this.origTEnd,
+                  this.origFMin,
+                  this.origFMax,
+                  dx,
+                  dy,
+                  plot.w,
+                  plot.h,
+                );
+              this.host.onViewportChanged("pan_both");
+            } else if (this.dragMode === "pan_time") {
+              this.host
+                .getViewport()
+                .panFromOrigin(
+                  this.origTStart,
+                  this.origTEnd,
+                  this.origFMin,
+                  this.origFMax,
+                  dx,
+                  0,
+                  plot.w,
+                  plot.h,
+                );
+              this.host.onViewportChanged("pan_time");
+            } else if (this.dragMode === "pan_freq") {
+              this.host
+                .getViewport()
+                .panFromOrigin(
+                  this.origTStart,
+                  this.origTEnd,
+                  this.origFMin,
+                  this.origFMax,
+                  0,
+                  dy,
+                  plot.w,
+                  plot.h,
+                );
+              this.host.onViewportChanged("freq_only");
+            } else if (this.dragMode === "move_selection" || this.dragMode === "resize_selection") {
+              const vp = this.host.getViewport();
+              const curT = vp.plotXToTime(this.dragCurX, plot.w);
+              const curHz = vp.screenYToFreq(this.dragCurY, plot.h);
+              const nextBox =
+                this.dragMode === "move_selection"
+                  ? this.computeMovedSelection(curT, curHz)
+                  : this.computeResizedSelection(curT, curHz);
+              if (nextBox) {
+                this.moveCurSel = nextBox;
+                this.syncDragVisual();
+                this.host.onSelectionMovePreview(nextBox);
+              }
+            }
+          }
+        }
+
+        this.setSelectionModHeld(ev.altKey || ev.ctrlKey || ev.metaKey);
+        this.updateCursor(mx, my, plot, ev.altKey || ev.ctrlKey || ev.metaKey);
+        this.host.onPointerHover(mx, my);
+      },
+      { signal },
+    );
+
+    el.addEventListener(
+      "pointerup",
+      (ev: PointerEvent) => {
+        if (ev.button === 2 && this.host.hasDocument()) {
+          const rect = el.getBoundingClientRect();
+          const plot = this.host.getPlotRect();
+          this.host.onRightClick(
+            ev.clientX,
+            ev.clientY,
+            ev.clientX - rect.left - plot.x,
+            ev.clientY - rect.top - plot.y,
+          );
+          return;
+        }
+
+        if (this.dragMode === "none" || !this.host.hasDocument()) return;
+        const plot = this.host.getPlotRect();
+        const vp = this.host.getViewport();
+        const mode = this.dragMode;
+        const moved = this.dragMoved;
+        const movedSelection = this.moveCurSel;
+        this.dragMode = "none";
+        this.resizeHandle = "none";
+        this.moveOrigSel = null;
+        this.moveCurSel = null;
+        this.dragMoved = false;
+        this.syncDragVisual();
+        if (el.hasPointerCapture(ev.pointerId)) el.releasePointerCapture(ev.pointerId);
+        const rect = el.getBoundingClientRect();
+        this.setSelectionModHeld(ev.altKey || ev.ctrlKey || ev.metaKey);
+        this.updateCursor(
+          ev.clientX - rect.left - plot.x,
+          ev.clientY - rect.top - plot.y,
+          plot,
+          ev.altKey || ev.ctrlKey || ev.metaKey,
+        );
+
+        if (!moved && mode === "pan") {
+          this.host.onSeekClick(vp.plotXToTime(this.dragStartX, plot.w));
+          return;
+        }
+
+        if (!moved && mode === "box_zoom") {
+          this.host.onShiftClick(vp.screenYToFreq(this.dragStartY, plot.h));
+          return;
+        }
+
+        if (moved && (mode === "move_selection" || mode === "resize_selection") && movedSelection) {
+          this.host.onLoopBandSelect(movedSelection, true);
+          this.host.onDirty();
+          return;
+        }
+
+        if (moved && mode === "time_select") {
+          const x0 = Math.min(this.dragStartX, this.dragCurX);
+          const x1 = Math.max(this.dragStartX, this.dragCurX);
+          if (x1 - x0 > 6) {
+            const t0 = vp.plotXToTime(x0, plot.w);
+            const t1 = vp.plotXToTime(x1, plot.w);
+            if (t1 - t0 >= MIN_SELECTION_SEC) {
+              this.host.onLoopBandSelect({ t0, t1, f0: 0, f1: vp.nyquistHz, hasFreqBand: false }, false);
+            }
+          }
+          this.host.onDirty();
+          return;
+        }
+
+        if (moved && (mode === "box_zoom" || mode === "loop_band")) {
+          const x0 = Math.min(this.dragStartX, this.dragCurX);
+          const x1 = Math.max(this.dragStartX, this.dragCurX);
+          const y0 = Math.min(this.dragStartY, this.dragCurY);
+          const y1 = Math.max(this.dragStartY, this.dragCurY);
+          if (x1 - x0 > 6 && y1 - y0 > 6) {
+            const t0 = vp.plotXToTime(x0, plot.w);
+            const t1 = vp.plotXToTime(x1, plot.w);
+            const fHi = vp.screenYToFreq(y0, plot.h);
+            const fLo = vp.screenYToFreq(y1, plot.h);
+            if (mode === "box_zoom") {
+              this.host.onSmoothBoxZoom(t0, t1, fLo, fHi);
+            } else if (t1 - t0 >= MIN_SELECTION_SEC) {
+              this.host.onLoopBandSelect({ t0, t1, f0: fLo, f1: fHi, hasFreqBand: true }, false);
+            }
+          }
+        }
+        this.host.onDirty();
+      },
+      { signal },
+    );
+
+    el.addEventListener(
+      "pointercancel",
+      () => {
+        this.cancelActiveDrag();
+      },
+      { signal },
+    );
+    el.addEventListener(
+      "lostpointercapture",
+      () => {
+        this.cancelActiveDrag();
+      },
+      { signal },
+    );
+    el.addEventListener("pointerleave", () => this.host.onPointerLeave(), { signal });
+    el.addEventListener(
+      "dblclick",
+      (ev: MouseEvent) => {
+        if (!this.host.hasDocument()) return;
+        const rect = el.getBoundingClientRect();
+        const plot = this.host.getPlotRect();
+        const mx = ev.clientX - rect.left - plot.x;
+        const my = ev.clientY - rect.top - plot.y;
+
+        // Double-clicking an axis resets only that axis (full 2D reset lives on the Overview strip / 0 key)
+        if (mx < 0 && mx >= -plot.x && my >= 0 && my <= plot.h) {
+          this.host.onResetFreqZoom();
+          return;
+        }
+        if (my > plot.h && mx >= 0 && mx <= plot.w) {
+          this.host.onResetTimeZoom();
+          return;
+        }
+
+        if (mx >= 0 && mx <= plot.w && my >= 0 && my <= plot.h) {
+          const vp = this.host.getViewport();
+          const sel = this.host.getActiveSelection();
+          let inSelection = false;
+          if (sel) {
+            const x0 = vp.timeToPlotX(sel.t0, plot.w);
+            const x1 = vp.timeToPlotX(sel.t1, plot.w);
+            const pad = 10;
+            const inX = mx >= Math.min(x0, x1) - pad && mx <= Math.max(x0, x1) + pad;
+            let inY = true;
+            if (sel.hasFreqBand) {
+              const y0 = vp.freqToPlotY(sel.f1, plot.h);
+              const y1 = vp.freqToPlotY(sel.f0, plot.h);
+              inY = my >= Math.min(y0, y1) - pad && my <= Math.max(y0, y1) + pad;
+            }
+            inSelection = inX && inY;
+          }
+
+          const mod: PlotDoubleClickMod = ev.altKey ? "alt" : ev.ctrlKey || ev.metaKey ? "ctrl" : "none";
+          const action = resolvePlotDoubleClick(mod, sel, inSelection, vp);
+          if (action.kind === "zoom_to_selection") {
+            this.host.onZoomToSelection();
+          } else if (action.kind === "set_selection") {
+            this.host.onLoopBandSelect(action.box, action.isEdit);
+            this.host.onDirty();
           }
         }
       },
-      { passive: false },
+      { signal },
     );
-
-    el.addEventListener("pointerdown", (ev: PointerEvent) => {
-      if (!this.host.hasDocument() || ev.button !== 0) return;
-      const rect = el.getBoundingClientRect();
-      this.dragRectLeft = rect.left;
-      this.dragRectTop = rect.top;
-      const plot = this.host.getPlotRect();
-      const mx = ev.clientX - rect.left - plot.x;
-      const my = ev.clientY - rect.top - plot.y;
-
-      const onFreqAxis = mx < 0 && mx >= -plot.x && my >= 0 && my <= plot.h;
-      const onTimeAxis = my > plot.h && mx >= 0 && mx <= plot.w;
-      const inPlot = mx >= 0 && mx <= plot.w && my >= 0 && my <= plot.h;
-      if (!inPlot && !onFreqAxis && !onTimeAxis) return;
-
-      const vp = this.host.getViewport();
-      el.setPointerCapture(ev.pointerId);
-      if (onFreqAxis) {
-        this.host.onCancelViewportAnim?.("freq");
-      } else if (onTimeAxis) {
-        this.host.onCancelViewportAnim?.("time");
-      } else if (!ev.shiftKey && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
-        this.host.onCancelViewportAnim?.("both");
-      }
-      this.dragStartX = mx;
-      this.dragStartY = my;
-      this.dragCurX = Math.min(plot.w, Math.max(0, mx));
-      this.dragCurY = Math.min(plot.h, Math.max(0, my));
-      this.origTStart = vp.tStart;
-      this.origTEnd = vp.tEnd;
-      this.origFMin = vp.fMin;
-      this.origFMax = vp.fMax;
-      this.moveOrigSel = null;
-      this.moveCurSel = null;
-      this.dragMoved = false;
-
-      if (onFreqAxis) {
-        this.dragMode = "pan_freq";
-      } else if (onTimeAxis) {
-        this.dragMode = "pan_time";
-      } else if (ev.shiftKey) {
-        this.dragMode = "box_zoom";
-      } else if (ev.altKey || ev.ctrlKey || ev.metaKey) {
-        const sel = this.host.getActiveSelection();
-        const clickT = vp.plotXToTime(mx, plot.w);
-        const clickHz = vp.screenYToFreq(my, plot.h);
-        const hit = sel ? this.hitTestSelection(sel, mx, my, plot) : "none";
-        if (sel && hit !== "none") {
-          this.dragMode = hit === "move" ? "move_selection" : "resize_selection";
-          this.resizeHandle = hit;
-          this.moveOrigSel = { ...sel };
-          this.moveCurSel = { ...sel };
-          this.moveStartTime = clickT;
-          this.moveStartFreq = clickHz;
-        } else if (ev.altKey) {
-          this.dragMode = "loop_band";
-        } else {
-          this.dragMode = "time_select";
-        }
-      } else {
-        this.dragMode = "pan";
-      }
-
-      this.syncDragVisual();
-      this.setSelectionModHeld(ev.altKey || ev.ctrlKey || ev.metaKey);
-      this.updateCursor(mx, my, plot, ev.altKey || ev.ctrlKey || ev.metaKey);
-      this.host.onDirty();
-    });
-
-    el.addEventListener("pointermove", (ev: PointerEvent) => {
-      const plot = this.host.getPlotRect();
-      // Avoid calling getBoundingClientRect() on high-rate pointermove (500-1000 Hz)
-      // to prevent forced synchronous layout thrashing against DOM updates.
-      const mx = this.dragMode !== "none" ? ev.clientX - this.dragRectLeft - plot.x : ev.offsetX - plot.x;
-      const my = this.dragMode !== "none" ? ev.clientY - this.dragRectTop - plot.y : ev.offsetY - plot.y;
-
-      if (this.dragMode !== "none" && this.host.hasDocument()) {
-        const dx = mx - this.dragStartX;
-        const dy = my - this.dragStartY;
-        if (Math.abs(dx) > 3 || Math.abs(dy) > 3) this.dragMoved = true;
-        this.dragCurX = Math.min(plot.w, Math.max(0, mx));
-        this.dragCurY = Math.min(plot.h, Math.max(0, my));
-        this.syncDragVisual();
-
-        if (this.dragMoved) {
-          if (this.dragMode === "pan") {
-            this.host
-              .getViewport()
-              .panFromOrigin(
-                this.origTStart,
-                this.origTEnd,
-                this.origFMin,
-                this.origFMax,
-                dx,
-                dy,
-                plot.w,
-                plot.h,
-              );
-            this.host.onViewportChanged("pan_both");
-          } else if (this.dragMode === "pan_time") {
-            this.host
-              .getViewport()
-              .panFromOrigin(
-                this.origTStart,
-                this.origTEnd,
-                this.origFMin,
-                this.origFMax,
-                dx,
-                0,
-                plot.w,
-                plot.h,
-              );
-            this.host.onViewportChanged("pan_time");
-          } else if (this.dragMode === "pan_freq") {
-            this.host
-              .getViewport()
-              .panFromOrigin(
-                this.origTStart,
-                this.origTEnd,
-                this.origFMin,
-                this.origFMax,
-                0,
-                dy,
-                plot.w,
-                plot.h,
-              );
-            this.host.onViewportChanged("freq_only");
-          } else if (this.dragMode === "move_selection" || this.dragMode === "resize_selection") {
-            const vp = this.host.getViewport();
-            const curT = vp.plotXToTime(this.dragCurX, plot.w);
-            const curHz = vp.screenYToFreq(this.dragCurY, plot.h);
-            const nextBox =
-              this.dragMode === "move_selection"
-                ? this.computeMovedSelection(curT, curHz)
-                : this.computeResizedSelection(curT, curHz);
-            if (nextBox) {
-              this.moveCurSel = nextBox;
-              this.syncDragVisual();
-              this.host.onSelectionMovePreview(nextBox);
-            }
-          }
-        }
-      }
-
-      this.setSelectionModHeld(ev.altKey || ev.ctrlKey || ev.metaKey);
-      this.updateCursor(mx, my, plot, ev.altKey || ev.ctrlKey || ev.metaKey);
-      this.host.onPointerHover(mx, my);
-    });
-
-    el.addEventListener("pointerup", (ev: PointerEvent) => {
-      if (ev.button === 2 && this.host.hasDocument()) {
-        const rect = el.getBoundingClientRect();
-        const plot = this.host.getPlotRect();
-        this.host.onRightClick(
-          ev.clientX,
-          ev.clientY,
-          ev.clientX - rect.left - plot.x,
-          ev.clientY - rect.top - plot.y,
-        );
-        return;
-      }
-
-      if (this.dragMode === "none" || !this.host.hasDocument()) return;
-      const plot = this.host.getPlotRect();
-      const vp = this.host.getViewport();
-      const mode = this.dragMode;
-      const moved = this.dragMoved;
-      const movedSelection = this.moveCurSel;
-      this.dragMode = "none";
-      this.resizeHandle = "none";
-      this.moveOrigSel = null;
-      this.moveCurSel = null;
-      this.dragMoved = false;
-      this.syncDragVisual();
-      if (el.hasPointerCapture(ev.pointerId)) el.releasePointerCapture(ev.pointerId);
-      const rect = el.getBoundingClientRect();
-      this.setSelectionModHeld(ev.altKey || ev.ctrlKey || ev.metaKey);
-      this.updateCursor(
-        ev.clientX - rect.left - plot.x,
-        ev.clientY - rect.top - plot.y,
-        plot,
-        ev.altKey || ev.ctrlKey || ev.metaKey,
-      );
-
-      if (!moved && mode === "pan") {
-        this.host.onSeekClick(vp.plotXToTime(this.dragStartX, plot.w));
-        return;
-      }
-
-      if (!moved && mode === "box_zoom") {
-        this.host.onShiftClick?.(vp.screenYToFreq(this.dragStartY, plot.h));
-        return;
-      }
-
-      if (moved && (mode === "move_selection" || mode === "resize_selection") && movedSelection) {
-        this.host.onLoopBandSelect(movedSelection, true);
-        this.host.onDirty();
-        return;
-      }
-
-      if (moved && mode === "time_select") {
-        const x0 = Math.min(this.dragStartX, this.dragCurX);
-        const x1 = Math.max(this.dragStartX, this.dragCurX);
-        if (x1 - x0 > 6) {
-          const t0 = vp.plotXToTime(x0, plot.w);
-          const t1 = vp.plotXToTime(x1, plot.w);
-          if (t1 - t0 >= MIN_SELECTION_SEC) {
-            this.host.onLoopBandSelect({ t0, t1, f0: 0, f1: vp.nyquistHz, hasFreqBand: false }, false);
-          }
-        }
-        this.host.onDirty();
-        return;
-      }
-
-      if (moved && (mode === "box_zoom" || mode === "loop_band")) {
-        const x0 = Math.min(this.dragStartX, this.dragCurX);
-        const x1 = Math.max(this.dragStartX, this.dragCurX);
-        const y0 = Math.min(this.dragStartY, this.dragCurY);
-        const y1 = Math.max(this.dragStartY, this.dragCurY);
-        if (x1 - x0 > 6 && y1 - y0 > 6) {
-          const t0 = vp.plotXToTime(x0, plot.w);
-          const t1 = vp.plotXToTime(x1, plot.w);
-          const fHi = vp.screenYToFreq(y0, plot.h);
-          const fLo = vp.screenYToFreq(y1, plot.h);
-          if (mode === "box_zoom") {
-            if (this.host.onSmoothBoxZoom) {
-              this.host.onSmoothBoxZoom(t0, t1, fLo, fHi);
-            } else {
-              vp.tStart = t0;
-              vp.tEnd = t1;
-              vp.fMin = fLo;
-              vp.fMax = fHi;
-              vp.clamp();
-              this.host.onViewportChanged("box_zoom");
-            }
-          } else if (t1 - t0 >= MIN_SELECTION_SEC) {
-            this.host.onLoopBandSelect({ t0, t1, f0: fLo, f1: fHi, hasFreqBand: true }, false);
-          }
-        }
-      }
-      this.host.onDirty();
-    });
-
-    el.addEventListener("pointerleave", () => this.host.onPointerLeave());
-    el.addEventListener("dblclick", (ev: MouseEvent) => {
-      if (!this.host.hasDocument()) return;
-      const rect = el.getBoundingClientRect();
-      const plot = this.host.getPlotRect();
-      const mx = ev.clientX - rect.left - plot.x;
-      const my = ev.clientY - rect.top - plot.y;
-
-      // Double-clicking an axis resets only that axis (full 2D reset lives on the Overview strip / 0 key)
-      if (mx < 0 && mx >= -plot.x && my >= 0 && my <= plot.h) {
-        this.host.onResetFreqZoom();
-        return;
-      }
-      if (my > plot.h && mx >= 0 && mx <= plot.w) {
-        this.host.onResetTimeZoom();
-        return;
-      }
-
-      if (mx >= 0 && mx <= plot.w && my >= 0 && my <= plot.h) {
-        const vp = this.host.getViewport();
-        const sel = this.host.getActiveSelection();
-        let inSelection = false;
-        if (sel) {
-          const x0 = vp.timeToPlotX(sel.t0, plot.w);
-          const x1 = vp.timeToPlotX(sel.t1, plot.w);
-          const pad = 10;
-          const inX = mx >= Math.min(x0, x1) - pad && mx <= Math.max(x0, x1) + pad;
-          let inY = true;
-          if (sel.hasFreqBand) {
-            const y0 = vp.freqToPlotY(sel.f1, plot.h);
-            const y1 = vp.freqToPlotY(sel.f0, plot.h);
-            inY = my >= Math.min(y0, y1) - pad && my <= Math.max(y0, y1) + pad;
-          }
-          inSelection = inX && inY;
-        }
-
-        const mod: PlotDoubleClickMod = ev.altKey ? "alt" : ev.ctrlKey || ev.metaKey ? "ctrl" : "none";
-        const action = resolvePlotDoubleClick(mod, sel, inSelection, vp);
-        if (action.kind === "zoom_to_selection") {
-          this.host.onZoomToSelection();
-        } else if (action.kind === "set_selection") {
-          this.host.onLoopBandSelect(action.box, action.isEdit);
-          this.host.onDirty();
-        }
-      }
-    });
-    el.addEventListener("contextmenu", (ev: MouseEvent) => ev.preventDefault());
+    el.addEventListener("contextmenu", (ev: MouseEvent) => ev.preventDefault(), { signal });
   }
 }

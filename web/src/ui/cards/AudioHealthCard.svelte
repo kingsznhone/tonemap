@@ -8,6 +8,7 @@
   } from "../../bridge/protocol";
   import { i18n } from "../../i18n/i18n.svelte";
   import type { SelectionBox } from "../../renderer/spectrogram_renderer";
+  import { isEffectiveFloatPcm } from "../formatters";
   import SectionHeader from "./SectionHeader.svelte";
 
   interface Props {
@@ -237,9 +238,7 @@
     return i18n.t(key);
   });
 
-  const effectiveFloatPcm = $derived(
-    Boolean(isFloatPcm || metrics?.isFloatPcm || selectionMetrics?.isFloatPcm),
-  );
+  const effectiveFloatPcm = $derived(isEffectiveFloatPcm(isFloatPcm, metrics, selectionMetrics));
   const nonfiniteCount = $derived(metrics?.nonfiniteSamples ?? 0);
 
   const bitDepthLabel = $derived.by(() => {

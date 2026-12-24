@@ -65,9 +65,6 @@ public:
         const SpectrogramConfig& config,
         std::string* error_out = nullptr);
 
-    /// Cancels in-flight tile computations older than `before_generation_id`.
-    [[nodiscard]] uint32_t cancel_before(const std::string& doc_id, uint32_t before_generation_id);
-
     /// Updates the active visible tile window so in-flight tiles from skipped zoom LODs
     /// or scrolled-off regions abort immediately without saturating CPU/IPC/GPU.
     void set_active_viewport(
@@ -75,8 +72,7 @@ public:
         uint32_t generation_id,
         int32_t lod,
         uint32_t min_tx,
-        uint32_t max_tx,
-        int32_t rta_lod = -1);
+        uint32_t max_tx);
 
     /// Synchronously computes or fetches a cached serialized TMT1 binary tile.
     [[nodiscard]] TileResult render_tile(
@@ -122,9 +118,10 @@ public:
         uint32_t bp_slope_db = 24);
 
     /// Samples a lightweight real-time stereo RTA + level-meter snapshot centered at `time_sec`
-    /// in a TMR1 binary payload: 48-byte header (L/R/Mid Peak+RMS, correlation, balance) plus
-    /// optional 16-bit quantized Hann FFT spectra (Mid, Side, Left, Right for stereo; Mono for 1ch).
-    /// When `meter_only` is true, skips FFTs and returns only the 48-byte meter header.
+    /// in a TMR1 binary payload: 56-byte header (L/R/Mid/Side Peak+RMS with `kRtaFlagHasSideMeter`,
+    /// correlation, balance) plus optional 16-bit quantized Hann FFT spectra (Mid, Side, Left,
+    /// Right, and per-bin L/R correlation for stereo; Mono for 1ch).
+    /// When `meter_only` is true, skips FFTs and returns only the 56-byte meter header.
     [[nodiscard]] std::vector<uint8_t> sample_stereo_rta(
         const std::string& doc_id,
         double time_sec,

@@ -22,7 +22,14 @@ struct StereoBiquad {
     }
 
     void set_highpass(double fs, double fc, double q) noexcept {
-        const double clamped = std::clamp(fc, 10.0, fs * 0.48);
+        if (!std::isfinite(fs) || fs <= 0.0 || !std::isfinite(fc) || !std::isfinite(q) || q <= 0.0) {
+            b0 = 1.0f; b1 = 0.0f; b2 = 0.0f;
+            a1 = 0.0f; a2 = 0.0f;
+            return;
+        }
+        const double max_fc = fs * 0.48;
+        const double min_fc = std::min(10.0, max_fc);
+        const double clamped = std::clamp(fc, min_fc, max_fc);
         const double w0 = 2.0 * kPi * clamped / fs;
         const double cos_w = std::cos(w0);
         const double alpha = std::sin(w0) / (2.0 * q);
@@ -35,7 +42,14 @@ struct StereoBiquad {
     }
 
     void set_lowpass(double fs, double fc, double q) noexcept {
-        const double clamped = std::clamp(fc, 20.0, fs * 0.48);
+        if (!std::isfinite(fs) || fs <= 0.0 || !std::isfinite(fc) || !std::isfinite(q) || q <= 0.0) {
+            b0 = 1.0f; b1 = 0.0f; b2 = 0.0f;
+            a1 = 0.0f; a2 = 0.0f;
+            return;
+        }
+        const double max_fc = fs * 0.48;
+        const double min_fc = std::min(20.0, max_fc);
+        const double clamped = std::clamp(fc, min_fc, max_fc);
         const double w0 = 2.0 * kPi * clamped / fs;
         const double cos_w = std::cos(w0);
         const double alpha = std::sin(w0) / (2.0 * q);
@@ -89,8 +103,17 @@ struct StereoBandpassFilter {
             stages = new_stages;
         }
 
-        const double lo = std::max(10.0, std::min(low_hz, high_hz));
-        const double hi = std::max(lo + 20.0, std::max(low_hz, high_hz));
+        if (!std::isfinite(fs) || fs <= 0.0) {
+            for (uint32_t k = 0; k < stages; ++k) {
+                hp[k].set_highpass(0.0, 0.0, 1.0);
+                lp[k].set_lowpass(0.0, 0.0, 1.0);
+            }
+            return;
+        }
+        const double safe_lo_in = std::isfinite(low_hz) ? low_hz : 10.0;
+        const double safe_hi_in = std::isfinite(high_hz) ? high_hz : fs * 0.48;
+        const double lo = std::max(10.0, std::min(safe_lo_in, safe_hi_in));
+        const double hi = std::max(lo + 20.0, std::max(safe_lo_in, safe_hi_in));
         for (uint32_t k = 0; k < stages; ++k) {
             hp[k].set_highpass(fs, lo, qs[k]);
             lp[k].set_lowpass(fs, hi, qs[k]);

@@ -24,6 +24,9 @@ void prewarm();
 /// Releases the GPU-resident full-track PCM buffer if it belongs to `decoder_id` (or unconditionally if 0).
 void invalidate_pcm_cache(uint64_t decoder_id = 0) noexcept;
 
+/// Deterministically tears down the Vulkan Compute context before DLL/process unload.
+void shutdown() noexcept;
+
 /// Enables or disables GPU acceleration at runtime (default: true).
 void set_enabled(bool enabled) noexcept;
 [[nodiscard]] bool is_enabled() noexcept;

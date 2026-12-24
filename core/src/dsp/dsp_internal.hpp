@@ -17,6 +17,22 @@ constexpr double kPi = 3.141592653589793238462643383279502884;
 constexpr double kTwoPi = 2.0 * kPi;
 constexpr float kMinLinearAmp = 1e-8f;  // -160 dBFS
 
+/// Modified Bessel function of the first kind I0(x) for Kaiser window design.
+/// Series expansion accurate to < 1e-15 for x <= 25.
+[[nodiscard]] inline double bessel_i0(double x) noexcept {
+    double sum = 1.0;
+    double term = 1.0;
+    const double half_x_sq = 0.25 * x * x;
+    for (int k = 1; k <= 50; ++k) {
+        term *= half_x_sq / (static_cast<double>(k) * static_cast<double>(k));
+        sum += term;
+        if (term < 1e-16 * sum) {
+            break;
+        }
+    }
+    return sum;
+}
+
 /// Ideal high-frequency harmonic bandwidth ceiling for full-band VQT.
 /// Monotonically tightens both ends toward STFT as gamma_hz increases:
 ///   gamma = 6  (Mild):       low floor 6 Hz,  high cap ~352 Hz @ Q=24
@@ -69,6 +85,280 @@ inline double compute_vqt_fwhm_hz(double f_hz, double q, double gamma_hz,
     const double bw_safe_floor = 3.8 * sr_safe / static_cast<double>(std::max(n_oct, 512u));
     const double bw_max = std::max(bw_ideal, bw_safe_floor);
     return (raw * bw_max) / (raw + bw_max);
+}
+
+struct MorletSubFramePlan {
+    uint32_t sub_frames = 1u;
+    uint32_t direct_fft_size = 16384u;
+    uint32_t coarse_subs = 1u;
+};
+
+/// Shared sub-frame and coarse Direct-FFT planning for CPU and Vulkan Morlet / VQT / SSWT paths
+/// so both backends evaluate identical sub-frame counts at every LOD.
+[[nodiscard]] inline MorletSubFramePlan plan_morlet_sub_frames(
+    uint32_t sample_rate,
+    int64_t step_samples) noexcept {
+    MorletSubFramePlan plan{};
+    const uint32_t sr = std::max(1u, sample_rate);
+    const int64_t fine_hop = std::max<int64_t>(32, static_cast<int64_t>(sr / 250u));
+    if (step_samples > 2 * fine_hop) {
+        const int64_t ratio = step_samples / fine_hop;
+        // Cap coarse overview LODs (> 50 ms/col) at 2 sub-frames to keep LOD 0 snappy
+        // and reuse small cached VkFFT batch plans (<= 1024).
+        const int64_t max_subs = (step_samples > static_cast<int64_t>(sr / 20u)) ? 2 : 6;
+        plan.sub_frames = static_cast<uint32_t>(std::clamp<int64_t>(ratio, 2, max_subs));
+    }
+
+    plan.direct_fft_size = (sr <= 48000u) ? 16384u : ((sr <= 96000u) ? 32768u : 65536u);
+    plan.coarse_subs =
+        (step_samples <= static_cast<int64_t>(plan.direct_fft_size) || step_samples > static_cast<int64_t>(sr))
+            ? 1u
+            : std::min<uint32_t>(plan.sub_frames, 2u);
+    return plan;
+}
+
+struct MorletKernelMeta {
+    uint32_t row = 0;
+    uint32_t m_lo = 1;
+    uint32_t m_hi = 1;
+    uint32_t w_offset = 0;  // Offset into octave/direct flat `weights` (and `dweights`) arrays
+    double sr_oct = 48000.0;
+    double max_row_shift = 2.0;
+    double max_col_shift = 0.0;
+};
+
+struct MorletOctaveBank {
+    std::vector<MorletKernelMeta> kernels;
+    std::vector<float> weights;
+    std::vector<float> dweights;  // dG/df_m for zero-extra-FFT group-delay (populated when enable_2d == true)
+    int64_t halo = 0;
+};
+
+struct MorletBankPlan {
+    uint32_t sr = 1;
+    uint32_t rows = 0;
+    double f_min = 10.0;
+    double f_max = 20.0;
+    double q = 24.0;
+    double gamma_hz = 0.0;
+    uint32_t n_oct = 1024;
+    uint32_t half_n = 512;
+    uint32_t num_octaves = 1;
+    MorletSubFramePlan sub_plan{};
+    bool enable_2d = false;
+    double log_ratio = 0.0;
+    double inv_log_ratio = 1.0;
+    int64_t global_halo = 0;
+    int64_t halo = 0;
+    std::vector<MorletOctaveBank> octaves;
+    std::vector<double> row_freq_hz;
+    std::vector<double> row_sigma_hz;
+    std::vector<double> row_max_shift;
+    std::vector<float> inv_target_energy;
+};
+
+/// Builds the complete VQT / Constant-Q Morlet octave bank plan shared by CPU and Vulkan Wavelet
+/// paths: octave assignment, per-row frequency/sigma/max-shift, Gaussian kernel weights/dweights,
+/// 2D reassignment halo bounds, and exact discrete SSWT/2D `inv_target_energy` normalization.
+[[nodiscard]] inline MorletBankPlan build_morlet_bank_plan(
+    uint32_t sample_rate,
+    const SpectrogramConfig& cfg,
+    const LodInfo& info,
+    int64_t step_samples,
+    bool synchrosqueeze,
+    bool reassign_time) {
+    // Standard FWHM quality factor: Q = f0 / FWHM => sigma_f = f0 / (2 * sqrt(2 * ln 2) * Q)
+    // Physical-time reassignment radius (~45 ms) capped at 200 columns per octave so close-zoom
+    // LOD 8-9 (0.24 ms/col) still pulls full low-frequency kick tails onto the transient ridge.
+    constexpr double kFwhmFactor = 2.3548200450309493;  // 2 * sqrt(2 * ln(2))
+    constexpr double kMaxMorletShiftSec = 0.045;
+    constexpr int64_t kMaxMorletHaloCols = 200;
+
+    MorletBankPlan p{};
+    p.sr = std::max(1u, sample_rate);
+    p.rows = info.tile_height;
+    p.f_min = std::max(10.0, info.freq_min_hz);
+    p.f_max = std::max(p.f_min * 2.0, info.freq_max_hz);
+    p.q = std::clamp(static_cast<double>(cfg.wavelet_q), 4.0, 48.0);
+    p.gamma_hz = std::max(0.0, static_cast<double>(cfg.wavelet_vqt_gamma));
+    p.n_oct = choose_vqt_octave_fft(p.q, p.gamma_hz, p.sr);
+    p.half_n = p.n_oct / 2u;
+
+    // Determine how many octave decimation stages we need so f_min sits cleanly in [0.16, 0.35] * sr_oct
+    p.num_octaves = 1u;
+    while (p.num_octaves < 12u) {
+        const double sr_oct = static_cast<double>(p.sr) / static_cast<double>(1u << (p.num_octaves - 1u));
+        if (0.175 * sr_oct <= p.f_min) break;
+        ++p.num_octaves;
+    }
+
+    p.sub_plan = plan_morlet_sub_frames(p.sr, step_samples);
+    p.enable_2d = synchrosqueeze && reassign_time && (p.sub_plan.sub_frames == 1u);
+
+    p.log_ratio = std::log(p.f_max / p.f_min);
+    p.inv_log_ratio = 1.0 / std::max(p.log_ratio, 1e-12);
+    const double inv_rows_m1 = (p.rows > 1u) ? (1.0 / static_cast<double>(p.rows - 1u)) : 0.0;
+    const double bins_per_oct =
+        (p.rows > 1u) ? (static_cast<double>(p.rows - 1u) / std::log2(p.f_max / p.f_min)) : 48.0;
+    const double max_shift_cap = std::max(3.0, 0.85 * bins_per_oct);
+    const double max_col_cap = std::min(
+        kMaxMorletShiftSec / std::max(info.step_sec, 1e-9),
+        static_cast<double>(kMaxMorletHaloCols));
+
+    p.octaves.resize(p.num_octaves);
+    p.row_freq_hz.assign(p.rows, p.f_min);
+    p.row_sigma_hz.assign(p.rows, 1.0);
+    p.row_max_shift.assign(p.rows, 2.0);
+
+    for (uint32_t row = 0; row < p.rows; ++row) {
+        const double f_hz = p.f_min * std::exp(p.log_ratio * static_cast<double>(row) * inv_rows_m1);
+        const double sigma_ideal = compute_vqt_fwhm_ideal_hz(f_hz, p.q, p.gamma_hz) / kFwhmFactor;
+
+        uint32_t chosen_oct = 0u;
+        for (uint32_t o = 1u; o < p.num_octaves; ++o) {
+            const double sr_oct_cand = static_cast<double>(p.sr) / static_cast<double>(1u << o);
+            if (f_hz <= 0.35 * sr_oct_cand && (f_hz + 3.5 * sigma_ideal) <= 0.45 * sr_oct_cand) {
+                chosen_oct = o;
+            } else {
+                break;
+            }
+        }
+        const double sr_oct = static_cast<double>(p.sr) / static_cast<double>(1u << chosen_oct);
+        const double fwhm_hz = compute_vqt_fwhm_hz(f_hz, p.q, p.gamma_hz, p.sr, sr_oct, p.n_oct);
+        const double sigma_hz = fwhm_hz / kFwhmFactor;
+        p.row_freq_hz[row] = f_hz;
+        p.row_sigma_hz[row] = sigma_hz;
+
+        const double sigma_rel = sigma_hz / std::max(f_hz, 1.0);
+        const double max_shift = std::clamp(2.8 * (bins_per_oct / std::log(2.0)) * sigma_rel, 2.0, max_shift_cap);
+        p.row_max_shift[row] = max_shift;
+
+        double col_shift_cap = 0.0;
+        if (p.enable_2d) {
+            const double sigma_t_sec = 1.0 / std::max(kTwoPi * sigma_hz, 1e-6);
+            col_shift_cap = std::clamp(
+                2.4 * sigma_t_sec / std::max(info.step_sec, 1e-9), 0.5, std::max(1.0, max_col_cap));
+            const int64_t h_row = std::clamp<int64_t>(
+                static_cast<int64_t>(std::ceil(col_shift_cap)), 1, kMaxMorletHaloCols);
+            p.octaves[chosen_oct].halo = std::max(p.octaves[chosen_oct].halo, h_row);
+            p.global_halo = std::max(p.global_halo, h_row);
+        }
+
+        const double u = f_hz / sr_oct;
+        const double sigma = std::max(sigma_hz / sr_oct, 0.75 / static_cast<double>(p.n_oct));
+        const int m_lo_raw = static_cast<int>(std::floor((u - 4.2 * sigma) * static_cast<double>(p.n_oct)));
+        const int m_hi_raw = static_cast<int>(std::ceil((u + 4.2 * sigma) * static_cast<double>(p.n_oct)));
+        const uint32_t m_lo = static_cast<uint32_t>(std::clamp(m_lo_raw, 1, static_cast<int>(p.half_n - 1u)));
+        const uint32_t m_hi = static_cast<uint32_t>(
+            std::clamp(m_hi_raw, static_cast<int>(m_lo), static_cast<int>(p.half_n - 1u)));
+
+        auto& oct_bank = p.octaves[chosen_oct];
+        const uint32_t w_off = static_cast<uint32_t>(oct_bank.weights.size());
+        oct_bank.kernels.push_back(MorletKernelMeta{
+            row, m_lo, m_hi, w_off, sr_oct, max_shift, col_shift_cap});
+
+        const double inv_sig2 = 1.0 / (sigma * sigma);
+        const double inv_2sig2 = 0.5 * inv_sig2;
+        const double dc_corr = std::exp(-u * u * inv_2sig2);
+        const double peak_gain = (dc_corr > 1e-6) ? std::max(1e-6, 1.0 - dc_corr * dc_corr) : 1.0;
+        const double inv_peak_gain = 1.0 / peak_gain;
+        for (uint32_t m = m_lo; m <= m_hi; ++m) {
+            const double fm = static_cast<double>(m) / static_cast<double>(p.n_oct);
+            const double df = fm - u;
+            const double e_main = std::exp(-df * df * inv_2sig2);
+            double g = e_main;
+            double dg = -df * inv_sig2 * e_main;
+            if (dc_corr > 1e-6) {
+                const double e_dc = dc_corr * std::exp(-fm * fm * inv_2sig2);
+                g = (g - e_dc) * inv_peak_gain;
+                dg = (dg + fm * inv_sig2 * e_dc) * inv_peak_gain;
+            }
+            oct_bank.weights.push_back(static_cast<float>(g));
+            if (p.enable_2d) {
+                oct_bank.dweights.push_back(static_cast<float>(dg));
+            }
+        }
+    }
+
+    p.halo = p.enable_2d ? p.global_halo : 0;
+
+    // Exact per-target-row discrete energy normalization for SSWT & 2D VQT Reassignment
+    p.inv_target_energy.assign(p.rows, 1.0f);
+    if (synchrosqueeze) {
+        std::vector<double> target_energy(p.rows, 0.0);
+        for (uint32_t r = 0; r < p.rows; ++r) {
+            const double fr = p.row_freq_hz[r];
+            const double sr_hz = std::max(p.row_sigma_hz[r], 1e-6);
+            const double inv_2sig2_hz = 0.5 / (sr_hz * sr_hz);
+            const double dc_r = std::exp(-fr * fr * inv_2sig2_hz);
+            const double inv_pg_r = (dc_r > 1e-6) ? (1.0 / std::max(1e-6, 1.0 - dc_r * dc_r)) : 1.0;
+            const int span = static_cast<int>(std::ceil(p.row_max_shift[r]));
+            const int y0 = std::max(0, static_cast<int>(r) - span);
+            const int y1 = std::min(static_cast<int>(p.rows) - 1, static_cast<int>(r) + span);
+            for (int y = y0; y <= y1; ++y) {
+                const double fy = p.row_freq_hz[static_cast<size_t>(y)];
+                const double df = fy - fr;
+                double g = std::exp(-df * df * inv_2sig2_hz);
+                if (dc_r > 1e-6) {
+                    g = (g - dc_r * std::exp(-fy * fy * inv_2sig2_hz)) * inv_pg_r;
+                }
+                target_energy[static_cast<size_t>(y)] += g * g;
+            }
+        }
+        for (uint32_t y = 0; y < p.rows; ++y) {
+            p.inv_target_energy[y] = static_cast<float>(1.0 / std::max(target_energy[y], 1.0));
+        }
+    }
+
+    return p;
+}
+
+struct MorletDirectKernelBank {
+    std::vector<MorletKernelMeta> kernels;
+    std::vector<float> weights;
+};
+
+/// Builds the full-rate Direct-FFT Morlet kernel table used by both CPU and Vulkan coarse-LOD sparse paths.
+[[nodiscard]] inline MorletDirectKernelBank build_morlet_direct_kernels(
+    const MorletBankPlan& bank,
+    uint32_t n_fft) {
+    MorletDirectKernelBank out{};
+    const uint32_t half_fft = n_fft / 2u;
+    const double sr_d = static_cast<double>(bank.sr);
+    const double inv_n_fft = 1.0 / static_cast<double>(n_fft);
+    out.kernels.reserve(bank.rows);
+
+    for (uint32_t row = 0; row < bank.rows; ++row) {
+        const double f_hz = bank.row_freq_hz[row];
+        const double sigma_hz = bank.row_sigma_hz[row];
+        const double u = f_hz / sr_d;
+        const double sigma = std::max(sigma_hz / sr_d, 0.75 * inv_n_fft);
+        const int m_lo_raw = static_cast<int>(std::floor((u - 4.2 * sigma) * static_cast<double>(n_fft)));
+        const int m_hi_raw = static_cast<int>(std::ceil((u + 4.2 * sigma) * static_cast<double>(n_fft)));
+        const uint32_t m_lo = static_cast<uint32_t>(std::clamp(m_lo_raw, 1, static_cast<int>(half_fft - 1u)));
+        const uint32_t m_hi = static_cast<uint32_t>(
+            std::clamp(m_hi_raw, static_cast<int>(m_lo), static_cast<int>(half_fft - 1u)));
+
+        const uint32_t w_off = static_cast<uint32_t>(out.weights.size());
+        out.kernels.push_back(MorletKernelMeta{
+            row, m_lo, m_hi, w_off, sr_d, bank.row_max_shift[row], 0.0});
+
+        const double inv_2sig2 = 0.5 / (sigma * sigma);
+        const double dc_corr = std::exp(-u * u * inv_2sig2);
+        const double peak_gain = (dc_corr > 1e-6) ? std::max(1e-6, 1.0 - dc_corr * dc_corr) : 1.0;
+        const double inv_peak_gain = 1.0 / peak_gain;
+        for (uint32_t m = m_lo; m <= m_hi; ++m) {
+            const double fm = static_cast<double>(m) * inv_n_fft;
+            const double df = fm - u;
+            double g = std::exp(-df * df * inv_2sig2);
+            if (dc_corr > 1e-6) {
+                g = (g - dc_corr * std::exp(-fm * fm * inv_2sig2)) * inv_peak_gain;
+            }
+            out.weights.push_back(static_cast<float>(g));
+        }
+    }
+
+    return out;
 }
 
 /// Reusable per-worker scratch buffers for 2D reassignment to avoid 30-67 MB VirtualAlloc/VirtualFree
@@ -181,7 +471,7 @@ inline void scatter_bilinear_2d_ring(
 }
 
 /// 3-band relative multi-resolution STFT plan anchored to nominal window size W (750 Hz - 3 kHz):
-///   Band 0 (< 750 Hz):      2 * W  (capped at kMaxWindowSize; FFT up to kMaxLinearFftSize = 65536)
+///   Band 0 (< 750 Hz):      2 * W  (capped at kMaxWindowSize; FFT up to kMaxLinearFftSize = 262144)
 ///   Band 1 (750 Hz - 3 kHz): W
 ///   Band 2 (> 3 kHz):       W / 2  (floored at 64)
 struct MultiResBandPlan {

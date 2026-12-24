@@ -19,22 +19,72 @@
 
 namespace {
 
+#ifdef _WIN32
+std::wstring get_self_exe_path() {
+    std::wstring buf(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD n = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+        if (n == 0) return {};
+        if (n < buf.size()) {
+            buf.resize(n);
+            return buf;
+        }
+        if (buf.size() >= 32768u) {
+            return {};
+        }
+        buf.resize(buf.size() * 2u);
+    }
+}
+
+std::wstring quote_windows_arg(const std::wstring& arg) {
+    // Standard Win32 CommandLineToArgvW quoting rules:
+    // - Quote empty arguments or arguments containing whitespace / double quotes.
+    // - Double backslashes immediately preceding a double quote or the closing quote.
+    if (!arg.empty() && arg.find_first_of(L" \t\n\v\"") == std::wstring::npos) {
+        return arg;
+    }
+    std::wstring out;
+    out.push_back(L'"');
+    for (size_t i = 0; i < arg.size(); ++i) {
+        size_t backslashes = 0;
+        while (i < arg.size() && arg[i] == L'\\') {
+            ++backslashes;
+            ++i;
+        }
+        if (i == arg.size()) {
+            out.append(backslashes * 2u, L'\\');
+            break;
+        }
+        if (arg[i] == L'"') {
+            out.append(backslashes * 2u + 1u, L'\\');
+            out.push_back(L'"');
+        } else {
+            out.append(backslashes, L'\\');
+            out.push_back(arg[i]);
+        }
+    }
+    out.push_back(L'"');
+    return out;
+}
+#endif
+
 int cmd_open_gui(const std::vector<std::string>& args) {
 #ifdef _WIN32
-    wchar_t self_buf[MAX_PATH]{};
-    const DWORD n = GetModuleFileNameW(nullptr, self_buf, MAX_PATH);
+    const std::wstring self_path = get_self_exe_path();
     std::filesystem::path gui_path = L"tonemap-gui.exe";
-    if (n > 0) {
-        const auto dir = std::filesystem::path(self_buf).parent_path();
+    if (!self_path.empty()) {
+        const auto dir = std::filesystem::path(self_path).parent_path();
         const auto sibling = dir / L"tonemap-gui.exe";
-        if (std::filesystem::is_regular_file(sibling)) {
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(sibling, ec) && !ec) {
             gui_path = sibling;
         }
     }
 
-    std::wstring cmdline = L"\"" + gui_path.wstring() + L"\"";
+    std::wstring cmdline = quote_windows_arg(gui_path.wstring());
     for (size_t i = 2; i < args.size(); ++i) {
-        cmdline += L" \"" + tonemap::cli::utf8_to_wide(args[i]) + L"\"";
+        cmdline.push_back(L' ');
+        cmdline += quote_windows_arg(tonemap::cli::utf8_to_wide(args[i]));
     }
 
     STARTUPINFOW si{};
@@ -85,8 +135,20 @@ int cmd_version(const std::vector<std::string>& args) {
     bool json_mode = false;
     bool pretty_json = false;
     for (size_t i = 2; i < args.size(); ++i) {
-        if (args[i] == "--json") json_mode = true;
-        else if (args[i] == "--pretty") { json_mode = true; pretty_json = true; }
+        const auto& a = args[i];
+        if (a == "--json") {
+            json_mode = true;
+        } else if (a == "--pretty") {
+            json_mode = true;
+            pretty_json = true;
+        } else if (a == "-h" || a == "--help") {
+            tonemap::cli::print_usage();
+            return 0;
+        } else {
+            std::cerr << "Error: unknown argument '" << a << "' for version.\n"
+                      << "Usage: tonemap version [--json|--pretty]\n";
+            return 2;
+        }
     }
     if (json_mode) {
         const auto bi = tonemap::dsp::compute_backend_info();

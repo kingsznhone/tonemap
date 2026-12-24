@@ -138,8 +138,13 @@ test("parseRtaBuffer decodes TMR1 meter-only and full stereo 4-curve payloads", 
 });
 
 test("parsePrefsJson validates bounds, preserves stereo_pan, and resets isolated channels", () => {
-  assert.deepEqual(parsePrefsJson(null), DEFAULT_PREFS);
-  assert.deepEqual(parsePrefsJson("{bad json"), DEFAULT_PREFS);
+  const def1 = parsePrefsJson(null);
+  const def2 = parsePrefsJson("{bad json");
+  assert.deepEqual(def1, DEFAULT_PREFS);
+  assert.deepEqual(def2, DEFAULT_PREFS);
+  assert.notEqual(def1.collapsedPanels, DEFAULT_PREFS.collapsedPanels);
+  assert.notEqual(def2.collapsedPanels, DEFAULT_PREFS.collapsedPanels);
+  assert.equal("controls" in def1.collapsedPanels, false);
 
   const restored = parsePrefsJson(
     JSON.stringify({

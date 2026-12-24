@@ -39,11 +39,9 @@
 
   let canvasEl: HTMLCanvasElement;
   let correlation = $state<number | null>(null);
-  let balance = $state<number>(0);
 
-  // Smoothed UI values so correlation meter feels analog and silky
+  // Smoothed UI value so correlation meter feels analog and silky
   let smoothCorr = 0;
-  let smoothBal = 0;
   let wakeScope: (() => void) | null = null;
 
   $effect(() => {
@@ -74,16 +72,37 @@
     };
     wakeScope = scheduleWake;
 
+    const syncScopeSize = (cssW: number, cssH: number) => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      (
+        scopeRenderer as StereoScopeRenderer & {
+          resize?: (cssW: number, cssH: number, dpr: number) => void;
+        }
+      ).resize?.(cssW, cssH, dpr);
+    };
+    const initRect = canvasEl.getBoundingClientRect();
+    syncScopeSize(initRect.width, initRect.height);
+
     const visibilityObserver = new IntersectionObserver(([entry]) => {
       visible = entry?.isIntersecting ?? false;
       if (visible) scheduleWake();
     });
     visibilityObserver.observe(canvasEl);
-    const resizeObserver = new ResizeObserver(() => {
+    const resizeObserver = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      const rect = entry?.contentRect ?? canvasEl.getBoundingClientRect();
+      syncScopeSize(rect.width, rect.height);
       sampling.invalidate();
       scheduleWake();
     });
     resizeObserver.observe(canvasEl);
+
+    const onVisibilityChange = () => {
+      if (!document.hidden && playing && !collapsed && visible) {
+        scheduleWake();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     const onPassiveInteract = () => {
       if (!playing && docId && !collapsed && visible) {
@@ -104,7 +123,6 @@
           lastDocId = null;
           lastFilterKey = "";
           correlation = null;
-          balance = 0;
           sampling.invalidate();
           renderScopeFrame(null, false);
         }
@@ -164,9 +182,7 @@
                 correlation === null || filterChanged
                   ? frame.correlation
                   : smoothCorr + (frame.correlation - smoothCorr) * alpha;
-              smoothBal = filterChanged ? frame.balance : balance + (frame.balance - smoothBal) * alpha;
               correlation = smoothCorr;
-              balance = smoothBal;
               lastRenderedT = tSec;
               renderScopeFrame(frame, useFade && playing);
             } else {
@@ -194,6 +210,7 @@
       window.removeEventListener("pointermove", onPassiveInteract);
       window.removeEventListener("pointerdown", onPassiveInteract);
       window.removeEventListener("keydown", onPassiveInteract);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       visibilityObserver.disconnect();
       resizeObserver.disconnect();
       abortCtrl?.abort();

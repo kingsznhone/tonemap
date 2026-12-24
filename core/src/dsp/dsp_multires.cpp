@@ -101,7 +101,8 @@ std::optional<RenderedTile> compute_tile_multires(
 
     constexpr size_t kMaxBatchPcmSamples = 4u * 1024u * 1024u;  // 16 MB max contiguous PCM per tile
     const int64_t first_center = static_cast<int64_t>(col_start) * step_samples;
-    const int64_t halo_first_center = (static_cast<int64_t>(col_start) - halo) * step_samples;
+    const int64_t halo_first_center = (static_cast<int64_t>(col_start) - halo) * step_samples -
+        (sub_frames > 1u ? step_samples / 2 : 0);
     const int64_t halo_last_center = (static_cast<int64_t>(col_start + width - 1u) + halo) * step_samples +
         (sub_frames > 1u ? step_samples : 0);
     const int64_t read_start = halo_first_center - half_max_win;
@@ -148,28 +149,31 @@ std::optional<RenderedTile> compute_tile_multires(
         float pos0;
         float pos1;
     };
-    std::vector<BinBlend> blend_lut(bins);
-    const double hz_per_bin = static_cast<double>(sr) / static_cast<double>(max_fft);
+    std::vector<BinBlend> blend_lut;
+    if (use_reassign || !use_mel_tile) {
+        blend_lut.resize(bins);
+        const double hz_per_bin = static_cast<double>(sr) / static_cast<double>(max_fft);
 
-    for (uint32_t k = 0; k < bins; ++k) {
-        const double f = static_cast<double>(k) * hz_per_bin;
-        uint8_t b0 = 0;
-        uint8_t b1 = 0;
-        float t = 0.0f;
-        if (f < 560.0) {
-            b0 = 0; b1 = 0; t = 0.0f;
-        } else if (f < 1000.0) {
-            b0 = 0; b1 = 1; t = smoothstep_log(f, 560.0, 1000.0);
-        } else if (f < 2250.0) {
-            b0 = 1; b1 = 1; t = 0.0f;
-        } else if (f < 4000.0) {
-            b0 = 1; b1 = 2; t = smoothstep_log(f, 2250.0, 4000.0);
-        } else {
-            b0 = 2; b1 = 2; t = 0.0f;
+        for (uint32_t k = 0; k < bins; ++k) {
+            const double f = static_cast<double>(k) * hz_per_bin;
+            uint8_t b0 = 0;
+            uint8_t b1 = 0;
+            float t = 0.0f;
+            if (f < 560.0) {
+                b0 = 0; b1 = 0; t = 0.0f;
+            } else if (f < 1000.0) {
+                b0 = 0; b1 = 1; t = smoothstep_log(f, 560.0, 1000.0);
+            } else if (f < 2250.0) {
+                b0 = 1; b1 = 1; t = 0.0f;
+            } else if (f < 4000.0) {
+                b0 = 1; b1 = 2; t = smoothstep_log(f, 2250.0, 4000.0);
+            } else {
+                b0 = 2; b1 = 2; t = 0.0f;
+            }
+            const float r0 = static_cast<float>(band_ffts[b0]) / static_cast<float>(max_fft);
+            const float r1 = static_cast<float>(band_ffts[b1]) / static_cast<float>(max_fft);
+            blend_lut[k] = {b0, b1, t, static_cast<float>(k) * r0, static_cast<float>(k) * r1};
         }
-        const float r0 = static_cast<float>(band_ffts[b0]) / static_cast<float>(max_fft);
-        const float r1 = static_cast<float>(band_ffts[b1]) / static_cast<float>(max_fft);
-        blend_lut[k] = {b0, b1, t, static_cast<float>(k) * r0, static_cast<float>(k) * r1};
     }
 
     auto& bufs = thread_fft_buffers();

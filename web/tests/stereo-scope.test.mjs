@@ -155,3 +155,25 @@ test("scope graticule is cached until canvas dimensions change", () => {
   renderer.render(f, true, 32);
   assert.equal(backdrop.strokes.length, strokes * 2);
 });
+
+test("explicit resize() avoids per-frame getBoundingClientRect() and resets trail on size change", () => {
+  const { renderer, trace, canvas, layer } = setup();
+  let rectCalls = 0;
+  canvas.getBoundingClientRect = () => {
+    rectCalls++;
+    return { width: 184, height: 184 };
+  };
+  const f = frame([0, 0, 0.5, 0.5]);
+  renderer.resize(200, 200, 2);
+  assert.equal(canvas.width, 400);
+  assert.equal(layer.width, 400);
+  renderer.render(f, true, 0);
+  renderer.render(f, true, 16);
+  assert.equal(rectCalls, 0, "render() must not call getBoundingClientRect() after explicit resize()");
+  assert.equal(trace.clears, 1);
+
+  renderer.resize(220, 220, 2);
+  renderer.render(f, true, 32);
+  assert.equal(rectCalls, 0);
+  assert.equal(trace.clears, 2, "changing size via resize() must clear prior trace on next render");
+});

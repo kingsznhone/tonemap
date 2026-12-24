@@ -1,10 +1,22 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import { parsePrefsJson } from "../src/bridge/prefs.ts";
 import { computeFollowStep } from "../src/renderer/playhead_follow.ts";
-import { Viewport } from "../src/renderer/viewport.ts";
-import { ViewportAnimator } from "../src/renderer/viewport_animator.ts";
 import { createShortcutHandler } from "../src/ui/shortcuts.ts";
+
+// Node requires explicit extensions for runtime imports; keep production bundler imports intact.
+const freqScaleUrl = JSON.stringify(new URL("../src/renderer/freq_scale.ts", import.meta.url).href);
+const loadWithFreqScale = async (relPath) => {
+  const src = (await readFile(new URL(relPath, import.meta.url), "utf8")).replace(
+    '"./freq_scale"',
+    freqScaleUrl,
+  );
+  return import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(src)).toString("base64")}`);
+};
+const { Viewport } = await loadWithFreqScale("../src/renderer/viewport.ts");
+const { ViewportAnimator } = await loadWithFreqScale("../src/renderer/viewport_animator.ts");
 
 test("computeFollowStep holds steady at full-song overview and clamps smoothly at intro/outro", () => {
   const cfg = { enabled: true, mode: "lock", lockRatio: 0.3 };

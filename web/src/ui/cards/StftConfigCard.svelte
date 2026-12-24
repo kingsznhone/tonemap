@@ -14,6 +14,7 @@
 
   interface Props {
     stft: SpectrogramConfig;
+    lastStftBase: "stft" | "multires";
     sampleRate: number;
     activeWindowSize: number;
     collapsed: boolean;
@@ -21,25 +22,17 @@
     onChange: (patch: Partial<SpectrogramConfig>) => void;
   }
 
-  let { stft, sampleRate, activeWindowSize, collapsed, onToggleCollapse, onChange }: Props = $props();
+  let { stft, lastStftBase, sampleRate, activeWindowSize, collapsed, onToggleCollapse, onChange }: Props =
+    $props();
 
   const selectCls =
     "w-full px-2.5 py-2 rounded-md border border-slate-400/20 bg-elevated text-slate-100 text-[13px] focus-visible:outline-2 focus-visible:outline-sky-400";
-
-  // Remember STFT multi-res preference when switching between Wavelet and STFT
-  let preferMultiRes = $state(true);
 
   const isWaveletFamily = $derived(stft.transformMode === "wavelet" || stft.transformMode === "reassigned");
   const isReassigned2d = $derived(Boolean(stft.reassigned2d) || stft.transformMode === "reassigned");
   const isMultiRes = $derived(stft.transformMode === "multires");
   const isAdaptive = $derived(stft.adaptiveWindow ?? false);
   const adaptiveBias = $derived<AdaptiveBias>(stft.adaptiveBias ?? "balanced");
-
-  $effect(() => {
-    if (!isWaveletFamily) {
-      preferMultiRes = stft.transformMode === "multires";
-    }
-  });
 
   const badgeText = $derived(isWaveletFamily ? i18n.t("mode.wavelet.badge") : i18n.t("mode.stft.badge"));
 
@@ -64,7 +57,7 @@
       onChange({ transformMode: "wavelet" });
     } else {
       if (!isWaveletFamily) return;
-      onChange({ transformMode: preferMultiRes ? "multires" : "stft" });
+      onChange({ transformMode: lastStftBase });
     }
   }
 
@@ -81,7 +74,6 @@
 
   function toggleMultiRes(): void {
     const next = !isMultiRes;
-    preferMultiRes = next;
     onChange({ transformMode: next ? "multires" : "stft" });
   }
 

@@ -117,6 +117,7 @@
       }
     };
     const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return;
       const target = ev.target as HTMLButtonElement | HTMLSelectElement | null;
       const items = getItems();
       const idx = target ? items.indexOf(target) : -1;
@@ -129,6 +130,7 @@
       else if (ev.key === "End") next = items.length - 1;
       if (next !== -1) {
         ev.preventDefault();
+        ev.stopPropagation();
         items[next]?.focus();
       }
     };

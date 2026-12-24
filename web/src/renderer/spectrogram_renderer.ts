@@ -14,6 +14,7 @@ import {
 import { type PlotRect, renderMinimapBitmap } from "./axis_drawing";
 import { InputController, type ViewportChangeKind } from "./input_controller";
 import { OverlayLayer } from "./overlay_layer";
+import { PlaybackClock } from "./playback_clock";
 import {
   FOLLOW_LOCK_RATIO_DEFAULT,
   type FollowConfig,
@@ -22,6 +23,12 @@ import {
   computeFollowStep,
 } from "./playhead_follow";
 import { blobToDataUrl, compositeCanvasToSrgbPngBlob } from "./png_export";
+import { RtaFeedController, type RtaFetcher } from "./rta_feed";
+import {
+  type SliceBandpassAction,
+  type SliceBandpassHit,
+  SliceInteractionController,
+} from "./slice_interaction";
 import {
   type NebulaColorMode,
   type NebulaDecayMode,
@@ -43,16 +50,14 @@ export type {
   NebulaColorMode,
   NebulaDecayMode,
   OverviewMode,
+  RtaFetcher,
+  SliceBandpassAction,
+  SliceBandpassHit,
   SliceLiveMode,
   SlicePeakPinCount,
   SliceTilt,
   SliceViewMode,
 };
-export type RtaFetcher = (
-  docId: string,
-  timeSec: number,
-  signal?: AbortSignal,
-) => Promise<StereoRtaFrame | null>;
 
 export interface ToneMapParams {
   floorDb: number;
@@ -112,8 +117,6 @@ export interface SelectionBox {
   hasFreqBand: boolean;
 }
 
-export type SliceBandpassHit = "none" | "top" | "bottom" | "move";
-export type SliceBandpassAction = "create" | "top" | "bottom" | "move";
 export type { FollowConfig, FollowMode };
 
 export interface RendererCallbacks {
@@ -130,7 +133,6 @@ export interface RendererCallbacks {
     lod: number,
     minTx: number,
     maxTx: number,
-    rtaLod: number,
   ) => void;
   /** Emitted whenever a live playback TMR1 frame arrives, allowing LevelMeter to reuse it with zero extra IPC. */
   onPlaybackRtaFrame?: (docId: string, frame: StereoRtaFrame) => void;
@@ -160,18 +162,13 @@ export class SpectrogramRenderer {
   private readonly tileManager: TileManager;
   private readonly input: InputController;
   private readonly callbacks: RendererCallbacks;
+  private readonly clock = new PlaybackClock();
+  private readonly rtaFeed: RtaFeedController;
+  private readonly sliceInteraction: SliceInteractionController;
 
   private doc: AudioDocumentMeta | null = null;
   private metrics: AudioMetrics | null = null;
   private selectionMetrics: SelectionMetrics | null = null;
-  private rtaFetcher: RtaFetcher | null = null;
-  private rtaFrame: StereoRtaFrame | null = null;
-  private rtaDocId: string | null = null;
-  private rtaLastReqMs = 0;
-  private rtaLastReqTimeMs = -1;
-  private rtaInflight = false;
-  private rtaPendingTimeSec: number | null = null;
-  private rtaReqSeq = 0;
   private params: ToneMapParams = {
     floorDb: -110,
     ceilingDb: 0,
@@ -204,12 +201,7 @@ export class SpectrogramRenderer {
     showOverviewClips: true,
   };
 
-  private anchor: PlaybackClockAnchor | null = null;
-  private localAnchorMs = 0;
-  private playheadSec = 0;
-  private loopEnabled = false;
   private activeSelection: SelectionBox | null = null;
-  private loopRange: [number, number] | null = null;
   private bandpassRange: [number, number] | null = null;
   private pinnedHarmonicHz: number | null = null;
   private pinnedHarmonicSnapped = false;
@@ -286,7 +278,19 @@ export class SpectrogramRenderer {
     this.minimapCacheCtx = this.minimapCacheCanvas.getContext("2d")!;
     this.callbacks = callbacks;
 
-    this.webgl = new WebGLLayer(glCanvas, this.params.colormap);
+    this.webgl = new WebGLLayer(
+      glCanvas,
+      this.params.colormap,
+      () => {
+        this.tileManager.clearAll();
+      },
+      () => {
+        this.tileManager.clearAll();
+        this.glDirty = true;
+        this.minimapDirty = true;
+        this.dirty = true;
+      },
+    );
     this.overlay = new OverlayLayer(overlayCanvas);
     this.slice = sliceCanvas ? new SliceLayer(sliceCanvas) : null;
 
@@ -305,12 +309,39 @@ export class SpectrogramRenderer {
       callbacks.onViewportTilesChanged,
     );
 
+    this.rtaFeed = new RtaFeedController({
+      getActiveDocId: () => this.doc?.docId ?? null,
+      isSliceVisible: () => this.sliceVisible,
+      isPlaying: () => this.clock.isPlaying,
+      onFrameReady: (docId, frame, isPlaying) => {
+        this.dirty = true;
+        if (isPlaying) {
+          this.callbacks.onPlaybackRtaFrame?.(docId, frame);
+        }
+      },
+    });
+
+    this.sliceInteraction = new SliceInteractionController({
+      getDurationSec: () => this.doc?.durationSec ?? null,
+      getOverlayRect: () => this.overlayCanvas.getBoundingClientRect(),
+      getPlotRect: () => this.getPlotRect(),
+      getViewport: () => this.viewport,
+      getActiveSelection: () => this.activeSelection,
+      isPlaying: () => this.clock.isPlaying,
+      setActiveSelection: (box) => this.setActiveSelection(box),
+      onSelectionPreview: (box, immediate) => this.callbacks.onSelectionPreview?.(box, immediate),
+      onLoopBandSelect: (box, isEdit) => this.callbacks.onLoopBandSelect?.(box, isEdit),
+      onCancelFreqAnim: () => this.vpAnim.cancelFreq(),
+      onSmoothZoomFreq: (factor, anchorHz) => this.handleSmoothZoomFreq(factor, anchorHz),
+      onViewportChanged: () => this.invalidateViewport(),
+    });
+
     this.input = new InputController(overlayCanvas, {
       hasDocument: () => this.doc !== null,
       getPlotRect: () => this.getPlotRect(),
       getViewport: () => this.viewport,
       getActiveSelection: () => this.activeSelection,
-      getTimeZoomAnchorSec: () => (this.isSmoothLockEngaged() ? this.playheadSec : null),
+      getTimeZoomAnchorSec: () => (this.isSmoothLockEngaged() ? this.clock.playheadSec : null),
       onCancelViewportAnim: (axis) => {
         if (axis === "both") this.vpAnim.cancelAll();
         else if (axis === "time") this.vpAnim.cancelTime();
@@ -339,19 +370,7 @@ export class SpectrogramRenderer {
         this.dirty = true;
       },
       onSeekClick: (tSec) => {
-        const effectiveT =
-          this.loopEnabled &&
-          this.loopRange &&
-          this.loopRange[1] > this.loopRange[0] &&
-          (tSec < this.loopRange[0] || tSec >= this.loopRange[1])
-            ? this.loopRange[0]
-            : tSec;
-        this.playheadSec = effectiveT;
-        // Hold playhead cleanly at effective target position while native seek/prime finishes
-        if (this.anchor) {
-          this.anchor = { ...this.anchor, audioTimeSec: effectiveT, playing: false };
-          this.localAnchorMs = performance.now();
-        }
+        const effectiveT = this.clock.holdAt(tSec, performance.now());
         this.callbacks.onSeekClick?.(effectiveT);
         this.dirty = true;
       },
@@ -360,14 +379,14 @@ export class SpectrogramRenderer {
       },
       onSelectionMovePreview: (box, immediate) => {
         this.activeSelection = box;
-        this.loopRange = [box.t0, box.t1];
+        this.clock.setLoopRange([box.t0, box.t1]);
         this.bandpassRange = box.hasFreqBand ? [box.f0, box.f1] : null;
         this.callbacks.onSelectionPreview?.(box, immediate);
         this.dirty = true;
       },
       onLoopBandSelect: (box, isEdit) => {
         this.activeSelection = box;
-        this.loopRange = [box.t0, box.t1];
+        this.clock.setLoopRange([box.t0, box.t1]);
         this.bandpassRange = box.hasFreqBand ? [box.f0, box.f1] : null;
         this.callbacks.onLoopBandSelect?.(box, isEdit);
         this.dirty = true;
@@ -403,6 +422,8 @@ export class SpectrogramRenderer {
 
   destroy(): void {
     this.destroyed = true;
+    this.rtaFeed.destroy();
+    this.sliceInteraction.reset();
     this.vpAnim.cancelAll();
     cancelAnimationFrame(this.rafId);
     this.rafId = 0;
@@ -489,20 +510,13 @@ export class SpectrogramRenderer {
     this.overviewStrip?.invalidateBackground();
 
     const now = performance.now();
-    if (this.anchor?.playing) {
-      this.playheadSec = this.getExtrapolatedPlayhead(now);
-    }
+    this.clock.advance(now, this.doc?.durationSec ?? 0);
     this._dirty = false;
     this.hasRenderedOnce = true;
     this.renderFrame(now);
     this.webgl.flush();
 
-    if (
-      this.anchor?.playing ||
-      this.tileManager.stats.inflightCount > 0 ||
-      this.rtaInflight ||
-      this.rtaPendingTimeSec !== null
-    ) {
+    if (this.clock.isPlaying || this.tileManager.stats.inflightCount > 0 || this.rtaFeed.hasPendingWork) {
       this.ensureLoopRunning();
     }
   }
@@ -559,10 +573,8 @@ export class SpectrogramRenderer {
         const newSpan = Math.min(vp.durationSec, Math.max(0.02, baseSpan * factor));
         const nextStart = Math.max(0, Math.min(vp.durationSec - newSpan, hoverT - newSpan * 0.5));
         const nextEnd = nextStart + newSpan;
-        if (
-          this.followConfig.enabled &&
-          (this.playheadSec < nextStart - 1e-4 || this.playheadSec > nextEnd + 1e-4)
-        ) {
+        const ph = this.clock.playheadSec;
+        if (this.followConfig.enabled && (ph < nextStart - 1e-4 || ph > nextEnd + 1e-4)) {
           this.yieldFollow();
         }
         this.vpAnim.animateTimeTo(vp, nextStart, nextEnd, 0.036);
@@ -626,47 +638,71 @@ export class SpectrogramRenderer {
       t0 = Math.max(0, t0 - (t1 - dur));
       t1 = dur;
     }
-    this.playheadSec = timeSec;
+    this.clock.playheadSec = timeSec;
     this.vpAnim.animateTimeTo(this.viewport, t0, t1);
     this.lastAnimNow = performance.now();
     this.invalidateTimeViewport();
   }
 
   setRtaFetcher(fetcher: RtaFetcher | null): void {
-    this.rtaFetcher = fetcher;
-    this.rtaLastReqTimeMs = -1;
-    this.rtaPendingTimeSec = null;
+    this.rtaFeed.setFetcher(fetcher);
     if (fetcher) {
       this.tileManager.clearPlayheadPrefetch();
-    } else {
-      this.rtaFrame = null;
     }
     this.dirty = true;
   }
 
+  clearDocument(): void {
+    this.input.cancelActiveDrag();
+    this.sliceInteraction.reset();
+    this.vpAnim.cancelAll();
+    this.followCatchup = false;
+    this.followWheelHoldUntil = 0;
+    this.doc = null;
+    this.metrics = null;
+    this.selectionMetrics = null;
+    this.rtaFeed.reset();
+    this.clock.reset();
+    this.activeSelection = null;
+    this.bandpassRange = null;
+    this.pinnedHarmonicHz = null;
+    this.pinnedHarmonicSnapped = false;
+    this.pointerPlotX = -1;
+    this.pointerPlotY = -1;
+    this.crosshairDirty = false;
+    this.crosshairPendingEmit = false;
+    this.crosshair.active = false;
+    this.slice?.clearFrozen();
+    this.slice?.clearSliceHover();
+    this.slice?.resetSmoothing();
+    this.tileManager.setDocument("", 0, []);
+    this.overviewStrip?.invalidateBackground();
+    this.invalidateAll();
+    if (!this.destroyed) {
+      this._dirty = false;
+      this.renderFrame(performance.now());
+      this.webgl.flush();
+    }
+  }
+
   setDocument(meta: AudioDocumentMeta): void {
     this.input.cancelActiveDrag();
+    this.sliceInteraction.reset();
     this.vpAnim.cancelAll();
     this.doc = meta;
     this.metrics = null;
     this.selectionMetrics = null;
-    this.rtaFrame = null;
-    this.rtaDocId = null;
-    this.rtaLastReqTimeMs = -1;
-    this.rtaPendingTimeSec = null;
-    this.rtaInflight = false;
-    this.rtaReqSeq++;
+    this.rtaFeed.reset();
     this.viewport.setBounds(meta.durationSec, meta.sampleRate);
-    this.anchor = null;
-    this.playheadSec = 0;
+    this.clock.reset();
     this.activeSelection = null;
-    this.loopRange = null;
     this.bandpassRange = null;
     this.pinnedHarmonicHz = null;
     this.pinnedHarmonicSnapped = false;
     this.pointerPlotX = -1;
     this.pointerPlotY = -1;
     this.crosshair.active = false;
+    this.slice?.clearFrozen();
     this.slice?.clearSliceHover();
     this.slice?.resetSmoothing();
     this.tileManager.setDocument(meta.docId, meta.initialGenerationId, meta.lodLevels);
@@ -697,35 +733,20 @@ export class SpectrogramRenderer {
 
   setPlaybackAnchor(anchor: PlaybackClockAnchor): void {
     if (!this.doc || anchor.docId !== this.doc.docId) return;
-    // Ignore stale async playback.sync events generated before a newer play()/seek() RPC anchor
-    if (
-      this.anchor &&
-      anchor.hostMonoMs > 0 &&
-      this.anchor.hostMonoMs > 0 &&
-      anchor.hostMonoMs < this.anchor.hostMonoMs
-    ) {
-      return;
-    }
-    const now = performance.now();
-    if (this.anchor?.playing && anchor.playing) {
-      const extrapolated = this.getExtrapolatedPlayhead(now);
-      if (Math.abs(extrapolated - anchor.audioTimeSec) < 0.015) {
-        this.anchor = { ...anchor, audioTimeSec: (extrapolated + anchor.audioTimeSec) * 0.5 };
-        this.localAnchorMs = now;
-        this.dirty = true;
-        return;
+    const result = this.clock.setAnchor(anchor, this.doc.durationSec, performance.now());
+    if (result === "ignored") return;
+    if (result === "updated") {
+      if (anchor.playing && this.sliceVisible && !this.rtaFeed.hasFetcher) {
+        this.tileManager.prefetchPlayheadTile(this.clock.playheadSec);
+      } else {
+        this.tileManager.clearPlayheadPrefetch();
       }
     }
-    this.anchor = anchor;
-    this.localAnchorMs = now;
-    this.playheadSec = anchor.audioTimeSec;
-    if (anchor.playing && this.sliceVisible) this.tileManager.prefetchPlayheadTile(this.playheadSec);
-    else this.tileManager.clearPlayheadPrefetch();
     this.dirty = true;
   }
 
   setLoopEnabled(enabled: boolean): void {
-    this.loopEnabled = enabled;
+    this.clock.setLoopEnabled(enabled);
     this.dirty = true;
   }
 
@@ -778,12 +799,13 @@ export class SpectrogramRenderer {
 
   private isSmoothLockEngaged(): boolean {
     if (!this.doc || !this.followConfig.enabled || this.followConfig.mode !== "lock") return false;
-    if (!this.anchor?.playing) return false;
+    if (!this.clock.isPlaying) return false;
+    const loopRange = this.clock.loopRange;
     if (
-      this.loopRange &&
-      this.loopRange[1] > this.loopRange[0] &&
-      this.loopRange[0] >= this.viewport.tStart - 1e-4 &&
-      this.loopRange[1] <= this.viewport.tEnd + 1e-4
+      loopRange &&
+      loopRange[1] > loopRange[0] &&
+      loopRange[0] >= this.viewport.tStart - 1e-4 &&
+      loopRange[1] <= this.viewport.tEnd + 1e-4
     ) {
       return false;
     }
@@ -802,14 +824,15 @@ export class SpectrogramRenderer {
     if (!this.doc) return;
     if (!lockPlayhead && this.followConfig.enabled) {
       const curSpan = Math.max(0.02, this.viewport.tEnd - this.viewport.tStart);
-      const nextSpan = Math.min(this.viewport.durationSec, Math.max(0.02, curSpan * factor));
+      const baseSpan = this.vpAnim.getTargetTimeSpan(this.viewport);
+      const nextSpan = Math.min(this.viewport.durationSec, Math.max(0.02, baseSpan * factor));
       const ratio = (anchorSec - this.viewport.tStart) / Math.max(1e-9, curSpan);
       const nextStart = Math.max(
         0,
         Math.min(this.viewport.durationSec - nextSpan, anchorSec - ratio * nextSpan),
       );
       const nextEnd = nextStart + nextSpan;
-      const ph = this.playheadSec;
+      const ph = this.clock.playheadSec;
       if (ph < nextStart - 1e-4 || ph > nextEnd + 1e-4) {
         this.yieldFollow();
       } else {
@@ -843,7 +866,7 @@ export class SpectrogramRenderer {
   private handleSmoothBoxZoom(t0: number, t1: number, fLo: number, fHi: number): void {
     if (!this.doc) return;
     if (this.followConfig.enabled) {
-      const ph = this.playheadSec;
+      const ph = this.clock.playheadSec;
       if (ph < t0 - 1e-4 || ph > t1 + 1e-4) {
         this.yieldFollow();
       } else {
@@ -875,41 +898,11 @@ export class SpectrogramRenderer {
       this.invalidateViewport();
       return;
     }
-    if (kind === "zoom_time_locked") {
-      // Already zoomed around playheadSec: no wheel-hold stutter; smoothly glide if not yet at lockRatio.
-      this.followWheelHoldUntil = 0;
-      this.followCatchup = true;
-      this.lastFollowNow = performance.now();
-      this.invalidateTimeViewport();
-      return;
-    }
-    if (kind === "zoom_time" || kind === "box_zoom") {
-      if (this.followConfig.enabled) {
-        const ph = this.playheadSec;
-        const inView = ph >= this.viewport.tStart - 1e-4 && ph <= this.viewport.tEnd + 1e-4;
-        if (!inView) {
-          this.yieldFollow();
-        } else if (kind === "zoom_time") {
-          this.followWheelHoldUntil = performance.now() + 140;
-          this.followCatchup = true;
-          this.lastFollowNow = performance.now();
-        } else {
-          this.followCatchup = true;
-          this.lastFollowNow = performance.now();
-        }
-      }
-      if (kind === "zoom_time") {
-        this.invalidateTimeViewport();
-      } else {
-        this.invalidateViewport();
-      }
-      return;
-    }
     this.invalidateViewport();
   }
 
   setLoopRange(range: [number, number] | null): void {
-    this.loopRange = range;
+    this.clock.setLoopRange(range);
     if (!range) this.activeSelection = null;
     this.dirty = true;
   }
@@ -921,7 +914,7 @@ export class SpectrogramRenderer {
 
   setActiveSelection(box: SelectionBox | null): void {
     this.activeSelection = box;
-    this.loopRange = box ? [box.t0, box.t1] : null;
+    this.clock.setLoopRange(box ? [box.t0, box.t1] : null);
     this.bandpassRange = box && box.hasFreqBand ? [box.f0, box.f1] : null;
     this.dirty = true;
   }
@@ -931,29 +924,16 @@ export class SpectrogramRenderer {
   }
 
   getActiveSampleTime(): number {
-    return !this.anchor?.playing && this.crosshair.active ? this.crosshair.timeSec : this.playheadSec;
+    return !this.clock.isPlaying && this.crosshair.active ? this.crosshair.timeSec : this.clock.playheadSec;
   }
 
   getPlayheadTime(): number {
-    return this.playheadSec;
+    return this.clock.playheadSec;
   }
 
   setPlayheadTime(timeSec: number): void {
     if (!this.doc) return;
-    let t = Math.max(0, Math.min(this.viewport.durationSec, timeSec));
-    if (
-      this.loopEnabled &&
-      this.loopRange &&
-      this.loopRange[1] > this.loopRange[0] &&
-      (t < this.loopRange[0] || t >= this.loopRange[1])
-    ) {
-      t = this.loopRange[0];
-    }
-    this.playheadSec = t;
-    if (this.anchor) {
-      this.anchor = { ...this.anchor, audioTimeSec: t, playing: false };
-      this.localAnchorMs = performance.now();
-    }
+    this.clock.holdAt(timeSec, performance.now(), this.viewport.durationSec);
     if (this.followConfig.enabled) {
       this.followCatchup = true;
       this.followWheelHoldUntil = 0;
@@ -1028,10 +1008,6 @@ export class SpectrogramRenderer {
     return true;
   }
 
-  getPinnedHarmonicHz(): number | null {
-    return this.pinnedHarmonicHz;
-  }
-
   setSliceHover(cssX: number, cssY: number): void {
     if (!this.slice) return;
     this.slice.setSliceHover(cssX, cssY);
@@ -1053,7 +1029,7 @@ export class SpectrogramRenderer {
     this.invalidateViewport();
   }
 
-  resetTimeZoom(): void {
+  private resetTimeZoom(): void {
     if (!this.doc) return;
     this.vpAnim.animateTimeTo(this.viewport, 0, this.viewport.durationSec);
     this.lastAnimNow = performance.now();
@@ -1068,154 +1044,36 @@ export class SpectrogramRenderer {
     this.invalidateViewport();
   }
 
-  private slicePanOrigFMin = 0;
-  private slicePanOrigFMax = 0;
-  private sliceBandOrigSelection: SelectionBox | null = null;
-  private sliceBandAction: SliceBandpassAction = "create";
-  private sliceBandStartHz = 0;
-  private sliceBandStartClientY = 0;
-  private sliceBandOrigYTop = 0;
-  private sliceBandOrigYBot = 0;
-
-  private clientYToFreqHz(clientY: number): number {
-    const rect = this.overlayCanvas.getBoundingClientRect();
-    const plot = this.getPlotRect();
-    if (plot.h <= 1) return 20;
-    const my = Math.min(plot.h, Math.max(0, clientY - rect.top - plot.y));
-    return this.viewport.screenYToFreq(my, plot.h);
-  }
-
   hitTestSliceBandpass(clientY: number): SliceBandpassHit {
-    if (!this.doc || !this.activeSelection || !this.activeSelection.hasFreqBand) return "none";
-    const rect = this.overlayCanvas.getBoundingClientRect();
-    const plot = this.getPlotRect();
-    if (plot.h <= 1) return "none";
-    const my = clientY - rect.top - plot.y;
-    if (my < -8 || my > plot.h + 8) return "none";
-    const yTop = this.viewport.freqToPlotY(this.activeSelection.f1, plot.h);
-    const yBot = this.viewport.freqToPlotY(this.activeSelection.f0, plot.h);
-    const EDGE_PX = 7;
-    const distTop = Math.abs(my - yTop);
-    const distBot = Math.abs(my - yBot);
-    if (distTop <= EDGE_PX && distTop <= distBot) return "top";
-    if (distBot <= EDGE_PX) return "bottom";
-    if (my > yTop && my < yBot) return "move";
-    return "none";
-  }
-
-  private buildSliceBandpassBox(curClientY: number): SelectionBox | null {
-    if (!this.doc) return null;
-    const nyq = Math.max(40, this.viewport.nyquistHz);
-    const orig = this.sliceBandOrigSelection;
-    const t0 = orig ? orig.t0 : 0;
-    const t1 = orig ? orig.t1 : this.doc.durationSec;
-
-    if (this.sliceBandAction === "move" && orig) {
-      const plot = this.getPlotRect();
-      if (plot.h <= 1) return orig;
-      const dy = curClientY - this.sliceBandStartClientY;
-      const bandH = Math.max(1, this.sliceBandOrigYBot - this.sliceBandOrigYTop);
-      let newYTop = this.sliceBandOrigYTop + dy;
-      let newYBot = this.sliceBandOrigYBot + dy;
-      if (newYTop < 0) {
-        newYTop = 0;
-        newYBot = Math.min(plot.h, bandH);
-      }
-      if (newYBot > plot.h) {
-        newYBot = plot.h;
-        newYTop = Math.max(0, plot.h - bandH);
-      }
-      const fHi = this.viewport.screenYToFreq(newYTop, plot.h);
-      const fLo = this.viewport.screenYToFreq(newYBot, plot.h);
-      const f0 = Math.max(20, Math.min(nyq - 10, Math.min(fLo, fHi)));
-      const f1 = Math.min(nyq, Math.max(f0 + 10, Math.max(fLo, fHi)));
-      return { t0, t1, f0, f1, hasFreqBand: true };
-    }
-
-    const curHz = this.clientYToFreqHz(curClientY);
-    const anchorHz =
-      this.sliceBandAction === "top" && orig
-        ? orig.f0
-        : this.sliceBandAction === "bottom" && orig
-          ? orig.f1
-          : this.sliceBandStartHz;
-    const f0 = Math.max(20, Math.min(nyq - 10, Math.min(anchorHz, curHz)));
-    const f1 = Math.min(nyq, Math.max(f0 + 10, Math.max(anchorHz, curHz)));
-    return { t0, t1, f0, f1, hasFreqBand: true };
+    return this.sliceInteraction.hitTestBandpass(clientY);
   }
 
   beginSliceBandpass(startClientY: number, action: SliceBandpassAction): void {
-    if (!this.doc) return;
-    this.sliceBandAction = action;
-    this.sliceBandOrigSelection = this.activeSelection ? { ...this.activeSelection } : null;
-    this.sliceBandStartHz = this.clientYToFreqHz(startClientY);
-    this.sliceBandStartClientY = startClientY;
-    if (action === "move" && this.activeSelection) {
-      const plot = this.getPlotRect();
-      this.sliceBandOrigYTop = this.viewport.freqToPlotY(this.activeSelection.f1, plot.h);
-      this.sliceBandOrigYBot = this.viewport.freqToPlotY(this.activeSelection.f0, plot.h);
-    }
+    this.sliceInteraction.beginBandpass(startClientY, action);
   }
 
   previewSliceBandpass(curClientY: number): void {
-    const box = this.buildSliceBandpassBox(curClientY);
-    if (!box) return;
-    this.setActiveSelection(box);
-    this.callbacks.onSelectionPreview?.(box, false);
+    this.sliceInteraction.previewBandpass(curClientY);
   }
 
   commitSliceBandpass(endClientY: number): void {
-    const action = this.sliceBandAction;
-    const box = this.buildSliceBandpassBox(endClientY);
-    this.sliceBandOrigSelection = null;
-    if (!box) return;
-    this.setActiveSelection(box);
-    // Editing an existing bandpass (move/top/bottom) or pulling a new band while playing
-    // always uses isEdit=true so playback applies seamlessly without jumping back to t0.
-    const isEdit = action !== "create" || Boolean(this.anchor?.playing);
-    this.callbacks.onLoopBandSelect?.(box, isEdit);
+    this.sliceInteraction.commitBandpass(endClientY);
   }
 
   cancelSliceBandpass(): void {
-    const orig = this.sliceBandOrigSelection;
-    this.sliceBandOrigSelection = null;
-    this.setActiveSelection(orig);
-    if (orig) {
-      this.callbacks.onSelectionPreview?.(orig, true);
-    }
+    this.sliceInteraction.cancelBandpass();
   }
 
   beginSliceFreqPan(): void {
-    this.vpAnim.cancelFreq();
-    this.slicePanOrigFMin = this.viewport.fMin;
-    this.slicePanOrigFMax = this.viewport.fMax;
+    this.sliceInteraction.beginFreqPan();
   }
 
   dragSliceFreqPan(dyPx: number): void {
-    if (!this.doc) return;
-    const plot = this.getPlotRect();
-    if (plot.h <= 1) return;
-    this.viewport.panFromOrigin(
-      this.viewport.tStart,
-      this.viewport.tEnd,
-      this.slicePanOrigFMin,
-      this.slicePanOrigFMax,
-      0,
-      dyPx,
-      plot.w,
-      plot.h,
-    );
-    this.invalidateViewport();
+    this.sliceInteraction.dragFreqPan(dyPx);
   }
 
   zoomFreqAtClientY(clientY: number, deltaY: number): void {
-    if (!this.doc) return;
-    const rect = this.overlayCanvas.getBoundingClientRect();
-    const plot = this.getPlotRect();
-    const my = Math.min(plot.h, Math.max(0, clientY - rect.top - plot.y));
-    const anchorHz = this.viewport.screenYToFreq(my, plot.h);
-    const factor = deltaY > 0 ? 1.22 : 1 / 1.22;
-    this.handleSmoothZoomFreq(factor, anchorHz);
+    this.sliceInteraction.zoomFreqAtClientY(clientY, deltaY);
   }
 
   zoomToSelection(): void {
@@ -1255,8 +1113,8 @@ export class SpectrogramRenderer {
     if (!this.doc) return;
     const locked = this.isSmoothLockEngaged();
     const anchor =
-      locked || (this.followConfig.enabled && this.anchor?.playing)
-        ? this.playheadSec
+      locked || (this.followConfig.enabled && this.clock.isPlaying)
+        ? this.clock.playheadSec
         : 0.5 * (this.viewport.tStart + this.viewport.tEnd);
     this.handleSmoothZoomTime(factor, anchor, locked);
   }
@@ -1276,6 +1134,7 @@ export class SpectrogramRenderer {
     this.overlay.invalidateStatic();
     this.renderFrame(performance.now());
     this.webgl.flush();
+    const plot = this.getPlotRect();
     return compositeCanvasToSrgbPngBlob(
       this.glCanvas,
       this.overlay.staticCanvas,
@@ -1283,6 +1142,11 @@ export class SpectrogramRenderer {
       this.dpr,
       MARGIN_LEFT,
       MARGIN_TOP,
+      this.doc
+        ? (ctx) => {
+            this.overlay.drawTimeAxisForExport(ctx, plot, this.dpr, this.viewport, this.params.showGrid);
+          }
+        : undefined,
     );
   }
 
@@ -1309,32 +1173,6 @@ export class SpectrogramRenderer {
   private invalidateTimeViewport(): void {
     this.glDirty = true;
     this.dirty = true;
-  }
-
-  private getExtrapolatedPlayhead(nowMs: number): number {
-    if (!this.anchor) return this.playheadSec;
-    if (!this.anchor.playing) return this.anchor.audioTimeSec;
-    const dt = Math.max(0, (nowMs - this.localAnchorMs) / 1000.0);
-    let t = this.anchor.audioTimeSec + dt * this.anchor.playbackRate;
-    if (this.loopRange && this.loopRange[1] > this.loopRange[0]) {
-      const [a, b] = this.loopRange;
-      const span = b - a;
-      if (this.loopEnabled) {
-        if (t < a) t = a;
-        else if (t >= b) t = a + ((t - a) % span);
-      } else if (this.anchor.audioTimeSec < b && t > b) {
-        t = b;
-      } else if (this.doc && t > this.doc.durationSec) {
-        t = this.doc.durationSec;
-      }
-    } else if (this.doc && this.doc.durationSec > 0) {
-      if (this.loopEnabled) {
-        if (t >= this.doc.durationSec) t = t % this.doc.durationSec;
-      } else if (t > this.doc.durationSec) {
-        t = this.doc.durationSec;
-      }
-    }
-    return t;
   }
 
   private updateCrosshair(plot: PlotRect, nowMs: number): void {
@@ -1377,19 +1215,21 @@ export class SpectrogramRenderer {
     this.rafId = 0;
     if (this.destroyed) return;
 
-    const isPlaying = Boolean(this.anchor?.playing);
+    const isPlaying = this.clock.isPlaying;
     if (isPlaying) {
-      this.playheadSec = this.getExtrapolatedPlayhead(now);
+      this.clock.advance(now, this.doc?.durationSec ?? 0);
       // Native playback feeds the 2D Slice from live /api/rta frames; only prefetch finest-LOD
       // spectrogram tiles as a fallback when no RTA fetcher is attached (e.g. web demo mode).
-      if (this.sliceVisible && !this.rtaFetcher) this.tileManager.prefetchPlayheadTile(this.playheadSec);
+      if (this.sliceVisible && !this.rtaFeed.hasFetcher) {
+        this.tileManager.prefetchPlayheadTile(this.clock.playheadSec);
+      }
       this._dirty = true;
     }
 
     if (this.doc && this.vpAnim.isActive) {
       const animDt = Math.min(0.08, Math.max(0.001, (now - this.lastAnimNow) / 1000.0));
       this.lastAnimNow = now;
-      const anim = this.vpAnim.step(this.viewport, animDt, this.playheadSec);
+      const anim = this.vpAnim.step(this.viewport, animDt, this.clock.playheadSec);
       if (anim.freqChanged) {
         this.glDirty = true;
         this.overlay.invalidateStatic();
@@ -1414,9 +1254,9 @@ export class SpectrogramRenderer {
         tStart: this.viewport.tStart,
         tEnd: this.viewport.tEnd,
         durationSec: this.viewport.durationSec,
-        playheadSec: this.playheadSec,
+        playheadSec: this.clock.playheadSec,
         config: this.followConfig,
-        loopRange: this.loopRange,
+        loopRange: this.clock.loopRange,
         dtSec: followDt,
         catchupActive: this.followCatchup,
         wheelHoldActive,
@@ -1437,17 +1277,7 @@ export class SpectrogramRenderer {
       this.lastFollowNow = now;
     }
 
-    if (
-      this.rtaPendingTimeSec !== null &&
-      !this.rtaInflight &&
-      now - this.rtaLastReqMs >= 15 &&
-      this.sliceVisible &&
-      this.doc
-    ) {
-      const nextT = this.rtaPendingTimeSec;
-      this.rtaPendingTimeSec = null;
-      this.scheduleRtaFetch(nextT, now);
-    }
+    this.rtaFeed.flushPending(now);
 
     if (this._dirty) {
       this._dirty = false;
@@ -1482,11 +1312,10 @@ export class SpectrogramRenderer {
     const needsNextFrame =
       this._dirty ||
       this.crosshairPendingEmit ||
-      Boolean(this.anchor?.playing) ||
+      this.clock.isPlaying ||
       this.vpAnim.isActive ||
       followPending ||
-      this.rtaPendingTimeSec !== null ||
-      this.rtaInflight ||
+      this.rtaFeed.hasPendingWork ||
       st.inflightCount > 0;
     if (needsNextFrame) {
       this.ensureLoopRunning();
@@ -1525,7 +1354,7 @@ export class SpectrogramRenderer {
       this.glDirty = false;
       const plotCssW = Math.max(1, Math.round(plot.w));
       const plotPxW = Math.max(1, Math.round(plot.w * this.dpr));
-      const lookaheadTiles = this.followConfig.enabled && Boolean(this.anchor?.playing) ? 2 : 1;
+      const lookaheadTiles = this.followConfig.enabled && this.clock.isPlaying ? 2 : 1;
       const { targetLod, drawTiles } = hasDoc
         ? this.tileManager.requestVisibleTiles(
             this.viewport.tStart,
@@ -1569,8 +1398,8 @@ export class SpectrogramRenderer {
       this.params.showGrid,
       this.params.showPianoNotes,
       hasDoc,
-      this.playheadSec,
-      this.loopRange,
+      this.clock.playheadSec,
+      this.clock.loopRange,
       this.bandpassRange,
       this.input.dragVisual,
       this.crosshair,
@@ -1586,23 +1415,19 @@ export class SpectrogramRenderer {
     // Lock 2D slice & ST LUFS strictly to the playhead while playing so passing the mouse
     // over the spectrogram never hijacks live metering; hovering probes freely when paused,
     // except while holding Ctrl/Alt (or dragging a selection) where 2D slice stays on A-B AVG.
-    const isPlaying = this.anchor?.playing ?? false;
+    const isPlaying = this.clock.isPlaying;
     const suppressHoverForSelection = this.selectionMetrics !== null && this.input.isSelectionModOrDrag;
     const sliceHovering = !isPlaying && this.crosshair.active && !suppressHoverForSelection;
-    const sampleT = sliceHovering ? this.crosshair.timeSec : this.playheadSec;
-    if (this.sliceVisible && hasDoc && this.rtaFetcher) {
-      this.scheduleRtaFetch(sampleT, now);
+    const sampleT = sliceHovering ? this.crosshair.timeSec : this.clock.playheadSec;
+    if (this.sliceVisible && hasDoc && this.rtaFeed.hasFetcher) {
+      this.rtaFeed.schedule(sampleT, now);
     }
     let effectiveBandpass: [number, number] | null = this.bandpassRange;
     const dv = this.input.dragVisual;
     if (dv.active && !dv.isZoom && !dv.isTimeOnly) {
-      if (dv.editSelection?.hasFreqBand) {
-        effectiveBandpass = [dv.editSelection.f0, dv.editSelection.f1];
-      } else if (!dv.editSelection) {
-        const fHi = this.viewport.screenYToFreq(Math.min(dv.startY, dv.curY), plot.h);
-        const fLo = this.viewport.screenYToFreq(Math.max(dv.startY, dv.curY), plot.h);
-        if (fHi > fLo + 1.0) effectiveBandpass = [fLo, fHi];
-      }
+      const fHi = this.viewport.screenYToFreq(Math.min(dv.startY, dv.curY), plot.h);
+      const fLo = this.viewport.screenYToFreq(Math.max(dv.startY, dv.curY), plot.h);
+      if (fHi > fLo + 1.0) effectiveBandpass = [fLo, fHi];
     }
     if (this.sliceVisible)
       this.slice?.render(
@@ -1623,7 +1448,7 @@ export class SpectrogramRenderer {
         },
         this.params.sliceLiveMode,
         this.params.channelMode,
-        this.rtaDocId === this.doc?.docId ? this.rtaFrame : null,
+        this.rtaFeed.getFrameForDoc(this.doc?.docId ?? null),
         hasDoc,
         isPlaying,
         sliceHovering,
@@ -1643,55 +1468,6 @@ export class SpectrogramRenderer {
       );
 
     this.drawOverview(plot, hasDoc, sampleT);
-  }
-
-  private scheduleRtaFetch(timeSec: number, nowMs: number): void {
-    const doc = this.doc;
-    const fetcher = this.rtaFetcher;
-    if (!doc || !fetcher) return;
-
-    const timeMs = Math.max(0, Math.round(timeSec * 1000));
-    if (this.rtaDocId === doc.docId && timeMs === this.rtaLastReqTimeMs) {
-      return;
-    }
-
-    if (this.rtaInflight || nowMs - this.rtaLastReqMs < 15) {
-      this.rtaPendingTimeSec = timeSec;
-      return;
-    }
-
-    this.rtaInflight = true;
-    this.rtaLastReqMs = nowMs;
-    this.rtaLastReqTimeMs = timeMs;
-    this.rtaPendingTimeSec = null;
-    const reqDocId = doc.docId;
-    const seq = this.rtaReqSeq;
-
-    void fetcher(reqDocId, timeSec)
-      .then((frame) => {
-        if (seq !== this.rtaReqSeq || this.doc?.docId !== reqDocId) return;
-        if (frame && frame.hasSpectrum) {
-          this.rtaFrame = frame;
-          this.rtaDocId = reqDocId;
-          this.dirty = true;
-          if (this.anchor?.playing) {
-            this.callbacks.onPlaybackRtaFrame?.(reqDocId, frame);
-          }
-        }
-      })
-      .catch(() => {
-        if (seq === this.rtaReqSeq && this.rtaLastReqTimeMs === timeMs) {
-          this.rtaLastReqTimeMs = -1;
-        }
-      })
-      .finally(() => {
-        this.rtaInflight = false;
-        if (this.rtaPendingTimeSec !== null && this.sliceVisible && this.doc?.docId === reqDocId) {
-          const nextT = this.rtaPendingTimeSec;
-          this.rtaPendingTimeSec = null;
-          this.scheduleRtaFetch(nextT, performance.now());
-        }
-      });
   }
 
   private drawOverview(plot: PlotRect, hasDoc: boolean, sampleT: number): void {
@@ -1719,8 +1495,8 @@ export class SpectrogramRenderer {
       this.minimapCacheCanvas,
       this.params.overviewMode,
       hasDoc,
-      this.playheadSec,
-      this.loopRange,
+      this.clock.playheadSec,
+      this.clock.loopRange,
       this.crosshair.active,
       this.crosshair.timeSec,
       sampleT,

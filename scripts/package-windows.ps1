@@ -31,9 +31,11 @@ if (-not $VcpkgRoot) {
         $VcpkgRoot = $env:VCPKG_ROOT
     } elseif ($env:VCPKG_INSTALLATION_ROOT -and (Test-Path $env:VCPKG_INSTALLATION_ROOT)) {
         $VcpkgRoot = $env:VCPKG_INSTALLATION_ROOT
-    } else {
-        $VcpkgRoot = "C:\Users\kings\Documents\GitHub\vcpkg"
+    } elseif (-not $SkipCppBuild) {
+        throw "vcpkg root not found. Set the VCPKG_ROOT environment variable or pass -VcpkgRoot <path>."
     }
+} elseif (-not $SkipCppBuild -and -not (Test-Path $VcpkgRoot)) {
+    throw "Specified -VcpkgRoot path does not exist: '$VcpkgRoot'. Set VCPKG_ROOT or pass a valid -VcpkgRoot <path>."
 }
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path

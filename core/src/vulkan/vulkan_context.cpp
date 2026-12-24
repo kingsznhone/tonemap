@@ -49,6 +49,7 @@ void CachedFftPlanDeleter::operator()(CachedFftPlan* p) const noexcept {
 namespace {
 
 std::atomic<bool> g_gpu_enabled{true};
+std::atomic<bool> g_context_initialized{false};
 
 std::string to_lower_ascii(const char* s) {
     std::string out;
@@ -137,6 +138,7 @@ std::vector<uint32_t> compile_glsl_compute_to_spv(const char* glsl_source) {
 }  // namespace
 
 VulkanContext::VulkanContext() {
+    g_context_initialized.store(true, std::memory_order_release);
     try {
         init();
     } catch (...) {
@@ -406,7 +408,7 @@ void VulkanContext::init() {
 
     phys_ = best_dev;
     queue_family_ = best_qf;
-    dev_props_ = best_props;
+    max_compute_work_group_count_x_ = best_props.limits.maxComputeWorkGroupCount[0];
     mem_props_ = best_mem;
 
     std::vector<const char*> dev_exts;
@@ -502,10 +504,10 @@ void VulkanContext::init() {
     }
 
     info_.kind = (best_tier == 2) ? ComputeBackendKind::VulkanDiscrete : ComputeBackendKind::VulkanIntegrated;
-    info_.device_name = dev_props_.deviceName;
-    info_.api_version = std::to_string(VK_API_VERSION_MAJOR(dev_props_.apiVersion)) + "." +
-        std::to_string(VK_API_VERSION_MINOR(dev_props_.apiVersion)) + "." +
-        std::to_string(VK_API_VERSION_PATCH(dev_props_.apiVersion));
+    info_.device_name = best_props.deviceName;
+    info_.api_version = std::to_string(VK_API_VERSION_MAJOR(best_props.apiVersion)) + "." +
+        std::to_string(VK_API_VERSION_MINOR(best_props.apiVersion)) + "." +
+        std::to_string(VK_API_VERSION_PATCH(best_props.apiVersion));
     available_ = true;
 }
 
@@ -634,23 +636,28 @@ void VulkanContext::ensure_buf(
     destroy_buf(b);
 
     const VkDeviceSize alloc_sz = (prev_size == 0) ? aligned : std::max(aligned, prev_size * 3 / 2);
-    VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    ci.size = alloc_sz;
-    ci.usage = usage;
-    ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    TONEMAP_VK_CHECK(vkCreateBuffer(device_, &ci, nullptr, &b.buf));
+    try {
+        VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        ci.size = alloc_sz;
+        ci.usage = usage;
+        ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        TONEMAP_VK_CHECK(vkCreateBuffer(device_, &ci, nullptr, &b.buf));
 
-    VkMemoryRequirements mr{};
-    vkGetBufferMemoryRequirements(device_, b.buf, &mr);
+        VkMemoryRequirements mr{};
+        vkGetBufferMemoryRequirements(device_, b.buf, &mr);
 
-    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-    ai.allocationSize = mr.size;
-    ai.memoryTypeIndex = find_mem_type(mr.memoryTypeBits, req, prefer);
-    TONEMAP_VK_CHECK(vkAllocateMemory(device_, &ai, nullptr, &b.mem));
-    TONEMAP_VK_CHECK(vkBindBufferMemory(device_, b.buf, b.mem, 0));
-    b.size = alloc_sz;
-    if (map) {
-        TONEMAP_VK_CHECK(vkMapMemory(device_, b.mem, 0, alloc_sz, 0, &b.mapped));
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        ai.allocationSize = mr.size;
+        ai.memoryTypeIndex = find_mem_type(mr.memoryTypeBits, req, prefer);
+        TONEMAP_VK_CHECK(vkAllocateMemory(device_, &ai, nullptr, &b.mem));
+        TONEMAP_VK_CHECK(vkBindBufferMemory(device_, b.buf, b.mem, 0));
+        b.size = alloc_sz;
+        if (map) {
+            TONEMAP_VK_CHECK(vkMapMemory(device_, b.mem, 0, alloc_sz, 0, &b.mapped));
+        }
+    } catch (...) {
+        destroy_buf(b);
+        throw;
     }
 }
 
@@ -681,7 +688,6 @@ void VulkanContext::ensure_staging_out(VkDeviceSize sz) {
 ComputePipe VulkanContext::create_pipe(const char* glsl_source, uint32_t num_bindings, uint32_t push_bytes) {
     const auto spv = compile_glsl_compute_to_spv(glsl_source);
     ComputePipe cp{};
-    cp.num_bindings = num_bindings;
 
     std::vector<VkDescriptorSetLayoutBinding> bindings(num_bindings);
     for (uint32_t i = 0; i < num_bindings; ++i) {
@@ -912,10 +918,11 @@ ResidentPcmKey make_shared_stereo_key(const AudioDecoder& decoder) noexcept {
 }
 
 ResidentPcmKey make_mono_pcm_key(const AudioDecoder& decoder, const SpectrogramConfig& cfg) noexcept {
-    const ChannelMode norm_mode =
-        (cfg.channel_mode == ChannelMode::StereoPan || cfg.channel_mode == ChannelMode::Mid)
-            ? ChannelMode::MonoMix
-            : cfg.channel_mode;
+    ChannelMode norm_mode = cfg.channel_mode;
+    if (norm_mode == ChannelMode::StereoPan ||
+        (norm_mode == ChannelMode::Mid && decoder.channels() <= 2u)) {
+        norm_mode = ChannelMode::MonoMix;
+    }
     return ResidentPcmKey{
         decoder.instance_id(),
         decoder.active_stream_index(),
@@ -1079,9 +1086,8 @@ bool VulkanContext::ensure_resident_pcm(
     std::lock_guard<std::mutex> slock(submit_mutex_);
     if (!ready() || (is_cancelled && is_cancelled())) return false;
 
-    resident_pcm_budget_bytes_ = budget;
     // Evict least-recently-used entries until the new track/channel fits inside the VRAM budget.
-    while (!resident_pcm_lru_.empty() && resident_pcm_used_bytes_ + total_bytes > resident_pcm_budget_bytes_) {
+    while (!resident_pcm_lru_.empty() && resident_pcm_used_bytes_ + total_bytes > budget) {
         auto victim = std::min_element(
             resident_pcm_lru_.begin(),
             resident_pcm_lru_.end(),
@@ -1104,9 +1110,9 @@ bool VulkanContext::ensure_resident_pcm(
     constexpr VkDeviceSize kUploadChunkBytes = 16ULL * 1024ULL * 1024ULL;
     const VkDeviceSize stg_chunk = std::min(total_bytes, kUploadChunkBytes);
     ensure_staging_in(stg_chunk);
-    ensure_device_buf(entry.buf, total_bytes);
 
     try {
+        ensure_device_buf(entry.buf, total_bytes);
         VkDeviceSize offset = 0;
         while (offset < total_bytes) {
             const VkDeviceSize chunk = std::min(kUploadChunkBytes, total_bytes - offset);
@@ -1126,6 +1132,10 @@ bool VulkanContext::ensure_resident_pcm(
     resident_pcm_lru_.push_back(std::move(entry));
     out_sample_count = frame_count;
     return true;
+}
+
+bool is_context_initialized() noexcept {
+    return g_context_initialized.load(std::memory_order_acquire);
 }
 
 VulkanContext& get_context() {

@@ -37,6 +37,7 @@ export async function compositeCanvasToSrgbPngBlob(
   dpr: number,
   marginLeft: number,
   marginTop: number,
+  drawOverlayExtras?: (ctx: CanvasRenderingContext2D) => void,
 ): Promise<Blob | null> {
   const out = document.createElement("canvas");
   out.width = glCanvas.width;
@@ -46,6 +47,7 @@ export async function compositeCanvasToSrgbPngBlob(
 
   ctx.drawImage(glCanvas, 0, 0);
   ctx.drawImage(staticOverlayCanvas, 0, 0);
+  drawOverlayExtras?.(ctx);
 
   if (doc) {
     ctx.save();

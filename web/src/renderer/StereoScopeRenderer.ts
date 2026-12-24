@@ -9,6 +9,14 @@ export class StereoScopeRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly trace: HTMLCanvasElement;
   private readonly backdrop: HTMLCanvasElement;
+  private readonly ctx: CanvasRenderingContext2D | null;
+  private readonly traceCtx: CanvasRenderingContext2D | null;
+  private readonly backdropCtx: CanvasRenderingContext2D | null;
+  private hasExplicitSize = false;
+  private cssW = 0;
+  private cssH = 0;
+  private dpr = 1;
+  private resizedSinceRender = false;
   private backdropDirty = true;
   private lastDrawMs: number | null = null;
 
@@ -16,18 +24,50 @@ export class StereoScopeRenderer {
     this.canvas = canvas;
     this.trace = canvas.ownerDocument.createElement("canvas");
     this.backdrop = canvas.ownerDocument.createElement("canvas");
+    this.ctx = canvas.getContext("2d");
+    this.traceCtx = this.trace.getContext("2d");
+    this.backdropCtx = this.backdrop.getContext("2d");
+  }
+
+  resize(cssW: number, cssH: number, dpr: number): void {
+    this.hasExplicitSize = true;
+    this.cssW = Math.max(80, cssW);
+    this.cssH = Math.max(80, cssH);
+    this.dpr = Math.min(Math.max(1, dpr || 1), 3);
+    const pw = Math.round(this.cssW * this.dpr);
+    const ph = Math.round(this.cssH * this.dpr);
+    if (
+      this.canvas.width !== pw ||
+      this.canvas.height !== ph ||
+      this.trace.width !== pw ||
+      this.trace.height !== ph
+    ) {
+      this.canvas.width = this.trace.width = this.backdrop.width = pw;
+      this.canvas.height = this.trace.height = this.backdrop.height = ph;
+      this.backdropDirty = true;
+      this.resizedSinceRender = true;
+    }
   }
 
   render(frame: StereoScopeFrame | null, trailFade: boolean, nowMs: number): void {
-    const ctx = this.canvas.getContext("2d");
-    const traceCtx = this.trace.getContext("2d");
-    const backdropCtx = this.backdrop.getContext("2d");
+    const ctx = this.ctx;
+    const traceCtx = this.traceCtx;
+    const backdropCtx = this.backdropCtx;
     if (!ctx || !traceCtx || !backdropCtx) return;
 
-    const dpr = Math.min(this.canvas.ownerDocument.defaultView?.devicePixelRatio || 1, 3);
-    const rect = this.canvas.getBoundingClientRect();
-    const w = Math.max(80, rect.width);
-    const h = Math.max(80, rect.height);
+    let dpr: number;
+    let w: number;
+    let h: number;
+    if (this.hasExplicitSize) {
+      dpr = this.dpr;
+      w = this.cssW;
+      h = this.cssH;
+    } else {
+      dpr = Math.min(this.canvas.ownerDocument.defaultView?.devicePixelRatio || 1, 3);
+      const rect = this.canvas.getBoundingClientRect();
+      w = Math.max(80, rect.width);
+      h = Math.max(80, rect.height);
+    }
     const pw = Math.round(w * dpr);
     const ph = Math.round(h * dpr);
     if (
@@ -40,7 +80,10 @@ export class StereoScopeRenderer {
       this.canvas.height = this.trace.height = this.backdrop.height = ph;
       this.backdropDirty = true;
       trailFade = false;
+    } else if (this.resizedSinceRender) {
+      trailFade = false;
     }
+    this.resizedSinceRender = false;
     if (this.backdropDirty) {
       this.backdropDirty = false;
       backdropCtx.save();

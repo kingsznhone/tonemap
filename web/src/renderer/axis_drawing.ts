@@ -215,6 +215,82 @@ export function drawTimeAxis(
   }
 }
 
+interface ColorbarStripCache {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  imgData: ImageData;
+  key: string;
+}
+
+let colorbarStripCache: ColorbarStripCache | null = null;
+
+function getCachedColorbarStrip(
+  colormap: ColormapId,
+  floorDb: number,
+  ceilingDb: number,
+  gamma: number,
+  stereoPanMode: boolean,
+): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  if (!colorbarStripCache) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1;
+    canvas.height = 256;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    colorbarStripCache = {
+      canvas,
+      ctx,
+      imgData: ctx.createImageData(1, 256),
+      key: "",
+    };
+  }
+  const key = `${colormap}:${floorDb}:${ceilingDb}:${gamma}:${stereoPanMode ? 1 : 0}`;
+  if (colorbarStripCache.key !== key) {
+    colorbarStripCache.key = key;
+    const data = colorbarStripCache.imgData.data;
+    if (stereoPanMode) {
+      // Top = Right (#fa478f), Middle = Center (#fab829), Bottom = Left (#1accfa)
+      for (let i = 0; i < 256; i++) {
+        const u = i / 255;
+        let r: number;
+        let g: number;
+        let b: number;
+        if (u <= 0.5) {
+          const t = u * 2;
+          r = 250 + (250 - 250) * t;
+          g = 71 + (184 - 71) * t;
+          b = 143 + (41 - 143) * t;
+        } else {
+          const t = (u - 0.5) * 2;
+          r = 250 + (26 - 250) * t;
+          g = 184 + (204 - 184) * t;
+          b = 41 + (250 - 41) * t;
+        }
+        const o = i * 4;
+        data[o] = (r + 0.5) | 0;
+        data[o + 1] = (g + 0.5) | 0;
+        data[o + 2] = (b + 0.5) | 0;
+        data[o + 3] = 255;
+      }
+    } else {
+      const lut = COLORMAPS[colormap].lut;
+      for (let i = 0; i < 256; i++) {
+        const norm = 1.0 - i / 255;
+        const t = gamma === 1.0 ? norm : Math.pow(norm, gamma);
+        const li = Math.min(255, Math.max(0, Math.round(t * 255))) * 4;
+        const o = i * 4;
+        data[o] = lut[li] ?? 0;
+        data[o + 1] = lut[li + 1] ?? 0;
+        data[o + 2] = lut[li + 2] ?? 0;
+        data[o + 3] = 255;
+      }
+    }
+    colorbarStripCache.ctx.putImageData(colorbarStripCache.imgData, 0, 0);
+  }
+  return colorbarStripCache.canvas;
+}
+
 export function drawColorbar(
   ctx: CanvasRenderingContext2D,
   plot: PlotRect,
@@ -226,15 +302,19 @@ export function drawColorbar(
 ): void {
   const barX = plot.x + plot.w + 10;
   const barW = 12;
+  const cachedStrip = getCachedColorbarStrip(colormap, floorDb, ceilingDb, gamma, stereoPanMode);
 
   if (stereoPanMode) {
-    // Vertical stereo pan legend: Top = Right (Magenta), Middle = Center (Gold), Bottom = Left (Cyan)
-    const grad = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
-    grad.addColorStop(0.0, "#fa478f");
-    grad.addColorStop(0.5, "#fab829");
-    grad.addColorStop(1.0, "#1accfa");
-    ctx.fillStyle = grad;
-    ctx.fillRect(barX, plot.y, barW, plot.h);
+    if (cachedStrip) {
+      ctx.drawImage(cachedStrip, barX, plot.y, barW, plot.h);
+    } else {
+      const grad = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
+      grad.addColorStop(0.0, "#fa478f");
+      grad.addColorStop(0.5, "#fab829");
+      grad.addColorStop(1.0, "#1accfa");
+      ctx.fillStyle = grad;
+      ctx.fillRect(barX, plot.y, barW, plot.h);
+    }
 
     ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
     ctx.lineWidth = 1;
@@ -252,16 +332,19 @@ export function drawColorbar(
     return;
   }
 
-  const lut = COLORMAPS[colormap].lut;
-
-  const steps = Math.max(32, Math.min(256, Math.round(plot.h)));
-  const stepH = plot.h / steps;
-  for (let i = 0; i < steps; i++) {
-    const norm = 1.0 - i / (steps - 1);
-    const t = Math.pow(norm, gamma);
-    const idx = Math.min(255, Math.max(0, Math.round(t * 255))) * 4;
-    ctx.fillStyle = `rgb(${lut[idx]}, ${lut[idx + 1]}, ${lut[idx + 2]})`;
-    ctx.fillRect(barX, plot.y + i * stepH, barW, stepH + 0.75);
+  if (cachedStrip) {
+    ctx.drawImage(cachedStrip, barX, plot.y, barW, plot.h);
+  } else {
+    const lut = COLORMAPS[colormap].lut;
+    const steps = Math.max(32, Math.min(256, Math.round(plot.h)));
+    const stepH = plot.h / steps;
+    for (let i = 0; i < steps; i++) {
+      const norm = 1.0 - i / (steps - 1);
+      const t = Math.pow(norm, gamma);
+      const idx = Math.min(255, Math.max(0, Math.round(t * 255))) * 4;
+      ctx.fillStyle = `rgb(${lut[idx]}, ${lut[idx + 1]}, ${lut[idx + 2]})`;
+      ctx.fillRect(barX, plot.y + i * stepH, barW, stepH + 0.75);
+    }
   }
 
   ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";

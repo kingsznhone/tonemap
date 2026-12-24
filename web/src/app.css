@@ -63,6 +63,14 @@ body,
   }
 }
 
+.scrollbar-none {
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
 /* Modern Web Guidance: range fallback when accent-color is unsupported */
 @supports not (accent-color: auto) {
   input[type="range"] {
@@ -87,12 +95,6 @@ body,
 }
 
 /* Modern Web Guidance: Popover & CSS Anchor Positioning for context menu & hint tooltips */
-@supports not selector(:popover-open) {
-  [popover]:not(.\:popover-open) {
-    display: none;
-  }
-}
-
 .ctx-menu {
   margin: 0;
   inset: auto;
@@ -100,7 +102,7 @@ body,
   position-try-fallbacks: flip-inline, flip-block;
 }
 
-.ctx-menu:is(:popover-open, .\:popover-open) {
+.ctx-menu:popover-open {
   display: block;
 }
 
@@ -125,7 +127,7 @@ body,
   }
 }
 
-[popover].lang-popover:is(:popover-open, .\:popover-open) {
+[popover].lang-popover:popover-open {
   display: block;
 }
 

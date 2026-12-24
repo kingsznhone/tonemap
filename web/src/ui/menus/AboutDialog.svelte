@@ -1,9 +1,9 @@
 <script lang="ts">
   import ExternalLink from "@lucide/svelte/icons/external-link";
   import Info from "@lucide/svelte/icons/info";
-  import { onMount } from "svelte";
   import tonemapIcon from "../../assets/tonemap-icon.png";
   import { i18n } from "../../i18n/i18n.svelte";
+  import { modalDialog } from "../dialog_action";
 
   const APP_VERSION = __APP_VERSION__;
   const GITHUB_URL = "https://github.com/kingsznhone/tonemap";
@@ -17,52 +17,7 @@
     { name: "WebView2 & WebGL2", detail: "GPU-accelerated spectrogram rendering" },
   ] as const;
 
-  let triggerEl: HTMLButtonElement;
-  let dialogEl: HTMLDialogElement;
-
-  onMount(() => {
-    // Fallback for browsers without Invoker Commands (command="show-modal")
-    const hasInvokers = "commandForElement" in HTMLButtonElement.prototype;
-    const onFallbackClick = () => {
-      if (!dialogEl.open) dialogEl.showModal();
-    };
-    if (!hasInvokers) {
-      triggerEl.addEventListener("click", onFallbackClick);
-    }
-
-    // Reset returnValue on close so stale values never leak
-    const onClose = () => {
-      dialogEl.returnValue = "";
-    };
-    dialogEl.addEventListener("close", onClose);
-
-    // Fallback light-dismiss for browsers without native closedby="any"
-    const hasClosedBy = "closedBy" in HTMLDialogElement.prototype;
-    let pressedOutside = false;
-    const isOutside = (ev: PointerEvent) => {
-      const r = dialogEl.getBoundingClientRect();
-      return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
-    };
-    const onPointerDown = (ev: PointerEvent) => {
-      pressedOutside = isOutside(ev);
-    };
-    const onPointerUp = (ev: PointerEvent) => {
-      if (pressedOutside && isOutside(ev)) dialogEl.close();
-    };
-    if (!hasClosedBy) {
-      dialogEl.addEventListener("pointerdown", onPointerDown);
-      dialogEl.addEventListener("pointerup", onPointerUp);
-    }
-
-    return () => {
-      if (!hasInvokers) triggerEl.removeEventListener("click", onFallbackClick);
-      dialogEl.removeEventListener("close", onClose);
-      if (!hasClosedBy) {
-        dialogEl.removeEventListener("pointerdown", onPointerDown);
-        dialogEl.removeEventListener("pointerup", onPointerUp);
-      }
-    };
-  });
+  let triggerEl = $state<HTMLButtonElement | undefined>(undefined);
 </script>
 
 <button
@@ -78,7 +33,7 @@
 
 <!-- Native modal <dialog>: no role="dialog" or aria-modal needed -->
 <dialog
-  bind:this={dialogEl}
+  {@attach modalDialog({ trigger: triggerEl })}
   id="about-dialog"
   {...{ closedby: "any" } as Record<string, string>}
   aria-labelledby="about-title"

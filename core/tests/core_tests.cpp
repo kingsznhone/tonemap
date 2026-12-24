@@ -1127,7 +1127,7 @@ TEST_CASE("2D time-frequency reassignment calibrates tones and sharpens impulses
         const float wav_2d_drop = measure_wavelet_impulse_drop(true);
         REQUIRE((wav_2d_drop - wav_1d_drop) > 5.0f);
 
-        // Verify Engine::set_active_viewport cancels skipped intermediate LOD tiles while preserving LOD 0 & rta_lod
+        // Verify Engine::set_active_viewport cancels skipped intermediate LOD tiles while preserving LOD 0
         {
             tonemap::SpectrogramConfig cfg{};
             cfg.transform_mode = tonemap::TransformMode::Stft;
@@ -1138,7 +1138,7 @@ TEST_CASE("2D time-frequency reassignment calibrates tones and sharpens impulses
 
             const uint32_t target_lod = static_cast<uint32_t>(conf->lod_levels.size() - 1);
             const uint32_t skipped_lod = 1u;
-            engine.set_active_viewport(meta->doc_id, conf->generation_id, static_cast<int32_t>(target_lod), 0u, 2u, -1);
+            engine.set_active_viewport(meta->doc_id, conf->generation_id, static_cast<int32_t>(target_lod), 0u, 2u);
 
             // Skipped intermediate LOD must immediately cancel
             auto skipped = engine.render_tile(meta->doc_id, conf->generation_id, skipped_lod, 0u);

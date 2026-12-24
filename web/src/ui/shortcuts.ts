@@ -29,9 +29,30 @@ interface ShortcutHandlers {
   onResetZoom: () => void;
 }
 
+function hasOpenPopover(target: EventTarget | null): boolean {
+  try {
+    if (
+      typeof Element !== "undefined" &&
+      target instanceof Element &&
+      target.closest("[popover]:popover-open")
+    ) {
+      return true;
+    }
+    if (typeof document !== "undefined" && document.querySelector("[popover]:popover-open")) {
+      return true;
+    }
+  } catch {
+    // Ignore engines without :popover-open selector support
+  }
+  return false;
+}
+
 export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) => void {
   return (ev: KeyboardEvent) => {
     if (typeof Element !== "undefined" && ev.target instanceof Element && ev.target.closest("dialog[open]")) {
+      return;
+    }
+    if (hasOpenPopover(ev.target)) {
       return;
     }
 
@@ -101,11 +122,16 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       ev.preventDefault();
       return;
     }
+    const inToolbar =
+      typeof Element !== "undefined" &&
+      ev.target instanceof Element &&
+      Boolean(ev.target.closest('[role="toolbar"]'));
+
     if (ev.code === "Space") {
       ev.preventDefault();
       blurToolbarButton();
       h.onTogglePlay();
-    } else if (ctrl && ev.key.toLowerCase() === "s") {
+    } else if (ctrl && !ev.shiftKey && !ev.altKey && (ev.code === "KeyS" || ev.key.toLowerCase() === "s")) {
       ev.preventDefault();
       h.onExport();
     } else if (altOnly && ev.key === "ArrowUp") {
@@ -156,7 +182,7 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
     } else if (noMod && ev.key === "3") {
       blurToolbarButton();
       h.onSetScale("log");
-    } else if (noMod && ev.key.toLowerCase() === "t") {
+    } else if (noMod && !ev.shiftKey && (ev.code === "KeyT" || ev.key.toLowerCase() === "t")) {
       ev.preventDefault();
       blurToolbarButton();
       h.onToggleTransformFamily();
@@ -181,7 +207,7 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       ev.preventDefault();
       blurToolbarButton();
       h.onPinHarmonics();
-    } else if (noMod && !ev.shiftKey && ev.key.toLowerCase() === "r") {
+    } else if (noMod && !ev.shiftKey && (ev.code === "KeyR" || ev.key.toLowerCase() === "r")) {
       ev.preventDefault();
       blurToolbarButton();
       h.onToggleLoop();
@@ -268,11 +294,11 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       ev.preventDefault();
       blurToolbarButton();
       h.onToggleInspector();
-    } else if (noMod && h.onSeekDelta && ev.key === "ArrowLeft") {
+    } else if (noMod && !(inToolbar && !ev.shiftKey) && h.onSeekDelta && ev.key === "ArrowLeft") {
       ev.preventDefault();
       blurToolbarButton();
       h.onSeekDelta(ev.shiftKey ? -1 : -5);
-    } else if (noMod && h.onSeekDelta && ev.key === "ArrowRight") {
+    } else if (noMod && !(inToolbar && !ev.shiftKey) && h.onSeekDelta && ev.key === "ArrowRight") {
       ev.preventDefault();
       blurToolbarButton();
       h.onSeekDelta(ev.shiftKey ? 1 : 5);

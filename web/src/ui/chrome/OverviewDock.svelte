@@ -60,6 +60,14 @@
     }
   }
 
+  function handlePointerCancel(ev: PointerEvent): void {
+    if (!dragging) return;
+    dragging = false;
+    moved = false;
+    const el = ev.currentTarget as HTMLCanvasElement;
+    if (el.hasPointerCapture(ev.pointerId)) el.releasePointerCapture(ev.pointerId);
+  }
+
   const modeLabel = $derived(
     overviewMode === "all"
       ? i18n.t("wave.mode.all")
@@ -80,6 +88,7 @@
       onpointerdown={handlePointerDown}
       onpointermove={handlePointerMove}
       onpointerup={handlePointerUp}
+      onpointercancel={handlePointerCancel}
       ondblclick={onResetZoom}
     ></canvas>
     <button

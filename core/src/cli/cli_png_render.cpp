@@ -229,12 +229,69 @@ bool write_png_rgb24(
     return true;
 }
 
+struct ScopedGpuComputeToggle {
+    bool prev_enabled = true;
+    bool active = false;
+
+    explicit ScopedGpuComputeToggle(bool disable_gpu) noexcept
+        : prev_enabled(tonemap::dsp::is_gpu_compute_enabled()), active(disable_gpu) {
+        if (active) {
+            tonemap::dsp::set_gpu_compute_enabled(false);
+        }
+    }
+
+    ~ScopedGpuComputeToggle() {
+        if (active) {
+            tonemap::dsp::set_gpu_compute_enabled(prev_enabled);
+        }
+    }
+
+    ScopedGpuComputeToggle(const ScopedGpuComputeToggle&) = delete;
+    ScopedGpuComputeToggle& operator=(const ScopedGpuComputeToggle&) = delete;
+};
+
+uint32_t resolve_default_stream_index(const AudioDocumentMeta& meta) noexcept {
+    if (meta.streams.empty()) return 0u;
+    if (meta.streams.size() == 1u) return meta.streams[0].index;
+
+    // AudioDocumentMeta's top-level fields reflect FFmpeg's selected default stream
+    // (av_find_best_stream); match against meta.streams instead of blindly overriding
+    // with streams[0], which may be a secondary/commentary track.
+    for (const auto& s : meta.streams) {
+        if (s.codec == meta.codec &&
+            s.sample_rate == meta.sample_rate &&
+            s.channels == meta.channels &&
+            s.bit_depth == meta.bit_depth &&
+            s.is_float_pcm == meta.is_float_pcm &&
+            s.bitrate == meta.bitrate) {
+            return s.index;
+        }
+    }
+    for (const auto& s : meta.streams) {
+        if (s.codec == meta.codec &&
+            s.sample_rate == meta.sample_rate &&
+            s.channels == meta.channels) {
+            return s.index;
+        }
+    }
+    return meta.streams[0].index;
+}
+
 }  // namespace
 
 RenderSummary render_spectrogram_png(Engine& engine, const RenderOptions& opts) {
     using clock = std::chrono::steady_clock;
     const auto t0 = clock::now();
     RenderSummary summary{};
+
+    if (!std::isfinite(opts.floor_db) || !std::isfinite(opts.ceiling_db) || opts.floor_db >= opts.ceiling_db) {
+        summary.error = "Invalid dynamic range: floor_db must be finite and less than ceiling_db";
+        return summary;
+    }
+    if (!std::isfinite(opts.gamma) || opts.gamma <= 0.0) {
+        summary.error = "Invalid gamma: must be finite and greater than 0";
+        return summary;
+    }
 
     std::string err;
     auto meta = engine.open_document(opts.input_path, &err, false);
@@ -243,12 +300,10 @@ RenderSummary render_spectrogram_png(Engine& engine, const RenderOptions& opts) 
         return summary;
     }
 
-    if (opts.force_cpu) {
-        tonemap::dsp::set_gpu_compute_enabled(false);
-    }
+    ScopedGpuComputeToggle gpu_guard(opts.force_cpu);
 
     SpectrogramConfig cfg{};
-    cfg.stream_index = meta->streams.empty() ? 0 : meta->streams[0].index;
+    cfg.stream_index = resolve_default_stream_index(*meta);
     cfg.channel_mode = opts.channel_mode;
     cfg.transform_mode = opts.transform_mode;
     cfg.window_size = opts.window_size > 0 ? opts.window_size : default_stft_window_size(meta->sample_rate);
@@ -282,22 +337,30 @@ RenderSummary render_spectrogram_png(Engine& engine, const RenderOptions& opts) 
 
     // Pick finest LOD whose column step matches output pixel resolution
     const double sec_per_px = (t_end - t_start) / static_cast<double>(out_w);
-    uint32_t chosen_lod = 0;
-    for (const auto& lv : conf->lod_levels) {
-        chosen_lod = lv.lod;
-        if (lv.step_sec <= sec_per_px * 1.1) {
+    size_t chosen_idx = 0;
+    for (size_t i = 0; i < conf->lod_levels.size(); ++i) {
+        chosen_idx = i;
+        if (conf->lod_levels[i].step_sec <= sec_per_px * 1.1) {
             break;
         }
     }
-    const LodInfo& lod_info = conf->lod_levels[chosen_lod];
-    const double tile_span_sec = static_cast<double>(lod_info.tile_width) * lod_info.step_sec;
-    const uint32_t tx0 = static_cast<uint32_t>(std::max(0.0, std::floor(t_start / std::max(1e-9, tile_span_sec))));
-    const uint32_t tx1 = std::min(
-        lod_info.num_tiles > 0 ? lod_info.num_tiles - 1 : 0u,
-        static_cast<uint32_t>(std::max(0.0, std::floor(t_end / std::max(1e-9, tile_span_sec)))));
+    const LodInfo& lod_info = conf->lod_levels[chosen_idx];
+    const uint32_t chosen_lod = lod_info.lod;
+    if (lod_info.num_tiles == 0u || lod_info.tile_width == 0u || lod_info.step_sec <= 0.0) {
+        engine.close_document(meta->doc_id);
+        summary.error = "Selected LOD contains no renderable tiles";
+        return summary;
+    }
+
+    const double tile_span_sec = std::max(1e-9, static_cast<double>(lod_info.tile_width) * lod_info.step_sec);
+    const double max_tile_d = static_cast<double>(lod_info.num_tiles - 1u);
+    const uint32_t tx1 = static_cast<uint32_t>(std::clamp(std::floor(t_end / tile_span_sec), 0.0, max_tile_d));
+    const uint32_t tx0 = std::min(
+        static_cast<uint32_t>(std::clamp(std::floor(t_start / tile_span_sec), 0.0, max_tile_d)),
+        tx1);
 
     std::vector<DecodedTile> tiles;
-    tiles.reserve(tx1 - tx0 + 1);
+    tiles.reserve(static_cast<size_t>(tx1 - tx0) + 1u);
     for (uint32_t tx = tx0; tx <= tx1; ++tx) {
         auto tr = engine.render_tile(meta->doc_id, conf->generation_id, chosen_lod, tx);
         if (tr.status == TileStatus::Ok) {

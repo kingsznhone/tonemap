@@ -148,6 +148,20 @@
     }
   }
 
+  function onMenuToggle(ev: Event): void {
+    const tev = ev as ToggleEvent;
+    if (tev.newState === "open") {
+      menuEl?.focus({ preventScroll: true });
+    }
+  }
+
+  function onMenuKeyDown(ev: KeyboardEvent): void {
+    if (ev.key === "Escape") {
+      ev.stopPropagation();
+      closeMenu();
+    }
+  }
+
   let wakeLoop: (() => void) | null = null;
 
   $effect(() => {
@@ -218,6 +232,7 @@
     let rafId = 0;
     let disposed = false;
     let inflight = false;
+    let abortCtrl: AbortController | null = null;
     let lastDocId: string | null = null;
     let lastNow = performance.now();
     let lastSampleMs = 0;
@@ -414,6 +429,9 @@
       if (!docId) {
         if (lastDocId !== null) {
           lastDocId = null;
+          abortCtrl?.abort();
+          abortCtrl = null;
+          inflight = false;
           resetMeter();
           sampling.invalidate();
         }
@@ -423,6 +441,9 @@
 
       if (docId !== lastDocId) {
         lastDocId = docId;
+        abortCtrl?.abort();
+        abortCtrl = null;
+        inflight = false;
         resetMeter();
         sampling.invalidate();
       }
@@ -438,11 +459,16 @@
           !inflight &&
           sampling.shouldRequest(docId, tSec, true, visible && !document.hidden, now)
         ) {
+          abortCtrl?.abort();
+          const ctrl = new AbortController();
+          abortCtrl = ctrl;
           inflight = true;
           const reqDoc = docId;
           const requestedMs = performance.now();
-          void fetchRta(reqDoc, tSec)
+          void fetchRta(reqDoc, tSec, ctrl.signal)
             .then((frame) => {
+              if (abortCtrl !== ctrl) return;
+              abortCtrl = null;
               inflight = false;
               if (disposed || reqDoc !== docId || !playing) return;
               if (
@@ -457,12 +483,19 @@
               }
             })
             .catch(() => {
+              if (abortCtrl !== ctrl) return;
+              abortCtrl = null;
               inflight = false;
               sampling.invalidate();
             });
         }
       } else {
         // When not playing, ignore mouse hover completely and decay meters smoothly to silence
+        if (abortCtrl) {
+          abortCtrl.abort();
+          abortCtrl = null;
+          inflight = false;
+        }
         const floor = minDb;
         targetPeak[0] = floor;
         targetRms[0] = floor;
@@ -529,6 +562,8 @@
       disposed = true;
       wakeLoop = null;
       if (rafId !== 0) cancelAnimationFrame(rafId);
+      abortCtrl?.abort();
+      abortCtrl = null;
       visObs.disconnect();
       resObs.disconnect();
     };
@@ -591,10 +626,13 @@
 <div
   bind:this={menuEl}
   popover="auto"
+  tabindex="-1"
   class="m-0 p-1.5 w-48 rounded-lg border border-slate-400/35 bg-surface/96 text-slate-100 shadow-2xl"
   style={`position: fixed; left: ${menuX}px; top: ${menuY}px;`}
   role="menu"
   aria-label={i18n.t("meter.menuAria")}
+  ontoggle={onMenuToggle}
+  onkeydown={onMenuKeyDown}
 >
   {#if !isSourceMono}
     <button

@@ -19,6 +19,7 @@ namespace tonemap {
 struct SelectionFullBandCache {
     std::mutex mutex;
     bool valid = false;
+    uint32_t stream_index = 0;
     int64_t s0 = 0;
     int64_t s1 = 0;
     uint32_t fft_size = 0;

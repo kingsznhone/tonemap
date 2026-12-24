@@ -2,9 +2,10 @@
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import Settings from "@lucide/svelte/icons/settings";
   import X from "@lucide/svelte/icons/x";
-  import { onMount } from "svelte";
+  import { onDestroy } from "svelte";
   import type { ComputeBackendInfo } from "../../bridge/protocol";
   import { i18n } from "../../i18n/i18n.svelte";
+  import { modalDialog } from "../dialog_action";
 
   interface Props {
     smoothAnimations: boolean;
@@ -20,7 +21,7 @@
     onResetAllSettings,
   }: Props = $props();
 
-  let triggerEl: HTMLButtonElement;
+  let triggerEl = $state<HTMLButtonElement | undefined>(undefined);
   let dialogEl: HTMLDialogElement;
   let confirmReset = $state(false);
   let confirmTimer = 0;
@@ -43,48 +44,7 @@
     onResetAllSettings();
   }
 
-  onMount(() => {
-    const hasInvokers = "commandForElement" in HTMLButtonElement.prototype;
-    const onFallbackClick = () => {
-      if (!dialogEl.open) dialogEl.showModal();
-    };
-    if (!hasInvokers) {
-      triggerEl.addEventListener("click", onFallbackClick);
-    }
-
-    const onClose = () => {
-      dialogEl.returnValue = "";
-      disarmReset();
-    };
-    dialogEl.addEventListener("close", onClose);
-
-    const hasClosedBy = "closedBy" in HTMLDialogElement.prototype;
-    let pressedOutside = false;
-    const isOutside = (ev: PointerEvent) => {
-      const r = dialogEl.getBoundingClientRect();
-      return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
-    };
-    const onPointerDown = (ev: PointerEvent) => {
-      pressedOutside = isOutside(ev);
-    };
-    const onPointerUp = (ev: PointerEvent) => {
-      if (pressedOutside && isOutside(ev)) dialogEl.close();
-    };
-    if (!hasClosedBy) {
-      dialogEl.addEventListener("pointerdown", onPointerDown);
-      dialogEl.addEventListener("pointerup", onPointerUp);
-    }
-
-    return () => {
-      disarmReset();
-      if (!hasInvokers) triggerEl.removeEventListener("click", onFallbackClick);
-      dialogEl.removeEventListener("close", onClose);
-      if (!hasClosedBy) {
-        dialogEl.removeEventListener("pointerdown", onPointerDown);
-        dialogEl.removeEventListener("pointerup", onPointerUp);
-      }
-    };
-  });
+  onDestroy(disarmReset);
 </script>
 
 <button
@@ -100,6 +60,7 @@
 
 <dialog
   bind:this={dialogEl}
+  {@attach modalDialog({ trigger: triggerEl, onClose: disarmReset })}
   id="settings-dialog"
   {...{ closedby: "any" } as Record<string, string>}
   aria-labelledby="settings-title"

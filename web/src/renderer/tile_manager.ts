@@ -1,4 +1,5 @@
 import { type LodInfo, type ParsedTile, type TileFreqAxis, decodeQuantizedDb } from "../bridge/protocol";
+import { hzToMel } from "./freq_scale";
 
 export interface TileAxisMeta {
   freqAxis: TileFreqAxis;
@@ -44,10 +45,6 @@ export type TileFetcher = (
   signal: AbortSignal,
 ) => Promise<ParsedTile | null>;
 
-function hzToMel(hz: number): number {
-  return 2595.0 * Math.log10(1.0 + Math.max(0, hz) / 700.0);
-}
-
 const DEFAULT_MAX_GPU_CACHE_BYTES = 512 * 1024 * 1024; // 512 MB default (tightened on hardware Vulkan GPUs)
 // Bound concurrent native tile fetches so rapid panning drops stale tiles in JS before
 // saturating the C++ WorkerPool with off-screen work.
@@ -65,7 +62,6 @@ export type ViewportTilesNotifier = (
   lod: number,
   minTx: number,
   maxTx: number,
-  rtaLod: number,
 ) => void;
 
 export class TileManager {
@@ -139,8 +135,10 @@ export class TileManager {
 
   private clearStaleTiles(): void {
     if (this.staleTiles.size === 0) return;
-    for (const tile of this.staleTiles.values()) {
-      this.gl.deleteTexture(tile.texture);
+    if (!this.gl.isContextLost?.()) {
+      for (const tile of this.staleTiles.values()) {
+        this.gl.deleteTexture(tile.texture);
+      }
     }
     this.staleTiles.clear();
     this.staleBytes = 0;
@@ -154,8 +152,10 @@ export class TileManager {
     this.activeLod = -1;
     this.lastViewportSig = "";
     this.clearStaleTiles();
-    for (const tile of this.cache.values()) {
-      this.gl.deleteTexture(tile.texture);
+    if (!this.gl.isContextLost?.()) {
+      for (const tile of this.cache.values()) {
+        this.gl.deleteTexture(tile.texture);
+      }
     }
     this.cache.clear();
     this.cacheBytes = 0;
@@ -415,18 +415,10 @@ export class TileManager {
     // Notify C++ engine when the active tile window changes so workers immediately cancel
     // mid-flight tiles from skipped intermediate zoom LODs or scrolled-off regions.
     if (this.onViewportTilesChanged) {
-      const rtaLod = this.playheadKeys.size > 0 ? this.getPlayheadRtaLod() : -1;
-      const sig = `${this.docId}:${this.generationId}:${targetLod}:${notifyMinTx}:${notifyMaxTx}:${rtaLod}`;
+      const sig = `${this.docId}:${this.generationId}:${targetLod}:${notifyMinTx}:${notifyMaxTx}`;
       if (sig !== this.lastViewportSig) {
         this.lastViewportSig = sig;
-        this.onViewportTilesChanged(
-          this.docId,
-          this.generationId,
-          targetLod,
-          notifyMinTx,
-          notifyMaxTx,
-          rtaLod,
-        );
+        this.onViewportTilesChanged(this.docId, this.generationId, targetLod, notifyMinTx, notifyMaxTx);
       }
     }
 
@@ -698,6 +690,7 @@ export class TileManager {
     parsed: ParsedTile,
   ): void {
     const gl = this.gl;
+    if (gl.isContextLost?.()) return;
     const tex = gl.createTexture();
     if (!tex) return;
 

@@ -5,10 +5,10 @@
     type SelectionMetrics,
     type VolumeUnit,
     formatFreqHz,
-    formatTimeSec,
   } from "../../bridge/protocol";
   import { i18n } from "../../i18n/i18n.svelte";
   import type { FollowMode, SelectionBox } from "../../renderer/spectrogram_renderer";
+  import { formatSoloLabel, isEffectiveFloatPcm } from "../formatters";
   import SectionHeader from "./SectionHeader.svelte";
 
   interface Props {
@@ -76,9 +76,7 @@
     return `${db >= 0 ? "+" : ""}${db.toFixed(1)} dB`;
   });
 
-  const effectiveFloatPcm = $derived(
-    Boolean(isFloatPcm || metrics?.isFloatPcm || selectionMetrics?.isFloatPcm),
-  );
+  const effectiveFloatPcm = $derived(isEffectiveFloatPcm(isFloatPcm, metrics, selectionMetrics));
 
   const outputGuard = $derived.by(() => {
     let activePeakDb = -160;
@@ -118,21 +116,7 @@
     };
   });
 
-  const soloLabel = $derived(
-    soloBox
-      ? soloBox.hasFreqBand
-        ? i18n.t("status.bandpassActive", {
-            f0: formatFreqHz(soloBox.f0),
-            f1: formatFreqHz(soloBox.f1),
-            t0: formatTimeSec(soloBox.t0, true),
-            t1: formatTimeSec(soloBox.t1, true),
-          })
-        : i18n.t("status.timeSelectActive", {
-            t0: formatTimeSec(soloBox.t0, true),
-            t1: formatTimeSec(soloBox.t1, true),
-          })
-      : i18n.t("bandpass.hint"),
-  );
+  const soloLabel = $derived(formatSoloLabel(soloBox, i18n.t("bandpass.hint")));
 </script>
 
 <!-- Playback & Solo -->

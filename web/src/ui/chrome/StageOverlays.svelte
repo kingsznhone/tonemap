@@ -1,9 +1,9 @@
 <script lang="ts">
   import tonemapIcon from "../../assets/tonemap-icon.png";
-  import { formatFreqHz, formatTimeSec } from "../../bridge/protocol";
   import { i18n } from "../../i18n/i18n.svelte";
   import type { SelectionBox } from "../../renderer/spectrogram_renderer";
   import { MARGIN_BOTTOM, MARGIN_LEFT, MARGIN_RIGHT, MARGIN_TOP } from "../../renderer/viewport";
+  import { formatSoloLabel } from "../formatters";
 
   interface Props {
     hasDoc: boolean;
@@ -27,21 +27,7 @@
     onExitSolo,
   }: Props = $props();
 
-  const soloBannerLabel = $derived(
-    soloBox
-      ? soloBox.hasFreqBand
-        ? i18n.t("status.bandpassActive", {
-            f0: formatFreqHz(soloBox.f0),
-            f1: formatFreqHz(soloBox.f1),
-            t0: formatTimeSec(soloBox.t0, true),
-            t1: formatTimeSec(soloBox.t1, true),
-          })
-        : i18n.t("status.timeSelectActive", {
-            t0: formatTimeSec(soloBox.t0, true),
-            t1: formatTimeSec(soloBox.t1, true),
-          })
-      : "",
-  );
+  const soloBannerLabel = $derived(formatSoloLabel(soloBox));
 </script>
 
 {#if !hasDoc}

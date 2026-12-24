@@ -1,9 +1,8 @@
-import { type AudioMetrics, formatFreqHz } from "../bridge/protocol";
+import { type AudioMetrics, decomposeMidiPitch, formatFreqHz } from "../bridge/protocol";
 import type { PlotRect } from "./axis_drawing";
+import { hzToMel } from "./freq_scale";
 import type { TileAxisMeta } from "./tile_manager";
 import type { Viewport } from "./viewport";
-
-const NOTE_NAMES_TABULAR = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"] as const;
 
 /** Fixed-width 9-char tabular frequency ("359.2  Hz", " 3.47 kHz") so neither digits nor Hz shift when 'k' toggles. */
 export function formatFreqHzTabular(hz: number): string {
@@ -15,15 +14,11 @@ export function formatFreqHzTabular(hz: number): string {
 
 /** Fixed-width 8-char tabular pitch label ("G8   +7¢", "F#8 +22¢") so note and cents never jitter. */
 export function formatPitchNoteTabular(hz: number): string {
-  if (!Number.isFinite(hz) || hz < 16.35 || hz > 16744.0) return "—";
-  const midiFloat = 69.0 + 12.0 * Math.log2(hz / 440.0);
-  const midi = Math.round(midiFloat);
-  const cents = Math.round((midiFloat - midi) * 100);
-  const name = NOTE_NAMES_TABULAR[((midi % 12) + 12) % 12] ?? "C";
-  const octave = Math.floor(midi / 12) - 1;
-  const notePart = `${name}${octave}`.padEnd(3, " ");
-  const sign = cents >= 0 ? "+" : "-";
-  const centsPart = `${sign}${Math.abs(cents)}¢`.padStart(4, " ");
+  const parts = decomposeMidiPitch(hz);
+  if (!parts) return "—";
+  const notePart = `${parts.name}${parts.octave}`.padEnd(3, " ");
+  const sign = parts.cents >= 0 ? "+" : "-";
+  const centsPart = `${sign}${Math.abs(parts.cents)}¢`.padStart(4, " ");
   return `${notePart} ${centsPart}`;
 }
 
@@ -134,8 +129,8 @@ export function sampleCurveRawDb(
   }
   if (isMelTile) {
     if (hz < 0 || hz > tHi * 1.02) return -160;
-    const melMax = Math.max(1e-6, 2595.0 * Math.log10(1.0 + tHi / 700.0));
-    const norm = Math.min(1, Math.max(0, (2595.0 * Math.log10(1.0 + Math.max(0, hz) / 700.0)) / melMax));
+    const melMax = Math.max(1e-6, hzToMel(tHi));
+    const norm = Math.min(1, Math.max(0, hzToMel(hz) / melMax));
     const binF = norm * (len - 1);
     const b0 = Math.floor(binF);
     const b1 = Math.min(len - 1, b0 + 1);
@@ -160,17 +155,6 @@ export function sampleActiveCurvesRawDb(curves: SliceActiveCurveData, hz: number
     );
   }
   return rawDb;
-}
-
-/** Samples frequency and raw dB at a plot-local Y coordinate across the active slice curves. */
-export function sampleActiveCurvesAtPlotY(
-  curves: SliceActiveCurveData,
-  viewport: Viewport,
-  plotH: number,
-  plotY: number,
-): { hz: number; rawDb: number } {
-  const hz = viewport.screenYToFreq(plotY, plotH);
-  return { hz, rawDb: sampleActiveCurvesRawDb(curves, hz) };
 }
 
 /** Scans the visible frequency range (>= 20 Hz) to find the highest raw dB peak across active curves. */
@@ -315,6 +299,9 @@ export function drawRefSlopeOverlay(ctx: CanvasRenderingContext2D, params: RefSl
   ctx.fillText(refTag, padX + innerW - 6, plot.y + 11.5);
 }
 
+const peakScanRawBuf = new Float32Array(321);
+const peakScanHzBuf = new Float32Array(321);
+
 /** Scans the visible frequency range (>= 20 Hz) to find up to `maxPeaks` separated local maxima. */
 export function findVisibleCurvePeaks(
   curves: SliceActiveCurveData,
@@ -331,8 +318,8 @@ export function findVisibleCurvePeaks(
   }
 
   const scanN = Math.min(Math.round(plot.h), 320);
-  const rawVals = new Float32Array(scanN + 1);
-  const hzVals = new Float32Array(scanN + 1);
+  const rawVals = peakScanRawBuf;
+  const hzVals = peakScanHzBuf;
   for (let i = 0; i <= scanN; i++) {
     const py = (i / scanN) * plot.h;
     const hz = viewport.screenYToFreq(py, plot.h);
@@ -622,6 +609,144 @@ export function drawCorrelationStrip(ctx: CanvasRenderingContext2D, params: Corr
   ctx.restore();
 }
 
+const SLICE_HOVER_FONT_ROW1 = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+const SLICE_HOVER_FONT_ROW2 = "500 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+
+export interface SliceReadoutCardParams {
+  plot: PlotRect;
+  padX: number;
+  innerW: number;
+  hoverPy: number;
+  borderColor: string;
+  row1Left: string;
+  row1Right: string;
+  row2Left: string;
+  row2Right: string;
+  row2RightColor: string;
+  col1Align?: "left" | "right";
+  colGap?: number;
+  layoutKey: string;
+  sampleRow1Left?: string;
+  sampleRow1Right?: string;
+  sampleRow2Left: string;
+  sampleRow2Right: string;
+}
+
+const readoutCardWidthCache = new WeakMap<
+  CanvasRenderingContext2D,
+  Map<string, { leftColW: number; rightColW: number }>
+>();
+
+function getReadoutCardWidths(
+  ctx: CanvasRenderingContext2D,
+  layoutKey: string,
+  sampleRow1Left: string,
+  sampleRow1Right: string,
+  sampleRow2Left: string,
+  sampleRow2Right: string,
+): { leftColW: number; rightColW: number } {
+  let byLayout = readoutCardWidthCache.get(ctx);
+  if (!byLayout) {
+    byLayout = new Map();
+    readoutCardWidthCache.set(ctx, byLayout);
+  }
+  const existing = byLayout.get(layoutKey);
+  if (existing) return existing;
+
+  ctx.font = SLICE_HOVER_FONT_ROW1;
+  const col1W1 = ctx.measureText(sampleRow1Left).width;
+  const col2W1 = ctx.measureText(sampleRow1Right).width;
+  ctx.font = SLICE_HOVER_FONT_ROW2;
+  const col1W2 = ctx.measureText(sampleRow2Left).width;
+  const col2W2 = ctx.measureText(sampleRow2Right).width;
+  const measured = {
+    leftColW: Math.max(col1W1, col1W2),
+    rightColW: Math.max(col2W1, col2W2),
+  };
+  byLayout.set(layoutKey, measured);
+  return measured;
+}
+
+/** Semantic phase correlation readout color: rose (< -0.2), amber (-0.2..+0.2), emerald (>= +0.2). */
+export function phaseCorrelationColor(corr: number): string {
+  return corr < -0.2 ? "#fb7185" : corr < 0.2 ? "#fbbf24" : "#34d399";
+}
+
+/**
+ * Draws the shared fixed-width 2x2 tabular floating hover readout card used by both
+ * 2D RTA (`drawSliceHoverOverlay`) and Aurora Nebula (`NebulaLayer.render`).
+ */
+export function drawSliceReadoutCard(ctx: CanvasRenderingContext2D, params: SliceReadoutCardParams): void {
+  const {
+    plot,
+    padX,
+    innerW,
+    hoverPy,
+    borderColor,
+    row1Left,
+    row1Right,
+    row2Left,
+    row2Right,
+    row2RightColor,
+    col1Align = "left",
+    colGap = 10,
+    layoutKey,
+    sampleRow1Left = "99.99 kHz",
+    sampleRow1Right = "C#9 +50¢",
+    sampleRow2Left,
+    sampleRow2Right,
+  } = params;
+
+  const padInner = 6;
+  const { leftColW, rightColW } = getReadoutCardWidths(
+    ctx,
+    layoutKey,
+    sampleRow1Left,
+    sampleRow1Right,
+    sampleRow2Left,
+    sampleRow2Right,
+  );
+  const cardW = Math.min(innerW - 4, Math.ceil(padInner * 2 + leftColW + colGap + rightColW));
+  const cardH = 31;
+  const cardX = padX + 2;
+  const cardY = hoverPy < 52 ? plot.y + plot.h - cardH - 4 : plot.y + 4;
+
+  ctx.fillStyle = "rgba(9, 12, 19, 0.92)";
+  ctx.strokeStyle = borderColor;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(cardX, cardY, cardW, cardH, 4);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(cardX, cardY, cardW, cardH, 4);
+  ctx.clip();
+
+  const col1X = col1Align === "right" ? cardX + padInner + leftColW : cardX + padInner;
+  const col2X = cardX + padInner + leftColW + colGap;
+
+  ctx.textBaseline = "top";
+  ctx.font = SLICE_HOVER_FONT_ROW1;
+  ctx.fillStyle = "#e0f2fe";
+  ctx.textAlign = col1Align;
+  ctx.fillText(row1Left, col1X, cardY + 4);
+  ctx.textAlign = "left";
+  ctx.fillText(row1Right, col2X, cardY + 4);
+
+  ctx.font = SLICE_HOVER_FONT_ROW2;
+  ctx.fillStyle = "#cbd5e1";
+  ctx.textAlign = col1Align;
+  ctx.fillText(row2Left, col1X, cardY + 17);
+  if (row2Right) {
+    ctx.textAlign = "left";
+    ctx.fillStyle = row2RightColor;
+    ctx.fillText(row2Right, col2X, cardY + 17);
+  }
+  ctx.restore();
+}
+
 /** Draws the direct 2D slice hover crosshair, curve intersection dot, and floating readout pill. */
 export function drawSliceHoverOverlay(ctx: CanvasRenderingContext2D, params: SliceHoverOverlayParams): void {
   const {
@@ -689,78 +814,34 @@ export function drawSliceHoverOverlay(ctx: CanvasRenderingContext2D, params: Sli
   // Floating readout card placed away from cursor vertically with fixed 2-column tabular alignment:
   // Col 1 (freq / dB) is right-aligned to a fixed rail so units never dance;
   // Col 2 (tabular pitch / phase) is left-aligned to a fixed rail with reserved width.
-  const fontRow1 = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-  const fontRow2 = "500 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-  const freqStr = formatFreqHzTabular(hoverHz);
+  const hasCorr = hoverCorr !== null;
   const corrStr = hoverCorr !== null ? `φ ${hoverCorr >= 0 ? "+" : ""}${hoverCorr.toFixed(2)}` : "";
-  const left2 =
-    hoverCorr !== null
-      ? curveRawDb !== null
-        ? `${curveRawDb.toFixed(1)} dB`
-        : `${cursorDb.toFixed(0)} dB`
-      : curveRawDb !== null
-        ? `${curveRawDb.toFixed(1)} dBFS`
-        : `${cursorDb.toFixed(1)} dBFS`;
-  const right2 = hoverCorr !== null ? corrStr : curveRawDb !== null ? `(${cursorDb.toFixed(0)} dB)` : "";
+  const left2 = hasCorr
+    ? curveRawDb !== null
+      ? `${curveRawDb.toFixed(1)} dB`
+      : `${cursorDb.toFixed(0)} dB`
+    : curveRawDb !== null
+      ? `${curveRawDb.toFixed(1)} dBFS`
+      : `${cursorDb.toFixed(1)} dBFS`;
+  const right2 = hasCorr ? corrStr : curveRawDb !== null ? `(${cursorDb.toFixed(0)} dB)` : "";
 
-  ctx.font = fontRow1;
-  const col1W1 = ctx.measureText("99.99 kHz").width;
-  const col2W1 = ctx.measureText("C#9 +50¢").width;
-  ctx.font = fontRow2;
-  const col1W2 = ctx.measureText(hoverCorr !== null ? "-140.0 dB" : "-140.0 dBFS").width;
-  const col2W2 = ctx.measureText(hoverCorr !== null ? "φ +1.00" : "(-140 dB)").width;
-
-  const padInner = 6;
-  const colGap = 10;
-  const leftColW = Math.max(col1W1, col1W2);
-  const rightColW = Math.max(col2W1, col2W2);
-  const cardW = Math.min(innerW - 4, Math.ceil(padInner * 2 + leftColW + colGap + rightColW));
-  const cardH = 31;
-  const cardX = padX + 2;
-  const nearTop = hoverPy < 52;
-  const cardY = nearTop ? plot.y + plot.h - cardH - 4 : plot.y + 4;
-
-  ctx.fillStyle = "rgba(9, 12, 19, 0.92)";
-  ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.roundRect(cardX, cardY, cardW, cardH, 4);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(cardX, cardY, cardW, cardH, 4);
-  ctx.clip();
-
-  const col1RightX = cardX + padInner + leftColW;
-  const col2X = col1RightX + colGap;
-
-  ctx.textBaseline = "top";
-  ctx.font = fontRow1;
-  ctx.fillStyle = "#e0f2fe";
-  ctx.textAlign = "right";
-  ctx.fillText(freqStr, col1RightX, cardY + 4);
-  ctx.textAlign = "left";
-  ctx.fillText(pitch, col2X, cardY + 4);
-
-  ctx.font = fontRow2;
-  ctx.fillStyle = "#cbd5e1";
-  ctx.textAlign = "right";
-  ctx.fillText(left2, col1RightX, cardY + 17);
-  if (right2) {
-    ctx.textAlign = "left";
-    ctx.fillStyle =
-      hoverCorr !== null
-        ? hoverCorr < -0.2
-          ? "#fb7185"
-          : hoverCorr < 0.2
-            ? "#fbbf24"
-            : "#34d399"
-        : "#94a3b8";
-    ctx.fillText(right2, col2X, cardY + 17);
-  }
-  ctx.restore();
+  drawSliceReadoutCard(ctx, {
+    plot,
+    padX,
+    innerW,
+    hoverPy,
+    borderColor: "rgba(56, 189, 248, 0.55)",
+    row1Left: formatFreqHzTabular(hoverHz),
+    row1Right: pitch,
+    row2Left: left2,
+    row2Right: right2,
+    row2RightColor: hoverCorr !== null ? phaseCorrelationColor(hoverCorr) : "#94a3b8",
+    col1Align: "right",
+    colGap: 10,
+    layoutKey: hasCorr ? "rta:corr" : "rta:plain",
+    sampleRow2Left: hasCorr ? "-140.0 dB" : "-140.0 dBFS",
+    sampleRow2Right: hasCorr ? "φ +1.00" : "(-140 dB)",
+  });
   ctx.restore();
 }
 

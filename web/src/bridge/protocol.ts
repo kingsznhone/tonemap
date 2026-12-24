@@ -2,10 +2,9 @@
  * Type definitions and binary tile parser mirroring docs/protocol.md.
  */
 
-export const DB_MIN = -160.0;
-export const DB_MAX = 20.0;
-export const DB_RANGE = DB_MAX - DB_MIN;
-export const MIN_WINDOW_SIZE = 128;
+const DB_MIN = -160.0;
+const DB_MAX = 20.0;
+const DB_RANGE = DB_MAX - DB_MIN;
 export const MAX_WINDOW_SIZE = 32768;
 export const MAX_LINEAR_FFT_SIZE = 262144;
 export const STFT_WINDOW_SIZES = [128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768] as const;
@@ -436,29 +435,41 @@ export function encodeQuantizedDb(db: number): number {
 
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"] as const;
 
-export function formatPitchNote(hz: number): string {
-  if (hz < 16.35 || hz > 16744.0) return "—";
+export interface MidiPitchParts {
+  midi: number;
+  name: (typeof NOTE_NAMES)[number];
+  octave: number;
+  cents: number;
+}
+
+/** Decomposes a frequency in Hz (C0..C10) into nearest 12-TET MIDI note, name, octave, and cents deviation. */
+export function decomposeMidiPitch(hz: number): MidiPitchParts | null {
+  if (!Number.isFinite(hz) || hz < 16.35 || hz > 16744.0) return null;
   const midiFloat = 69.0 + 12.0 * Math.log2(hz / 440.0);
   const midi = Math.round(midiFloat);
   const cents = Math.round((midiFloat - midi) * 100);
   const name = NOTE_NAMES[((midi % 12) + 12) % 12] ?? "C";
   const octave = Math.floor(midi / 12) - 1;
-  const sign = cents >= 0 ? "+" : "";
-  return `${name}${octave} ${sign}${cents}¢`;
+  return { midi, name, octave, cents };
+}
+
+export function formatPitchNote(hz: number): string {
+  const parts = decomposeMidiPitch(hz);
+  if (!parts) return "—";
+  const sign = parts.cents >= 0 ? "+" : "";
+  return `${parts.name}${parts.octave} ${sign}${parts.cents}¢`;
 }
 
 export function snapFreqToSemitone(hz: number): number {
-  if (!Number.isFinite(hz) || hz < 16.35 || hz > 16744.0) return hz;
-  const midi = Math.round(69.0 + 12.0 * Math.log2(hz / 440.0));
-  return 440.0 * Math.pow(2.0, (midi - 69) / 12.0);
+  const parts = decomposeMidiPitch(hz);
+  if (!parts) return hz;
+  return 440.0 * Math.pow(2.0, (parts.midi - 69) / 12.0);
 }
 
 export function formatNoteNameOnly(hz: number): string {
-  if (!Number.isFinite(hz) || hz < 16.35 || hz > 16744.0) return "";
-  const midi = Math.round(69.0 + 12.0 * Math.log2(hz / 440.0));
-  const name = NOTE_NAMES[((midi % 12) + 12) % 12] ?? "C";
-  const octave = Math.floor(midi / 12) - 1;
-  return `${name}${octave}`;
+  const parts = decomposeMidiPitch(hz);
+  if (!parts) return "";
+  return `${parts.name}${parts.octave}`;
 }
 
 export function formatTimeSec(sec: number, showMillis = false): string {

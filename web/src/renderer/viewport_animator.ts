@@ -1,17 +1,6 @@
 import type { FrequencyScale } from "../bridge/protocol";
+import { hzToScaleCoord, minFreqForScale, minSpanForScale, scaleCoordToHz } from "./freq_scale";
 import type { Viewport } from "./viewport";
-
-function toScaleCoord(hz: number, scale: FrequencyScale): number {
-  if (scale === "log") return Math.log(Math.max(20, hz));
-  if (scale === "mel") return 2595.0 * Math.log10(1.0 + Math.max(0, hz) / 700.0);
-  return Math.max(0, hz);
-}
-
-function fromScaleCoord(coord: number, scale: FrequencyScale): number {
-  if (scale === "log") return Math.exp(coord);
-  if (scale === "mel") return 700.0 * (Math.pow(10.0, coord / 2595.0) - 1.0);
-  return coord;
-}
 
 function minScaleBounds(
   nyquistHz: number,
@@ -21,10 +10,10 @@ function minScaleBounds(
   maxS: number;
   minSpanS: number;
 } {
-  const minHz = scale === "log" ? 20 : 0;
-  const minS = toScaleCoord(minHz, scale);
-  const maxS = toScaleCoord(Math.max(minHz + 50, nyquistHz), scale);
-  const minSpanS = scale === "log" ? 0.15 : scale === "mel" ? 40 : 50;
+  const minHz = minFreqForScale(scale);
+  const minS = hzToScaleCoord(minHz, scale);
+  const maxS = hzToScaleCoord(Math.max(minHz + 50, nyquistHz), scale);
+  const minSpanS = minSpanForScale(scale);
   return { minS, maxS, minSpanS: Math.min(minSpanS, Math.max(1e-4, maxS - minS)) };
 }
 
@@ -191,8 +180,8 @@ export class ViewportAnimator {
     }
 
     const { minS, maxS, minSpanS } = minScaleBounds(vp.nyquistHz, scale);
-    const curS0 = toScaleCoord(vp.fMin, scale);
-    const curS1 = toScaleCoord(vp.fMax, scale);
+    const curS0 = hzToScaleCoord(vp.fMin, scale);
+    const curS1 = hzToScaleCoord(vp.fMax, scale);
     const curSpanS = Math.max(minSpanS, curS1 - curS0);
     const maxSpanS = Math.max(minSpanS, maxS - minS);
 
@@ -201,7 +190,7 @@ export class ViewportAnimator {
         ? this.freqTargetSpanS
         : curSpanS;
     const nextSpanS = Math.min(maxSpanS, Math.max(minSpanS, baseSpanS * factor));
-    const anchorS = Math.max(minS, Math.min(maxS, toScaleCoord(anchorHz, scale)));
+    const anchorS = Math.max(minS, Math.min(maxS, hzToScaleCoord(anchorHz, scale)));
     const ratio = (anchorS - curS0) / Math.max(1e-9, curSpanS);
 
     this.freqActive = true;
@@ -217,8 +206,8 @@ export class ViewportAnimator {
   animateFreqTo(vp: Viewport, fMin: number, fMax: number, tau = 0.048): void {
     const scale = vp.freqScale;
     const { minS, maxS, minSpanS } = minScaleBounds(vp.nyquistHz, scale);
-    let s0 = Math.max(minS, Math.min(maxS, toScaleCoord(fMin, scale)));
-    let s1 = Math.max(minS, Math.min(maxS, toScaleCoord(fMax, scale)));
+    let s0 = Math.max(minS, Math.min(maxS, hzToScaleCoord(fMin, scale)));
+    let s1 = Math.max(minS, Math.min(maxS, hzToScaleCoord(fMax, scale)));
     if (s1 < s0) [s0, s1] = [s1, s0];
     const spanS = Math.max(minSpanS, s1 - s0);
     s0 = Math.max(minS, Math.min(maxS - spanS, s0));
@@ -226,14 +215,14 @@ export class ViewportAnimator {
 
     if (!this.shouldAnimate()) {
       this.freqActive = false;
-      vp.fMin = fromScaleCoord(s0, scale);
-      vp.fMax = fromScaleCoord(s1, scale);
+      vp.fMin = scaleCoordToHz(s0, scale);
+      vp.fMax = scaleCoordToHz(s1, scale);
       vp.clamp();
       return;
     }
 
-    const curS0 = toScaleCoord(vp.fMin, scale);
-    const curS1 = toScaleCoord(vp.fMax, scale);
+    const curS0 = hzToScaleCoord(vp.fMin, scale);
+    const curS1 = hzToScaleCoord(vp.fMax, scale);
     if (Math.abs(s0 - curS0) < 1e-4 && Math.abs(s1 - curS1) < 1e-4) {
       this.freqActive = false;
       return;
@@ -254,8 +243,8 @@ export class ViewportAnimator {
     const { minS, maxS, minSpanS } = minScaleBounds(vp.nyquistHz, scale);
     const maxSpanS = Math.max(minSpanS, maxS - minS);
     const useTarget = this.freqActive && this.freqMode === "bounds" && this.freqScale === scale;
-    const baseS0 = useTarget ? this.freqTargetS0 : toScaleCoord(vp.fMin, scale);
-    const baseS1 = useTarget ? this.freqTargetS1 : toScaleCoord(vp.fMax, scale);
+    const baseS0 = useTarget ? this.freqTargetS0 : hzToScaleCoord(vp.fMin, scale);
+    const baseS1 = useTarget ? this.freqTargetS1 : hzToScaleCoord(vp.fMax, scale);
     const baseSpanS = Math.min(maxSpanS, Math.max(minSpanS, baseS1 - baseS0));
     if (baseSpanS >= maxSpanS - 1e-4) return false;
 
@@ -265,8 +254,8 @@ export class ViewportAnimator {
 
     if (!this.shouldAnimate()) {
       this.freqActive = false;
-      vp.fMin = fromScaleCoord(nextS0, scale);
-      vp.fMax = fromScaleCoord(nextS1, scale);
+      vp.fMin = scaleCoordToHz(nextS0, scale);
+      vp.fMax = scaleCoordToHz(nextS1, scale);
       vp.clamp();
       return true;
     }
@@ -355,8 +344,8 @@ export class ViewportAnimator {
         const alpha = 1 - Math.exp(-dt / this.freqTau);
         const prevFMin = vp.fMin;
         const prevFMax = vp.fMax;
-        const curS0 = toScaleCoord(vp.fMin, scale);
-        const curS1 = toScaleCoord(vp.fMax, scale);
+        const curS0 = hzToScaleCoord(vp.fMin, scale);
+        const curS1 = hzToScaleCoord(vp.fMax, scale);
         const curSpanS = Math.max(minSpanS, curS1 - curS0);
 
         if (this.freqMode === "bounds") {
@@ -380,8 +369,8 @@ export class ViewportAnimator {
             nextS0 = Math.max(minS, Math.min(maxS - nextSpan, nextCenter - nextSpan * 0.5));
             nextS1 = nextS0 + nextSpan;
           }
-          vp.fMin = fromScaleCoord(nextS0, scale);
-          vp.fMax = fromScaleCoord(nextS1, scale);
+          vp.fMin = scaleCoordToHz(nextS0, scale);
+          vp.fMax = scaleCoordToHz(nextS1, scale);
           vp.clamp();
         } else {
           const logCur = Math.log(curSpanS);
@@ -393,8 +382,8 @@ export class ViewportAnimator {
             Math.min(maxS - nextSpan, this.freqAnchorS - this.freqAnchorRatio * nextSpan),
           );
           const nextS1 = nextS0 + nextSpan;
-          vp.fMin = fromScaleCoord(nextS0, scale);
-          vp.fMax = fromScaleCoord(nextS1, scale);
+          vp.fMin = scaleCoordToHz(nextS0, scale);
+          vp.fMax = scaleCoordToHz(nextS1, scale);
           vp.clamp();
           if (done) {
             this.freqActive = false;

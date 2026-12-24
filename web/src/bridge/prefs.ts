@@ -23,7 +23,7 @@ import type {
 const PREFS_KEY = "tonemap.prefs.v1";
 
 export type PanelSectionId =
-  "audioInfo" | "channel" | "vectorscope" | "health" | "playback" | "tonemap" | "engine" | "controls";
+  "audioInfo" | "channel" | "vectorscope" | "health" | "playback" | "tonemap" | "engine";
 
 export type CollapsedPanels = Record<PanelSectionId, boolean>;
 
@@ -35,7 +35,6 @@ export const DEFAULT_COLLAPSED_PANELS: CollapsedPanels = {
   playback: false,
   tonemap: false,
   engine: false,
-  controls: false,
 };
 
 export interface PersistedPrefs {
@@ -184,11 +183,18 @@ function bool(v: unknown, fallback: boolean): boolean {
   return typeof v === "boolean" ? v : fallback;
 }
 
+function cloneDefaultPrefs(): PersistedPrefs {
+  return {
+    ...DEFAULT_PREFS,
+    collapsedPanels: { ...DEFAULT_COLLAPSED_PANELS },
+  };
+}
+
 export function parsePrefsJson(raw: string | null): PersistedPrefs {
-  if (!raw) return { ...DEFAULT_PREFS };
+  if (!raw) return cloneDefaultPrefs();
   try {
     const p = JSON.parse(raw) as Record<string, unknown>;
-    if (!p || typeof p !== "object") return { ...DEFAULT_PREFS };
+    if (!p || typeof p !== "object") return cloneDefaultPrefs();
 
     const floorDb = num(p["floorDb"], DEFAULT_PREFS.floorDb, -160, -30);
     const ceilingDb = Math.max(floorDb + 6, num(p["ceilingDb"], DEFAULT_PREFS.ceilingDb, -40, 12));
@@ -207,7 +213,6 @@ export function parsePrefsJson(raw: string | null): PersistedPrefs {
       playback: bool(rawCollapsed["playback"], false),
       tonemap: bool(rawCollapsed["tonemap"], false),
       engine: bool(rawCollapsed["engine"], false),
-      controls: bool(rawCollapsed["controls"], false),
     };
 
     const transformMode = VALID_TRANSFORM.has(p["transformMode"] as TransformMode)
@@ -314,7 +319,7 @@ export function parsePrefsJson(raw: string | null): PersistedPrefs {
       waveletVqtGamma: num(p["waveletVqtGamma"], DEFAULT_PREFS.waveletVqtGamma, 0, 40),
     };
   } catch {
-    return { ...DEFAULT_PREFS };
+    return cloneDefaultPrefs();
   }
 }
 
@@ -322,7 +327,7 @@ export function loadPrefs(): PersistedPrefs {
   try {
     return parsePrefsJson(window.localStorage.getItem(PREFS_KEY));
   } catch {
-    return { ...DEFAULT_PREFS };
+    return cloneDefaultPrefs();
   }
 }
 

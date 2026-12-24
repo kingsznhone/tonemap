@@ -54,12 +54,27 @@ export class TonemapClient {
   private readonly pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private readonly listeners = new Map<string, Set<EventHandler<unknown>>>();
   private readonly webview: WebView2Bridge | null;
+  private destroyed = false;
 
   constructor() {
     this.webview = window.chrome?.webview ?? null;
     if (this.webview) {
       this.webview.addEventListener("message", this.handleHostMessage);
     }
+  }
+
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    if (this.webview) {
+      this.webview.removeEventListener("message", this.handleHostMessage);
+    }
+    const err = new Error("TonemapClient destroyed");
+    for (const entry of this.pending.values()) {
+      entry.reject(err);
+    }
+    this.pending.clear();
+    this.listeners.clear();
   }
 
   get isNativeHost(): boolean {
@@ -119,7 +134,7 @@ export class TonemapClient {
   };
 
   private call<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
-    if (!this.webview) {
+    if (!this.webview || this.destroyed) {
       return Promise.reject(new Error(`Native host unavailable for RPC "${method}"`));
     }
     const id = this.nextId++;
@@ -164,18 +179,11 @@ export class TonemapClient {
   }
 
   /** Fire-and-forget notification so C++ workers immediately abort skipped zoom-LOD tiles. */
-  notifyActiveViewport(
-    docId: string,
-    generationId: number,
-    lod: number,
-    minTx: number,
-    maxTx: number,
-    rtaLod: number,
-  ): void {
-    if (!this.webview) return;
+  notifyActiveViewport(docId: string, generationId: number, lod: number, minTx: number, maxTx: number): void {
+    if (!this.webview || this.destroyed) return;
     this.webview.postMessage({
       method: "tile.setViewport",
-      params: { docId, generationId, lod, minTx, maxTx, rtaLod },
+      params: { docId, generationId, lod, minTx, maxTx },
     });
   }
 

@@ -1,7 +1,5 @@
 find_package(FFMPEG REQUIRED)
-if(APPLE)
-    set(TONEMAP_FFT_USE_VDSP ON)
-else()
+if(NOT APPLE)
     find_package(pffft CONFIG REQUIRED)
 endif()
 find_path(MINIAUDIO_INCLUDE_DIRS "miniaudio.h" REQUIRED)
@@ -14,7 +12,9 @@ endif()
 
 add_library(tonemap_core STATIC
     src/audio_decoder.cpp
-    src/audio_metrics.cpp
+    src/metrics/audio_authenticity.cpp
+    src/metrics/audio_metrics_full.cpp
+    src/metrics/audio_metrics_selection.cpp
     src/dsp/dsp.cpp
     src/dsp/dsp_stft.cpp
     src/dsp/dsp_multires.cpp
@@ -47,22 +47,28 @@ if(TONEMAP_ENABLE_VULKAN)
 
     set(VK_SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/vulkan/shaders")
     set(EMBEDDED_VK_SHADERS_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/embedded_vk_shaders.cpp")
-    set(VK_SHADER_FILES
-        "${VK_SHADER_DIR}/stft_window_pad.comp"
-        "${VK_SHADER_DIR}/stft_mag_mel.comp"
-        "${VK_SHADER_DIR}/multires_blend.comp"
-        "${VK_SHADER_DIR}/stft_reassign_2d.comp"
-        "${VK_SHADER_DIR}/mel_finalize.comp"
-        "${VK_SHADER_DIR}/decimate2.comp"
-        "${VK_SHADER_DIR}/morlet_window.comp"
-        "${VK_SHADER_DIR}/morlet_eval.comp"
-        "${VK_SHADER_DIR}/pcm_mix_slice.comp"
+    set(VK_SHADER_NAMES
+        stft_window_pad
+        stft_mag_mel
+        multires_blend
+        stft_reassign_2d
+        mel_finalize
+        decimate2
+        morlet_window
+        morlet_eval
+        pcm_mix_slice
     )
+    set(VK_SHADER_FILES "")
+    foreach(_vk_shader IN LISTS VK_SHADER_NAMES)
+        list(APPEND VK_SHADER_FILES "${VK_SHADER_DIR}/${_vk_shader}.comp")
+    endforeach()
+    string(JOIN "," VK_SHADER_NAMES_CSV ${VK_SHADER_NAMES})
     add_custom_command(
         OUTPUT "${EMBEDDED_VK_SHADERS_CPP}"
         COMMAND ${CMAKE_COMMAND}
             "-DSHADER_DIR=${VK_SHADER_DIR}"
             "-DOUTPUT_CPP=${EMBEDDED_VK_SHADERS_CPP}"
+            "-DSHADER_NAMES=${VK_SHADER_NAMES_CSV}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_shaders.cmake"
         DEPENDS
             "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_shaders.cmake"
