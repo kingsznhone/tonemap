@@ -39,6 +39,17 @@ export class OverviewStripLayer {
     plotW: number;
     dpr: number;
   } | null = null;
+  private lastDrawState: {
+    bgVersion: number;
+    hasDoc: boolean;
+    pxHalf: number;
+    hxHalf: number;
+    hovering: boolean;
+    stLabel: string;
+    cw: number;
+    ch: number;
+  } | null = null;
+  private bgVersion = 0;
   private lastShowClips = true;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -64,6 +75,7 @@ export class OverviewStripLayer {
 
   invalidateBackground(): void {
     this.backgroundState = null;
+    this.lastDrawState = null;
   }
 
   private sampleShortTermLufsAt(metrics: AudioMetrics | null, timeSec: number): number | null {
@@ -139,10 +151,47 @@ export class OverviewStripLayer {
         plotW: plot.w,
         dpr,
       };
+      this.bgVersion++;
+      this.lastDrawState = null;
     }
-    const ctx = this.ctx;
+
     const cw = this.canvas.width / dpr;
     const ch = this.canvas.height / dpr;
+    const dur = Math.max(0.05, viewport.durationSec);
+    const timeToX = (t: number): number => plot.x + Math.min(1, Math.max(0, t / dur)) * plot.w;
+    const px = hasDoc ? timeToX(playheadSec) : -1;
+    const hx = hasDoc && hovering ? timeToX(hoverTimeSec) : -1;
+    const liveSt = hasDoc ? this.sampleShortTermLufsAt(metrics, sampleTimeSec) : null;
+    const stLabel = liveSt !== null && liveSt > -69.5 ? liveSt.toFixed(1) : "—";
+    const pxHalf = hasDoc ? Math.round(px * 2) : -1;
+    const hxHalf = hasDoc && hovering ? Math.round(hx * 2) : -1;
+
+    const prevDraw = this.lastDrawState;
+    if (
+      prevDraw &&
+      prevDraw.bgVersion === this.bgVersion &&
+      prevDraw.hasDoc === hasDoc &&
+      prevDraw.pxHalf === pxHalf &&
+      prevDraw.hxHalf === hxHalf &&
+      prevDraw.hovering === hovering &&
+      prevDraw.stLabel === stLabel &&
+      prevDraw.cw === cw &&
+      prevDraw.ch === ch
+    ) {
+      return;
+    }
+    this.lastDrawState = {
+      bgVersion: this.bgVersion,
+      hasDoc,
+      pxHalf,
+      hxHalf,
+      hovering,
+      stLabel,
+      cw,
+      ch,
+    };
+
+    const ctx = this.ctx;
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.bgCanvas, 0, 0);
@@ -151,15 +200,12 @@ export class OverviewStripLayer {
       return;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const dur = Math.max(0.05, viewport.durationSec);
-    const timeToX = (t: number): number => plot.x + Math.min(1, Math.max(0, t / dur)) * plot.w;
     ctx.save();
     ctx.beginPath();
     ctx.rect(plot.x, 1, plot.w, ch - 2);
     ctx.clip();
 
     // 7. Playhead & hover hairline
-    const px = timeToX(playheadSec);
     ctx.strokeStyle = "#22d3ee";
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -168,7 +214,6 @@ export class OverviewStripLayer {
     ctx.stroke();
 
     if (hovering) {
-      const hx = timeToX(hoverTimeSec);
       ctx.strokeStyle = "rgba(248, 250, 252, 0.42)";
       ctx.lineWidth = 1;
       ctx.setLineDash([2, 2]);
@@ -189,7 +234,6 @@ export class OverviewStripLayer {
     // Right gutter (above colorbar): Live Short-Term LUFS readout
     const gutterX = plot.x + plot.w + 4;
     const gutterW = Math.max(20, cw - gutterX - 2);
-    const liveSt = this.sampleShortTermLufsAt(metrics, sampleTimeSec);
     ctx.font = "600 10px 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -198,7 +242,7 @@ export class OverviewStripLayer {
     ctx.fillText("ST", gx, ch * 0.3);
     if (liveSt !== null && liveSt > -69.5) {
       ctx.fillStyle = liveSt > -8 ? "#fb7185" : liveSt > -13 ? "#fbbf24" : "#34d399";
-      ctx.fillText(liveSt.toFixed(1), gx, ch * 0.68);
+      ctx.fillText(stLabel, gx, ch * 0.68);
     } else {
       ctx.fillStyle = "#64748b";
       ctx.fillText("—", gx, ch * 0.68);

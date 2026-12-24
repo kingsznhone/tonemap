@@ -38,11 +38,11 @@
 
 ## 4. 测试与验收基线
 
-- **C++ Catch2 单元测试（`ctest --test-dir build/release --output-on-failure`，共 35 项）**：
-  1. `tonemap_core_tests`（33 项，163,341+ assertions）：覆盖 `core_tests.cpp`（量化、协议、STFT/Multi-Res/VQT/2D 重分配、28 级 LOD、Engine 并发取消与 Vulkan/CPU 一致性）、`stereo_scope_tests.cpp`（`TMS1` 连续采样、带通示波器、`TMR1` 56 字节 Header 与全频段相关性色带）以及 `fft_backend_tests.cpp`（`64..262144` 自研 AVX2+FMA FFT 精度、`fft_complex_to_db` / `fft_power_to_db_inplace`、`true_peak_eval_7x24`、`accumulate_stereo_env`、`SelectionFullBandCache` 与长选区多线程并行一致性）；
+- **C++ Catch2 单元测试（`ctest --test-dir build/release --output-on-failure`，共 36 项）**：
+  1. `tonemap_core_tests`（34 项，163,500+ assertions）：覆盖 `core_tests.cpp`（量化、协议、STFT/Multi-Res/VQT/2D 重分配、28 级 LOD、Engine 并发取消、Vulkan/CPU 一致性与 `f32/f64` 坏浮点插值/超 0 硬化）、`stereo_scope_tests.cpp`（`TMS1` 连续采样、带通示波器、`TMR1` 56 字节 Header 与全频段相关性色带）以及 `fft_backend_tests.cpp`（`64..262144` 自研 AVX2+FMA FFT 精度、`fft_complex_to_db` / `fft_power_to_db_inplace`、`true_peak_eval_7x24`、`accumulate_stereo_env`、`SelectionFullBandCache` 与长选区多线程并行一致性）；
   2. `host/tests/`（2 项）：`RpcDispatcher` 异步路由与 `SerialWorker` 串行工作线程生命周期校验。
 - **前端验证（`cd web`）**：`npm run format:check`、`npm run lint`、`npm run check`、`npm test`（**42/42** Node 单元测试）与 `npm run build` 全部零警告、零错误通过。
-- **实验室声学校准套件（`python scripts/lab_calibration.py`）**：覆盖 ITU-R BS.1770-4 / EBU R128、Tech 3342 LRA、8× 24 抽头 Kaiser True Peak ISP、粉红/布朗谱斜率、Vulkan vs CPU 渲染像素一致性（`0.00` u8 MAE）、Hi-Res/伪无损鉴定及官方 EBU Tech 3341/3342 WAV 测试向量，完整 **55/55** 通过。
+- **实验室声学校准套件（`python scripts/lab_calibration.py`）**：覆盖 ITU-R BS.1770-4 / EBU R128、Tech 3342 LRA、8× 24 抽头 Kaiser True Peak ISP、粉红/布朗谱斜率、Vulkan vs CPU 渲染像素一致性（`0.00` u8 MAE）、`f32/f64` 浮点硬化（Suite E）、Hi-Res/伪无损鉴定及官方 EBU Tech 3341/3342 WAV 测试向量，完整 **71/71** 通过。
 
 ---
 

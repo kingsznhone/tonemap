@@ -1832,3 +1832,152 @@ TEST_CASE("TruePeakDetector flushes trailing FIR delay to capture EOF inter-samp
     std::error_code ec;
     std::filesystem::remove(tmp, ec);
 }
+
+TEST_CASE("Float32/Float64 hardening: NaN/Inf neighbor interpolation, Over-0dBFS semantics, and f64 precision", "[metrics][decoder]") {
+    // 1) Unit-test sanitize_float_samples interpolation behavior
+    {
+        float last = 0.0f;
+        std::vector<float> clean = {0.1f, 0.2f, 0.3f};
+        REQUIRE(tonemap::sanitize_float_samples(clean.data(), clean.size(), last) == 0u);
+        REQUIRE(last == Catch::Approx(0.3f));
+
+        // Single NaN -> exact midpoint (0.2 + 0.6) / 2 = 0.4
+        const float qnan = std::numeric_limits<float>::quiet_NaN();
+        const float pinf = std::numeric_limits<float>::infinity();
+        const float ninf = -std::numeric_limits<float>::infinity();
+        std::vector<float> single = {0.2f, qnan, 0.6f};
+        last = 0.0f;
+        REQUIRE(tonemap::sanitize_float_samples(single.data(), single.size(), last) == 1u);
+        REQUIRE(single[1] == Catch::Approx(0.4f).margin(1e-6f));
+
+        // Short 3-sample burst [pinf, qnan, ninf] between 0.0 and 0.8 -> 0.2, 0.4, 0.6
+        std::vector<float> burst = {0.0f, pinf, qnan, ninf, 0.8f};
+        last = 0.0f;
+        REQUIRE(tonemap::sanitize_float_samples(burst.data(), burst.size(), last) == 3u);
+        REQUIRE(burst[1] == Catch::Approx(0.2f).margin(1e-6f));
+        REQUIRE(burst[2] == Catch::Approx(0.4f).margin(1e-6f));
+        REQUIRE(burst[3] == Catch::Approx(0.6f).margin(1e-6f));
+
+        // Long >64-sample NaN burst fades smoothly to 0 and back up without stuck DC or NaN
+        std::vector<float> long_bad(160u, qnan);
+        long_bad.front() = 0.8f;
+        long_bad.back() = -0.8f;
+        last = 0.0f;
+        REQUIRE(tonemap::sanitize_float_samples(long_bad.data(), long_bad.size(), last) == 158u);
+        for (float v : long_bad) REQUIRE(std::isfinite(v));
+        REQUIRE(long_bad[80] == Catch::Approx(0.0f).margin(1e-6f));
+        REQUIRE(long_bad[1] > 0.0f);
+        REQUIRE(long_bad[1] < 0.8f);
+        REQUIRE(long_bad[158] < 0.0f);
+        REQUIRE(long_bad[158] > -0.8f);
+    }
+
+    auto write_float_wav = [](const std::filesystem::path& path, uint32_t sr, uint16_t bits,
+                              const std::vector<double>& ch_l, const std::vector<double>& ch_r) {
+        const uint32_t n = static_cast<uint32_t>(ch_l.size());
+        const uint16_t bytes_per_sample = bits / 8u;
+        const uint32_t data_bytes = n * 2u * bytes_per_sample;
+        std::ofstream ofs(path, std::ios::binary);
+        auto wu16 = [&ofs](uint16_t v) { ofs.write(reinterpret_cast<const char*>(&v), 2); };
+        auto wu32 = [&ofs](uint32_t v) { ofs.write(reinterpret_cast<const char*>(&v), 4); };
+        ofs.write("RIFF", 4); wu32(48u + data_bytes);
+        ofs.write("WAVEfmt ", 8); wu32(16u); wu16(3u); wu16(2u);
+        wu32(sr); wu32(sr * 2u * bytes_per_sample); wu16(2u * bytes_per_sample); wu16(bits);
+        ofs.write("fact", 4); wu32(4u); wu32(n);
+        ofs.write("data", 4); wu32(data_bytes);
+        for (uint32_t i = 0; i < n; ++i) {
+            if (bits == 32u) {
+                const float l = static_cast<float>(ch_l[i]);
+                const float r = static_cast<float>(ch_r[i]);
+                ofs.write(reinterpret_cast<const char*>(&l), 4);
+                ofs.write(reinterpret_cast<const char*>(&r), 4);
+            } else {
+                const double l = ch_l[i];
+                const double r = ch_r[i];
+                ofs.write(reinterpret_cast<const char*>(&l), 8);
+                ofs.write(reinterpret_cast<const char*>(&r), 8);
+            }
+        }
+    };
+
+    // 2) End-to-end f32 +3.0 dBFS with injected NaN/+Inf/-Inf poison samples
+    {
+        const auto tmp = std::filesystem::temp_directory_path() / "tonemap_f32_over0_nan.wav";
+        constexpr uint32_t sr = 48000u;
+        constexpr uint32_t n = sr * 2u;
+        const double amp = std::pow(10.0, 3.0 / 20.0);  // +3.0 dBFS
+        std::vector<double> l(n), r(n);
+        for (uint32_t i = 0; i < n; ++i) {
+            const double v = amp * std::sin(kTwoPi * 1000.0 * static_cast<double>(i) / static_cast<double>(sr));
+            l[i] = v;
+            r[i] = v;
+        }
+        // Inject 3 poison frames (6 samples total: NaN, +Inf, -Inf on L & R)
+        l[sr / 2u] = std::numeric_limits<double>::quiet_NaN();
+        r[sr / 2u] = std::numeric_limits<double>::quiet_NaN();
+        l[sr] = std::numeric_limits<double>::infinity();
+        r[sr] = -std::numeric_limits<double>::infinity();
+        l[sr + 1u] = std::numeric_limits<double>::quiet_NaN();
+        r[sr + 1u] = std::numeric_limits<double>::quiet_NaN();
+
+        write_float_wav(tmp, sr, 32u, l, r);
+        const auto u8 = tmp.u8string();
+        const std::string path_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+
+        tonemap::Engine engine;
+        auto meta = engine.open_document(path_utf8, nullptr, false);
+        REQUIRE(meta.has_value());
+        REQUIRE(meta->is_float_pcm == true);
+        REQUIRE(meta->bit_depth == 32u);
+
+        auto m = engine.compute_metrics_sync(meta->doc_id);
+        REQUIRE(m.has_value());
+        REQUIRE(m->is_float_pcm == true);
+        REQUIRE(m->nonfinite_samples == 6u);
+        REQUIRE(std::isfinite(m->integrated_lufs));
+        REQUIRE(std::isfinite(m->true_peak_dbfs));
+        REQUIRE(m->sample_peak_dbfs == Catch::Approx(3.0).margin(0.05));
+        REQUIRE(m->true_peak_dbfs == Catch::Approx(3.0).margin(0.15));
+        REQUIRE(m->clipped_samples > 0u);  // Over-0dBFS count
+        REQUIRE(m->authenticity.effective_bit_depth == 32u);
+        REQUIRE(engine.close_document(meta->doc_id));
+        std::error_code ec;
+        std::filesystem::remove(tmp, ec);
+    }
+
+    // 3) End-to-end f64 (64-bit IEEE float WAV) preserves 64-bit reporting & exact LUFS
+    {
+        const auto tmp = std::filesystem::temp_directory_path() / "tonemap_f64_clean.wav";
+        constexpr uint32_t sr = 48000u;
+        constexpr uint32_t n = sr * 2u;
+        // 1 kHz stereo sine calibrated to -23.0 LUFS: K(1 kHz) ≈ +0.698 dB cancels -0.691 -> amp = 10^(-23/20)
+        const double amp = std::pow(10.0, -23.0 / 20.0);
+        std::vector<double> l(n), r(n);
+        for (uint32_t i = 0; i < n; ++i) {
+            const double v = amp * std::sin(kTwoPi * 1000.0 * static_cast<double>(i) / static_cast<double>(sr));
+            l[i] = v;
+            r[i] = v;
+        }
+        write_float_wav(tmp, sr, 64u, l, r);
+        const auto u8 = tmp.u8string();
+        const std::string path_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+
+        tonemap::Engine engine;
+        auto meta = engine.open_document(path_utf8, nullptr, false);
+        REQUIRE(meta.has_value());
+        REQUIRE(meta->is_float_pcm == true);
+        REQUIRE(meta->bit_depth == 64u);
+
+        auto m = engine.compute_metrics_sync(meta->doc_id);
+        REQUIRE(m.has_value());
+        REQUIRE(m->is_float_pcm == true);
+        REQUIRE(m->nonfinite_samples == 0u);
+        REQUIRE(m->clipped_samples == 0u);
+        REQUIRE(m->integrated_lufs == Catch::Approx(-23.0).margin(0.1));
+        REQUIRE(m->authenticity.reported_bit_depth == 64u);
+        REQUIRE(m->authenticity.effective_bit_depth == 64u);
+        REQUIRE(engine.close_document(meta->doc_id));
+        std::error_code ec;
+        std::filesystem::remove(tmp, ec);
+    }
+}

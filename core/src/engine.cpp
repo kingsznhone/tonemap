@@ -91,6 +91,17 @@ public:
         }
     }
 
+    void set_max_bytes(size_t max_bytes) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        max_bytes_ = std::max<size_t>(max_bytes, 32ULL * 1024 * 1024);
+        while (current_bytes_ > max_bytes_ && list_.size() > 1) {
+            auto& back = list_.back();
+            current_bytes_ -= back.second->memory_bytes();
+            map_.erase(back.first);
+            list_.pop_back();
+        }
+    }
+
     void evict_document(const std::string& doc_id) {
         std::lock_guard<std::mutex> lock(mutex_);
         for (auto it = list_.begin(); it != list_.end();) {
@@ -857,9 +868,18 @@ ComputeBackendInfo Engine::compute_backend_info() const {
 void Engine::prewarm_compute_backend() {
     if (impl_->shutting_down.load(std::memory_order_acquire)) return;
     std::call_once(impl_->prewarm_once, [this]() {
-        impl_->gpu_prewarm_thread = std::thread([]() {
+        impl_->gpu_prewarm_thread = std::thread([this]() {
             dsp::prewarm_cpu_plans();
             dsp::vk::prewarm();
+            if (impl_->shutting_down.load(std::memory_order_acquire)) return;
+            // Hardware Vulkan GPUs recompute 512-col tiles in a few ms, so tighten the C++
+            // tile cache budget to save ~640–768 MB RAM while keeping 1 GB on CPU-only systems.
+            const auto info = dsp::compute_backend_info();
+            if (info.kind == ComputeBackendKind::VulkanDiscrete) {
+                impl_->tile_cache.set_max_bytes(256ULL * 1024 * 1024);
+            } else if (info.kind == ComputeBackendKind::VulkanIntegrated) {
+                impl_->tile_cache.set_max_bytes(384ULL * 1024 * 1024);
+            }
         });
     });
 }

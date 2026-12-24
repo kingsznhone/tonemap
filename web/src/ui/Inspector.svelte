@@ -63,6 +63,7 @@
     onTogglePanelCollapse: (id: PanelSectionId) => void;
     onJumpClip: (delta: -1 | 1) => void;
     onVolumeChange: (pct: number) => void;
+    onTrimVolume?: (pct: number) => void;
     onToggleVolumeUnit: () => void;
     onToggleClickAutoPlay: () => void;
     onSetFollowMode: (mode: FollowMode) => void;
@@ -107,6 +108,7 @@
     onTogglePanelCollapse,
     onJumpClip,
     onVolumeChange,
+    onTrimVolume,
     onToggleVolumeUnit,
     onToggleClickAutoPlay,
     onSetFollowMode,
@@ -154,6 +156,7 @@
   <AudioHealthCard
     {hasDoc}
     {sampleRate}
+    isFloatPcm={Boolean(doc?.isFloatPcm)}
     {metrics}
     {selectionMetrics}
     {selectionAnalyzing}
@@ -172,6 +175,9 @@
     collapsed={collapsedPanels.playback}
     {volumePct}
     {volumeUnit}
+    isFloatPcm={Boolean(doc?.isFloatPcm)}
+    {metrics}
+    {selectionMetrics}
     {clickAutoPlay}
     {followMode}
     {followLockRatio}
@@ -179,6 +185,7 @@
     {soloBox}
     onToggleCollapse={() => onTogglePanelCollapse("playback")}
     {onVolumeChange}
+    onTrimVolume={onTrimVolume ?? onVolumeChange}
     {onToggleVolumeUnit}
     {onToggleClickAutoPlay}
     {onSetFollowMode}

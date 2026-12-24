@@ -204,8 +204,11 @@ int cmd_info_or_analyze(bool do_analyze, const std::vector<std::string>& args) {
                 {"loudnessRangeLu", round2(m->loudness_range_lu)},
                 {"maxShortTermLufs", round2(max_st_lufs)},
                 {"truePeakDbtp", round2(m->true_peak_dbfs)},
+                {"samplePeakDbfs", round2(m->sample_peak_dbfs)},
                 {"drScore", round2(m->dr_score)},
+                {"isFloatPcm", m->is_float_pcm},
                 {"clippedSamples", m->clipped_samples},
+                {"nonfiniteSamples", m->nonfinite_samples},
                 {"clippedEvents", m->clipped_times_sec.size()},
                 {"clippedTimesSec", clip_times},
                 {"clippedChannels", clip_channels},
@@ -231,16 +234,19 @@ int cmd_info_or_analyze(bool do_analyze, const std::vector<std::string>& args) {
                          << "     Codec: " << meta->codec
                          << " | " << meta->sample_rate << " Hz"
                          << " | " << meta->channels << " ch"
-                         << " | " << meta->bit_depth << "-bit"
+                         << " | " << meta->bit_depth << (meta->is_float_pcm ? "-bit float" : "-bit")
                          << " | " << (meta->bitrate / 1000) << " kbps"
                          << " | " << meta->duration_sec << " s\n"
                          << "     Loudness (" << elapsed_ms << " ms): LUFS=" << m->integrated_lufs
                          << " | LRA=" << m->loudness_range_lu << " LU"
                          << " | MaxST=" << max_st_lufs
                          << " | TruePeak=" << m->true_peak_dbfs << " dBTP"
+                         << " | SamplePeak=" << m->sample_peak_dbfs << " dBFS"
                          << " | DR=" << m->dr_score
-                         << " | Clipped=" << m->clipped_samples
-                         << " (" << m->clipped_times_sec.size() << " events)\n";
+                         << (m->is_float_pcm ? " | Over0dB=" : " | Clipped=") << m->clipped_samples
+                         << " (" << m->clipped_times_sec.size() << " events)"
+                         << (m->nonfinite_samples > 0 ? (" | RepairedNaN=" + std::to_string(m->nonfinite_samples)) : "")
+                         << "\n";
                 if (m->channel_metrics.size() >= 2) {
                     const auto& cl = m->channel_metrics[0];
                     const auto& cr = m->channel_metrics[1];
@@ -262,7 +268,7 @@ int cmd_info_or_analyze(bool do_analyze, const std::vector<std::string>& args) {
                          << "     Codec: " << meta->codec
                          << " | " << meta->sample_rate << " Hz"
                          << " | " << meta->channels << " ch"
-                         << " | " << meta->bit_depth << "-bit"
+                         << " | " << meta->bit_depth << (meta->is_float_pcm ? "-bit float" : "-bit")
                          << " | " << (meta->bitrate / 1000) << " kbps"
                          << " | " << meta->duration_sec << " s\n";
             }

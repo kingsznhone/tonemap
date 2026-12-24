@@ -43,8 +43,14 @@
         </span>
         <span class="px-1.5 py-0.5 rounded bg-elevated border border-slate-400/15">{channelLabel}</span>
         {#if doc.bitDepth > 0}
-          <span class="px-1.5 py-0.5 rounded bg-elevated border border-slate-400/15">
-            {doc.bitDepth}-bit
+          <span
+            class={`px-1.5 py-0.5 rounded border ${
+              doc.isFloatPcm
+                ? "bg-amber-500/12 border-amber-400/35 text-amber-200"
+                : "bg-elevated border-slate-400/15"
+            }`}
+          >
+            {doc.bitDepth}-bit{doc.isFloatPcm ? " float" : ""}
           </span>
         {/if}
         {#if doc.bitrate > 0}

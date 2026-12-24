@@ -109,6 +109,7 @@ struct StreamInfo {
     uint32_t sample_rate = 0;
     uint32_t channels = 0;
     uint32_t bit_depth = 0;
+    bool is_float_pcm = false;
     uint64_t bitrate = 0;
     std::string language;
     std::string title;
@@ -137,6 +138,7 @@ struct AudioDocumentMeta {
     uint32_t sample_rate = 0;
     uint32_t channels = 0;
     uint32_t bit_depth = 0;
+    bool is_float_pcm = false;
     uint64_t bitrate = 0;
     std::string codec;
     std::vector<StreamInfo> streams;
@@ -194,10 +196,13 @@ struct AudioMetrics {
     double integrated_lufs = -70.0;
     double loudness_range_lu = 0.0;
     double true_peak_dbfs = -160.0;
+    double sample_peak_dbfs = -160.0;
     double rms_dbfs = -160.0;
     double crest_db = 0.0;
     double dr_score = 0.0;
+    bool is_float_pcm = false;
     uint64_t clipped_samples = 0;
+    uint64_t nonfinite_samples = 0;
     std::vector<ChannelAudioMetrics> channel_metrics;
     std::vector<float> peak_spectrum_db;
     std::vector<float> peak_side_spectrum_db;
@@ -233,6 +238,7 @@ struct SelectionMetrics {
     double rms_dbfs = -160.0;
     double crest_db = 0.0;
     double dr_score = -1.0;           // >= 0 when selection >= 3 s; -1.0 if too short for TT-DR
+    bool is_float_pcm = false;
     uint64_t clipped_samples = 0;
     std::vector<ChannelAudioMetrics> channel_metrics;
 
@@ -276,6 +282,78 @@ struct TileHeader {
 [[nodiscard]] inline uint16_t encode_db(float db) noexcept {
     const float norm = std::clamp((db - kDbMin) / kDbRange, 0.0f, 1.0f);
     return static_cast<uint16_t>(std::lround(norm * 65535.0f));
+}
+
+/// Repairs NaN / ±Inf samples in-place via neighbor linear interpolation so malformed float PCM
+/// never poisons downstream K-weighting IIR states, TruePeak FIR windows, or audio device output:
+///   - Clean block fast path: single finite check scan returns 0 immediately.
+///   - Single bad sample: exact midpoint `(vL + vR) * 0.5f`.
+///   - Short bad run (<= 64 samples with valid right anchor): linear interpolation `lerp(vL, vR, t)`.
+///   - Long bad run (> 64 samples) or corrupted tail with no right anchor: smooth 16-sample ramp
+///     down to 0.0f (and back up to vR if a valid sample follows) to avoid both clicks and DC offset.
+/// Returns the number of repaired non-finite samples and updates `last_valid`.
+[[nodiscard]] inline uint64_t sanitize_float_samples(float* buf, size_t count, float& last_valid) noexcept {
+    if (buf == nullptr || count == 0u) return 0u;
+    if (!std::isfinite(last_valid)) last_valid = 0.0f;
+
+    bool any_bad = false;
+    for (size_t i = 0; i < count; ++i) {
+        if (!std::isfinite(buf[i])) {
+            any_bad = true;
+            break;
+        }
+    }
+    if (!any_bad) {
+        last_valid = buf[count - 1u];
+        return 0u;
+    }
+
+    constexpr size_t kMaxDirectLerpRun = 64u;
+    constexpr size_t kFadeLen = 16u;
+    uint64_t repaired = 0u;
+    size_t i = 0u;
+    while (i < count) {
+        if (std::isfinite(buf[i])) {
+            last_valid = buf[i];
+            ++i;
+            continue;
+        }
+        size_t j = i + 1u;
+        while (j < count && !std::isfinite(buf[j])) {
+            ++j;
+        }
+        const size_t run_len = j - i;
+        repaired += run_len;
+        const bool has_right = (j < count);
+        const float v_left = last_valid;
+        const float v_right = has_right ? buf[j] : 0.0f;
+
+        if (has_right && run_len <= kMaxDirectLerpRun) {
+            const float denom = static_cast<float>(run_len + 1u);
+            for (size_t k = 0; k < run_len; ++k) {
+                const float t = static_cast<float>(k + 1u) / denom;
+                buf[i + k] = v_left + (v_right - v_left) * t;
+            }
+        } else {
+            const size_t fade_out = std::min(run_len, kFadeLen);
+            const size_t fade_in = has_right ? std::min(run_len - fade_out, kFadeLen) : 0u;
+            for (size_t k = 0; k < run_len; ++k) {
+                if (k < fade_out) {
+                    const float t = static_cast<float>(k + 1u) / static_cast<float>(fade_out + 1u);
+                    buf[i + k] = v_left * (1.0f - t);
+                } else if (has_right && k >= run_len - fade_in) {
+                    const size_t r_idx = k - (run_len - fade_in);
+                    const float t = static_cast<float>(r_idx + 1u) / static_cast<float>(fade_in + 1u);
+                    buf[i + k] = v_right * t;
+                } else {
+                    buf[i + k] = 0.0f;
+                }
+            }
+        }
+        last_valid = buf[j - 1u];
+        i = j;
+    }
+    return repaired;
 }
 
 [[nodiscard]] inline float decode_db(uint16_t quantized) noexcept {

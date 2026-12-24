@@ -1,5 +1,12 @@
 <script lang="ts">
-  import { type BandpassSlopeDb, type VolumeUnit, formatFreqHz, formatTimeSec } from "../../bridge/protocol";
+  import {
+    type AudioMetrics,
+    type BandpassSlopeDb,
+    type SelectionMetrics,
+    type VolumeUnit,
+    formatFreqHz,
+    formatTimeSec,
+  } from "../../bridge/protocol";
   import { i18n } from "../../i18n/i18n.svelte";
   import type { FollowMode, SelectionBox } from "../../renderer/spectrogram_renderer";
   import SectionHeader from "./SectionHeader.svelte";
@@ -8,6 +15,9 @@
     collapsed: boolean;
     volumePct: number;
     volumeUnit: VolumeUnit;
+    isFloatPcm: boolean;
+    metrics: AudioMetrics | null;
+    selectionMetrics: SelectionMetrics | null;
     clickAutoPlay: boolean;
     followMode: FollowMode;
     followLockRatio: number;
@@ -15,6 +25,7 @@
     soloBox: SelectionBox | null;
     onToggleCollapse: () => void;
     onVolumeChange: (pct: number) => void;
+    onTrimVolume: (pct: number) => void;
     onToggleVolumeUnit: () => void;
     onToggleClickAutoPlay: () => void;
     onSetFollowMode: (mode: FollowMode) => void;
@@ -27,6 +38,9 @@
     collapsed,
     volumePct,
     volumeUnit,
+    isFloatPcm,
+    metrics,
+    selectionMetrics,
     clickAutoPlay,
     followMode,
     followLockRatio,
@@ -34,6 +48,7 @@
     soloBox,
     onToggleCollapse,
     onVolumeChange,
+    onTrimVolume,
     onToggleVolumeUnit,
     onToggleClickAutoPlay,
     onSetFollowMode,
@@ -59,6 +74,48 @@
     if (volumePct <= 0) return "-∞ dB";
     const db = 20 * Math.log10(volumePct / 100);
     return `${db >= 0 ? "+" : ""}${db.toFixed(1)} dB`;
+  });
+
+  const effectiveFloatPcm = $derived(
+    Boolean(isFloatPcm || metrics?.isFloatPcm || selectionMetrics?.isFloatPcm),
+  );
+
+  const outputGuard = $derived.by(() => {
+    let activePeakDb = -160;
+    if (
+      soloBox?.hasFreqBand &&
+      selectionMetrics?.hasFreqBand &&
+      (selectionMetrics.bandTruePeakDbfs ?? -160) > -159
+    ) {
+      activePeakDb = selectionMetrics.bandTruePeakDbfs;
+    } else if (soloBox && selectionMetrics) {
+      activePeakDb = Math.max(selectionMetrics.truePeakDbfs ?? -160, selectionMetrics.samplePeakDbfs ?? -160);
+    } else if (metrics) {
+      activePeakDb = Math.max(metrics.truePeakDbfs ?? -160, metrics.samplePeakDbfs ?? -160);
+    }
+    if (activePeakDb <= -159) return null;
+
+    const gainDb = volumePct > 0 ? 20 * Math.log10(volumePct / 100) : -160;
+    const outputPeakDb = activePeakDb + gainDb;
+    const isFloatHot = effectiveFloatPcm && activePeakDb > 0.05;
+    const rawSafePct = Math.floor(100 * Math.pow(10, -(activePeakDb + 0.1) / 20));
+    const safePct = isFloatHot
+      ? Math.max(1, Math.min(99, rawSafePct))
+      : Math.max(1, Math.min(200, rawSafePct));
+    const isOverexposed = isFloatHot ? outputPeakDb > 0.05 : volumePct > 100 && outputPeakDb > 0.05;
+    if (!isFloatHot && !isOverexposed) return null;
+
+    const safeDb = 20 * Math.log10(safePct / 100);
+    const safeTarget =
+      volumeUnit === "db" ? `${safeDb >= 0 ? "+" : ""}${safeDb.toFixed(1)} dB` : `${safePct}%`;
+    return {
+      isFloatHot,
+      isOverexposed,
+      outputPeakDb,
+      safePct,
+      safeTarget,
+      atExactCeiling: volumePct === safePct,
+    };
   });
 
   const soloLabel = $derived(
@@ -98,11 +155,13 @@
             {/if}
             <span
               class={`px-1.5 py-0.5 rounded border ${
-                volumePct > 100
-                  ? "border-amber-400/60 bg-amber-500/20 text-amber-200 font-semibold"
-                  : volumePct === 0
-                    ? "border-rose-400/50 bg-rose-500/15 text-rose-200"
-                    : "border-slate-400/20 bg-elevated text-slate-300"
+                outputGuard?.isOverexposed
+                  ? "border-rose-400/65 bg-rose-500/20 text-rose-200 font-semibold"
+                  : volumePct > 100
+                    ? "border-amber-400/60 bg-amber-500/20 text-amber-200 font-semibold"
+                    : volumePct === 0
+                      ? "border-rose-400/50 bg-rose-500/15 text-rose-200"
+                      : "border-slate-400/20 bg-elevated text-slate-300"
               }`}
             >
               {volumeLabel}
@@ -137,6 +196,40 @@
         oninput={(e) => onVolumeChange(sliderPosToPct(Number((e.currentTarget as HTMLInputElement).value)))}
         ondblclick={() => onVolumeChange(100)}
       />
+      {#if outputGuard}
+        <div
+          class={`mt-1.5 px-2.5 py-1.5 rounded-md border flex items-center justify-between gap-2 text-[11px] ${
+            outputGuard.isOverexposed
+              ? "border-rose-400/55 bg-rose-500/12"
+              : "border-emerald-400/40 bg-emerald-500/10"
+          }`}
+        >
+          <div
+            class={`min-w-0 font-medium truncate ${
+              outputGuard.isOverexposed ? "text-rose-200" : "text-emerald-200"
+            }`}
+          >
+            {outputGuard.isOverexposed
+              ? i18n.t("playback.outputClip", { db: `+${outputGuard.outputPeakDb.toFixed(1)}` })
+              : i18n.t("playback.floatSafe", { target: outputGuard.safeTarget })}
+          </div>
+          <button
+            type="button"
+            class={`shrink-0 px-2 py-0.5 rounded border font-mono text-[10.5px] font-medium cursor-pointer transition-colors ${
+              outputGuard.isOverexposed
+                ? "border-rose-400/65 bg-rose-500/22 text-rose-100 hover:bg-rose-500/35"
+                : "border-emerald-400/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+            }`}
+            onclick={() => onTrimVolume(outputGuard.safePct)}
+          >
+            {outputGuard.isOverexposed
+              ? i18n.t("playback.setSafeLimit", { target: outputGuard.safeTarget })
+              : outputGuard.atExactCeiling
+                ? i18n.t("metrics.floatTrimmed")
+                : i18n.t("playback.setSafeLimit", { target: outputGuard.safeTarget })}
+          </button>
+        </div>
+      {/if}
     </div>
     <label class="flex items-center justify-between gap-2 mb-2.5 cursor-pointer select-none">
       <span class="text-[12px] text-slate-300">{i18n.t("lbl.clickAutoPlay")}</span>

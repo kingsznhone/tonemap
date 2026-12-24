@@ -71,6 +71,44 @@ def write_wav_float32(path: Path, sr: int, channels: list[list[float]]) -> None:
         f.write(data)
 
 
+def write_wav_float64(path: Path, sr: int, channels: list[list[float]]) -> None:
+    """Write IEEE 754 float64 WAV (format tag 3, 64-bit) for pcm_f64le precision & metadata calibration."""
+    n_ch = len(channels)
+    n_frames = len(channels[0])
+    data = bytearray(n_frames * n_ch * 8)
+    pack_into = struct.pack_into
+    offset = 0
+    if n_ch == 1:
+        c0 = channels[0]
+        for i in range(n_frames):
+            pack_into("<d", data, offset, c0[i])
+            offset += 8
+    elif n_ch == 2:
+        c0, c1 = channels[0], channels[1]
+        for i in range(n_frames):
+            pack_into("<dd", data, offset, c0[i], c1[i])
+            offset += 16
+    else:
+        for i in range(n_frames):
+            for ch in range(n_ch):
+                pack_into("<d", data, offset, channels[ch][i])
+                offset += 8
+
+    byte_rate = sr * n_ch * 8
+    block_align = n_ch * 8
+    fmt_chunk = struct.pack("<4sIHHIIHH", b"fmt ", 16, 3, n_ch, sr, byte_rate, block_align, 64)
+    fact_chunk = struct.pack("<4sII", b"fact", 4, n_frames)
+    data_chunk_hdr = struct.pack("<4sI", b"data", len(data))
+    riff_size = 4 + len(fmt_chunk) + len(fact_chunk) + len(data_chunk_hdr) + len(data)
+    riff_hdr = struct.pack("<4sI4s", b"RIFF", riff_size, b"WAVE")
+    with open(path, "wb") as f:
+        f.write(riff_hdr)
+        f.write(fmt_chunk)
+        f.write(fact_chunk)
+        f.write(data_chunk_hdr)
+        f.write(data)
+
+
 def write_wav_pcm24(path: Path, sr: int, channels: list[list[float]]) -> None:
     """Write 24-bit PCM WAV (format tag 1)."""
     n_ch = len(channels)
@@ -471,6 +509,76 @@ def run_suite_d(rep: Report) -> None:
                 rep.check("D-EBU", f"{fname[:32]} [{field[:4]}]", exp, float(loud[field]), tol, unit)
 
 
+def run_suite_e(rep: Report, tmpdir: Path) -> None:
+    """Suite E: IEEE Float32 / Float64 hardening (Over-0dBFS, NaN/Inf interpolation, f64 precision, 16-in-32f)."""
+    sr = 48000
+    k1k = bs1770_k_weight_db_48k(1000.0)
+
+    # E1: 32-bit float +3.00 dBFS unclipped sine
+    amp_p3 = 10.0 ** (3.0 / 20.0)
+    exp_lufs_p3 = -0.691 + 3.0 + k1k
+    s_p3 = gen_sine(sr, 2.0, 1000.0, amp_p3)
+    p_f32_over0 = tmpdir / "e1_f32_over0db.wav"
+    write_wav_float32(p_f32_over0, sr, [s_p3, s_p3])
+
+    # E2: 64-bit float -23.00 LUFS sine + 64-bit float +3.00 dBFS sine
+    amp_23 = 10.0 ** ((-23.0 + 0.691 - k1k) / 20.0)
+    s_23 = gen_sine(sr, 2.0, 1000.0, amp_23)
+    p_f64_23 = tmpdir / "e2_f64_minus23.wav"
+    p_f64_p3 = tmpdir / "e2_f64_over0db.wav"
+    write_wav_float64(p_f64_23, sr, [s_23, s_23])
+    write_wav_float64(p_f64_p3, sr, [s_p3, s_p3])
+
+    # E3: 32-bit float -23.00 LUFS sine poisoned with single NaN + 4-sample NaN/+Inf/-Inf burst on both channels
+    s_nan_l = list(s_23)
+    s_nan_r = list(s_23)
+    s_nan_l[sr // 2] = float("nan")
+    s_nan_r[sr // 2] = float("nan")
+    for k, val in enumerate([float("inf"), float("nan"), float("-inf"), float("nan")]):
+        s_nan_l[sr + k] = val
+        s_nan_r[sr + k] = val
+    p_f32_nan = tmpdir / "e3_f32_nan_poison.wav"
+    write_wav_float32(p_f32_nan, sr, [s_nan_l, s_nan_r])
+
+    # E4: 96 kHz True 32-bit float wideband noise vs 16-bit quantized noise padded into 32-bit float WAV
+    sr96 = 96000
+    pink96 = gen_pink_noise(sr96, 1.5, seed=77, rms_target=0.06)
+    pink96_q16 = [round(max(-1.0, min(1.0, x)) * 32767.0) / 32768.0 for x in pink96]
+    p_f32_true = tmpdir / "e4_f32_true_96k.wav"
+    p_f32_pad16 = tmpdir / "e4_f32_padded16_96k.wav"
+    write_wav_float32(p_f32_true, sr96, [pink96, pink96])
+    write_wav_float32(p_f32_pad16, sr96, [pink96_q16, pink96_q16])
+
+    res = run_analyze([p_f32_over0, p_f64_23, p_f64_p3, p_f32_nan, p_f32_true, p_f32_pad16])
+    by_name = {Path(r["meta"]["path"]).name: r for r in res}
+    r_e1 = by_name[p_f32_over0.name]
+    r_e2a = by_name[p_f64_23.name]
+    r_e2b = by_name[p_f64_p3.name]
+    r_e3 = by_name[p_f32_nan.name]
+    r_e4t = by_name[p_f32_true.name]
+    r_e4p = by_name[p_f32_pad16.name]
+
+    rep.check_str("E-FLOAT", "E1 f32 +3dB isFloatPcm flag", "True", str(bool(r_e1["meta"].get("isFloatPcm"))))
+    rep.check("E-FLOAT", "E1 f32 +3dB Sample Peak", 3.00, r_e1["loudness"]["samplePeakDbfs"], 0.05, "dBFS")
+    rep.check("E-FLOAT", "E1 f32 +3dB True Peak", 3.00, r_e1["loudness"]["truePeakDbtp"], 0.15, "dBTP")
+    rep.check("E-FLOAT", "E1 f32 +3dB Integrated LUFS", exp_lufs_p3, r_e1["loudness"]["integratedLufs"], 0.10, "LUFS")
+    rep.check("E-FLOAT", "E1 f32 +3dB Effective Bit Depth", 32.0, float(r_e1["authenticity"]["effectiveBitDepth"]), 0.0, "bit")
+
+    rep.check_str("E-FLOAT", "E2a f64 isFloatPcm flag", "True", str(bool(r_e2a["meta"].get("isFloatPcm"))))
+    rep.check("E-FLOAT", "E2a f64 Reported Bit Depth", 64.0, float(r_e2a["meta"]["bitDepth"]), 0.0, "bit")
+    rep.check("E-FLOAT", "E2a f64 Effective Bit Depth", 64.0, float(r_e2a["authenticity"]["effectiveBitDepth"]), 0.0, "bit")
+    rep.check("E-FLOAT", "E2a f64 -23 LUFS Accuracy", -23.00, r_e2a["loudness"]["integratedLufs"], 0.10, "LUFS")
+    rep.check("E-FLOAT", "E2b f64 +3dB Sample Peak", 3.00, r_e2b["loudness"]["samplePeakDbfs"], 0.05, "dBFS")
+
+    rep.check("E-FLOAT", "E3 f32 NaN/Inf Repaired Count", 10.0, float(r_e3["loudness"].get("nonfiniteSamples", -1)), 0.0, "smpl")
+    rep.check("E-FLOAT", "E3 f32 NaN-Poisoned LUFS Immunity", -23.00, r_e3["loudness"]["integratedLufs"], 0.10, "LUFS")
+    rep.check("E-FLOAT", "E3 f32 NaN-Poisoned True Peak Parity", r_e2a["loudness"]["truePeakDbtp"], r_e3["loudness"]["truePeakDbtp"], 0.15, "dBTP")
+
+    rep.check("E-FLOAT", "E4a True f32 96k Effective Bit Depth", 32.0, float(r_e4t["authenticity"]["effectiveBitDepth"]), 0.0, "bit")
+    rep.check("E-FLOAT", "E4b 16-in-32f Effective Bit Depth", 16.0, float(r_e4p["authenticity"]["effectiveBitDepth"]), 0.0, "bit")
+    rep.check_str("E-FLOAT", "E4b 16-in-32f Verdict", "suspect_padded_bits", r_e4p["authenticity"]["verdict"])
+
+
 def main() -> int:
     if not CLI_EXE.exists():
         print(f"ERROR: {CLI_EXE} not found. Build tonemap CLI first.", file=sys.stderr)
@@ -479,13 +587,15 @@ def main() -> int:
     rep = Report()
     with tempfile.TemporaryDirectory(prefix="tonemap_lab_") as td:
         tmpdir = Path(td)
-        print("[1/4] Running Suite A (BS.1770-4 / EBU R128 analytical vectors)...")
+        print("[1/5] Running Suite A (BS.1770-4 / EBU R128 analytical vectors)...")
         run_suite_a(rep, tmpdir)
-        print("[2/4] Running Suite B (Pink/Brown spectral slope & GPU/CPU parity)...")
+        print("[2/5] Running Suite B (Pink/Brown spectral slope & GPU/CPU parity)...")
         run_suite_b(rep, tmpdir)
-    print("[3/4] Running Suite C (Hi-Res & forgery authenticity benchmark)...")
+        print("[3/5] Running Suite E (IEEE Float32 / Float64 hardening & calibration)...")
+        run_suite_e(rep, tmpdir)
+    print("[4/5] Running Suite C (Hi-Res & forgery authenticity benchmark)...")
     run_suite_c(rep)
-    print("[4/4] Running Suite D (Official EBU Tech 3341/3342 WAV pack if present)...")
+    print("[5/5] Running Suite D (Official EBU Tech 3341/3342 WAV pack if present)...")
     run_suite_d(rep)
     return rep.print_summary()
 

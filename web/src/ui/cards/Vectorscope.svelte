@@ -44,6 +44,15 @@
   // Smoothed UI values so correlation meter feels analog and silky
   let smoothCorr = 0;
   let smoothBal = 0;
+  let wakeScope: (() => void) | null = null;
+
+  $effect(() => {
+    void docId;
+    void playing;
+    void collapsed;
+    void bandpassFilter;
+    wakeScope?.();
+  });
 
   onMount(() => {
     const scopeRenderer = new StereoScopeRenderer(canvasEl);
@@ -58,17 +67,37 @@
     let inflight = false;
     let abortCtrl: AbortController | null = null;
     let visible = true;
+
+    const scheduleWake = () => {
+      if (disposed || rafId !== 0) return;
+      rafId = requestAnimationFrame(tick);
+    };
+    wakeScope = scheduleWake;
+
     const visibilityObserver = new IntersectionObserver(([entry]) => {
       visible = entry?.isIntersecting ?? false;
+      if (visible) scheduleWake();
     });
     visibilityObserver.observe(canvasEl);
-    const resizeObserver = new ResizeObserver(() => sampling.invalidate());
+    const resizeObserver = new ResizeObserver(() => {
+      sampling.invalidate();
+      scheduleWake();
+    });
     resizeObserver.observe(canvasEl);
+
+    const onPassiveInteract = () => {
+      if (!playing && docId && !collapsed && visible) {
+        scheduleWake();
+      }
+    };
+    window.addEventListener("pointermove", onPassiveInteract, { passive: true });
+    window.addEventListener("pointerdown", onPassiveInteract, { passive: true });
+    window.addEventListener("keydown", onPassiveInteract, { passive: true });
 
     renderScopeFrame(null, false);
 
     const tick = (now: number) => {
-      rafId = requestAnimationFrame(tick);
+      rafId = 0;
 
       if (!docId) {
         if (lastDocId !== null) {
@@ -114,6 +143,7 @@
                 : "";
             if (curKey !== reqFilterKey) {
               sampling.invalidate();
+              scheduleWake();
               return;
             }
             if (
@@ -125,6 +155,7 @@
               )
             ) {
               sampling.invalidate();
+              scheduleWake();
               return;
             }
             if (frame) {
@@ -147,12 +178,22 @@
             sampling.invalidate();
           });
       }
+
+      // Only keep spinning rAF continuously during active playback; when paused & stationary,
+      // sleep at 0% CPU/GPU and wake on pointer/filter/document updates.
+      if (playing && !collapsed && visible && !document.hidden) {
+        rafId = requestAnimationFrame(tick);
+      }
     };
 
-    rafId = requestAnimationFrame(tick);
+    scheduleWake();
     return () => {
       disposed = true;
-      cancelAnimationFrame(rafId);
+      wakeScope = null;
+      if (rafId !== 0) cancelAnimationFrame(rafId);
+      window.removeEventListener("pointermove", onPassiveInteract);
+      window.removeEventListener("pointerdown", onPassiveInteract);
+      window.removeEventListener("keydown", onPassiveInteract);
       visibilityObserver.disconnect();
       resizeObserver.disconnect();
       abortCtrl?.abort();

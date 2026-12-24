@@ -19,10 +19,18 @@ For candidate future ideas and unscheduled backlog items, see [docs/roadmap.md](
 - **Preferences Modal（顶栏偏好设置弹窗）**：在顶栏右上角新增 `⚙` 偏好设置弹窗（`SettingsDialog`），集中收纳**全局平滑视口动画开关**、当前计算后端状态与**二次确认恢复默认设置**（零重复堆叠侧栏/右键已有选项），全配置自动持久化并覆盖 8 种语言。
 - **2D Pane Frequency Wheel Zoom & Bandpass Drag Editing（2D 断面直接滚轮缩频与带通拖拽编辑）**：在 2D 频谱/声场区直接滚动滚轮联动缩放频率轴，支持 `Alt+拖拽` 直接拉出频率带通，以及按住 `Ctrl`/`Alt` 拖动已有带通的上/下边界或整体平移，键盘纵向/横向缩放同步升级为 **`Alt+↑↓`** 与 **`Alt+←→`**。
 - **Layout Panel Toggle Shortcuts (`I / O / P`)**：为顶栏「导览」「断面」「面板」三个布局按钮新增 `I` / `O` / `P` 快捷键（支持输入法激活态盲按），同步高亮至可视化快捷键弹窗与全 8 语种悬停提示。
+- **32-bit / 64-bit Float PCM Hardening & Calibration（`f32 / f64` 专项防护、超 0 dBFS 一键线性衰减与 71/71 校准）**：
+  - **坏浮点邻近插值修复**：浮点解码出口新增 `sanitize_float_samples`，对 `NaN / ±Inf` 单点取左右均值、短坏段（`≤ 64` 样本）线性插值、长坏段或流尾平滑衰减归零，彻底阻断异常浮点污染 K-weighting IIR 状态链与声卡输出，同时向体检面板与 CLI JSON 暴露 `nonfiniteSamples` 修复计数；
+  - **超 0 dBFS 语义区分与一键安全衰减**：新增 `isFloatPcm` 识别（覆盖 `pcm_f32/f64/f16/f24` 与浮点 WavPack），音频信息与体检表头明确区分整型硬削波与浮点 `超0dB`，默认保持 `0.0 dB` 单位增益直通，检测到浮点峰值超 `0 dBFS` 时提供**一键线性衰减至 `0 dB` 试听**（直接联动音量滑块，双击滑块随时恢复直通）；
+  - **`f64` 位深口径与质数步长探针**：修复 `pcm_f64le` 有效位深展示（`64-bit float`）与超 `0 dBFS` 浮点探针上限，位深采样步长由 `1/16` 升级为质数 `1/17` 消除 `1/3/6 kHz @ 48/96 kHz` 周期相位混叠；`scripts/lab_calibration.py` 新增 Suite E（16 项纯合成 `f32/f64` 向量，实验室校准扩展至 **71/71 全过**）。
 
 ### Changed
 - **Toolbar 4-Tier Semantic Palette & Responsive Scale Selector（顶栏四级语义配色与窄窗频率刻度下拉框）**：加载文件后「打开」按钮降为中性样式；播放（翠绿）、循环（天蓝）、播放头追踪（紫罗兰）、声像（青蓝）、泛音三态（关 / 银白悬停 / `Shift+H` 琥珀金 + 图钉）与常规视图开关（冷静银白）层次分明；窗口 `< 1024 px` 时频率刻度三按钮自动折叠为美化原生下拉选择框。
 - **Zero-Jitter Tabular Telemetry & Aligned HUDs（全界面等宽防跳动对齐）**：主频谱十字准星 HUD 上下两排圆点严格垂直对齐；2D 频谱与声场悬停卡片四项读数与边框固定字符宽度（频率预留 `k` 位、音高固定 8 字符）彻底消除移动弹跳；底部状态栏移除闪烁的 `(1…)` 挂起计数并为 `LOD X` / VRAM / FPS 预留等宽列，防止右侧 `VK · GPU` 徽标水平抖动。
+- **240 fps Frame-Pacing, Full Idle Sleep & GPU-Aware Memory Budgets（240 Hz 稳帧、全组件静止零功耗休眠与独显内存瘦身）**：
+  - `LevelMeter` 将背景槽、刻度线、文字标尺与渐变色带离屏静态缓存（消除每帧 240 次 `createLinearGradient` + `measureText`），并在暂停衰减归零后自动停止 `rAF` 休眠；`Vectorscope` 同步接入暂停静止自动休眠；主频谱 `SpectrogramRenderer` 休眠时清零 FPS 计数（修复静止残留 `1 FPS`）；
+  - 顶部 `OverviewStripLayer` 接入半像素位移脏标记跳过机制，纯播放期省去 90%+ 冗余 `1920×48` 导览轨重绘（缩放/拖拽/悬停仍保 240 Hz 零延迟）；
+  - 探测到硬件 Vulkan 独显时自动收紧双端冗余瓦片缓存预算（C++ `TileLruCache` `1 GB → 256 MB`、前端 `TileManager` `512 MB → 256 MB`，核显 `384 MB / 320 MB`，纯 CPU 维持 `1 GB / 512 MB`），192 kHz 母带整机峰值内存直降逾 1 GB。
 
 ### Fixed
 - **Level Meter Horizontal Resize Flicker（修复横向缩放窗口时电平表黑色闪烁）**：`ResizeObserver` 调整画布尺寸后同帧同步重绘，彻底消除拉伸窗口时的黑帧闪烁。

@@ -13,6 +13,7 @@
   interface Props {
     hasDoc: boolean;
     sampleRate: number;
+    isFloatPcm: boolean;
     metrics: AudioMetrics | null;
     selectionMetrics: SelectionMetrics | null;
     selectionAnalyzing: boolean;
@@ -30,6 +31,7 @@
   let {
     hasDoc,
     sampleRate,
+    isFloatPcm,
     metrics,
     selectionMetrics,
     selectionAnalyzing,
@@ -235,6 +237,11 @@
     return i18n.t(key);
   });
 
+  const effectiveFloatPcm = $derived(
+    Boolean(isFloatPcm || metrics?.isFloatPcm || selectionMetrics?.isFloatPcm),
+  );
+  const nonfiniteCount = $derived(metrics?.nonfiniteSamples ?? 0);
+
   const bitDepthLabel = $derived.by(() => {
     if (!auth) return "—";
     if (!auth.isLosslessCodec) return i18n.t("auth.bitDepthLossy");
@@ -249,6 +256,9 @@
         rep: auth.reportedBitDepth,
         pad: auth.unusedLsbBits,
       });
+    }
+    if (effectiveFloatPcm && auth.effectiveBitDepth >= 32) {
+      return `${auth.effectiveBitDepth}-bit float`;
     }
     return auth.effectiveBitDepth > 0 ? i18n.t("auth.bitDepthExact", { eff: auth.effectiveBitDepth }) : "—";
   });
@@ -588,7 +598,9 @@
                 <span class="text-[9px] text-slate-500 shrink-0" aria-hidden="true">⇄</span>
               </button>
             </th>
-            <th class="text-right font-medium py-1 pl-1 pr-2.5 truncate">{i18n.t("metrics.clipShort")}</th>
+            <th class="text-right font-medium py-1 pl-1 pr-2.5 truncate">
+              {effectiveFloatPcm ? i18n.t("metrics.over0Short") : i18n.t("metrics.clipShort")}
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -618,7 +630,13 @@
                   </button>
                 </td>
                 <td
-                  class={`py-1.5 pl-1 pr-2.5 text-right ${row.clippedSamples > 0 ? "text-rose-400 font-semibold" : "text-slate-400"}`}
+                  class={`py-1.5 pl-1 pr-2.5 text-right ${
+                    row.clippedSamples > 0
+                      ? effectiveFloatPcm
+                        ? "text-amber-300 font-semibold"
+                        : "text-rose-400 font-semibold"
+                      : "text-slate-400"
+                  }`}
                 >
                   {row.clippedSamples.toLocaleString()}
                 </td>
@@ -639,6 +657,14 @@
         </tbody>
       </table>
     </div>
+
+    {#if nonfiniteCount > 0}
+      <div
+        class="mt-2 px-2.5 py-1.5 rounded-md border border-rose-400/40 bg-rose-500/10 text-rose-200 text-[11px] leading-snug"
+      >
+        {i18n.t("metrics.nonfiniteRepaired", { count: nonfiniteCount.toLocaleString() })}
+      </div>
+    {/if}
 
     {#if auth}
       <div class="mt-2.5 p-2.5 rounded-md bg-[#0d111a] border border-slate-400/15">

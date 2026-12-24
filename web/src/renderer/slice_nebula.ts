@@ -57,25 +57,29 @@ function decayTiming(decay: NebulaDecayMode): { epochSec: number; tauSec: number
   return { epochSec: 0.2, tauSec: 0.14, fadeStepSec: 0.028 };
 }
 
-/** Maps acoustic frequency (20 Hz -> 20 kHz, log scale) to Aurora rainbow RGB. */
-export function freqToNebulaRgb(hz: number): [number, number, number] {
-  const f = Math.max(20, Math.min(20000, hz));
-  const t = Math.log2(f / 20) / Math.log2(20000 / 20); // 0..1 across ~10 octaves
-  // Stops: 0.00 Red -> 0.22 Orange -> 0.38 Yellow -> 0.54 Green -> 0.72 Cyan -> 0.86 Indigo -> 1.00 Magenta
-  const stops: readonly [number, number, number, number][] = [
-    [0.0, 244, 63, 78],
-    [0.2, 249, 115, 22],
-    [0.36, 250, 204, 21],
-    [0.52, 34, 197, 94],
-    [0.68, 6, 214, 224],
-    [0.84, 99, 102, 241],
-    [1.0, 217, 70, 239],
-  ];
-  for (let i = 0; i < stops.length - 1; i++) {
-    const s0 = stops[i]!;
-    const s1 = stops[i + 1]!;
-    if (t <= s1[0]) {
-      const u = Math.max(0, Math.min(1, (t - s0[0]) / Math.max(1e-6, s1[0] - s0[0])));
+const SPRITE_COUNT = 32;
+const SPRITE_SIZE = 32;
+const SPRITE_HALF = SPRITE_SIZE * 0.5;
+const MAX_DUST_PARTICLES = 768;
+const KERNEL_WEIGHTS = [0.1, 0.22, 0.36, 0.22, 0.1] as const;
+const INV_LOG2_1000 = 1 / Math.log2(1000);
+const FREQ_COLOR_STOPS: readonly [number, number, number, number][] = [
+  [0.0, 244, 63, 78],
+  [0.2, 249, 115, 22],
+  [0.36, 250, 204, 21],
+  [0.52, 34, 197, 94],
+  [0.68, 6, 214, 224],
+  [0.84, 99, 102, 241],
+  [1.0, 217, 70, 239],
+];
+
+function freqNormToRgb(t: number): [number, number, number] {
+  const clamped = Math.max(0, Math.min(1, t));
+  for (let i = 0; i < FREQ_COLOR_STOPS.length - 1; i++) {
+    const s0 = FREQ_COLOR_STOPS[i]!;
+    const s1 = FREQ_COLOR_STOPS[i + 1]!;
+    if (clamped <= s1[0]) {
+      const u = Math.max(0, Math.min(1, (clamped - s0[0]) / Math.max(1e-6, s1[0] - s0[0])));
       return [
         Math.round(s0[1] + (s1[1] - s0[1]) * u),
         Math.round(s0[2] + (s1[2] - s0[2]) * u),
@@ -84,6 +88,40 @@ export function freqToNebulaRgb(hz: number): [number, number, number] {
     }
   }
   return [217, 70, 239];
+}
+
+/** Maps acoustic frequency (20 Hz -> 20 kHz, log scale) to Aurora rainbow RGB. */
+export function freqToNebulaRgb(hz: number): [number, number, number] {
+  const f = Math.max(20, Math.min(20000, hz));
+  const t = Math.log2(f / 20) * INV_LOG2_1000; // 0..1 across ~10 octaves
+  return freqNormToRgb(t);
+}
+
+interface NebulaSpriteAtlas {
+  canvas: HTMLCanvasElement;
+  dustColors: string[];
+}
+
+function buildSpriteAtlas(sampleColor: (bucketNorm: number) => [number, number, number]): NebulaSpriteAtlas {
+  const canvas = document.createElement("canvas");
+  canvas.width = SPRITE_COUNT * SPRITE_SIZE;
+  canvas.height = SPRITE_SIZE;
+  const ctx = canvas.getContext("2d");
+  const dustColors: string[] = [];
+  for (let b = 0; b < SPRITE_COUNT; b++) {
+    const [r, g, bl] = sampleColor(b / (SPRITE_COUNT - 1));
+    dustColors.push(`rgb(${Math.min(255, r + 60)}, ${Math.min(255, g + 60)}, ${Math.min(255, bl + 60)})`);
+    if (ctx) {
+      const cx = b * SPRITE_SIZE + SPRITE_HALF;
+      const rg = ctx.createRadialGradient(cx, SPRITE_HALF, 0, cx, SPRITE_HALF, SPRITE_HALF);
+      rg.addColorStop(0, `rgba(${r}, ${g}, ${bl}, 1)`);
+      rg.addColorStop(0.45, `rgba(${r}, ${g}, ${bl}, 0.4)`);
+      rg.addColorStop(1, `rgba(${r}, ${g}, ${bl}, 0)`);
+      ctx.fillStyle = rg;
+      ctx.fillRect(b * SPRITE_SIZE, 0, SPRITE_SIZE, SPRITE_SIZE);
+    }
+  }
+  return { canvas, dustColors };
 }
 
 function formatPanLabel(pan: number): string {
@@ -112,6 +150,29 @@ export class NebulaLayer {
   private readonly panSmooth = new Float32Array(320);
   private readonly intSmooth = new Float32Array(320);
   private readonly widthSmooth = new Float32Array(320);
+  private readonly rowPy = new Float32Array(320);
+  private readonly rowHz = new Float32Array(320);
+  private readonly rowPinkTilt = new Float32Array(320);
+  private readonly rowFreqIdx = new Uint8Array(320);
+  private readonly ribbonX = new Float32Array(320);
+  private readonly ribbonY = new Float32Array(320);
+  private readonly dustX = new Float32Array(MAX_DUST_PARTICLES);
+  private readonly dustY = new Float32Array(MAX_DUST_PARTICLES);
+  private readonly dustSize = new Float32Array(MAX_DUST_PARTICLES);
+  private readonly dustNext = new Int16Array(MAX_DUST_PARTICLES);
+  private readonly bucketHead = new Int16Array(SPRITE_COUNT);
+  private readonly bucketAlphaSum = new Float32Array(SPRITE_COUNT);
+  private readonly bucketCount = new Uint16Array(SPRITE_COUNT);
+  private rowLutSig = "";
+  private freqAtlas: NebulaSpriteAtlas | null = null;
+  private panAtlas: NebulaSpriteAtlas | null = null;
+  private gradCtx: CanvasRenderingContext2D | null = null;
+  private freqGradSig = "";
+  private freqGlowGrad: CanvasGradient | null = null;
+  private freqCoreGrad: CanvasGradient | null = null;
+  private panGradSig = "";
+  private panGlowGrad: CanvasGradient | null = null;
+  private panCoreGrad: CanvasGradient | null = null;
   private smoothRows = 0;
   private lastSampleTimeSec = -1;
   private lastViewportSig = "";
@@ -151,6 +212,93 @@ export class NebulaLayer {
     this.fadeAccumSec = 0;
     this.smoothRows = 0;
     this.lastSampleTimeSec = -1;
+  }
+
+  private ensureRowLut(viewport: Viewport, plotH: number, rows: number): void {
+    const sig = `${viewport.freqScale}:${viewport.fMin.toFixed(2)}:${viewport.fMax.toFixed(2)}:${plotH.toFixed(1)}:${rows}`;
+    if (this.rowLutSig === sig) return;
+    this.rowLutSig = sig;
+    const invRows = 1 / rows;
+    for (let i = 0; i < rows; i++) {
+      const py = (i + 0.5) * invRows * plotH;
+      const hz = viewport.screenYToFreq(py, plotH);
+      this.rowPy[i] = py;
+      this.rowHz[i] = hz;
+      this.rowPinkTilt[i] = 3.0 * Math.log2(Math.max(20, hz) * 0.001);
+      const clampedF = Math.max(20, Math.min(20000, hz));
+      const t = Math.log2(clampedF / 20) * INV_LOG2_1000;
+      this.rowFreqIdx[i] = Math.min(SPRITE_COUNT - 1, Math.max(0, Math.round(t * (SPRITE_COUNT - 1))));
+    }
+  }
+
+  private getSpriteAtlas(colorMode: NebulaColorMode): NebulaSpriteAtlas {
+    if (colorMode === "pan") {
+      if (!this.panAtlas) {
+        this.panAtlas = buildSpriteAtlas((t) => panToNebulaRgb(t * 2 - 1));
+      }
+      return this.panAtlas;
+    }
+    if (!this.freqAtlas) {
+      this.freqAtlas = buildSpriteAtlas((t) => freqNormToRgb(t));
+    }
+    return this.freqAtlas;
+  }
+
+  private getRibbonGradients(
+    ctx: CanvasRenderingContext2D,
+    colorMode: NebulaColorMode,
+    plot: PlotRect,
+    viewport: Viewport,
+    cx: number,
+    halfW: number,
+  ): { glow: CanvasGradient; core: CanvasGradient } {
+    if (this.gradCtx !== ctx) {
+      this.gradCtx = ctx;
+      this.freqGradSig = "";
+      this.panGradSig = "";
+    }
+    if (colorMode === "pan") {
+      const sig = `${cx.toFixed(1)}:${halfW.toFixed(1)}`;
+      if (this.panGradSig !== sig || !this.panGlowGrad || !this.panCoreGrad) {
+        const glow = ctx.createLinearGradient(cx - halfW, 0, cx + halfW, 0);
+        const core = ctx.createLinearGradient(cx - halfW, 0, cx + halfW, 0);
+        const stops = 16;
+        for (let s = 0; s <= stops; s++) {
+          const u = s / stops;
+          const [r, g, b] = panToNebulaRgb(u * 2 - 1);
+          glow.addColorStop(u, `rgb(${r}, ${g}, ${b})`);
+          core.addColorStop(
+            u,
+            `rgb(${Math.min(255, r + 45)}, ${Math.min(255, g + 45)}, ${Math.min(255, b + 45)})`,
+          );
+        }
+        this.panGlowGrad = glow;
+        this.panCoreGrad = core;
+        this.panGradSig = sig;
+      }
+      return { glow: this.panGlowGrad, core: this.panCoreGrad };
+    }
+
+    const sig = `${viewport.freqScale}:${viewport.fMin.toFixed(2)}:${viewport.fMax.toFixed(2)}:${plot.y.toFixed(1)}:${plot.h.toFixed(1)}`;
+    if (this.freqGradSig !== sig || !this.freqGlowGrad || !this.freqCoreGrad) {
+      const glow = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
+      const core = ctx.createLinearGradient(0, plot.y, 0, plot.y + plot.h);
+      const stops = 16;
+      for (let s = 0; s <= stops; s++) {
+        const u = s / stops;
+        const hz = viewport.screenYToFreq(u * plot.h, plot.h);
+        const [r, g, b] = freqToNebulaRgb(hz);
+        glow.addColorStop(u, `rgb(${r}, ${g}, ${b})`);
+        core.addColorStop(
+          u,
+          `rgb(${Math.min(255, r + 45)}, ${Math.min(255, g + 45)}, ${Math.min(255, b + 45)})`,
+        );
+      }
+      this.freqGlowGrad = glow;
+      this.freqCoreGrad = core;
+      this.freqGradSig = sig;
+    }
+    return { glow: this.freqGlowGrad, core: this.freqCoreGrad };
   }
 
   drawBackdrop(
@@ -245,9 +393,11 @@ export class NebulaLayer {
     }
 
     const spanDb = Math.max(12, ceilingDb - floorDb);
+    const invSpanDb = 1 / spanDb;
     const cx = padX + innerW * 0.5;
     const halfW = innerW * 0.48;
     const rows = Math.max(48, Math.min(240, Math.round(plot.h / 2)));
+    this.ensureRowLut(viewport, plot.h, rows);
 
     const hasSpectrum = Boolean(rtaFrame && rtaFrame.hasSpectrum && rtaFrame.bins > 1 && rtaFrame.midDb);
     const hasStereo = Boolean(hasSpectrum && rtaFrame?.isStereo && rtaFrame.leftDb && rtaFrame.rightDb);
@@ -264,10 +414,9 @@ export class NebulaLayer {
       const alphaRel = isPlaying && !hovering ? 1.0 - Math.exp(-dtSec / 0.085) : 1.0;
       const resetSmooth = this.smoothRows !== rows || !isPlaying || hovering;
 
-      // Pass 1: Sample raw per-row stereo pan & energy
+      // Pass 1: Sample raw per-row stereo pan & energy using cached Y -> Hz & pink-tilt LUT
       for (let i = 0; i < rows; i++) {
-        const py = ((i + 0.5) / rows) * plot.h;
-        const hz = viewport.screenYToFreq(py, plot.h);
+        const hz = this.rowHz[i]!;
         const lDb = sampleCurveRawDb(lCurve, bins, hz, nyq);
         const rDb = sampleCurveRawDb(rCurve, bins, hz, nyq);
 
@@ -278,8 +427,8 @@ export class NebulaLayer {
         const pwr = 0.5 * (aL * aL + aR * aR);
         const eDb = pwr > 1e-16 ? 10 * Math.log10(pwr) : -160;
         // Apply +3 dB/oct pink-noise perceptual tilt (anchored at 1 kHz) so highs & air glow evenly with bass
-        const tiltedDb = eDb > -158 ? eDb + 3.0 * Math.log2(Math.max(20, hz) / 1000.0) : -160;
-        const normInt = Math.max(0, Math.min(1, (tiltedDb - floorDb) / spanDb));
+        const tiltedDb = eDb > -158 ? eDb + this.rowPinkTilt[i]! : -160;
+        const normInt = Math.max(0, Math.min(1, (tiltedDb - floorDb) * invSpanDb));
         // Smoothly pull pan back to center (0) as energy drops toward noise floor so cutoff/silent bands stay centered
         const pullT = Math.max(0, Math.min(1, (normInt - 0.02) / 0.14));
         const panWeight = pullT * pullT * (3 - 2 * pullT);
@@ -288,15 +437,15 @@ export class NebulaLayer {
       }
 
       // Pass 2: Energy-weighted 5-tap vertical smoothing for a silky ribbon without harsh sawtooth
+      const corrLen = hasStereo && corrArr && corrArr.length > 1 ? Math.min(bins, corrArr.length) : 0;
       for (let i = 0; i < rows; i++) {
         let wSum = 0;
         let pSum = 0;
         let iSum = 0;
         let kSum = 0;
-        const kWeights = [0.1, 0.22, 0.36, 0.22, 0.1];
         for (let d = -2; d <= 2; d++) {
           const j = Math.max(0, Math.min(rows - 1, i + d));
-          const kw = kWeights[d + 2]!;
+          const kw = KERNEL_WEIGHTS[d + 2]!;
           const ij = this.intRawBuf[j]!;
           const ew = kw * (0.05 + ij * ij);
           pSum += this.panRawBuf[j]! * ew;
@@ -307,11 +456,9 @@ export class NebulaLayer {
         const panFiltered = wSum > 0 ? pSum / wSum : this.panRawBuf[i]!;
         const intFiltered = kSum > 0 ? iSum / kSum : this.intRawBuf[i]!;
 
-        const py = ((i + 0.5) / rows) * plot.h;
-        const hz = viewport.screenYToFreq(py, plot.h);
         let spreadRaw = 0.06;
-        if (hasStereo && corrArr && corrArr.length > 1) {
-          const cVal = sampleLinearSpectrum(corrArr, Math.min(bins, corrArr.length), hz, nyq);
+        if (corrLen > 1 && corrArr) {
+          const cVal = sampleLinearSpectrum(corrArr, corrLen, this.rowHz[i]!, nyq);
           spreadRaw = Math.max(0.05, Math.min(0.85, (1.0 - Math.max(-1, Math.min(1, cVal))) * 0.45));
         }
 
@@ -381,43 +528,92 @@ export class NebulaLayer {
           return ((seed >>> 8) & 0xffffff) / 0x1000000;
         };
 
+        const atlas = this.getSpriteAtlas(colorMode);
+        const spriteSheet = atlas.canvas;
+        const dustPalette = atlas.dustColors;
+        const isPanMode = colorMode === "pan";
+        const haloStep = rows > 120 ? 2 : 1;
+        const haloGain = haloStep === 2 ? 1.8 : 1.0;
+        const baseHaloScale = (isPlaying && !hovering ? 0.085 * rateScale : 0.24) * haloGain;
+        const baseDustScale = isPlaying && !hovering ? 0.48 * rateScale : 0.72;
         const stepPx = plot.h / rows;
+        const minX = padX + 1;
+        const maxX = padX + innerW - 1;
+
+        this.bucketHead.fill(-1);
+        this.bucketAlphaSum.fill(0);
+        this.bucketCount.fill(0);
+        let dustLen = 0;
+
         for (let i = 0; i < rows; i++) {
           const inten = this.intSmooth[i]!;
           if (inten < 0.1) continue;
 
-          const py = ((i + 0.5) / rows) * plot.h;
-          const y = plot.y + py;
-          const hz = viewport.screenYToFreq(py, plot.h);
+          const y = plot.y + this.rowPy[i]!;
           const pan = this.panSmooth[i]!;
-          const [r, g, b] = sampleRgb(hz, pan);
+          const colorIdx = isPanMode
+            ? Math.min(SPRITE_COUNT - 1, Math.max(0, Math.round((pan * 0.5 + 0.5) * (SPRITE_COUNT - 1))))
+            : this.rowFreqIdx[i]!;
           const x = cx + pan * halfW;
           const spread = this.widthSmooth[i]!;
           const energy = Math.pow(inten, 1.45);
 
-          // 1. Soft radial-gradient nebula halo (translucent cosmic glow around the ribbon)
-          const rad = Math.max(5, Math.min(20, (5 + spread * halfW * 0.28) * (0.45 + 0.65 * inten)));
-          const centerAlpha = (isPlaying && !hovering ? 0.085 * rateScale : 0.24) * energy;
-          if (centerAlpha > 0.004) {
-            const rg = tctx.createRadialGradient(x, y, 0, x, y, rad);
-            rg.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${centerAlpha.toFixed(4)})`);
-            rg.addColorStop(0.45, `rgba(${r}, ${g}, ${b}, ${(centerAlpha * 0.4).toFixed(4)})`);
-            rg.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
-            tctx.fillStyle = rg;
-            tctx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+          // 1. Pre-baked radial halo sprite blit (0 createRadialGradient allocations per frame)
+          if ((i & (haloStep - 1)) === 0) {
+            const rad = Math.max(5, Math.min(20, (5 + spread * halfW * 0.28) * (0.45 + 0.65 * inten)));
+            const centerAlpha = Math.min(1, baseHaloScale * energy);
+            if (centerAlpha > 0.004) {
+              tctx.globalAlpha = centerAlpha;
+              tctx.drawImage(
+                spriteSheet,
+                colorIdx * SPRITE_SIZE,
+                0,
+                SPRITE_SIZE,
+                SPRITE_SIZE,
+                x - rad,
+                y - rad,
+                rad * 2,
+                rad * 2,
+              );
+            }
           }
 
-          // 2. Sparkling nebula stardust particles scattered across stereo spread
+          // 2. Collect stardust specks into 32 quantized color buckets for batched path fill
           const specks = inten > 0.45 ? 3 : inten > 0.22 ? 2 : 1;
-          for (let s = 0; s < specks; s++) {
-            const jitter = (nextRand() + nextRand() - 1.0) * (2.5 + spread * halfW * 0.42);
-            const sx = Math.max(padX + 1, Math.min(padX + innerW - 1, x + jitter));
-            const sy = y + (nextRand() - 0.5) * stepPx * 1.4;
-            const size = 1.0 + inten * 1.05;
-            const spAlpha = (isPlaying && !hovering ? 0.48 * rateScale : 0.72) * energy;
-            tctx.fillStyle = `rgba(${Math.min(255, r + 60)}, ${Math.min(255, g + 60)}, ${Math.min(255, b + 60)}, ${Math.min(1, spAlpha).toFixed(3)})`;
-            tctx.fillRect(sx - size * 0.5, sy - size * 0.5, size, size);
+          const spAlpha = Math.min(1, baseDustScale * energy);
+          const size = 1.0 + inten * 1.05;
+          const halfSize = size * 0.5;
+          const spreadRange = 2.5 + spread * halfW * 0.42;
+          const ySpread = stepPx * 1.4;
+          for (let s = 0; s < specks && dustLen < MAX_DUST_PARTICLES; s++) {
+            const jitter = (nextRand() + nextRand() - 1.0) * spreadRange;
+            const sx = Math.max(minX, Math.min(maxX, x + jitter));
+            const sy = y + (nextRand() - 0.5) * ySpread;
+            const idx = dustLen++;
+            this.dustX[idx] = sx - halfSize;
+            this.dustY[idx] = sy - halfSize;
+            this.dustSize[idx] = size;
+            this.dustNext[idx] = this.bucketHead[colorIdx]!;
+            this.bucketHead[colorIdx] = idx;
+            this.bucketAlphaSum[colorIdx] = this.bucketAlphaSum[colorIdx]! + spAlpha;
+            this.bucketCount[colorIdx] = this.bucketCount[colorIdx]! + 1;
           }
+        }
+
+        // Flush at most 32 color-batched stardust fills instead of up to 720 individual fillRects
+        for (let b = 0; b < SPRITE_COUNT; b++) {
+          const cnt = this.bucketCount[b]!;
+          if (cnt === 0) continue;
+          tctx.fillStyle = dustPalette[b]!;
+          tctx.globalAlpha = Math.min(1, this.bucketAlphaSum[b]! / cnt);
+          tctx.beginPath();
+          let idx = this.bucketHead[b]!;
+          while (idx !== -1) {
+            const s = this.dustSize[idx]!;
+            tctx.rect(this.dustX[idx]!, this.dustY[idx]!, s, s);
+            idx = this.dustNext[idx]!;
+          }
+          tctx.fill();
         }
         tctx.restore();
       }
@@ -439,55 +635,80 @@ export class NebulaLayer {
       ctx.restore();
     }
 
-    // Draw crisp luminous frequency-rainbow core ribbon (soft glow underlay + sharp bright spine)
+    // Draw crisp luminous frequency-rainbow / pan-colored core ribbon in ~6 batched gradient strokes
+    // (replaces ~480 per-segment strokes + CSS string parses with cached LinearGradient tiers)
     if (this.smoothRows > 2) {
       const n = this.smoothRows;
+      if (this.rowLutSig === "" || n !== rows) {
+        this.ensureRowLut(viewport, plot.h, n);
+      }
+      const rx = this.ribbonX;
+      const ry = this.ribbonY;
+      for (let i = 0; i < n; i++) {
+        rx[i] = cx + this.panSmooth[i]! * halfW;
+        ry[i] = plot.y + (i === 0 ? 0 : i === n - 1 ? plot.h : this.rowPy[i]!);
+      }
+
+      const grads = this.getRibbonGradients(ctx, colorMode, plot, viewport, cx, halfW);
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
 
-      for (let i = 1; i < n; i++) {
-        const i0 = this.intSmooth[i - 1]!;
-        const i1 = this.intSmooth[i]!;
-        const segInt = 0.5 * (i0 + i1);
-
-        const py0 = i === 1 ? 0 : ((i - 0.5) / n) * plot.h;
-        const py1 = i === n - 1 ? plot.h : ((i + 0.5) / n) * plot.h;
-        const hz = viewport.screenYToFreq(0.5 * (py0 + py1), plot.h);
-        const segPan = 0.5 * (this.panSmooth[i - 1]! + this.panSmooth[i]!);
-        const [r, g, b] = sampleRgb(hz, segPan);
-        const x0 = cx + this.panSmooth[i - 1]! * halfW;
-        const x1 = cx + this.panSmooth[i]! * halfW;
-
-        // Soft colored halo stroke along the spine (fades out cleanly in silent/cutoff regions)
-        if (segInt > 0.06) {
-          const glowA = Math.min(0.42, ((segInt - 0.06) / 0.94) * 0.44);
-          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${glowA.toFixed(3)})`;
-          ctx.lineWidth = 3.2;
-          ctx.beginPath();
-          ctx.moveTo(x0, plot.y + py0);
-          ctx.lineTo(x1, plot.y + py1);
+      const strokeTier = (
+        lo: number,
+        hi: number,
+        lineWidth: number,
+        alpha: number,
+        style: CanvasGradient,
+      ): void => {
+        let hasAny = false;
+        let inRun = false;
+        ctx.beginPath();
+        for (let i = 1; i < n; i++) {
+          const segInt = 0.5 * (this.intSmooth[i - 1]! + this.intSmooth[i]!);
+          if (segInt > lo && segInt <= hi) {
+            if (!inRun) {
+              ctx.moveTo(rx[i - 1]!, ry[i - 1]!);
+              inRun = true;
+            }
+            ctx.lineTo(rx[i]!, ry[i]!);
+            hasAny = true;
+          } else {
+            inRun = false;
+          }
+        }
+        if (hasAny) {
+          ctx.strokeStyle = style;
+          ctx.lineWidth = lineWidth;
+          ctx.globalAlpha = alpha;
           ctx.stroke();
         }
+      };
 
-        // Continuous full-height core ribbon: vibrant bright spine on active bands, subtle center filament in silence
-        const activeT = Math.min(1, segInt / 0.14);
-        const coreA = Math.min(0.96, 0.16 + activeT * 0.24 + segInt * 0.62);
-        const lift = Math.round(55 * Math.min(1, segInt * 3.0));
-        ctx.strokeStyle = `rgba(${Math.min(255, r + lift)}, ${Math.min(255, g + lift)}, ${Math.min(255, b + lift)}, ${coreA.toFixed(3)})`;
-        ctx.lineWidth = 0.95 + Math.min(1, segInt * 2.5) * 0.55;
-        ctx.beginPath();
-        ctx.moveTo(x0, plot.y + py0);
-        ctx.lineTo(x1, plot.y + py1);
-        ctx.stroke();
+      // Soft colored halo underlay along active spine regions (3 intensity tiers)
+      strokeTier(0.06, 0.34, 3.2, 0.16, grads.glow);
+      strokeTier(0.34, 0.66, 3.2, 0.29, grads.glow);
+      strokeTier(0.66, Infinity, 3.2, 0.42, grads.glow);
 
-        // Bright white-hot pinpoint sparkles on strong tonal peaks
-        if (i1 > 0.52) {
-          const pa = Math.min(0.9, (i1 - 0.45) * 1.65);
-          ctx.fillStyle = `rgba(255, 255, 255, ${pa.toFixed(3)})`;
-          ctx.fillRect(x1 - 1.0, plot.y + py1 - 1.0, 2.0, 2.0);
+      // Continuous full-height bright core spine (3 intensity tiers)
+      strokeTier(-Infinity, 0.14, 1.0, 0.28, grads.core);
+      strokeTier(0.14, 0.48, 1.25, 0.66, grads.core);
+      strokeTier(0.48, Infinity, 1.5, 0.96, grads.core);
+
+      // Bright white-hot pinpoint sparkles on strong tonal peaks (single batched fill)
+      let hasPeaks = false;
+      ctx.beginPath();
+      for (let i = 1; i < n; i++) {
+        if (this.intSmooth[i]! > 0.52) {
+          ctx.rect(rx[i]! - 1.0, ry[i]! - 1.0, 2.0, 2.0);
+          hasPeaks = true;
         }
+      }
+      if (hasPeaks) {
+        ctx.fillStyle = "#ffffff";
+        ctx.globalAlpha = 0.78;
+        ctx.fill();
       }
       ctx.restore();
     }

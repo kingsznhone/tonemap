@@ -93,7 +93,7 @@ cmd /c 'call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxilia
 # 1. 安装 C++ 静态依赖（首次执行，或更新 vcpkg.json 后）
 vcpkg install --triplet x64-windows-static --overlay-triplets=cmake/ci-triplets --x-install-root=vcpkg_installed
 
-# 2. 构建发布版（core + CLI + host + tests）并运行 Catch2 单元测试（35/35 通过）
+# 2. 构建发布版（core + CLI + host + tests）并运行 Catch2 单元测试（36/36 通过）
 cmake --preset release
 cmake --build --preset release --parallel
 ctest --test-dir build/release --output-on-failure
@@ -101,7 +101,7 @@ ctest --test-dir build/release --output-on-failure
 # 3. 运行 Wave 3 实验室声学校准与 BS.1770-4 / EBU R128 合规测试套件
 #    - 自动运行 Suite A（解析矢量）、Suite B（粉红/布朗斜率与 GPU/CPU 像素一致性）、
 #      Suite C（materials/authenticity_tests/ 若存在）及 Suite D（materials/ebu-r128/ 若存在）
-#    - 放入官方 EBU Tech 3341 / 3342 WAV 测试包至 materials/ebu-r128/ 后可完整验证 55/55 项指标
+#    - 放入官方 EBU Tech 3341 / 3342 WAV 测试包至 materials/ebu-r128/ 后可完整验证 71/71 项指标
 python scripts/lab_calibration.py
 
 # 4. 一键打包 Windows 单文件便携版（GUI + CLI）与 Microsoft Store MSIX

@@ -84,13 +84,13 @@
 
 ---
 
-## 实验室声学校准（55/55 全项通过）
+## 实验室声学校准（71/71 全项通过）
 
-Tonemap 核心 DSP 经由 55 项自动化实验室校准测试套件（[`scripts/lab_calibration.py`](./scripts/lab_calibration.py)）持续验证：
+Tonemap 核心 DSP 经由 71 项自动化实验室校准测试套件（[`scripts/lab_calibration.py`](./scripts/lab_calibration.py)）持续验证：
 
 - **官方 EBU Tech 3341 / 3342 合规**：积分响度 LUFS **100% 通过**（全项误差 `±0.05 LU` 内，含 5.0 与 5.1 环绕声 `-0.02 LU`）；响度范围 LRA 广播样片误差 `±0.02 LU`、5 / 10 / 15 / 20 LU 标准向量误差 `0.00 LU`；8× 24 抽头 Kaiser 窗真实峰值 ISP `9/9` 全过（`seq-3341-15..18` 全部 `0.00 dBTP`、`seq-3341-19` `+3.01 dBTP`，全部 9 项落在 `±0.13 dBTP` 内）。
 - **跨采样率与频谱斜率精度**：`44.1 / 48 / 96 / 192 kHz` K 加权跨采样率一致性 `±0.04 LU`；粉红 / 布朗噪声频谱斜率误差 `+0.04 dB` / `0.00 dB`。
-- **GPU–CPU 像素级一致与鉴伪精度**：**Vulkan GPU vs CPU AVX2+FMA 2D-VQT 像素 MAE = `0.00`**；真假 Hi-Res 与伪造无损鉴伪判定 **6/6** 全中。
+- **GPU–CPU 像素一致、浮点硬化与鉴伪精度**：**Vulkan GPU vs CPU AVX2+FMA 2D-VQT 像素 MAE = `0.00`**；**16/16** IEEE `f32`/`f64` 专项（`+3 dBFS` 超 0 精度、`NaN/±Inf` 邻近插值免疫、`64-bit float` 口径、`16-in-32f` 套壳检出）；真假 Hi-Res 与伪造无损鉴伪判定 **6/6** 全中。
 
 ---
 

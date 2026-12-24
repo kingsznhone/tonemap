@@ -3,7 +3,6 @@ import type { PlotRect } from "./axis_drawing";
 import { type NebulaColorMode, type NebulaDecayMode, NebulaLayer } from "./slice_nebula";
 import {
   type SliceActiveCurveData,
-  applyTiltDb,
   drawBandpassHighlightOverlay,
   drawCorrelationStrip,
   drawPeakAnnotation,
@@ -56,6 +55,10 @@ export class SliceLayer {
   private readonly smoothBufB = new Float32Array(65536);
   private readonly corrSmoothBuf = new Float32Array(8192);
   private readonly peakComboBuf = new Float32Array(16384);
+  private readonly curveLutPy = new Float32Array(261);
+  private readonly curveLutHz = new Float32Array(261);
+  private readonly curveLutLog2 = new Float32Array(261);
+  private curveLutSig = "";
   private smoothBins = 0;
   private smoothBinsB = 0;
   private corrSmoothBins = 0;
@@ -1071,6 +1074,20 @@ export class SliceLayer {
     ctx.restore();
   }
 
+  private ensureCurveLut(viewport: Viewport, plotH: number, samples: number): void {
+    const sig = `${viewport.freqScale}:${viewport.fMin.toFixed(2)}:${viewport.fMax.toFixed(2)}:${plotH.toFixed(1)}:${samples}`;
+    if (this.curveLutSig === sig) return;
+    this.curveLutSig = sig;
+    const invSamples = samples > 0 ? 1 / samples : 0;
+    for (let i = 0; i <= samples; i++) {
+      const py = i * invSamples * plotH;
+      const hz = viewport.screenYToFreq(py, plotH);
+      this.curveLutPy[i] = py;
+      this.curveLutHz[i] = hz;
+      this.curveLutLog2[i] = Math.log2(Math.max(20, hz) * 0.001);
+    }
+  }
+
   private traceCurve(
     ctx: CanvasRenderingContext2D,
     data: ArrayLike<number>,
@@ -1090,26 +1107,33 @@ export class SliceLayer {
     if (len < 2) return;
 
     const samples = Math.min(Math.round(plot.h), 260);
+    this.ensureCurveLut(viewport, plot.h, samples);
     const nyq = Math.max(1, sourceNyquistHz ?? viewport.nyquistHz);
     const isLogTile = axisMeta?.freqAxis === "log" && axisMeta.freqMaxHz > axisMeta.freqMinHz;
     const isMelTile = axisMeta?.freqAxis === "mel";
     const tLo = isLogTile ? Math.max(1, axisMeta.freqMinHz) : 0;
     const tHi = isLogTile || isMelTile ? Math.max(1, axisMeta.freqMaxHz || nyq) : nyq;
-    const logSpan = isLogTile ? Math.log(tHi / tLo) : 1;
-    const melMax = isMelTile ? Math.max(1e-6, 2595.0 * Math.log10(1.0 + tHi / 700.0)) : 1;
+    const invLogSpan = isLogTile ? 1 / Math.log(tHi / tLo) : 1;
+    const invMelMax = isMelTile ? 1 / Math.max(1e-6, 2595.0 * Math.log10(1.0 + tHi / 700.0)) : 1;
+    const maxBin = len - 1;
+    const linearScale = maxBin / nyq;
     const tilt = this.tiltDbPerOct;
+    const plotY = plot.y;
+    const lutPy = this.curveLutPy;
+    const lutHz = this.curveLutHz;
+    const lutLog2 = this.curveLutLog2;
 
     ctx.beginPath();
     for (let i = 0; i <= samples; i++) {
-      const py = (i / samples) * plot.h;
-      const hz = viewport.screenYToFreq(py, plot.h);
+      const py = lutPy[i]!;
+      const hz = lutHz[i]!;
       let db = -160;
       if (isLogTile) {
         if (hz >= tLo * 0.98 && hz <= tHi * 1.02) {
-          const norm = Math.min(1, Math.max(0, Math.log(Math.max(hz, tLo) / tLo) / logSpan));
-          const binF = norm * (len - 1);
-          const b0 = Math.floor(binF);
-          const b1 = Math.min(len - 1, b0 + 1);
+          const norm = Math.min(1, Math.max(0, Math.log(Math.max(hz, tLo) / tLo) * invLogSpan));
+          const binF = norm * maxBin;
+          const b0 = binF | 0;
+          const b1 = b0 < maxBin ? b0 + 1 : maxBin;
           const frac = binF - b0;
           db = (data[b0] ?? -160) * (1 - frac) + (data[b1] ?? -160) * frac;
         }
@@ -1117,24 +1141,26 @@ export class SliceLayer {
         if (hz >= 0 && hz <= tHi * 1.02) {
           const norm = Math.min(
             1,
-            Math.max(0, (2595.0 * Math.log10(1.0 + Math.max(0, hz) / 700.0)) / melMax),
+            Math.max(0, 2595.0 * Math.log10(1.0 + Math.max(0, hz) / 700.0) * invMelMax),
           );
-          const binF = norm * (len - 1);
-          const b0 = Math.floor(binF);
-          const b1 = Math.min(len - 1, b0 + 1);
+          const binF = norm * maxBin;
+          const b0 = binF | 0;
+          const b1 = b0 < maxBin ? b0 + 1 : maxBin;
           const frac = binF - b0;
           db = (data[b0] ?? -160) * (1 - frac) + (data[b1] ?? -160) * frac;
         }
       } else if (hz <= nyq) {
-        const binF = Math.min(len - 1, Math.max(0, (hz / nyq) * (len - 1)));
-        const b0 = Math.floor(binF);
-        const b1 = Math.min(len - 1, b0 + 1);
+        const binF = Math.min(maxBin, Math.max(0, hz * linearScale));
+        const b0 = binF | 0;
+        const b1 = b0 < maxBin ? b0 + 1 : maxBin;
         const frac = binF - b0;
         db = (data[b0] ?? -160) * (1 - frac) + (data[b1] ?? -160) * frac;
       }
-      db = applyTiltDb(db, hz, tilt);
+      if (tilt > 0 && db > -159) {
+        db += tilt * lutLog2[i]!;
+      }
       const x = dbToX(db);
-      const y = plot.y + py;
+      const y = plotY + py;
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
@@ -1144,8 +1170,8 @@ export class SliceLayer {
     ctx.stroke();
 
     if (fillUnder) {
-      ctx.lineTo(dbToX(floorDb), plot.y + plot.h);
-      ctx.lineTo(dbToX(floorDb), plot.y);
+      ctx.lineTo(dbToX(floorDb), plotY + plot.h);
+      ctx.lineTo(dbToX(floorDb), plotY);
       ctx.closePath();
       ctx.fillStyle = fillColor;
       ctx.fill();

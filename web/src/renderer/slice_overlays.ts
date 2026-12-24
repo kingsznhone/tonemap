@@ -431,6 +431,70 @@ export function sampleLinearSpectrum(data: ArrayLike<number>, len: number, hz: n
   return (data[b0] ?? 0) * (1 - frac) + (data[b1] ?? 0) * frac;
 }
 
+interface CorrStripScratch {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  imgData: ImageData | null;
+  rows: number;
+  lutSig: string;
+  lutHz: Float32Array;
+}
+
+let corrStripScratch: CorrStripScratch | null = null;
+let corrFallbackLutSig = "";
+let corrFallbackLutHz = new Float32Array(0);
+
+function getCorrLutHz(viewport: Viewport, plotH: number, stepPx: number, rows: number): Float32Array {
+  const sig = `${viewport.freqScale}:${viewport.fMin.toFixed(2)}:${viewport.fMax.toFixed(2)}:${plotH.toFixed(1)}:${rows}`;
+  if (corrStripScratch) {
+    if (corrStripScratch.lutSig !== sig || corrStripScratch.lutHz.length < rows) {
+      if (corrStripScratch.lutHz.length < rows) {
+        corrStripScratch.lutHz = new Float32Array(rows);
+      }
+      for (let row = 0; row < rows; row++) {
+        corrStripScratch.lutHz[row] = viewport.screenYToFreq(row * stepPx + stepPx * 0.5, plotH);
+      }
+      corrStripScratch.lutSig = sig;
+    }
+    return corrStripScratch.lutHz;
+  }
+  if (corrFallbackLutSig !== sig || corrFallbackLutHz.length < rows) {
+    if (corrFallbackLutHz.length < rows) {
+      corrFallbackLutHz = new Float32Array(rows);
+    }
+    for (let row = 0; row < rows; row++) {
+      corrFallbackLutHz[row] = viewport.screenYToFreq(row * stepPx + stepPx * 0.5, plotH);
+    }
+    corrFallbackLutSig = sig;
+  }
+  return corrFallbackLutHz;
+}
+
+function ensureCorrStripScratch(rows: number): CorrStripScratch | null {
+  if (typeof document === "undefined") return null;
+  if (!corrStripScratch) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1;
+    canvas.height = rows;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    corrStripScratch = {
+      canvas,
+      ctx,
+      imgData: ctx.createImageData(1, rows),
+      rows,
+      lutSig: "",
+      lutHz: new Float32Array(rows),
+    };
+  } else if (corrStripScratch.rows !== rows) {
+    corrStripScratch.canvas.width = 1;
+    corrStripScratch.canvas.height = rows;
+    corrStripScratch.imgData = corrStripScratch.ctx.createImageData(1, rows);
+    corrStripScratch.rows = rows;
+  }
+  return corrStripScratch;
+}
+
 /** Draws a vertical per-frequency stereo phase correlation heatmap strip aligned 1:1 with plot Y. */
 export function drawCorrelationStrip(ctx: CanvasRenderingContext2D, params: CorrelationStripParams): void {
   const { plot, stripX, stripW, viewport, floorDb, corrData, energyA, energyB, bins, nyquistHz, hoverY } =
@@ -451,38 +515,85 @@ export function drawCorrelationStrip(ctx: CanvasRenderingContext2D, params: Corr
     ctx.clip();
 
     const stepPx = 2;
+    const rows = Math.max(1, Math.ceil(plot.h / stepPx));
     const nyq = Math.max(1, nyquistHz);
     const minVisibleDb = floorDb + 8;
+    const inv22 = 1 / 22;
+    const scratch = ensureCorrStripScratch(rows);
+    const lutHz = getCorrLutHz(viewport, plot.h, stepPx, rows);
 
-    for (let py = 0; py < plot.h; py += stepPx) {
-      const hz = viewport.screenYToFreq(py + stepPx * 0.5, plot.h);
-      if (hz < 0 || hz > nyq) continue;
+    if (scratch && scratch.imgData) {
+      const pixels = scratch.imgData.data;
+      for (let row = 0; row < rows; row++) {
+        const hz = lutHz[row]!;
+        const off = row * 4;
+        if (hz < 0 || hz > nyq) {
+          pixels[off + 3] = 0;
+          continue;
+        }
 
-      let db = -160;
-      if (energyA) db = Math.max(db, sampleLinearSpectrum(energyA, bins, hz, nyq));
-      if (energyB) db = Math.max(db, sampleLinearSpectrum(energyB, bins, hz, nyq));
-      const energyAlpha = Math.min(1, Math.max(0, (db - minVisibleDb) / 22));
-      if (energyAlpha <= 0.02) continue;
+        let db = -160;
+        if (energyA) db = Math.max(db, sampleLinearSpectrum(energyA, bins, hz, nyq));
+        if (energyB) db = Math.max(db, sampleLinearSpectrum(energyB, bins, hz, nyq));
+        const energyAlpha = Math.min(1, Math.max(0, (db - minVisibleDb) * inv22));
+        if (energyAlpha <= 0.02) {
+          pixels[off + 3] = 0;
+          continue;
+        }
 
-      const r = Math.min(1, Math.max(-1, sampleLinearSpectrum(corrData, bins, hz, nyq)));
-      let red: number;
-      let grn: number;
-      let blu: number;
-      if (r >= 0) {
-        // 0.0 amber (#f59e0b) -> +1.0 emerald (#10b981)
-        const t = r;
-        red = Math.round(245 + (16 - 245) * t);
-        grn = Math.round(158 + (185 - 158) * t);
-        blu = Math.round(11 + (129 - 11) * t);
-      } else {
-        // 0.0 amber (#f59e0b) -> -1.0 rose-red (#f43f5e)
-        const t = -r;
-        red = Math.round(245 + (244 - 245) * t);
-        grn = Math.round(158 + (63 - 158) * t);
-        blu = Math.round(11 + (94 - 11) * t);
+        const r = Math.min(1, Math.max(-1, sampleLinearSpectrum(corrData, bins, hz, nyq)));
+        let red: number;
+        let grn: number;
+        let blu: number;
+        if (r >= 0) {
+          // 0.0 amber (#f59e0b) -> +1.0 emerald (#10b981)
+          const t = r;
+          red = (245 + (16 - 245) * t + 0.5) | 0;
+          grn = (158 + (185 - 158) * t + 0.5) | 0;
+          blu = (11 + (129 - 11) * t + 0.5) | 0;
+        } else {
+          // 0.0 amber (#f59e0b) -> -1.0 rose-red (#f43f5e)
+          const t = -r;
+          red = (245 + (244 - 245) * t + 0.5) | 0;
+          grn = (158 + (63 - 158) * t + 0.5) | 0;
+          blu = (11 + (94 - 11) * t + 0.5) | 0;
+        }
+        pixels[off] = red;
+        pixels[off + 1] = grn;
+        pixels[off + 2] = blu;
+        pixels[off + 3] = ((0.18 + 0.8 * energyAlpha) * 255 + 0.5) | 0;
       }
-      ctx.fillStyle = `rgba(${red}, ${grn}, ${blu}, ${(0.18 + 0.8 * energyAlpha).toFixed(3)})`;
-      ctx.fillRect(stripX, plot.y + py, stripW, stepPx + 0.5);
+      scratch.ctx.putImageData(scratch.imgData, 0, 0);
+      ctx.drawImage(scratch.canvas, stripX, plot.y, stripW, plot.h);
+    } else {
+      for (let row = 0; row < rows; row++) {
+        const hz = lutHz[row]!;
+        if (hz < 0 || hz > nyq) continue;
+
+        let db = -160;
+        if (energyA) db = Math.max(db, sampleLinearSpectrum(energyA, bins, hz, nyq));
+        if (energyB) db = Math.max(db, sampleLinearSpectrum(energyB, bins, hz, nyq));
+        const energyAlpha = Math.min(1, Math.max(0, (db - minVisibleDb) * inv22));
+        if (energyAlpha <= 0.02) continue;
+
+        const r = Math.min(1, Math.max(-1, sampleLinearSpectrum(corrData, bins, hz, nyq)));
+        let red: number;
+        let grn: number;
+        let blu: number;
+        if (r >= 0) {
+          const t = r;
+          red = Math.round(245 + (16 - 245) * t);
+          grn = Math.round(158 + (185 - 158) * t);
+          blu = Math.round(11 + (129 - 11) * t);
+        } else {
+          const t = -r;
+          red = Math.round(245 + (244 - 245) * t);
+          grn = Math.round(158 + (63 - 158) * t);
+          blu = Math.round(11 + (94 - 11) * t);
+        }
+        ctx.fillStyle = `rgba(${red}, ${grn}, ${blu}, ${(0.18 + 0.8 * energyAlpha).toFixed(3)})`;
+        ctx.fillRect(stripX, plot.y + row * stepPx, stripW, stepPx + 0.5);
+      }
     }
     ctx.restore();
   }

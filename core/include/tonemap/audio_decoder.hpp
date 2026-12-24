@@ -52,6 +52,9 @@ public:
         return active_stream_index_.load(std::memory_order_acquire);
     }
     [[nodiscard]] int64_t total_samples() const noexcept { return total_samples_.load(std::memory_order_acquire); }
+    [[nodiscard]] uint64_t nonfinite_samples() const noexcept {
+        return nonfinite_samples_.load(std::memory_order_acquire);
+    }
     [[nodiscard]] bool exceeds_pcm_cache() const noexcept {
         const uint64_t samples = static_cast<uint64_t>(std::max<int64_t>(0, total_samples()));
         const uint64_t ch = static_cast<uint64_t>(std::max<uint32_t>(1u, channels_));
@@ -110,6 +113,7 @@ private:
     uint32_t chunk_samples_ = 0;
     std::atomic<uint32_t> active_stream_index_{0};
     std::atomic<int64_t> total_samples_{0};
+    std::atomic<uint64_t> nonfinite_samples_{0};
 
     size_t max_cache_bytes_ = 512ULL * 1024 * 1024;
     size_t current_cache_bytes_ = 0;

@@ -84,13 +84,13 @@
 
 ---
 
-## Laboratory Acoustic Calibration (55/55 Passed)
+## Laboratory Acoustic Calibration (71/71 Passed)
 
-Tonemap's DSP core is continuously verified against an automated 55-test laboratory calibration suite ([`scripts/lab_calibration.py`](./scripts/lab_calibration.py)):
+Tonemap's DSP core is continuously verified against an automated 71-test laboratory calibration suite ([`scripts/lab_calibration.py`](./scripts/lab_calibration.py)):
 
 - **Official EBU Tech 3341 / 3342 Compliance**: **100% pass** across integrated LUFS (within `±0.05 LU`, including 5.0 & 5.1 surround at `-0.02 LU`), Loudness Range LRA (`±0.02 LU` on broadcast clips and `0.00 LU` on 5 / 10 / 15 / 20 LU reference vectors), and 8× 24-tap Kaiser-windowed True Peak ISP (`9/9` pass: `0.00 dBTP` on `seq-3341-15..18`, `+3.01 dBTP` on `seq-3341-19`, within `±0.13 dBTP` across all 9 vectors).
 - **Multi-Rate & Spectral Accuracy**: K-weighting invariance across `44.1 / 48 / 96 / 192 kHz` within `±0.04 LU`; Pink / Brown noise spectral slope error `+0.04 dB` / `0.00 dB`.
-- **GPU–CPU Bit Parity & Authenticity**: **Vulkan GPU vs CPU AVX2+FMA 2D-VQT pixel MAE = `0.00`**; **6/6** Hi-Res & forgery authenticity verdict accuracy.
+- **GPU–CPU Bit Parity, Float32/64 Hardening & Authenticity**: **Vulkan GPU vs CPU AVX2+FMA 2D-VQT pixel MAE = `0.00`**; **16/16** IEEE `f32`/`f64` checks (`+3 dBFS` Over-0dBFS accuracy, `NaN/±Inf` neighbor-interpolation immunity, `64-bit float` precision, `16-in-32f` padding detection); **6/6** Hi-Res & forgery authenticity verdict accuracy.
 
 ---
 

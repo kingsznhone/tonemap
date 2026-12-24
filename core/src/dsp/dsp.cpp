@@ -87,6 +87,32 @@ WindowData make_window(WindowFunction fn, uint32_t window_size, float kaiser_bet
     return wd;
 }
 
+namespace {
+
+const WindowData& get_cached_window(WindowFunction fn, uint32_t window_size, float kaiser_beta) {
+    struct CachedWindowEntry {
+        bool valid = false;
+        WindowFunction fn = WindowFunction::Hann;
+        uint32_t window_size = 0;
+        float kaiser_beta = 0.0f;
+        WindowData data;
+    };
+    thread_local CachedWindowEntry cache;
+    if (!cache.valid ||
+        cache.fn != fn ||
+        cache.window_size != window_size ||
+        (fn == WindowFunction::Kaiser && cache.kaiser_beta != kaiser_beta)) {
+        cache.data = make_window(fn, window_size, kaiser_beta);
+        cache.fn = fn;
+        cache.window_size = window_size;
+        cache.kaiser_beta = kaiser_beta;
+        cache.valid = true;
+    }
+    return cache.data;
+}
+
+}  // namespace
+
 std::vector<float> compute_spectrum_db(
     const float* samples,
     size_t sample_count,
@@ -95,7 +121,7 @@ std::vector<float> compute_spectrum_db(
     const uint32_t fft_size = cfg.fft_size();
     const uint32_t bins = cfg.num_bins();
 
-    const WindowData win = make_window(cfg.window_fn, cfg.window_size, cfg.kaiser_beta);
+    const WindowData& win = get_cached_window(cfg.window_fn, cfg.window_size, cfg.kaiser_beta);
     const detail::FftR2cPlan* plan = detail::FftPlanCache::instance().get_r2c(fft_size);
     auto& bufs = detail::thread_fft_buffers();
     bufs.ensure(fft_size);
@@ -114,7 +140,7 @@ StereoRtaSpectra compute_stereo_rta_spectra(
     const uint32_t fft_size = cfg.fft_size();
     const uint32_t bins = cfg.num_bins();
 
-    const WindowData win = make_window(cfg.window_fn, cfg.window_size, cfg.kaiser_beta);
+    const WindowData& win = get_cached_window(cfg.window_fn, cfg.window_size, cfg.kaiser_beta);
     const detail::FftR2cPlan* plan = detail::FftPlanCache::instance().get_r2c(fft_size);
     auto& bufs = detail::thread_fft_buffers();
     bufs.ensure(fft_size);

@@ -125,6 +125,7 @@
     holdPeak[1] = dispPeak[1];
     holdTimer[0] = 0;
     holdTimer[1] = 0;
+    wakeLoop?.();
   }
 
   function openMenu(ev: MouseEvent): void {
@@ -147,10 +148,20 @@
     }
   }
 
+  let wakeLoop: (() => void) | null = null;
+
   $effect(() => {
     void activeMonitorSlot;
     void rangeDb;
     clearClipAndHold();
+  });
+
+  $effect(() => {
+    void playing;
+    void docId;
+    void activeMonitorSlot;
+    void rangeDb;
+    wakeLoop?.();
   });
 
   function measureFrame(frame: StereoRtaFrame): void {
@@ -191,11 +202,17 @@
     if (!playing || !docId || frameDocId !== docId) return;
     measureFrame(frame);
     lastExternalPushMs = performance.now();
+    wakeLoop?.();
   }
 
   onMount(() => {
     const ctx = canvasEl.getContext("2d");
     if (!ctx) return;
+
+    const staticCanvas = document.createElement("canvas");
+    const staticCtx = staticCanvas.getContext("2d");
+    let barGrad: CanvasGradient | null = null;
+    let cachedStaticKey = "";
 
     const sampling = new ScopeSamplingGate();
     let rafId = 0;
@@ -206,12 +223,96 @@
     let lastSampleMs = 0;
     let visible = true;
 
-    const visObs = new IntersectionObserver(([entry]) => {
-      visible = entry?.isIntersecting ?? false;
-    });
-    visObs.observe(canvasEl);
+    const ensureStaticCache = (cw: number, ch: number, dpr: number) => {
+      const pw = canvasEl.width;
+      const ph = canvasEl.height;
+      const key = `${pw}x${ph}:${dpr}:${isSingleBar ? 1 : 0}:${rangeDb}`;
+      if (key === cachedStaticKey && barGrad) return;
+      cachedStaticKey = key;
 
-    const drawBar = (
+      const padL = 2;
+      const padR = 6;
+      const barW = Math.max(20, cw - padL - padR);
+      const scaleY = ch - 3;
+
+      const stopWarn = Math.max(0.1, Math.min(0.92, dbToFrac(-12)));
+      const stopHot = Math.max(stopWarn + 0.02, Math.min(0.97, dbToFrac(-3)));
+      const grad = ctx.createLinearGradient(padL, 0, padL + barW, 0);
+      grad.addColorStop(0.0, "#059669");
+      grad.addColorStop(Math.max(0.05, stopWarn - 0.08), "#10b981");
+      grad.addColorStop(stopWarn, "#f59e0b");
+      grad.addColorStop(Math.max(stopWarn, stopHot - 0.01), "#fbbf24");
+      grad.addColorStop(stopHot, "#f43f5e");
+      grad.addColorStop(1.0, "#fb7185");
+      barGrad = grad;
+
+      if (!staticCtx) return;
+      if (staticCanvas.width !== pw || staticCanvas.height !== ph) {
+        staticCanvas.width = pw;
+        staticCanvas.height = ph;
+      }
+      staticCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      staticCtx.clearRect(0, 0, cw, ch);
+
+      const drawTrough = (x: number, y: number, w: number, h: number) => {
+        staticCtx.fillStyle = "#111622";
+        staticCtx.fillRect(x, y, w, h);
+        staticCtx.fillStyle = "rgba(148, 163, 184, 0.14)";
+        const ticks = dbTicks;
+        const floor = minDb;
+        for (const tk of ticks) {
+          if (tk <= floor || tk >= MAX_DB) continue;
+          const tx = Math.round(x + dbToFrac(tk) * w);
+          staticCtx.fillRect(tx, y, 1, h);
+        }
+      };
+
+      if (isSingleBar) {
+        const barH = 10;
+        const barY = Math.max(4, Math.round((ch - 14 - barH) * 0.5) + 1);
+        drawTrough(padL, barY, barW, barH);
+      } else {
+        const barH = 7;
+        const gap = 3;
+        const topY = 5;
+        drawTrough(padL, topY, barW, barH);
+        drawTrough(padL, topY + barH + gap, barW, barH);
+      }
+
+      // Bottom dBFS scale ticks (cached offscreen so 240 fps ticks never call measureText/fillText)
+      staticCtx.font = "500 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      staticCtx.fillStyle = "rgba(148, 163, 184, 0.7)";
+      staticCtx.textBaseline = "bottom";
+      const ticks = dbTicks;
+      const floor = minDb;
+      const zeroW = staticCtx.measureText("0 dB").width;
+      const zeroLeft = padL + barW - zeroW - 4;
+      let lastRight = -1e9;
+      for (const tk of ticks) {
+        const frac = dbToFrac(tk);
+        const tx = padL + frac * barW;
+        const label = tk === 0 ? "0 dB" : `${tk}`;
+        const lw = staticCtx.measureText(label).width;
+        if (tk === floor) {
+          staticCtx.textAlign = "left";
+          staticCtx.fillText(label, tx, scaleY);
+          lastRight = tx + lw + 4;
+        } else if (tk === MAX_DB) {
+          staticCtx.textAlign = "right";
+          staticCtx.fillText(label, tx, scaleY);
+        } else {
+          const left = tx - lw * 0.5;
+          const right = tx + lw * 0.5;
+          if (left >= lastRight && right <= zeroLeft) {
+            staticCtx.textAlign = "center";
+            staticCtx.fillText(label, tx, scaleY);
+            lastRight = right + 4;
+          }
+        }
+      }
+    };
+
+    const drawBarDynamic = (
       x: number,
       y: number,
       w: number,
@@ -220,42 +321,18 @@
       peakDb: number,
       holdDb: number,
     ) => {
-      // Dark track trough
-      ctx.fillStyle = "#111622";
-      ctx.fillRect(x, y, w, h);
-
-      // Subtle threshold hairline markers
-      ctx.fillStyle = "rgba(148, 163, 184, 0.14)";
-      const ticks = dbTicks;
-      const floor = minDb;
-      for (const tk of ticks) {
-        if (tk <= floor || tk >= MAX_DB) continue;
-        const tx = Math.round(x + dbToFrac(tk) * w);
-        ctx.fillRect(tx, y, 1, h);
-      }
-
-      const stopWarn = Math.max(0.1, Math.min(0.92, dbToFrac(-12)));
-      const stopHot = Math.max(stopWarn + 0.02, Math.min(0.97, dbToFrac(-3)));
-      const grad = ctx.createLinearGradient(x, 0, x + w, 0);
-      grad.addColorStop(0.0, "#059669");
-      grad.addColorStop(Math.max(0.05, stopWarn - 0.08), "#10b981");
-      grad.addColorStop(stopWarn, "#f59e0b");
-      grad.addColorStop(Math.max(stopWarn, stopHot - 0.01), "#fbbf24");
-      grad.addColorStop(stopHot, "#f43f5e");
-      grad.addColorStop(1.0, "#fb7185");
-
+      if (!barGrad) return;
       const peakW = dbToFrac(peakDb) * w;
       const rmsW = dbToFrac(rmsDb) * w;
 
       if (peakW > 0.5) {
-        ctx.save();
         ctx.globalAlpha = 0.42;
-        ctx.fillStyle = grad;
+        ctx.fillStyle = barGrad;
         ctx.fillRect(x, y, peakW, h);
-        ctx.restore();
+        ctx.globalAlpha = 1;
       }
       if (rmsW > 0.5) {
-        ctx.fillStyle = grad;
+        ctx.fillStyle = barGrad;
         ctx.fillRect(x, y, rmsW, h);
       }
 
@@ -271,58 +348,44 @@
       const dpr = Math.min(window.devicePixelRatio || 1, 3);
       const cw = canvasEl.width / dpr;
       const ch = canvasEl.height / dpr;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, cw, ch);
+      ensureStaticCache(cw, ch, dpr);
 
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+      if (staticCtx) {
+        ctx.drawImage(staticCanvas, 0, 0);
+      }
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const padL = 2;
       const padR = 6;
       const barW = Math.max(20, cw - padL - padR);
-      const scaleY = ch - 3;
 
       if (isSingleBar) {
         const barH = 10;
         const barY = Math.max(4, Math.round((ch - 14 - barH) * 0.5) + 1);
-        drawBar(padL, barY, barW, barH, dispRms[0], dispPeak[0], holdPeak[0]);
+        drawBarDynamic(padL, barY, barW, barH, dispRms[0], dispPeak[0], holdPeak[0]);
       } else {
         const barH = 7;
         const gap = 3;
         const topY = 5;
-        drawBar(padL, topY, barW, barH, dispRms[0], dispPeak[0], holdPeak[0]);
-        drawBar(padL, topY + barH + gap, barW, barH, dispRms[1], dispPeak[1], holdPeak[1]);
-      }
-
-      // Bottom dBFS scale ticks (collision-free even at compact window widths)
-      ctx.font = "500 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-      ctx.fillStyle = "rgba(148, 163, 184, 0.7)";
-      ctx.textBaseline = "bottom";
-      const ticks = dbTicks;
-      const floor = minDb;
-      const zeroW = ctx.measureText("0 dB").width;
-      const zeroLeft = padL + barW - zeroW - 4;
-      let lastRight = -1e9;
-      for (const tk of ticks) {
-        const frac = dbToFrac(tk);
-        const tx = padL + frac * barW;
-        const label = tk === 0 ? "0 dB" : `${tk}`;
-        const lw = ctx.measureText(label).width;
-        if (tk === floor) {
-          ctx.textAlign = "left";
-          ctx.fillText(label, tx, scaleY);
-          lastRight = tx + lw + 4;
-        } else if (tk === MAX_DB) {
-          ctx.textAlign = "right";
-          ctx.fillText(label, tx, scaleY);
-        } else {
-          const left = tx - lw * 0.5;
-          const right = tx + lw * 0.5;
-          if (left >= lastRight && right <= zeroLeft) {
-            ctx.textAlign = "center";
-            ctx.fillText(label, tx, scaleY);
-            lastRight = right + 4;
-          }
-        }
+        drawBarDynamic(padL, topY, barW, barH, dispRms[0], dispPeak[0], holdPeak[0]);
+        drawBarDynamic(padL, topY + barH + gap, barW, barH, dispRms[1], dispPeak[1], holdPeak[1]);
       }
     };
+
+    const scheduleWake = () => {
+      if (disposed || rafId !== 0) return;
+      lastNow = performance.now();
+      rafId = requestAnimationFrame(tick);
+    };
+    wakeLoop = scheduleWake;
+
+    const visObs = new IntersectionObserver(([entry]) => {
+      visible = entry?.isIntersecting ?? false;
+      if (visible && playing) scheduleWake();
+    });
+    visObs.observe(canvasEl);
 
     const resizeCanvas = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 3);
@@ -344,7 +407,7 @@
     resObs.observe(canvasEl);
 
     const tick = (now: number) => {
-      rafId = requestAnimationFrame(tick);
+      rafId = 0;
       const dt = Math.min(0.1, Math.max(0.001, (now - lastNow) / 1000));
       lastNow = now;
 
@@ -416,6 +479,7 @@
       const rel = 1 - Math.exp(-dt / 0.16);
       const chCount = isSingleBar ? 1 : 2;
       const floor = minDb;
+      let allSettled = !playing;
       for (let c = 0; c < chCount; c++) {
         const tp = Math.max(floor, targetPeak[c]!);
         const tr = Math.max(floor, targetRms[c]!);
@@ -430,15 +494,41 @@
         } else {
           holdPeak[c] = Math.max(dispPeak[c]!, holdPeak[c]! - 22 * dt);
         }
+
+        if (
+          allSettled &&
+          (dispPeak[c]! > floor + 0.05 ||
+            dispRms[c]! > floor + 0.05 ||
+            holdPeak[c]! > floor + 0.05 ||
+            holdTimer[c]! > 0)
+        ) {
+          allSettled = false;
+        }
+      }
+
+      if (allSettled) {
+        for (let c = 0; c < 2; c++) {
+          dispPeak[c] = floor;
+          dispRms[c] = floor;
+          holdPeak[c] = floor;
+          holdTimer[c] = 0;
+        }
+        draw();
+        // Idle sleep: meters fully decayed to floor while paused — stop rAF completely (0% GPU/CPU).
+        return;
       }
 
       draw();
+      rafId = requestAnimationFrame(tick);
     };
 
-    rafId = requestAnimationFrame(tick);
+    if (playing) {
+      scheduleWake();
+    }
     return () => {
       disposed = true;
-      cancelAnimationFrame(rafId);
+      wakeLoop = null;
+      if (rafId !== 0) cancelAnimationFrame(rafId);
       visObs.disconnect();
       resObs.disconnect();
     };

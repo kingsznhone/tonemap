@@ -76,6 +76,7 @@ export interface StreamInfo {
   sampleRate: number;
   channels: number;
   bitDepth: number;
+  isFloatPcm?: boolean;
   bitrate: number;
   language: string;
   title: string;
@@ -104,6 +105,7 @@ export interface AudioDocumentMeta {
   sampleRate: number;
   channels: number;
   bitDepth: number;
+  isFloatPcm?: boolean;
   bitrate: number;
   codec: string;
   streams: StreamInfo[];
@@ -145,10 +147,13 @@ export interface AudioMetrics {
   integratedLufs: number;
   loudnessRangeLu?: number;
   truePeakDbfs: number;
+  samplePeakDbfs?: number;
   rmsDbfs?: number;
   crestDb?: number;
   drScore: number;
+  isFloatPcm?: boolean;
   clippedSamples: number;
+  nonfiniteSamples?: number;
   channelMetrics?: ChannelAudioMetrics[];
   peakSpectrumDb?: number[];
   peakSideSpectrumDb?: number[];
@@ -182,6 +187,7 @@ export interface SelectionMetrics {
   rmsDbfs: number;
   crestDb: number;
   drScore?: number;
+  isFloatPcm?: boolean;
   clippedSamples: number;
   channelMetrics?: ChannelAudioMetrics[];
   /** 5-band Parseval energy %: [Sub 20-60, Bass 60-250, Mid 250-2k, High 2k-8k, Air 8k-20k] */

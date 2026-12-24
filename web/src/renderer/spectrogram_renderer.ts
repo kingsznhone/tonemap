@@ -3,6 +3,7 @@ import {
   type AudioMetrics,
   type ChannelMode,
   type ColormapId,
+  type ComputeBackendKind,
   type FrequencyScale,
   type PlaybackClockAnchor,
   type SelectionMetrics,
@@ -242,6 +243,9 @@ export class SpectrogramRenderer {
   };
   private pointerPlotX = -1;
   private pointerPlotY = -1;
+  private crosshairDirty = false;
+  private crosshairPendingEmit = false;
+  private lastCrosshairEmitMs = 0;
 
   private cssWidth = 800;
   private cssHeight = 500;
@@ -321,13 +325,16 @@ export class SpectrogramRenderer {
       onPointerHover: (mx, my) => {
         this.pointerPlotX = mx;
         this.pointerPlotY = my;
-        this.updateCrosshair(this.getPlotRect());
+        this.crosshairDirty = true;
         this.dirty = true;
       },
       onPointerLeave: () => {
         this.pointerPlotX = -1;
         this.pointerPlotY = -1;
+        this.crosshairDirty = false;
+        this.crosshairPendingEmit = false;
         this.crosshair.active = false;
+        this.lastCrosshairEmitMs = 0;
         this.callbacks.onCrosshair?.(this.crosshair);
         this.dirty = true;
       },
@@ -629,7 +636,11 @@ export class SpectrogramRenderer {
     this.rtaFetcher = fetcher;
     this.rtaLastReqTimeMs = -1;
     this.rtaPendingTimeSec = null;
-    if (!fetcher) this.rtaFrame = null;
+    if (fetcher) {
+      this.tileManager.clearPlayheadPrefetch();
+    } else {
+      this.rtaFrame = null;
+    }
     this.dirty = true;
   }
 
@@ -721,6 +732,13 @@ export class SpectrogramRenderer {
   setSmoothAnimations(enabled: boolean): void {
     this.smoothAnimations = enabled;
     this.vpAnim.setEnabled(enabled);
+  }
+
+  setComputeBackend(kind: ComputeBackendKind): void {
+    // On hardware Vulkan GPUs tiles recompute in a few ms, so use a leaner frontend cache budget
+    // to keep total WebView2 RAM compact without sacrificing scroll smoothness.
+    const budgetMb = kind === "vulkan_discrete" ? 256 : kind === "vulkan_integrated" ? 320 : 512;
+    this.tileManager.setBudgetBytes(budgetMb * 1024 * 1024);
   }
 
   private handleSmoothPanTime(deltaSec: number): void {
@@ -1319,7 +1337,8 @@ export class SpectrogramRenderer {
     return t;
   }
 
-  private updateCrosshair(plot: PlotRect): void {
+  private updateCrosshair(plot: PlotRect, nowMs: number): void {
+    const wasActive = this.crosshair.active;
     if (
       !this.doc ||
       this.pointerPlotX < 0 ||
@@ -1328,7 +1347,11 @@ export class SpectrogramRenderer {
       this.pointerPlotY > plot.h
     ) {
       this.crosshair.active = false;
-      this.callbacks.onCrosshair?.(this.crosshair);
+      this.crosshairPendingEmit = false;
+      if (wasActive) {
+        this.lastCrosshairEmitMs = nowMs;
+        this.callbacks.onCrosshair?.(this.crosshair);
+      }
       return;
     }
     const t = this.viewport.plotXToTime(this.pointerPlotX, plot.w);
@@ -1341,7 +1364,13 @@ export class SpectrogramRenderer {
       ? this.tileManager.samplePanAt(t, hz, this.viewport.nyquistHz)
       : null;
     this.crosshair.pitch = formatPitchNote(hz);
-    this.callbacks.onCrosshair?.(this.crosshair);
+    if (!wasActive || nowMs - this.lastCrosshairEmitMs >= 33) {
+      this.lastCrosshairEmitMs = nowMs;
+      this.crosshairPendingEmit = false;
+      this.callbacks.onCrosshair?.(this.crosshair);
+    } else {
+      this.crosshairPendingEmit = true;
+    }
   }
 
   private readonly onRafTick = (now: number): void => {
@@ -1351,7 +1380,9 @@ export class SpectrogramRenderer {
     const isPlaying = Boolean(this.anchor?.playing);
     if (isPlaying) {
       this.playheadSec = this.getExtrapolatedPlayhead(now);
-      if (this.sliceVisible) this.tileManager.prefetchPlayheadTile(this.playheadSec);
+      // Native playback feeds the 2D Slice from live /api/rta frames; only prefetch finest-LOD
+      // spectrogram tiles as a fallback when no RTA fetcher is attached (e.g. web demo mode).
+      if (this.sliceVisible && !this.rtaFetcher) this.tileManager.prefetchPlayheadTile(this.playheadSec);
       this._dirty = true;
     }
 
@@ -1369,7 +1400,7 @@ export class SpectrogramRenderer {
         this._dirty = true;
       }
       if ((anim.timeChanged || anim.freqChanged) && this.crosshair.active) {
-        this.updateCrosshair(this.getPlotRect());
+        this.crosshairDirty = true;
       }
     } else {
       this.lastAnimNow = now;
@@ -1399,7 +1430,7 @@ export class SpectrogramRenderer {
         this.glDirty = true;
         this._dirty = true;
         if (this.crosshair.active) {
-          this.updateCrosshair(this.getPlotRect());
+          this.crosshairDirty = true;
         }
       }
     } else {
@@ -1421,6 +1452,10 @@ export class SpectrogramRenderer {
     if (this._dirty) {
       this._dirty = false;
       this.renderFrame(now);
+    } else if (this.crosshairPendingEmit && now - this.lastCrosshairEmitMs >= 33) {
+      this.lastCrosshairEmitMs = now;
+      this.crosshairPendingEmit = false;
+      this.callbacks.onCrosshair?.(this.crosshair);
     }
 
     this.fpsFrames++;
@@ -1446,6 +1481,7 @@ export class SpectrogramRenderer {
       this.followConfig.enabled && (this.followCatchup || this.followWheelHoldUntil > now);
     const needsNextFrame =
       this._dirty ||
+      this.crosshairPendingEmit ||
       Boolean(this.anchor?.playing) ||
       this.vpAnim.isActive ||
       followPending ||
@@ -1455,6 +1491,7 @@ export class SpectrogramRenderer {
     if (needsNextFrame) {
       this.ensureLoopRunning();
     } else {
+      this.diagOut.fps = 0;
       this.diagOut.cachedTiles = st.cachedTiles;
       this.diagOut.vramMb = st.vramMb;
       this.diagOut.inflightCount = st.inflightCount;
@@ -1467,6 +1504,9 @@ export class SpectrogramRenderer {
 
   private ensureLoopRunning(): void {
     if (this.destroyed || this.rafId !== 0) return;
+    if (this.fpsFrames === 0) {
+      this.fpsLastTime = performance.now();
+    }
     this.rafId = requestAnimationFrame(this.onRafTick);
   }
 
@@ -1475,6 +1515,11 @@ export class SpectrogramRenderer {
     this.lastRenderNow = now;
     const plot = this.getPlotRect();
     const hasDoc = this.doc !== null;
+
+    if (this.crosshairDirty) {
+      this.crosshairDirty = false;
+      this.updateCrosshair(plot, now);
+    }
 
     if (this.glDirty) {
       this.glDirty = false;

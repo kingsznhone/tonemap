@@ -231,7 +231,7 @@ AudioAuthenticity analyze_authenticity(
     if (auth.is_lossless_codec && nonzero_samples >= 256) {
         const double sub24_ratio = static_cast<double>(sub24_float_samples) / static_cast<double>(nonzero_samples);
         if (meta.bit_depth >= 32 && sub24_ratio > 0.01) {
-            auth.effective_bit_depth = 32;
+            auth.effective_bit_depth = meta.is_float_pcm ? meta.bit_depth : 32u;
             auth.unused_lsb_bits = 0;
         } else {
             uint32_t unused_lsbs = 0;
@@ -400,6 +400,9 @@ std::optional<AudioMetrics> compute_audio_metrics(
     if (sr == 0 || ch == 0) {
         return std::nullopt;
     }
+    const bool is_float_pcm = decoder.meta().is_float_pcm;
+    const float clip_thresh = is_float_pcm ? 1.00001f : 0.9999f;
+    const float probe_max_abs = is_float_pcm ? 1.0e6f : 0.99999f;
 
     // ITU-R BS.1770 K-weighting filters per channel
     std::vector<Biquad> shelf(ch, make_k_weight_shelf(static_cast<double>(sr)));
@@ -612,6 +615,7 @@ std::optional<AudioMetrics> compute_audio_metrics(
             double se0 = sub_energy[0], se1 = sub_energy[1];
             double dsq0 = dr_sq_acc[0], dsq1 = dr_sq_acc[1];
             double dpk0 = dr_peak_acc[0], dpk1 = dr_peak_acc[1];
+            uint32_t probe_tick = 0u;
 
             for (uint32_t i = 0; i < count; ++i) {
                 if ((i & 4095u) == 0u && cancel_flag.load(std::memory_order_relaxed)) {
@@ -625,25 +629,28 @@ std::optional<AudioMetrics> compute_audio_metrics(
                 if (a1 > pk1) pk1 = a1;
 
                 uint8_t frame_clip_mask = 0u;
-                if (a0 >= 0.9999f) {
+                if (a0 >= clip_thresh) {
                     ++clipped_samples;
                     ++cl0;
                     frame_clip_mask |= 1u;
                 }
-                if (a1 >= 0.9999f) {
+                if (a1 >= clip_thresh) {
                     ++clipped_samples;
                     ++cl1;
                     frame_clip_mask |= 2u;
                 }
 
-                // Quantization bit-depth probe (subsampled 1/16, bounded at 512k nonzero samples)
-                if ((i & 15u) == 0u && nonzero_samples < kMaxBitProbeSamples) {
+                // Quantization bit-depth probe (prime stride 1/17 avoids phase aliasing on 1/3/6 kHz tones,
+                // bounded at 512k nonzero samples)
+                const bool do_probe = (probe_tick == 0u);
+                if (++probe_tick == 17u) probe_tick = 0u;
+                if (do_probe && nonzero_samples < kMaxBitProbeSamples) {
                     auto probe_sample = [&](float s, float abs_s) noexcept {
-                        if (s != 0.0f && abs_s < 0.99999f) {
+                        if (s != 0.0f && abs_s < probe_max_abs) {
                             const double scaled = static_cast<double>(s) * 8388608.0;
                             const double rounded = std::round(scaled);
                             ++nonzero_samples;
-                            if (std::abs(scaled - rounded) > 1e-3) {
+                            if (std::abs(scaled - rounded) > 1e-3 || std::abs(rounded) >= 1.0e15) {
                                 ++sub24_float_samples;
                             } else {
                                 uint32_t q16 =
@@ -753,10 +760,13 @@ std::optional<AudioMetrics> compute_audio_metrics(
         }
 
         const float inv_ch = 1.0f / static_cast<float>(ch);
+        uint32_t probe_tick = 0u;
         for (uint32_t i = 0; i < count; ++i) {
             if ((i & 4095u) == 0u && cancel_flag.load(std::memory_order_relaxed)) {
                 return false;
             }
+            const bool do_probe = (probe_tick == 0u);
+            if (++probe_tick == 17u) probe_tick = 0u;
             float mono = 0.0f;
             float frame_peak = 0.0f;
             uint8_t frame_clip_mask = 0;
@@ -767,19 +777,19 @@ std::optional<AudioMetrics> compute_audio_metrics(
                 if (abs_s > ch_sample_peak[c]) ch_sample_peak[c] = abs_s;
                 if (abs_s > frame_peak) frame_peak = abs_s;
 
-                // Clipping check
-                if (abs_s >= 0.9999f) {
+                // Clipping / Over-0dBFS check
+                if (abs_s >= clip_thresh) {
                     ++clipped_samples;
                     ++ch_clipped_samples[c];
                     frame_clip_mask |= (c == 0 ? 1u : c == 1 ? 2u : 3u);
                 }
 
-                // Effective bit depth quantization probe (subsampled 1/16, bounded at 512k samples)
-                if ((i & 15u) == 0u && nonzero_samples < kMaxBitProbeSamples && s != 0.0f && abs_s < 0.99999f) {
+                // Effective bit depth quantization probe (prime stride 1/17, bounded at 512k samples)
+                if (do_probe && nonzero_samples < kMaxBitProbeSamples && s != 0.0f && abs_s < probe_max_abs) {
                     const double scaled = static_cast<double>(s) * 8388608.0;
                     const double rounded = std::round(scaled);
                     ++nonzero_samples;
-                    if (std::abs(scaled - rounded) > 1e-3) {
+                    if (std::abs(scaled - rounded) > 1e-3 || std::abs(rounded) >= 1.0e15) {
                         ++sub24_float_samples;
                     } else {
                         uint32_t q16 =
@@ -914,7 +924,9 @@ std::optional<AudioMetrics> compute_audio_metrics(
 
     AudioMetrics m{};
     m.doc_id = doc_id;
+    m.is_float_pcm = is_float_pcm;
     m.clipped_samples = clipped_samples;
+    m.nonfinite_samples = decoder.nonfinite_samples();
     m.true_peak_dbfs = 20.0 * std::log10(std::max<double>(tp.max_peak, 1e-8));
     m.channel_metrics.resize(ch);
     double total_sum_sq = 0.0;
@@ -934,6 +946,7 @@ std::optional<AudioMetrics> compute_audio_metrics(
     const double total_rms_lin = std::sqrt(total_sum_sq / std::max<double>(1.0, frames_denom * static_cast<double>(ch)));
     m.rms_dbfs = 20.0 * std::log10(std::max(total_rms_lin, 1e-8));
     const double max_sample_peak_db = 20.0 * std::log10(std::max(max_sample_peak_lin, 1e-8));
+    m.sample_peak_dbfs = max_sample_peak_db;
     m.crest_db = std::max(0.0, max_sample_peak_db - m.rms_dbfs);
 
     // Integrated LUFS (400 ms overlapping blocks = 4 x 100 ms sub-blocks)
@@ -1215,6 +1228,8 @@ std::optional<SelectionMetrics> compute_selection_metrics(
 
     const bool is_stereo = raw_ch >= 2u;
     const uint32_t eff_ch = is_stereo ? 2u : 1u;
+    const bool is_float_pcm = decoder.meta().is_float_pcm;
+    const float clip_thresh = is_float_pcm ? 1.00001f : 0.9999f;
     const int64_t total_samples = decoder.total_samples();
     if (total_samples <= 0) return std::nullopt;
 
@@ -1695,7 +1710,7 @@ std::optional<SelectionMetrics> compute_selection_metrics(
                     const float al = std::abs(l);
                     if (al > r.sample_peak) r.sample_peak = al;
                     if (al > r.ch_sample_peak[0]) r.ch_sample_peak[0] = al;
-                    if (al >= 0.9999f) {
+                    if (al >= clip_thresh) {
                         ++r.clipped_samples;
                         ++r.ch_clipped[0];
                     }
@@ -1716,7 +1731,7 @@ std::optional<SelectionMetrics> compute_selection_metrics(
                     const float ar = std::abs(rr);
                     if (ar > r.sample_peak) r.sample_peak = ar;
                     if (ar > r.ch_sample_peak[1]) r.ch_sample_peak[1] = ar;
-                    if (ar >= 0.9999f) {
+                    if (ar >= clip_thresh) {
                         ++r.clipped_samples;
                         ++r.ch_clipped[1];
                     }
@@ -1984,6 +1999,7 @@ std::optional<SelectionMetrics> compute_selection_metrics(
     const double rms_lin = std::sqrt(sum_sq / static_cast<double>(frames_done * eff_ch));
     out.rms_dbfs = 20.0 * std::log10(std::max(rms_lin, 1e-8));
     out.crest_db = std::max(0.0, out.sample_peak_dbfs - out.rms_dbfs);
+    out.is_float_pcm = is_float_pcm;
     out.clipped_samples = clipped_samples;
 
     out.channel_metrics.resize(eff_ch);

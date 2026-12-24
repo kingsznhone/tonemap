@@ -1402,6 +1402,7 @@
         .getComputeInfo()
         .then((info) => {
           computeBackend = info;
+          renderer?.setComputeBackend(info.kind);
         })
         .catch(() => {});
     }
@@ -1771,6 +1772,12 @@
         onVolumeChange={(pct) => {
           volumePct = pct;
           if (client.isNativeHost) void client.setVolume(pct / 100);
+        }}
+        onTrimVolume={(pct) => {
+          volumePct = pct;
+          if (client.isNativeHost) void client.setVolume(pct / 100);
+          const db = pct > 0 ? (20 * Math.log10(pct / 100)).toFixed(1) : "-∞";
+          liveMessage = i18n.t("status.floatTrimApplied", { pct, db });
         }}
         onToggleVolumeUnit={() => {
           volumeUnit = volumeUnit === "pct" ? "db" : "pct";

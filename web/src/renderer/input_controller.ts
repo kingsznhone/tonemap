@@ -145,8 +145,11 @@ export class InputController {
   private resizeHandle: SelectionHit = "none";
   private dragStartX = 0;
   private dragStartY = 0;
+  private dragRectLeft = 0;
+  private dragRectTop = 0;
   private dragCurX = 0;
   private dragCurY = 0;
+  private lastCursor = "";
   private origTStart = 0;
   private origTEnd = 0;
   private origFMin = 0;
@@ -352,35 +355,42 @@ export class InputController {
     return { t0, t1, f0, f1, hasFreqBand: true };
   }
 
+  private setCursor(next: string): void {
+    if (this.lastCursor !== next) {
+      this.lastCursor = next;
+      this.overlay.style.cursor = next;
+    }
+  }
+
   private updateCursor(mx: number, my: number, plot: PlotRect, altOrCtrl: boolean): void {
     if (this.dragMode === "pan_freq") {
-      this.overlay.style.cursor = "ns-resize";
+      this.setCursor("ns-resize");
       return;
     }
     if (this.dragMode === "pan_time") {
-      this.overlay.style.cursor = "ew-resize";
+      this.setCursor("ew-resize");
       return;
     }
     if (this.dragMode === "move_selection") {
-      this.overlay.style.cursor = "grabbing";
+      this.setCursor("grabbing");
       return;
     }
     if (this.dragMode === "resize_selection") {
-      this.overlay.style.cursor = InputController.cursorForHit(this.resizeHandle);
+      this.setCursor(InputController.cursorForHit(this.resizeHandle));
       return;
     }
     if (!this.host.hasDocument()) {
-      this.overlay.style.cursor = "crosshair";
+      this.setCursor("crosshair");
       return;
     }
     const onFreqAxis = mx < 0 && mx >= -plot.x && my >= 0 && my <= plot.h;
     const onTimeAxis = my > plot.h && mx >= 0 && mx <= plot.w;
     if (onFreqAxis) {
-      this.overlay.style.cursor = "ns-resize";
+      this.setCursor("ns-resize");
       return;
     }
     if (onTimeAxis) {
-      this.overlay.style.cursor = "ew-resize";
+      this.setCursor("ew-resize");
       return;
     }
     if (altOrCtrl && mx >= 0 && mx <= plot.w && my >= 0 && my <= plot.h) {
@@ -388,12 +398,12 @@ export class InputController {
       if (sel) {
         const hit = this.hitTestSelection(sel, mx, my, plot);
         if (hit !== "none") {
-          this.overlay.style.cursor = InputController.cursorForHit(hit);
+          this.setCursor(InputController.cursorForHit(hit));
           return;
         }
       }
     }
-    this.overlay.style.cursor = "crosshair";
+    this.setCursor("crosshair");
   }
 
   private bind(): void {
@@ -450,6 +460,8 @@ export class InputController {
     el.addEventListener("pointerdown", (ev: PointerEvent) => {
       if (!this.host.hasDocument() || ev.button !== 0) return;
       const rect = el.getBoundingClientRect();
+      this.dragRectLeft = rect.left;
+      this.dragRectTop = rect.top;
       const plot = this.host.getPlotRect();
       const mx = ev.clientX - rect.left - plot.x;
       const my = ev.clientY - rect.top - plot.y;
@@ -514,10 +526,11 @@ export class InputController {
     });
 
     el.addEventListener("pointermove", (ev: PointerEvent) => {
-      const rect = el.getBoundingClientRect();
       const plot = this.host.getPlotRect();
-      const mx = ev.clientX - rect.left - plot.x;
-      const my = ev.clientY - rect.top - plot.y;
+      // Avoid calling getBoundingClientRect() on high-rate pointermove (500-1000 Hz)
+      // to prevent forced synchronous layout thrashing against DOM updates.
+      const mx = this.dragMode !== "none" ? ev.clientX - this.dragRectLeft - plot.x : ev.offsetX - plot.x;
+      const my = this.dragMode !== "none" ? ev.clientY - this.dragRectTop - plot.y : ev.offsetY - plot.y;
 
       if (this.dragMode !== "none" && this.host.hasDocument()) {
         const dx = mx - this.dragStartX;

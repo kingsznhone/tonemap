@@ -3,12 +3,26 @@ import test from "node:test";
 import { OverviewStripLayer } from "../src/renderer/waveform_strip.ts";
 
 function setup() {
-  const context = () => new Proxy({}, { get: (target, key) => target[key] ?? (() => {}) });
+  let drawImageCalls = 0;
+  const makeContext = (trackBlit) =>
+    new Proxy(
+      {},
+      {
+        get: (target, key) => {
+          if (trackBlit && key === "drawImage") {
+            return () => {
+              drawImageCalls++;
+            };
+          }
+          return target[key] ?? (() => {});
+        },
+      },
+    );
   const canvas = {
     width: 0,
     height: 0,
-    getContext: () => context(),
-    ownerDocument: { createElement: () => ({ width: 0, height: 0, getContext: () => context() }) },
+    getContext: () => makeContext(true),
+    ownerDocument: { createElement: () => ({ width: 0, height: 0, getContext: () => makeContext(false) }) },
     getBoundingClientRect: () => ({ left: 0 }),
   };
   const layer = new OverviewStripLayer(canvas);
@@ -28,15 +42,18 @@ function setup() {
     rebuilds++;
     rebuild(...args);
   };
-  const render = (time = 10, mode = "all", loop = null, data = metrics) =>
-    layer.render(plot, 1, viewport, data, spec, mode, true, time, loop, true, time + 2, time);
-  return { layer, plot, viewport, render, metrics, count: () => rebuilds };
+  const render = (time = 10, mode = "all", loop = null, data = metrics, hovering = true) =>
+    layer.render(plot, 1, viewport, data, spec, mode, true, time, loop, hovering, time + 2, time);
+  return { layer, plot, viewport, render, metrics, count: () => rebuilds, blits: () => drawImageCalls };
 }
 
-test("overview playback and hover reuse waveform, loudness and clip geometry", () => {
-  const { render, count } = setup();
-  for (let i = 0; i < 240; i++) render(i / 240);
+test("overview playback and hover reuse waveform, loudness and clip geometry and skip sub-pixel blits", () => {
+  const { render, count, blits, metrics } = setup();
+  // 240 frames over 1s of a 300s track with steady ST-LUFS -> <= 10 half-pixel playhead blits (96% skipped)
+  const steady = { ...metrics, shortTermLufs: [-14, -14, -14] };
+  for (let i = 0; i < 240; i++) render(i / 240, "all", null, steady, false);
   assert.equal(count(), 1);
+  assert.ok(blits() <= 12, `expected sub-pixel Overview redraw skipping, got ${blits()} blits`);
 });
 
 test("overview background updates for modes, loops, zoom, metrics, minimap and resize", () => {

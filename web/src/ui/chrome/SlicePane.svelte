@@ -43,6 +43,8 @@
   let hovering = false;
   let lastHoverClientY = 0;
   let dragStartY = 0;
+  let dragRectLeft = 0;
+  let dragRectTop = 0;
   let dragMoved = false;
 
   const isBandpassDrag = (m: typeof dragMode) =>
@@ -105,6 +107,9 @@
 
   function handlePointerDown(ev: PointerEvent): void {
     if (ev.button !== 0 || !canvasEl) return;
+    const rect = canvasEl.getBoundingClientRect();
+    dragRectLeft = rect.left;
+    dragRectTop = rect.top;
     dragStartY = ev.clientY;
     dragMoved = false;
     const modHeld = ev.altKey || ev.ctrlKey || ev.metaKey;
@@ -138,9 +143,8 @@
       }
       return;
     }
-    const rect = canvasEl.getBoundingClientRect();
-    onPointerMove?.(ev.clientX - rect.left, ev.clientY - rect.top);
     if (isBandpassDrag(dragMode)) {
+      onPointerMove?.(ev.clientX - dragRectLeft, ev.clientY - dragRectTop);
       const dy = ev.clientY - dragStartY;
       const threshold = dragMode === "bandpass_create" ? 4 : 2;
       if (Math.abs(dy) >= threshold) dragMoved = true;
@@ -149,6 +153,7 @@
       }
       return;
     }
+    onPointerMove?.(ev.offsetX, ev.offsetY);
     refreshHoverHit(ev.altKey || ev.ctrlKey || ev.metaKey);
   }
 

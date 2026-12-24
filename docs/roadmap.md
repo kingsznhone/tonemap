@@ -42,22 +42,17 @@
 ### 7. 出版级频谱图导出（GUI & CLI）
 - 在现有纯净像素 PNG 导出基础上，新增可选的**带坐标轴刻度、色标条（dB Colorbar）、曲目母带参数角标与批注**的报告级图像导出，以及 2D 频谱断面 CSV 数据导出。
 
-### 8. 32-bit / 64-bit 浮点音频（f32 / f64）专项防护与校准
-- **异常浮点插值修复**：在浮点解码出口增加快速有限值检测，仅对触发 `!std::isfinite` 的坏点做邻近有效采样线性插值修复（单点退化为左右均值，连续长坏段或块尾平滑衰减归零避免爆音与假直流），阻断 `NaN` / `±Inf` 污染 K-weighting IIR 状态链，同时累加 `nonfinite_samples` 计数供质检告警。
-- **超 0 dBFS 语义与一键安全衰减**：区分整数硬削顶与浮点未削顶超 0 dBFS（Over-0dBFS），播放默认保持 `0.0 dB` 单位增益直通，检测到浮点峰值超 `0 dBFS` 时提供一键线性等比例衰减至 `0 dB` 试听（直接联动音量滑块，双击可随时恢复直通），并统一 `f64` 位深展示与放宽浮点探针上限。
-- **实验室合成回归补齐**：在 `scripts/lab_calibration.py` 中新增纯程序合成的 `pcm_f32le` / `pcm_f64le` 专项测试集（含 `+3 dBFS` 未削顶正弦、`NaN/±Inf` 投毒免疫、真 32f/64f vs 16-in-32f 填充鉴伪）。
-
-### 9. 窄带带通监听增益补偿（带安全软限幅）
+### 8. 窄带带通监听增益补偿（带安全软限幅）
 - 针对极窄频段独听能量衰减明显的问题，在播放控制中提供**默认关闭、可选开启**的静态粉红噪声带宽补偿（按倍频程数温和提升，上限 `+12 dB`，绝不做动态 AGC 抽吸），并在音频回调出口强制加 `-0.5 dBFS` 安全软限幅护耳，且不影响频谱图与体检数值。
 
 ---
 
 ## 三、跨平台桌面端
 
-### 10. macOS 原生桌面宿主
+### 9. macOS 原生桌面宿主
 - 新增 `host/macos/`（`WKWebView` + 自定义 `WKURLSchemeHandler` + CoreAudio），复用 `core/` 与 `web/`，结合 MoltenVK 或原生 Metal Compute 实现硬件加速，提供 Universal `.app` / `.dmg` 安装包。
 
-### 11. Linux 原生桌面宿主
+### 10. Linux 原生桌面宿主
 - 新增 `host/linux/`（`WebKitGTK` + 自定义 URI Scheme + ALSA/PulseAudio/PipeWire），原生对接 Vulkan Compute 驱动，提供 `AppImage` / `.deb` / Flatpak 发行包（Linux x64 独立 CLI 已先行发布）。
 
 ---

@@ -48,7 +48,7 @@ function hzToMel(hz: number): number {
   return 2595.0 * Math.log10(1.0 + Math.max(0, hz) / 700.0);
 }
 
-const MAX_GPU_CACHE_BYTES = 512 * 1024 * 1024; // 512 MB combined GPU + CPU tile LRU budget
+const DEFAULT_MAX_GPU_CACHE_BYTES = 512 * 1024 * 1024; // 512 MB default (tightened on hardware Vulkan GPUs)
 // Bound concurrent native tile fetches so rapid panning drops stale tiles in JS before
 // saturating the C++ WorkerPool with off-screen work.
 const MAX_CONCURRENT_FETCHES = 6;
@@ -82,6 +82,7 @@ export class TileManager {
   private readonly pending = new Map<string, PendingTile>();
   private readonly playheadKeys = new Set<string>();
   private readonly visibleKeys = new Set<string>();
+  private maxCacheBytes = DEFAULT_MAX_GPU_CACHE_BYTES;
   private cacheBytes = 0;
   private vramCacheBytes = 0;
   private staleBytes = 0;
@@ -829,8 +830,15 @@ export class TileManager {
     this.evictLruIfNeeded();
   }
 
+  setBudgetBytes(maxBytes: number): void {
+    const clamped = Math.max(64 * 1024 * 1024, Math.round(maxBytes));
+    if (clamped === this.maxCacheBytes) return;
+    this.maxCacheBytes = clamped;
+    this.evictLruIfNeeded();
+  }
+
   private evictLruIfNeeded(): void {
-    while (this.cacheBytes > MAX_GPU_CACHE_BYTES && this.cache.size > 4) {
+    while (this.cacheBytes > this.maxCacheBytes && this.cache.size > 4) {
       let oldestKey: string | null = null;
       let oldestFrame = Infinity;
       // Pass 1: evict unprotected off-screen non-LOD-0 tiles first.
