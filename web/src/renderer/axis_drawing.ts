@@ -32,9 +32,29 @@ const MEL_FREQ_CANDIDATES = [
 ] as const;
 
 const NICE_TIME_STEPS = [
-  0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1200,
-  1800, 3600, 7200, 10800, 14400, 21600, 43200, 86400,
+  0.00001, 0.00002, 0.00005, 0.0001, 0.0002, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1,
+  2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1200, 1800, 3600, 7200, 10800, 14400, 21600, 43200, 86400,
 ] as const;
+
+function formatAxisTimeLabel(sec: number, step: number): string {
+  if (step >= 0.001) {
+    return formatTimeSec(sec, step < 1);
+  }
+  const decimals = step < 0.0001 ? 5 : 4;
+  const s = Math.max(0, Number.isFinite(sec) ? sec : 0);
+  const scale = Math.pow(10, decimals);
+  const totalUnits = Math.round(s * scale);
+  const totalWhole = Math.floor(totalUnits / scale);
+  const frac = totalUnits % scale;
+  const hours = Math.floor(totalWhole / 3600);
+  const mins = Math.floor((totalWhole % 3600) / 60);
+  const whole = totalWhole % 60;
+  const fracStr = String(frac).padStart(decimals, "0");
+  if (hours > 0) {
+    return `${hours}:${String(mins).padStart(2, "0")}:${String(whole).padStart(2, "0")}.${fracStr}`;
+  }
+  return `${String(mins).padStart(2, "0")}:${String(whole).padStart(2, "0")}.${fracStr}`;
+}
 
 export function drawFrequencyAxis(
   ctx: CanvasRenderingContext2D,
@@ -161,9 +181,9 @@ export function drawTimeAxis(
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
 
-  // Adapt minimum tick spacing to actual formatted label width (handles H:MM:SS and MM:SS.mmm cleanly)
-  const roughMs = span < 8;
-  const sampleLabel = formatTimeSec(Math.max(tEnd, span), roughMs);
+  // Adapt minimum tick spacing to actual formatted label width (handles H:MM:SS and sub-ms labels cleanly)
+  const roughStep = span < 0.001 ? 0.00005 : span < 0.008 ? 0.0002 : span < 8 ? 0.01 : 1;
+  const sampleLabel = formatAxisTimeLabel(Math.max(tEnd, span), roughStep);
   const minLabelSpacingPx = Math.max(76, Math.ceil(ctx.measureText(sampleLabel).width) + 26);
   const targetTicks = Math.max(2, Math.floor(plot.w / minLabelSpacingPx));
 
@@ -182,7 +202,6 @@ export function drawTimeAxis(
     step = niceH * mag * 3600;
   }
 
-  const showMs = step < 1;
   const start = Math.ceil(tStart / step) * step;
   let lastLabelRight = -Infinity;
 
@@ -205,7 +224,7 @@ export function drawTimeAxis(
     ctx.lineTo(x, plot.y + plot.h + 5);
     ctx.stroke();
 
-    const label = formatTimeSec(t, showMs);
+    const label = formatAxisTimeLabel(t, step);
     const halfW = ctx.measureText(label).width * 0.5;
     if (x - halfW >= lastLabelRight + 8) {
       ctx.fillStyle = "#94a3b8";

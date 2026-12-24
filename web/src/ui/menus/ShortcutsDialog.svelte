@@ -117,7 +117,14 @@
       { id: "bksp", label: "⌫", width: 1.65 },
     ],
     [
-      { id: "tab", label: "Tab", width: 1.45 },
+      {
+        id: "tab",
+        label: "Tab",
+        sub: "Wave",
+        width: 1.45,
+        category: "view",
+        bindings: [{ combo: "Tab", descKey: "sc.waveView" }],
+      },
       { id: "q", label: "Q" },
       {
         id: "w",

@@ -22,6 +22,7 @@
   import {
     type CrosshairReadout,
     type FollowMode,
+    type MainViewMode,
     type NebulaColorMode,
     type NebulaDecayMode,
     type RendererDiagnostics,
@@ -33,7 +34,11 @@
     type SliceViewMode,
     SpectrogramRenderer,
   } from "./renderer/spectrogram_renderer";
-  import { createDemoDocumentMeta, makeSyntheticDemoTile } from "./renderer/synthetic_demo";
+  import {
+    createDemoDocumentMeta,
+    makeSyntheticDemoTile,
+    makeSyntheticDemoWaveform,
+  } from "./renderer/synthetic_demo";
   import BottomDock from "./ui/chrome/BottomDock.svelte";
   import OverviewDock from "./ui/chrome/OverviewDock.svelte";
   import SlicePane from "./ui/chrome/SlicePane.svelte";
@@ -83,6 +88,7 @@
 
   let pinnedHarmonicHz = $state<number | null>(null);
   let sliceFrozen = $state(false);
+  let mainViewMode = $state<MainViewMode>("spectrogram");
   let clipIdx = $state(-1);
   let inspectorAutoHidden = false;
   let lastWindowWidth = typeof window !== "undefined" ? window.innerWidth : 1440;
@@ -92,6 +98,17 @@
     renderer?.setRtaFetcher(
       isDemoMode ? null : (id, tSec, signal) => frameCache.getRtaFrame(id, tSec, false, signal),
     );
+    renderer?.setWaveformFetcher(
+      isDemoMode
+        ? (_id, t0, t1, cols, ch) => Promise.resolve(makeSyntheticDemoWaveform(t0, t1, cols, ch))
+        : (id, t0, t1, cols, ch, signal) => client.fetchWaveform(id, t0, t1, cols, ch, signal),
+    );
+  }
+
+  function toggleMainViewMode(): void {
+    if (!activeDoc) return;
+    mainViewMode = mainViewMode === "spectrogram" ? "waveform" : "spectrogram";
+    renderer?.setMainViewMode(mainViewMode);
   }
 
   function toggleTransformFamily(): void {
@@ -1161,6 +1178,7 @@
       onSelectChannelMonitor: selectChannelMonitor,
       onToggleStereoPan: toggleStereoPan,
       onToggleSliceViewMode: toggleSliceViewMode,
+      onToggleMainViewMode: toggleMainViewMode,
       onToggleWaveStrip: () => {
         prefs.showOverview = !prefs.showOverview;
       },
@@ -1346,16 +1364,22 @@
             isNativeHost={client.isNativeHost}
             isDraggingFile={dragDepth > 0}
             isTransitioning={Boolean(diag.isTransitioning)}
+            isWaveformMode={mainViewMode === "waveform"}
             {soloBox}
             onOpenDialog={triggerOpenDialog}
             onLoadDemo={loadDemoSignal}
             onExitSolo={clearLoopAndSolo}
+            onExitWaveform={() => {
+              mainViewMode = "spectrogram";
+              renderer?.setMainViewMode("spectrogram");
+            }}
           />
 
           <ContextMenu
             bind:this={contextMenu}
             hasSolo={Boolean(soloBox)}
             hasPinnedHarmonic={pinnedHarmonicHz !== null}
+            isWaveformMode={mainViewMode !== "spectrogram"}
             onPlayFrom={(tSec) => playOrSeek(tSec)}
             onCopyTimestamp={handleCopyTimestamp}
             onCopyReadout={handleCopyReadout}
@@ -1365,6 +1389,7 @@
             onExitSolo={clearLoopAndSolo}
             onExportPng={handleExportPng}
             onCopyImage={handleCopyImage}
+            onToggleMainViewMode={toggleMainViewMode}
             onFitView={() => renderer?.resetZoom()}
           />
         </div>

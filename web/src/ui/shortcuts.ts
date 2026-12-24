@@ -18,6 +18,7 @@ interface ShortcutHandlers {
   onSelectChannelMonitor?: (mode: ChannelMonitorTarget) => void;
   onToggleStereoPan?: () => void;
   onToggleSliceViewMode?: () => void;
+  onToggleMainViewMode?: () => void;
   onToggleWaveStrip?: () => void;
   onToggleSlice?: () => void;
   onToggleInspector?: () => void;
@@ -60,9 +61,12 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
     const ctrl = ev.ctrlKey || ev.metaKey;
     const altOnly = ev.altKey && !ctrl;
 
-    // Prevent Tab / Shift+Tab from cycling browser focus across main-window controls
+    // Prevent Tab / Shift+Tab from cycling browser focus; bare Tab toggles Spectrogram <-> Waveform
     if (ev.key === "Tab" && noMod) {
       ev.preventDefault();
+      if (!ev.shiftKey) {
+        h.onToggleMainViewMode?.();
+      }
       return;
     }
 

@@ -6,6 +6,7 @@
   interface Props {
     hasSolo: boolean;
     hasPinnedHarmonic: boolean;
+    isWaveformMode?: boolean;
     onPlayFrom: (timeSec: number) => void;
     onCopyTimestamp: (timeSec: number) => void;
     onCopyReadout: (readout: CrosshairReadout) => void;
@@ -15,12 +16,14 @@
     onExitSolo: () => void;
     onExportPng: () => void;
     onCopyImage: () => void;
+    onToggleMainViewMode?: () => void;
     onFitView: () => void;
   }
 
   let {
     hasSolo,
     hasPinnedHarmonic,
+    isWaveformMode = false,
     onPlayFrom,
     onCopyTimestamp,
     onCopyReadout,
@@ -30,6 +33,7 @@
     onExitSolo,
     onExportPng,
     onCopyImage,
+    onToggleMainViewMode,
     onFitView,
   }: Props = $props();
 
@@ -240,6 +244,20 @@
     </button>
 
     <div role="separator" class="my-1 mx-1.5 border-t border-slate-400/15"></div>
+
+    {#if onToggleMainViewMode}
+      <button
+        type="button"
+        role="menuitem"
+        class={itemCls}
+        onclick={() => {
+          close();
+          onToggleMainViewMode();
+        }}
+      >
+        {i18n.t(isWaveformMode ? "ctx.showSpectrogram" : "ctx.showWaveform")}
+      </button>
+    {/if}
 
     <button
       type="button"

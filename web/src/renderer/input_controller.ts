@@ -7,6 +7,7 @@ export type ViewportChangeKind = "pan_both" | "pan_time" | "freq_only";
 
 interface InputHost {
   hasDocument(): boolean;
+  isWaveformMode?(): boolean;
   getPlotRect(): PlotRect;
   getViewport(): Viewport;
   getActiveSelection(): SelectionBox | null;
@@ -250,10 +251,12 @@ export class InputController {
 
   private hitTestSelection(sel: SelectionBox, mx: number, my: number, plot: PlotRect): SelectionHit {
     const vp = this.host.getViewport();
+    const isWave = Boolean(this.host.isWaveformMode?.());
+    const hasFreq = sel.hasFreqBand && !isWave;
     const x0 = vp.timeToPlotX(sel.t0, plot.w);
     const x1 = vp.timeToPlotX(sel.t1, plot.w);
-    const y0 = sel.hasFreqBand ? vp.freqToPlotY(sel.f1, plot.h) : 0;
-    const y1 = sel.hasFreqBand ? vp.freqToPlotY(sel.f0, plot.h) : plot.h;
+    const y0 = hasFreq ? vp.freqToPlotY(sel.f1, plot.h) : 0;
+    const y1 = hasFreq ? vp.freqToPlotY(sel.f0, plot.h) : plot.h;
     const pad = 8;
 
     if (mx < x0 - pad || mx > x1 + pad || my < y0 - pad || my > y1 + pad) {
@@ -261,8 +264,8 @@ export class InputController {
     }
     const nearW = Math.abs(mx - x0) <= pad;
     const nearE = Math.abs(mx - x1) <= pad;
-    const nearN = sel.hasFreqBand && Math.abs(my - y0) <= pad;
-    const nearS = sel.hasFreqBand && Math.abs(my - y1) <= pad;
+    const nearN = hasFreq && Math.abs(my - y0) <= pad;
+    const nearS = hasFreq && Math.abs(my - y1) <= pad;
 
     if (nearN && nearW) return "nw";
     if (nearN && nearE) return "ne";
@@ -337,8 +340,8 @@ export class InputController {
     const t0 = Math.max(0, Math.min(Math.max(0, vp.durationSec - tSpan), orig.t0 + dt));
     const t1 = t0 + tSpan;
 
-    if (!orig.hasFreqBand) {
-      return { t0, t1, f0: orig.f0, f1: orig.f1, hasFreqBand: false };
+    if (!orig.hasFreqBand || this.host.isWaveformMode?.()) {
+      return { t0, t1, f0: orig.f0, f1: orig.f1, hasFreqBand: orig.hasFreqBand };
     }
 
     // Preserve exact frequency span in Hz even when dragging on Log or Mel scales
@@ -474,8 +477,9 @@ export class InputController {
         this.moveCurSel = null;
         this.dragMoved = false;
 
+        const isWave = Boolean(this.host.isWaveformMode?.());
         if (onFreqAxis) {
-          this.dragMode = "pan_freq";
+          this.dragMode = isWave ? "none" : "pan_freq";
         } else if (onTimeAxis) {
           this.dragMode = "pan_time";
         } else if (ev.shiftKey) {
@@ -492,7 +496,7 @@ export class InputController {
             this.moveCurSel = { ...sel };
             this.moveStartTime = clickT;
             this.moveStartFreq = clickHz;
-          } else if (ev.altKey) {
+          } else if (ev.altKey && !isWave) {
             this.dragMode = "loop_band";
           } else {
             this.dragMode = "time_select";
@@ -528,6 +532,7 @@ export class InputController {
 
           if (this.dragMoved) {
             if (this.dragMode === "pan") {
+              const isWave = Boolean(this.host.isWaveformMode?.());
               this.host
                 .getViewport()
                 .panFromOrigin(
@@ -536,11 +541,11 @@ export class InputController {
                   this.origFMin,
                   this.origFMax,
                   dx,
-                  dy,
+                  isWave ? 0 : dy,
                   plot.w,
                   plot.h,
                 );
-              this.host.onViewportChanged("pan_both");
+              this.host.onViewportChanged(isWave ? "pan_time" : "pan_both");
             } else if (this.dragMode === "pan_time") {
               this.host
                 .getViewport()
@@ -661,11 +666,12 @@ export class InputController {
         }
 
         if (moved && (mode === "box_zoom" || mode === "loop_band")) {
+          const isWave = Boolean(this.host.isWaveformMode?.());
           const x0 = Math.min(this.dragStartX, this.dragCurX);
           const x1 = Math.max(this.dragStartX, this.dragCurX);
           const y0 = Math.min(this.dragStartY, this.dragCurY);
           const y1 = Math.max(this.dragStartY, this.dragCurY);
-          if (x1 - x0 > 6 && y1 - y0 > 6) {
+          if (x1 - x0 > 6 && (isWave || y1 - y0 > 6)) {
             const t0 = vp.plotXToTime(x0, plot.w);
             const t1 = vp.plotXToTime(x1, plot.w);
             const fHi = vp.screenYToFreq(y0, plot.h);
@@ -734,7 +740,9 @@ export class InputController {
             inSelection = inX && inY;
           }
 
-          const mod: PlotDoubleClickMod = ev.altKey ? "alt" : ev.ctrlKey || ev.metaKey ? "ctrl" : "none";
+          const isWave = Boolean(this.host.isWaveformMode?.());
+          const mod: PlotDoubleClickMod =
+            ev.altKey && !isWave ? "alt" : ev.ctrlKey || ev.metaKey ? "ctrl" : "none";
           const action = resolvePlotDoubleClick(mod, sel, inSelection, vp);
           if (action.kind === "zoom_to_selection") {
             this.host.onZoomToSelection();

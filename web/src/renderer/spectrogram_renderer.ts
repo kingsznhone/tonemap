@@ -8,6 +8,7 @@ import {
   type PlaybackClockAnchor,
   type SelectionMetrics,
   type StereoRtaFrame,
+  type WaveformFrame,
   formatPitchNote,
   snapFreqToSemitone,
 } from "../bridge/protocol";
@@ -43,7 +44,24 @@ import { type TileFetcher, TileManager } from "./tile_manager";
 import { MARGIN_LEFT, MARGIN_TOP, Viewport } from "./viewport";
 import { ViewportAnimator } from "./viewport_animator";
 import { type OverviewMode, OverviewStripLayer } from "./waveform_strip";
+import {
+  WAVE_AMP_DEFAULT,
+  WAVE_AMP_MAX,
+  WAVE_AMP_MIN,
+  WaveformViewLayer,
+  computeDefaultWaveAmpMax,
+} from "./waveform_view_layer";
 import { WebGLLayer } from "./webgl_layer";
+
+export type MainViewMode = "spectrogram" | "waveform";
+export type WaveformFetcher = (
+  docId: string,
+  startSec: number,
+  endSec: number,
+  maxColumns: number,
+  channelMode: ChannelMode,
+  signal: AbortSignal,
+) => Promise<WaveformFrame | null>;
 
 export { SLICE_TILT_OPTIONS };
 export type {
@@ -98,6 +116,11 @@ export interface CrosshairReadout {
   db: number | null;
   pitch: string;
   pan?: number | null;
+  /** Populated when main stage is in Waveform mode (`Tab`). */
+  waveAmp?: number | null;
+  waveLane?: string;
+  waveIsRaw?: boolean;
+  waveClipped?: boolean;
 }
 
 export interface RendererDiagnostics {
@@ -216,6 +239,25 @@ export class SpectrogramRenderer {
   private readonly vpAnim = new ViewportAnimator();
   private lastAnimNow = performance.now();
   private smoothAnimations = true;
+
+  // High-precision Tab Waveform view state
+  private mainViewMode: MainViewMode = "spectrogram";
+  private readonly waveLayer = new WaveformViewLayer();
+  private waveFetcher: WaveformFetcher | null = null;
+  private waveFrame: WaveformFrame | null = null;
+  private waveFrameDocId = "";
+  private waveFrameChannelMode: ChannelMode = "mono_mix";
+  private waveOverviewFrame: WaveformFrame | null = null;
+  private waveOverviewKey = "";
+  private waveOverviewAbort: AbortController | null = null;
+  private waveAmpMax = WAVE_AMP_DEFAULT;
+  private waveAmpTarget = WAVE_AMP_DEFAULT;
+  private waveAmpAnimActive = false;
+  private waveAmpUserAdjusted = false;
+  private waveAbort: AbortController | null = null;
+  private waveInflight = false;
+  private wavePendingRefetch = false;
+  private waveLastFetchKey = "";
 
   // Pre-allocated hot-path objects (Zero-GC)
   private readonly crosshair: CrosshairReadout = {
@@ -338,6 +380,7 @@ export class SpectrogramRenderer {
 
     this.input = new InputController(overlayCanvas, {
       hasDocument: () => this.doc !== null,
+      isWaveformMode: () => this.isWaveformView(),
       getPlotRect: () => this.getPlotRect(),
       getViewport: () => this.viewport,
       getActiveSelection: () => this.activeSelection,
@@ -422,6 +465,7 @@ export class SpectrogramRenderer {
 
   destroy(): void {
     this.destroyed = true;
+    this.cancelWaveformFetch();
     this.rtaFeed.destroy();
     this.sliceInteraction.reset();
     this.vpAnim.cancelAll();
@@ -570,7 +614,7 @@ export class SpectrogramRenderer {
       if (factor < 1) {
         // Zooming in while pointing outside current amber box: smoothly focus onto pointed region
         const baseSpan = this.vpAnim.getTargetTimeSpan(vp);
-        const newSpan = Math.min(vp.durationSec, Math.max(0.02, baseSpan * factor));
+        const newSpan = Math.min(vp.durationSec, Math.max(vp.minTimeSpanSec, baseSpan * factor));
         const nextStart = Math.max(0, Math.min(vp.durationSec - newSpan, hoverT - newSpan * 0.5));
         const nextEnd = nextStart + newSpan;
         const ph = this.clock.playheadSec;
@@ -652,6 +696,291 @@ export class SpectrogramRenderer {
     this.dirty = true;
   }
 
+  private isWaveformView(): boolean {
+    return this.mainViewMode !== "spectrogram";
+  }
+
+  setWaveformFetcher(fetcher: WaveformFetcher | null): void {
+    this.waveFetcher = fetcher;
+    this.waveLastFetchKey = "";
+    if (this.isWaveformView() && this.doc) {
+      this.scheduleWaveformFetch(true);
+    }
+  }
+
+  getMainViewMode(): MainViewMode {
+    return this.mainViewMode;
+  }
+
+  getWaveAmpMax(): number {
+    return this.waveAmpMax;
+  }
+
+  private computeMinTimeSpanSec(): number {
+    if (!this.isWaveformView()) return 0.02;
+    const sr = Math.max(1000, this.doc?.sampleRate ?? 48000);
+    // Zoom down to ~32 visible PCM samples regardless of sample rate (48 kHz -> 0.67 ms,
+    // 192 kHz -> 0.17 ms, 384 kHz -> 0.083 ms) so high-sample-rate audio always reaches
+    // individual sample dots & 4x Lanczos inter-sample curves cleanly.
+    return Math.max(2e-5, 32 / sr);
+  }
+
+  setMainViewMode(mode: MainViewMode): void {
+    if (this.mainViewMode === mode) return;
+    const wasWave = this.isWaveformView();
+    const isWave = mode !== "spectrogram";
+    this.mainViewMode = mode;
+    this.input.cancelActiveDrag();
+    this.viewport.minTimeSpanSec = this.computeMinTimeSpanSec();
+    this.viewport.clamp();
+
+    if (isWave) {
+      if (!wasWave && !this.waveAmpUserAdjusted) {
+        const defAmp = this.computeDefaultWaveAmp();
+        this.waveAmpMax = defAmp;
+        this.waveAmpTarget = defAmp;
+        this.waveAmpAnimActive = false;
+      }
+      if (!wasWave || !this.waveFrame) {
+        this.scheduleWaveformFetch(true);
+      }
+    } else {
+      this.cancelWaveformFetch();
+      this.waveAmpAnimActive = false;
+    }
+
+    this.crosshairDirty = true;
+    this.invalidateViewport();
+  }
+
+  private computeDefaultWaveAmp(): number {
+    const isFloat = Boolean(this.metrics?.isFloatPcm ?? this.doc?.isFloatPcm);
+    const peakDb = this.metrics?.samplePeakDbfs ?? this.metrics?.truePeakDbfs ?? null;
+    return computeDefaultWaveAmpMax(isFloat, peakDb);
+  }
+
+  private cancelWaveformFetch(): void {
+    this.waveAbort?.abort();
+    this.waveAbort = null;
+    this.waveOverviewAbort?.abort();
+    this.waveOverviewAbort = null;
+    this.waveInflight = false;
+    this.wavePendingRefetch = false;
+  }
+
+  private ensureWaveformOverview(): void {
+    if (this.destroyed || !this.doc || !this.waveFetcher) return;
+    const docId = this.doc.docId;
+    const ch = this.params.channelMode;
+    const ovKey = `${docId}|${ch}`;
+    if (this.waveOverviewKey === ovKey && this.waveOverviewFrame) return;
+    this.waveOverviewKey = ovKey;
+    this.waveOverviewAbort?.abort();
+    const ac = new AbortController();
+    this.waveOverviewAbort = ac;
+    const dur = this.viewport.durationSec;
+    void this.waveFetcher(docId, 0, dur, 8192, ch, ac.signal)
+      .then((frame) => {
+        if (ac.signal.aborted || this.destroyed || this.doc?.docId !== docId) return;
+        if (frame) {
+          this.waveOverviewFrame = frame;
+          if (!this.waveFrame || this.waveFrameDocId !== docId) {
+            this.waveFrame = frame;
+            this.waveFrameDocId = docId;
+            this.waveFrameChannelMode = ch;
+          }
+          this.dirty = true;
+        }
+      })
+      .catch(() => {});
+  }
+
+  private computeWaveFetchWindow(): {
+    t0: number;
+    t1: number;
+    cols: number;
+    visSamples: number;
+    span: number;
+    plotPxW: number;
+    dur: number;
+  } {
+    const dur = this.viewport.durationSec;
+    const span = Math.max(1e-6, this.viewport.tEnd - this.viewport.tStart);
+    const sr = Math.max(1, this.doc?.sampleRate ?? 48000);
+    const visSamples = span * sr;
+    const plot = this.getPlotRect();
+    const effDpr = Math.min(this.dpr, 2);
+    const plotPxW = Math.max(1, plot.w * effDpr);
+    const targetVisCols = plotPxW * 2;
+    const playing = this.clock.isPlaying;
+
+    let leftPad: number;
+    let rightPad: number;
+    if (visSamples <= 24000) {
+      // Raw PCM mode (C++ serves up to 32768 consecutive samples in < 1 ms).
+      // Use generous forward lookahead while playing so deep-zoom playhead follow NEVER runs off
+      // the right edge of waveFrame into the coarse full-song overviewFrame.
+      const availPadSec = Math.max(0, (30000 - visSamples) / sr);
+      const minGuard = 64 / sr;
+      if (playing) {
+        rightPad = Math.min(dur * 0.25, Math.min(availPadSec * 0.85, Math.max(span * 2.5, 0.45)));
+        leftPad = Math.min(dur * 0.25, Math.min(availPadSec * 0.15, Math.max(span * 0.25, minGuard)));
+      } else {
+        const halfPad = Math.min(dur * 0.25, Math.min(availPadSec * 0.5, Math.max(span * 0.5, minGuard)));
+        leftPad = halfPad;
+        rightPad = halfPad;
+      }
+    } else {
+      const maxTotalOverscan = Math.max(0.3, Math.min(1.0, 8192 / targetVisCols - 1));
+      const totalPad = Math.min(dur * 0.5, span * maxTotalOverscan);
+      if (playing) {
+        leftPad = totalPad * 0.25;
+        rightPad = totalPad * 0.75;
+      } else {
+        leftPad = totalPad * 0.5;
+        rightPad = totalPad * 0.5;
+      }
+    }
+
+    const t0 = Math.max(0, this.viewport.tStart - leftPad);
+    const t1 = Math.min(dur, this.viewport.tEnd + rightPad);
+    const reqSpan = Math.max(1e-6, t1 - t0);
+    const cols = Math.max(256, Math.min(8192, Math.round(targetVisCols * (reqSpan / span))));
+    return { t0, t1, cols, visSamples, span, plotPxW, dur };
+  }
+
+  private scheduleWaveformFetch(immediate = false): void {
+    if (this.destroyed || !this.isWaveformView() || !this.doc || !this.waveFetcher) {
+      return;
+    }
+    const docId = this.doc.docId;
+    const { t0: reqT0, t1: reqT1, cols, visSamples, span, plotPxW, dur } = this.computeWaveFetchWindow();
+    const ch = this.params.channelMode;
+
+    // Skip refetch when current frame already covers [tStart, tEnd] (plus forward playback
+    // lookahead margin) at matching zoom & channel. Pre-fetch the next 2x finer mip level once
+    // native bucket width passes 0.85 device px so the finer frame lands invisibly with zero pop.
+    if (!immediate && this.waveFrame && this.waveFrameDocId === docId && this.waveFrameChannelMode === ch) {
+      const f = this.waveFrame;
+      const fSpan = Math.max(1e-9, f.endSec - f.startSec);
+      const coverTol = Math.min(1e-4, span * 0.02);
+      const lookaheadSec = this.clock.isPlaying
+        ? visSamples <= 24000
+          ? Math.min(0.15, Math.max(span * 0.75, 0.08))
+          : Math.min(0.25, span * 0.2)
+        : 0;
+      const needEnd = Math.min(dur, this.viewport.tEnd + lookaheadSec);
+      const covers = f.startSec <= this.viewport.tStart + coverTol && f.endSec >= needEnd - coverTol;
+      const pxPerBucket = (plotPxW * (fSpan / Math.max(1, f.count))) / Math.max(1e-9, span);
+      const wantsRaw = visSamples <= 24000 && f.mode !== "raw";
+      if (covers && !wantsRaw && (f.mode === "raw" || (pxPerBucket >= 0.25 && pxPerBucket <= 0.85))) {
+        if (!this.waveInflight) {
+          this.ensureWaveformOverview();
+        }
+        return;
+      }
+    }
+
+    const key = `${docId}|${ch}|${reqT0.toFixed(7)}|${reqT1.toFixed(7)}|${cols}`;
+    if (!immediate && key === this.waveLastFetchKey) return;
+
+    // Single-flight coalescing: NEVER abort an in-flight fetch for the same doc/channel during
+    // continuous 240 fps zoom animation (aborting every 16 ms starves every response until the
+    // animation finishes!). Instead let the in-flight request land (~2–4 ms via C++ mipmap)
+    // and immediately chain a fresh request for the latest viewport if `wavePendingRefetch` is set.
+    if (this.waveInflight) {
+      if (immediate && (this.waveFrameDocId !== docId || this.waveFrameChannelMode !== ch)) {
+        this.waveAbort?.abort();
+        this.waveAbort = null;
+        this.waveInflight = false;
+        this.wavePendingRefetch = false;
+      } else {
+        this.wavePendingRefetch = true;
+        return;
+      }
+    }
+
+    this.dispatchWaveformFetch(docId, ch);
+  }
+
+  private dispatchWaveformFetch(docId: string, ch: ChannelMode): void {
+    if (this.destroyed || !this.isWaveformView() || !this.doc || this.doc.docId !== docId) {
+      return;
+    }
+    const fetcher = this.waveFetcher;
+    if (!fetcher) return;
+
+    const { t0, t1, cols: liveCols } = this.computeWaveFetchWindow();
+
+    const ac = new AbortController();
+    this.waveAbort = ac;
+    this.waveInflight = true;
+    this.wavePendingRefetch = false;
+    this.waveLastFetchKey = `${docId}|${ch}|${t0.toFixed(7)}|${t1.toFixed(7)}|${liveCols}`;
+
+    void fetcher(docId, t0, t1, liveCols, ch, ac.signal)
+      .then((frame) => {
+        if (ac.signal.aborted || this.destroyed) return;
+        this.waveInflight = false;
+        if (this.doc?.docId !== docId) return;
+        if (frame) {
+          this.waveFrame = frame;
+          this.waveFrameDocId = docId;
+          this.waveFrameChannelMode = ch;
+          if (
+            frame.mode === "envelope" &&
+            frame.startSec <= 1e-4 &&
+            frame.endSec >= this.viewport.durationSec - 1e-4
+          ) {
+            this.waveOverviewFrame = frame;
+            this.waveOverviewKey = `${docId}|${ch}`;
+          }
+          this.crosshairDirty = true;
+          this.dirty = true;
+        }
+        if (this.wavePendingRefetch && this.isWaveformView()) {
+          this.wavePendingRefetch = false;
+          this.scheduleWaveformFetch(false);
+        } else if (this.isWaveformView()) {
+          // Fetch full-song overview backdrop after live slot finishes so host latest_wave_seq
+          // never drops the overview request behind a concurrent live viewport fetch.
+          this.ensureWaveformOverview();
+        }
+      })
+      .catch(() => {
+        if (!ac.signal.aborted) {
+          this.waveInflight = false;
+          if (this.wavePendingRefetch && this.isWaveformView()) {
+            this.wavePendingRefetch = false;
+            this.scheduleWaveformFetch(false);
+          }
+        }
+      });
+  }
+
+  private zoomWaveAmp(factor: number): void {
+    const base = this.waveAmpAnimActive ? this.waveAmpTarget : this.waveAmpMax;
+    const next = Math.max(WAVE_AMP_MIN, Math.min(WAVE_AMP_MAX, base * factor));
+    this.waveAmpUserAdjusted = true;
+    this.animateWaveAmpTo(next);
+  }
+
+  private animateWaveAmpTo(target: number): void {
+    const clamped = Math.max(WAVE_AMP_MIN, Math.min(WAVE_AMP_MAX, target));
+    if (!this.smoothAnimations) {
+      this.waveAmpMax = clamped;
+      this.waveAmpTarget = clamped;
+      this.waveAmpAnimActive = false;
+      this.dirty = true;
+      return;
+    }
+    this.waveAmpTarget = clamped;
+    this.waveAmpAnimActive =
+      Math.abs(Math.log(clamped) - Math.log(Math.max(WAVE_AMP_MIN, this.waveAmpMax))) > 0.002;
+    this.lastAnimNow = performance.now();
+    this.dirty = true;
+  }
+
   clearDocument(): void {
     this.input.cancelActiveDrag();
     this.sliceInteraction.reset();
@@ -661,6 +990,16 @@ export class SpectrogramRenderer {
     this.doc = null;
     this.metrics = null;
     this.selectionMetrics = null;
+    this.cancelWaveformFetch();
+    this.waveFrame = null;
+    this.waveFrameDocId = "";
+    this.waveOverviewFrame = null;
+    this.waveOverviewKey = "";
+    this.waveLastFetchKey = "";
+    this.waveAmpUserAdjusted = false;
+    this.waveAmpMax = WAVE_AMP_DEFAULT;
+    this.waveAmpTarget = WAVE_AMP_DEFAULT;
+    this.waveAmpAnimActive = false;
     this.rtaFeed.reset();
     this.clock.reset();
     this.activeSelection = null;
@@ -692,7 +1031,18 @@ export class SpectrogramRenderer {
     this.doc = meta;
     this.metrics = null;
     this.selectionMetrics = null;
+    this.cancelWaveformFetch();
+    this.waveFrame = null;
+    this.waveFrameDocId = "";
+    this.waveOverviewFrame = null;
+    this.waveOverviewKey = "";
+    this.waveLastFetchKey = "";
+    this.waveAmpUserAdjusted = false;
+    this.waveAmpMax = WAVE_AMP_DEFAULT;
+    this.waveAmpTarget = WAVE_AMP_DEFAULT;
+    this.waveAmpAnimActive = false;
     this.rtaFeed.reset();
+    this.viewport.minTimeSpanSec = this.computeMinTimeSpanSec();
     this.viewport.setBounds(meta.durationSec, meta.sampleRate);
     this.clock.reset();
     this.activeSelection = null;
@@ -706,6 +1056,9 @@ export class SpectrogramRenderer {
     this.slice?.clearSliceHover();
     this.slice?.resetSmoothing();
     this.tileManager.setDocument(meta.docId, meta.initialGenerationId, meta.lodLevels);
+    if (this.isWaveformView()) {
+      this.scheduleWaveformFetch(true);
+    }
     this.invalidateAll();
   }
 
@@ -720,6 +1073,12 @@ export class SpectrogramRenderer {
   setMetrics(metrics: AudioMetrics): void {
     if (!this.doc || this.doc.docId !== metrics.docId) return;
     this.metrics = metrics;
+    if (!this.waveAmpUserAdjusted) {
+      const defAmp = this.computeDefaultWaveAmp();
+      this.waveAmpMax = defAmp;
+      this.waveAmpTarget = defAmp;
+      this.waveAmpAnimActive = false;
+    }
     this.slice?.invalidateBg();
     this.dirty = true;
   }
@@ -822,10 +1181,16 @@ export class SpectrogramRenderer {
 
   private handleSmoothZoomTime(factor: number, anchorSec: number, lockPlayhead: boolean): void {
     if (!this.doc) return;
+    let effectiveAnchor = anchorSec;
+    let effectiveLock = lockPlayhead;
+    let effectiveLockRatio: number | undefined = lockPlayhead ? this.followConfig.lockRatio : undefined;
+    let forceLockRatio = false;
+
     if (!lockPlayhead && this.followConfig.enabled) {
-      const curSpan = Math.max(0.02, this.viewport.tEnd - this.viewport.tStart);
+      const minSpan = this.viewport.minTimeSpanSec;
+      const curSpan = Math.max(minSpan, this.viewport.tEnd - this.viewport.tStart);
       const baseSpan = this.vpAnim.getTargetTimeSpan(this.viewport);
-      const nextSpan = Math.min(this.viewport.durationSec, Math.max(0.02, baseSpan * factor));
+      const nextSpan = Math.min(this.viewport.durationSec, Math.max(minSpan, baseSpan * factor));
       const ratio = (anchorSec - this.viewport.tStart) / Math.max(1e-9, curSpan);
       const nextStart = Math.max(
         0,
@@ -833,24 +1198,38 @@ export class SpectrogramRenderer {
       );
       const nextEnd = nextStart + nextSpan;
       const ph = this.clock.playheadSec;
-      if (ph < nextStart - 1e-4 || ph > nextEnd + 1e-4) {
-        this.yieldFollow();
-      } else {
+      const playheadOutOfView = ph < nextStart - 1e-4 || ph > nextEnd + 1e-4;
+      if (playheadOutOfView) {
+        if (this.followConfig.mode === "page" && this.clock.isPlaying) {
+          // In active Page Follow mode, zooming the time axis should never kill follow:
+          // align the newly zoomed page to the live playhead (8% leading margin) and keep tracking.
+          effectiveAnchor = ph;
+          effectiveLock = true;
+          effectiveLockRatio = 0.08;
+          forceLockRatio = true;
+          this.followWheelHoldUntil = 0;
+          this.followCatchup = false;
+          this.lastFollowNow = performance.now();
+        } else {
+          this.yieldFollow();
+        }
+      } else if (this.followConfig.mode !== "page") {
         this.followWheelHoldUntil = performance.now() + 140;
         this.followCatchup = true;
         this.lastFollowNow = performance.now();
       }
     } else if (lockPlayhead) {
       this.followWheelHoldUntil = 0;
-      this.followCatchup = true;
+      this.followCatchup = false;
       this.lastFollowNow = performance.now();
     }
     this.vpAnim.zoomTime(
       this.viewport,
       factor,
-      anchorSec,
-      lockPlayhead,
-      lockPlayhead ? this.followConfig.lockRatio : undefined,
+      effectiveAnchor,
+      effectiveLock,
+      effectiveLockRatio,
+      forceLockRatio,
     );
     this.lastAnimNow = performance.now();
     this.invalidateTimeViewport();
@@ -858,6 +1237,10 @@ export class SpectrogramRenderer {
 
   private handleSmoothZoomFreq(factor: number, anchorHz: number): void {
     if (!this.doc) return;
+    if (this.isWaveformView()) {
+      this.zoomWaveAmp(factor);
+      return;
+    }
     this.vpAnim.zoomFreq(this.viewport, factor, anchorHz);
     this.lastAnimNow = performance.now();
     this.invalidateViewport();
@@ -875,7 +1258,9 @@ export class SpectrogramRenderer {
       }
     }
     this.vpAnim.animateTimeTo(this.viewport, t0, t1);
-    this.vpAnim.animateFreqTo(this.viewport, fLo, fHi);
+    if (!this.isWaveformView()) {
+      this.vpAnim.animateFreqTo(this.viewport, fLo, fHi);
+    }
     this.lastAnimNow = performance.now();
     this.invalidateViewport();
   }
@@ -945,6 +1330,7 @@ export class SpectrogramRenderer {
   updateParams(patch: Partial<ToneMapParams>): void {
     const prevMap = this.params.colormap;
     const prevScale = this.params.freqScale;
+    const prevChannel = this.params.channelMode;
     this.params = { ...this.params, ...patch };
     if (patch.showHarmonics === false) {
       this.pinnedHarmonicHz = null;
@@ -956,6 +1342,9 @@ export class SpectrogramRenderer {
       this.viewport.setFreqScale(this.params.freqScale);
     }
     if (patch.sliceTilt !== undefined) this.slice?.setTilt(patch.sliceTilt);
+    if (this.params.channelMode !== prevChannel && this.isWaveformView() && this.doc) {
+      this.scheduleWaveformFetch(true);
+    }
     this.invalidateAll();
   }
 
@@ -1024,7 +1413,12 @@ export class SpectrogramRenderer {
     if (!this.doc) return;
     const minF = this.viewport.freqScale === "log" ? 20 : 0;
     this.vpAnim.animateTimeTo(this.viewport, 0, this.viewport.durationSec);
-    this.vpAnim.animateFreqTo(this.viewport, minF, this.viewport.nyquistHz);
+    if (this.isWaveformView()) {
+      this.waveAmpUserAdjusted = false;
+      this.animateWaveAmpTo(this.computeDefaultWaveAmp());
+    } else {
+      this.vpAnim.animateFreqTo(this.viewport, minF, this.viewport.nyquistHz);
+    }
     this.lastAnimNow = performance.now();
     this.invalidateViewport();
   }
@@ -1038,6 +1432,11 @@ export class SpectrogramRenderer {
 
   resetFreqZoom(): void {
     if (!this.doc) return;
+    if (this.isWaveformView()) {
+      this.waveAmpUserAdjusted = false;
+      this.animateWaveAmpTo(this.computeDefaultWaveAmp());
+      return;
+    }
     const minF = this.viewport.freqScale === "log" ? 20 : 0;
     this.vpAnim.animateFreqTo(this.viewport, minF, this.viewport.nyquistHz);
     this.lastAnimNow = performance.now();
@@ -1135,6 +1534,38 @@ export class SpectrogramRenderer {
     this.renderFrame(performance.now());
     this.webgl.flush();
     const plot = this.getPlotRect();
+    if (this.isWaveformView()) {
+      return compositeCanvasToSrgbPngBlob(
+        this.glCanvas,
+        this.overlay.staticCanvas,
+        this.doc,
+        this.dpr,
+        MARGIN_LEFT,
+        MARGIN_TOP,
+        (ctx) => {
+          this.waveLayer.render(
+            ctx,
+            plot,
+            this.cssWidth,
+            this.cssHeight,
+            this.dpr,
+            this.viewport,
+            this.waveFrame,
+            this.waveAmpMax,
+            this.params.channelMode,
+            Boolean(this.doc && this.doc.channels >= 2),
+            Boolean(this.metrics?.isFloatPcm ?? this.doc?.isFloatPcm),
+            this.params.showGrid,
+            this.doc !== null,
+            this.metrics?.clippedTimesSec,
+            this.waveOverviewFrame,
+          );
+          if (this.doc) {
+            this.overlay.drawTimeAxisForExport(ctx, plot, this.dpr, this.viewport, this.params.showGrid);
+          }
+        },
+      );
+    }
     return compositeCanvasToSrgbPngBlob(
       this.glCanvas,
       this.overlay.staticCanvas,
@@ -1197,11 +1628,34 @@ export class SpectrogramRenderer {
     this.crosshair.active = true;
     this.crosshair.timeSec = t;
     this.crosshair.freqHz = hz;
-    this.crosshair.db = this.tileManager.sampleDbAt(t, hz, this.viewport.nyquistHz);
-    this.crosshair.pan = this.params.stereoPanMode
-      ? this.tileManager.samplePanAt(t, hz, this.viewport.nyquistHz)
-      : null;
-    this.crosshair.pitch = formatPitchNote(hz);
+    if (this.isWaveformView()) {
+      const hover = this.waveLayer.sampleHoverInfo(
+        this.waveFrame,
+        t,
+        this.pointerPlotY,
+        plot.h,
+        this.params.channelMode,
+        Boolean(this.doc && this.doc.channels >= 2),
+      );
+      this.crosshair.db =
+        hover !== null && Math.abs(hover.value) > 1e-7 ? 20 * Math.log10(Math.abs(hover.value)) : null;
+      this.crosshair.pan = null;
+      this.crosshair.pitch = "—";
+      this.crosshair.waveAmp = hover ? hover.value : null;
+      this.crosshair.waveLane = hover?.laneLabel;
+      this.crosshair.waveIsRaw = hover?.isRaw;
+      this.crosshair.waveClipped = hover?.clipped;
+    } else {
+      this.crosshair.db = this.tileManager.sampleDbAt(t, hz, this.viewport.nyquistHz);
+      this.crosshair.pan = this.params.stereoPanMode
+        ? this.tileManager.samplePanAt(t, hz, this.viewport.nyquistHz)
+        : null;
+      this.crosshair.pitch = formatPitchNote(hz);
+      this.crosshair.waveAmp = null;
+      this.crosshair.waveLane = undefined;
+      this.crosshair.waveIsRaw = undefined;
+      this.crosshair.waveClipped = undefined;
+    }
     if (!wasActive || nowMs - this.lastCrosshairEmitMs >= 33) {
       this.lastCrosshairEmitMs = nowMs;
       this.crosshairPendingEmit = false;
@@ -1226,21 +1680,35 @@ export class SpectrogramRenderer {
       this._dirty = true;
     }
 
-    if (this.doc && this.vpAnim.isActive) {
+    if (this.doc && (this.vpAnim.isActive || this.waveAmpAnimActive)) {
       const animDt = Math.min(0.08, Math.max(0.001, (now - this.lastAnimNow) / 1000.0));
       this.lastAnimNow = now;
-      const anim = this.vpAnim.step(this.viewport, animDt, this.clock.playheadSec);
-      if (anim.freqChanged) {
-        this.glDirty = true;
-        this.overlay.invalidateStatic();
-        this.slice?.invalidateBg();
-        this._dirty = true;
-      } else if (anim.timeChanged) {
-        this.glDirty = true;
-        this._dirty = true;
+      if (this.vpAnim.isActive) {
+        const anim = this.vpAnim.step(this.viewport, animDt, this.clock.playheadSec);
+        if (anim.freqChanged) {
+          this.glDirty = true;
+          this.overlay.invalidateStatic();
+          this.slice?.invalidateBg();
+          this._dirty = true;
+        } else if (anim.timeChanged) {
+          this.glDirty = true;
+          this._dirty = true;
+        }
+        if ((anim.timeChanged || anim.freqChanged) && this.crosshair.active) {
+          this.crosshairDirty = true;
+        }
       }
-      if ((anim.timeChanged || anim.freqChanged) && this.crosshair.active) {
-        this.crosshairDirty = true;
+      if (this.waveAmpAnimActive) {
+        const alpha = 1 - Math.exp(-animDt / 0.036);
+        const logCur = Math.log(Math.max(WAVE_AMP_MIN, this.waveAmpMax));
+        const logTgt = Math.log(Math.max(WAVE_AMP_MIN, this.waveAmpTarget));
+        if (Math.abs(logTgt - logCur) < 0.0015) {
+          this.waveAmpMax = this.waveAmpTarget;
+          this.waveAmpAnimActive = false;
+        } else {
+          this.waveAmpMax = Math.exp(logCur + (logTgt - logCur) * alpha);
+        }
+        this._dirty = true;
       }
     } else {
       this.lastAnimNow = now;
@@ -1314,6 +1782,7 @@ export class SpectrogramRenderer {
       this.crosshairPendingEmit ||
       this.clock.isPlaying ||
       this.vpAnim.isActive ||
+      this.waveAmpAnimActive ||
       followPending ||
       this.rtaFeed.hasPendingWork ||
       st.inflightCount > 0;
@@ -1350,67 +1819,114 @@ export class SpectrogramRenderer {
       this.updateCrosshair(plot, now);
     }
 
-    if (this.glDirty) {
-      this.glDirty = false;
-      const plotCssW = Math.max(1, Math.round(plot.w));
-      const plotPxW = Math.max(1, Math.round(plot.w * this.dpr));
-      const lookaheadTiles = this.followConfig.enabled && this.clock.isPlaying ? 2 : 1;
-      const { targetLod, drawTiles } = hasDoc
-        ? this.tileManager.requestVisibleTiles(
-            this.viewport.tStart,
-            this.viewport.tEnd,
-            plotPxW,
-            plotCssW,
-            lookaheadTiles,
-          )
-        : { targetLod: 0, drawTiles: [] };
-      const st = this.tileManager.stats;
-      const lodChanged = targetLod !== this.diagOut.targetLod;
-      const transChanged = st.isTransitioning !== this.diagOut.isTransitioning;
-      this.diagOut.targetLod = targetLod;
-      this.diagOut.isTransitioning = st.isTransitioning;
-      if (lodChanged || transChanged) {
-        this.callbacks.onDiagnostics?.(this.diagOut);
+    if (this.isWaveformView()) {
+      if (this.glDirty) {
+        this.glDirty = false;
+        if (hasDoc) {
+          this.scheduleWaveformFetch(false);
+        }
       }
-      this.webgl.render(
+      const isStereoDoc = Boolean(this.doc && this.doc.channels >= 2);
+      const isFloatPcm = Boolean(this.metrics?.isFloatPcm ?? this.doc?.isFloatPcm);
+      const waveHover =
+        this.crosshair.active && hasDoc
+          ? this.waveLayer.sampleHoverInfo(
+              this.waveFrame,
+              this.crosshair.timeSec,
+              this.pointerPlotY,
+              plot.h,
+              this.params.channelMode,
+              isStereoDoc,
+            )
+          : null;
+      this.overlay.renderWaveformMode(
         plot,
+        this.cssWidth,
+        this.cssHeight,
         this.dpr,
         this.viewport,
-        drawTiles,
+        this.waveLayer,
+        this.waveFrame,
+        this.waveAmpMax,
+        this.params.channelMode,
+        isStereoDoc,
+        isFloatPcm,
+        this.params.showGrid,
+        hasDoc,
+        this.clock.playheadSec,
+        this.clock.loopRange,
+        this.input.dragVisual,
+        this.crosshair.active,
+        this.pointerPlotX,
+        this.pointerPlotY,
+        waveHover,
+        this.metrics?.clippedTimesSec,
+        false,
+        this.waveOverviewFrame,
+      );
+    } else {
+      if (this.glDirty) {
+        this.glDirty = false;
+        const plotCssW = Math.max(1, Math.round(plot.w));
+        const plotPxW = Math.max(1, Math.round(plot.w * this.dpr));
+        const lookaheadTiles = this.followConfig.enabled && this.clock.isPlaying ? 2 : 1;
+        const { targetLod, drawTiles } = hasDoc
+          ? this.tileManager.requestVisibleTiles(
+              this.viewport.tStart,
+              this.viewport.tEnd,
+              plotPxW,
+              plotCssW,
+              lookaheadTiles,
+            )
+          : { targetLod: 0, drawTiles: [] };
+        const st = this.tileManager.stats;
+        const lodChanged = targetLod !== this.diagOut.targetLod;
+        const transChanged = st.isTransitioning !== this.diagOut.isTransitioning;
+        this.diagOut.targetLod = targetLod;
+        this.diagOut.isTransitioning = st.isTransitioning;
+        if (lodChanged || transChanged) {
+          this.callbacks.onDiagnostics?.(this.diagOut);
+        }
+        this.webgl.render(
+          plot,
+          this.dpr,
+          this.viewport,
+          drawTiles,
+          this.params.floorDb,
+          this.params.ceilingDb,
+          this.params.gamma,
+          hasDoc,
+          (tile) => this.tileManager.getNextTile(tile),
+        );
+      }
+
+      this.overlay.render(
+        plot,
+        this.cssWidth,
+        this.cssHeight,
+        this.dpr,
+        this.viewport,
+        this.params.colormap,
         this.params.floorDb,
         this.params.ceilingDb,
         this.params.gamma,
+        this.params.showGrid,
+        this.params.showPianoNotes,
         hasDoc,
-        (tile) => this.tileManager.getNextTile(tile),
+        this.clock.playheadSec,
+        this.clock.loopRange,
+        this.bandpassRange,
+        this.input.dragVisual,
+        this.crosshair,
+        this.pointerPlotX,
+        this.pointerPlotY,
+        this.params.stereoPanMode,
+        this.params.showHarmonics,
+        this.pinnedHarmonicHz,
+        this.params.harmonicSnap,
+        this.pinnedHarmonicSnapped,
       );
     }
-
-    this.overlay.render(
-      plot,
-      this.cssWidth,
-      this.cssHeight,
-      this.dpr,
-      this.viewport,
-      this.params.colormap,
-      this.params.floorDb,
-      this.params.ceilingDb,
-      this.params.gamma,
-      this.params.showGrid,
-      this.params.showPianoNotes,
-      hasDoc,
-      this.clock.playheadSec,
-      this.clock.loopRange,
-      this.bandpassRange,
-      this.input.dragVisual,
-      this.crosshair,
-      this.pointerPlotX,
-      this.pointerPlotY,
-      this.params.stereoPanMode,
-      this.params.showHarmonics,
-      this.pinnedHarmonicHz,
-      this.params.harmonicSnap,
-      this.pinnedHarmonicSnapped,
-    );
 
     // Lock 2D slice & ST LUFS strictly to the playhead while playing so passing the mouse
     // over the spectrogram never hijacks live metering; hovering probes freely when paused,

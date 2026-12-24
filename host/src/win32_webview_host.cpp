@@ -92,6 +92,7 @@ struct AppState : std::enable_shared_from_this<AppState> {
     std::atomic<uint64_t> latest_scope_seq{0};
     std::atomic<uint64_t> latest_rta_full_seq{0};
     std::atomic<uint64_t> latest_rta_meter_seq{0};
+    std::atomic<uint64_t> latest_wave_seq{0};
 
     ~AppState() {
         shutting_down.store(true, std::memory_order_release);
@@ -304,6 +305,25 @@ struct AppState : std::enable_shared_from_this<AppState> {
         });
     }
 
+    void handle_wave_request(
+        const ParsedWaveUri& parsed,
+        ICoreWebView2WebResourceRequestedEventArgs* args) {
+        ChannelMode ch = ChannelMode::MonoMix;
+        if (parsed.channel_mode == "left") ch = ChannelMode::Left;
+        else if (parsed.channel_mode == "right") ch = ChannelMode::Right;
+        else if (parsed.channel_mode == "mid") ch = ChannelMode::Mid;
+        else if (parsed.channel_mode == "side") ch = ChannelMode::Side;
+        else if (parsed.channel_mode == "stereo_pan") ch = ChannelMode::StereoPan;
+        enqueue_latest_binary_request(&AppState::latest_wave_seq, args, [parsed, ch](Engine& eng) {
+            return eng.sample_waveform_range(
+                parsed.doc_id,
+                parsed.start_sec,
+                parsed.end_sec,
+                parsed.max_columns,
+                ch);
+        });
+    }
+
     void handle_tile_request(
         const ParsedTileUri& parsed,
         ICoreWebView2WebResourceRequestedEventArgs* args) {
@@ -431,6 +451,8 @@ struct AppState : std::enable_shared_from_this<AppState> {
             handle_rta_request(*rta, args);
         } else if (auto scope = parse_scope_uri(uri)) {
             handle_scope_request(*scope, args);
+        } else if (auto wave = parse_wave_uri(uri)) {
+            handle_wave_request(*wave, args);
         } else if (uri.starts_with("tonemap://app/")) {
             handle_app_asset_request(uri, args);
         }

@@ -1,5 +1,7 @@
 import {
+  type ChannelMode,
   type ColormapId,
+  type WaveformFrame,
   formatFreqHz,
   formatNoteNameOnly,
   formatPitchNote,
@@ -9,6 +11,7 @@ import {
 import { type PlotRect, drawColorbar, drawFrequencyAxis, drawTimeAxis } from "./axis_drawing";
 import type { CrosshairReadout } from "./spectrogram_renderer";
 import type { Viewport } from "./viewport";
+import type { WaveformHoverInfo, WaveformViewLayer } from "./waveform_view_layer";
 
 export interface DragVisualState {
   active: boolean;
@@ -629,6 +632,161 @@ export class OverlayLayer {
         ctx.fillText(p.label, plot.x + plot.w - 8, hy + 0.5);
       }
     }
+    ctx.restore();
+  }
+
+  /** Renders the full main-stage high-precision Waveform view onto the overlay canvas. */
+  renderWaveformMode(
+    plot: PlotRect,
+    cssWidth: number,
+    cssHeight: number,
+    dpr: number,
+    viewport: Viewport,
+    waveLayer: WaveformViewLayer,
+    frame: WaveformFrame | null,
+    ampMax: number,
+    channelMode: ChannelMode,
+    isStereoDoc: boolean,
+    isFloatPcm: boolean,
+    showGrid: boolean,
+    hasDoc: boolean,
+    playheadSec: number,
+    loopRange: [number, number] | null,
+    drag: DragVisualState,
+    crosshairActive: boolean,
+    pointerPlotX: number,
+    pointerPlotY: number,
+    hoverInfo: WaveformHoverInfo | null,
+    clippedTimesSec?: number[],
+    forExport = false,
+    overviewFrame: WaveformFrame | null = null,
+  ): void {
+    const ctx = this.ctx;
+    waveLayer.render(
+      ctx,
+      plot,
+      cssWidth,
+      cssHeight,
+      dpr,
+      viewport,
+      frame,
+      ampMax,
+      channelMode,
+      isStereoDoc,
+      isFloatPcm,
+      showGrid,
+      hasDoc,
+      clippedTimesSec,
+      overviewFrame,
+    );
+    if (!hasDoc) return;
+
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawTimeAxis(ctx, plot, viewport.tStart, viewport.tEnd, showGrid, (t, w) => viewport.timeToPlotX(t, w));
+
+    if (!forExport) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(plot.x, plot.y, plot.w, plot.h);
+      ctx.clip();
+
+      // Full-height A-B selection highlight
+      if (loopRange) {
+        const lx0 = plot.x + viewport.timeToPlotX(loopRange[0], plot.w);
+        const lx1 = plot.x + viewport.timeToPlotX(loopRange[1], plot.w);
+        const lw = lx1 - lx0;
+        ctx.fillStyle = "rgba(56, 189, 248, 0.12)";
+        ctx.fillRect(lx0, plot.y, lw, plot.h);
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.85)";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 3]);
+        ctx.strokeRect(lx0, plot.y, lw, plot.h);
+        ctx.setLineDash([]);
+      }
+
+      // Active time drag box (Shift+Drag zoom or Ctrl+Drag time selection)
+      if (drag.active) {
+        const rx = plot.x + Math.min(drag.startX, drag.curX);
+        const rw = Math.abs(drag.curX - drag.startX);
+        ctx.fillStyle = drag.isZoom ? "rgba(245, 158, 11, 0.15)" : "rgba(52, 211, 153, 0.14)";
+        ctx.strokeStyle = drag.isZoom ? "#f59e0b" : "#34d399";
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(rx, plot.y, rw, plot.h);
+        ctx.strokeRect(rx, plot.y, rw, plot.h);
+
+        // Compact time delta measurement HUD
+        const t0 = viewport.plotXToTime(Math.min(drag.startX, drag.curX), plot.w);
+        const t1 = viewport.plotXToTime(Math.max(drag.startX, drag.curX), plot.w);
+        const dt = Math.max(0, t1 - t0);
+        const bpmLabel = formatBeatBpm(dt, false);
+        const extra = bpmLabel
+          ? `  •  ${bpmLabel}`
+          : dt >= 0.0005 && dt < 0.2
+            ? `  •  ${(1 / dt).toFixed(1)} Hz`
+            : "";
+        const line1 = `Δt ${formatDeltaSec(dt)}${extra}`;
+        const line2 = `${formatTimeSec(t0, true)} – ${formatTimeSec(t1, true)}`;
+        ctx.font = "500 11px 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+        const padX = 10;
+        const boxW = Math.max(ctx.measureText(line1).width, ctx.measureText(line2).width) + padX * 2;
+        const boxH = 40;
+        let bx = plot.x + drag.curX + 14;
+        let by = plot.y + drag.curY - boxH - 10;
+        if (bx + boxW > plot.x + plot.w - 6) bx = plot.x + drag.curX - boxW - 14;
+        if (bx < plot.x + 6) bx = plot.x + 6;
+        if (by < plot.y + 6) by = plot.y + drag.curY + 14;
+        if (by + boxH > plot.y + plot.h - 6) by = plot.y + plot.h - boxH - 6;
+        ctx.fillStyle = "rgba(11, 13, 18, 0.92)";
+        ctx.strokeStyle = drag.isZoom ? "rgba(245, 158, 11, 0.6)" : "rgba(52, 211, 153, 0.6)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, boxW, boxH, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = drag.isZoom ? "#fbbf24" : "#34d399";
+        ctx.fillText(line1, bx + padX, by + 13);
+        ctx.fillStyle = "#f8fafc";
+        ctx.fillText(line2, bx + padX, by + 28);
+      }
+
+      // Playhead cursor
+      if (playheadSec >= viewport.tStart && playheadSec <= viewport.tEnd) {
+        const px = plot.x + viewport.timeToPlotX(playheadSec, plot.w);
+        ctx.strokeStyle = "#22d3ee";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(px, plot.y);
+        ctx.lineTo(px, plot.y + plot.h);
+        ctx.stroke();
+        ctx.fillStyle = "#22d3ee";
+        ctx.beginPath();
+        ctx.moveTo(px - 5, plot.y);
+        ctx.lineTo(px + 5, plot.y);
+        ctx.lineTo(px, plot.y + 7);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      ctx.restore();
+
+      if (crosshairActive && !drag.active) {
+        waveLayer.drawCrosshairHud(
+          ctx,
+          plot,
+          dpr,
+          pointerPlotX,
+          pointerPlotY,
+          viewport.plotXToTime(pointerPlotX, plot.w),
+          ampMax,
+          hoverInfo,
+          isFloatPcm,
+        );
+      }
+    }
+
     ctx.restore();
   }
 }

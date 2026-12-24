@@ -44,7 +44,7 @@ tonemap/
 ├── skills/tonemap/SKILL.md    # 官方 Agent Skill（同时编译期自动内嵌至 tonemap CLI）
 ├── docs/                      # 架构、协议、DSP、CLI、开发指南、性能检查与 README 展示图
 └── web/                       # Svelte 5 + Tailwind v4 + TypeScript 7 WebGL2 前端
-    ├── tests/                 # Node 原生测试套件（52 项单元测试）
+    ├── tests/                 # Node 原生测试套件（54 项单元测试）
     └── src/
         ├── bridge/            # client.ts · protocol.ts · prefs.ts · frame_cache.ts (SharedFrameCache)
         ├── i18n/              # 8 语种模块化字典与系统语言检测
@@ -58,7 +58,7 @@ tonemap/
 
 全仓库（C++ `tonemap` CLI / Windows `.exe` 文件属性 / MSIX 清单 / 前端关于弹窗 / 打包文件名）共用单一版本源，解析优先级如下：
 
-1. **环境变量 `TONEMAP_VERSION`**（最高优先级，自动去除可选前导 `v`，如 `TONEMAP_VERSION=v1.2.4` → `1.2.4`）；
+1. **环境变量 `TONEMAP_VERSION`**（最高优先级，自动去除可选前导 `v`，如 `TONEMAP_VERSION=v1.2.5` → `1.2.5`）；
 2. **仓库根目录 [`VERSION`](../VERSION)** 文件（本地开发默认读取）。
 
 ---

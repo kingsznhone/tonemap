@@ -66,7 +66,7 @@ export function computeFollowStep(input: FollowStepInput): FollowStepResult {
     return { tStart, tEnd, moved: false, catchupActive: false };
   }
 
-  const span = Math.min(durationSec, Math.max(0.02, tEnd - tStart));
+  const span = Math.min(durationSec, Math.max(1e-5, tEnd - tStart));
   // Full-song overview: nothing to scroll; stay armed so zooming in seamlessly engages follow.
   if (span >= durationSec - 1e-4) {
     return { tStart: 0, tEnd: durationSec, moved: false, catchupActive: false };
@@ -117,11 +117,11 @@ export function computeFollowStep(input: FollowStepInput): FollowStepResult {
   const diff = targetStart - tStart;
   const absDiff = Math.abs(diff);
 
-  if (absDiff <= Math.max(1e-5, span * 0.00025)) {
+  if (absDiff <= Math.max(1e-7, Math.min(1e-5, span * 0.00025))) {
     return {
       tStart: targetStart,
       tEnd: targetStart + span,
-      moved: absDiff > 1e-6,
+      moved: absDiff > Math.min(1e-6, span * 0.0001),
       catchupActive: false,
     };
   }
@@ -138,14 +138,23 @@ export function computeFollowStep(input: FollowStepInput): FollowStepResult {
 
   // Engage damped glide if explicitly catching up OR if a sudden moderate offset appeared
   // (e.g. seek, loop wrap, or freshly armed follow while playhead is offset from target).
-  const useDampedGlide = smoothMotion && (catchupActive || absDiff > span * 0.08);
+  // Guard with `dt * 3.0` so normal 1x playback steps at deep zoom (e.g. 20 ms span at 60 Hz)
+  // never falsely trigger catch-up damping.
+  const dt = Math.min(0.1, Math.max(0.001, dtSec));
+  const jumpThreshold = Math.max(span * 0.12, dt * 3.0);
+  const useDampedGlide = smoothMotion && (catchupActive || absDiff > jumpThreshold);
   if (useDampedGlide) {
-    const dt = Math.min(0.1, Math.max(0.001, dtSec));
-    const tau = 0.085;
+    const tau = 0.075;
     const alpha = 1 - Math.exp(-dt / tau);
-    const nextStart = Math.max(0, Math.min(maxStart, tStart + diff * alpha));
+    // Velocity feedforward while playing: advance the camera at 1x playback speed (+dt) while
+    // exponentially decaying only the positional error so steady-state lag converges to 0.0 ms
+    // (without feedforward, first-order damping lags by v*tau = 75-85 ms and lets the playhead
+    // run off the right edge of deep-zoom viewports).
+    const baseStart = playing ? Math.min(maxStart, tStart + dt) : tStart;
+    const residual = targetStart - baseStart;
+    const nextStart = Math.max(0, Math.min(maxStart, baseStart + residual * alpha));
     const rem = Math.abs(targetStart - nextStart);
-    if (rem <= Math.max(1e-5, span * 0.001)) {
+    if (rem <= Math.max(1e-7, Math.min(1e-5, span * 0.001))) {
       return {
         tStart: targetStart,
         tEnd: targetStart + span,

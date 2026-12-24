@@ -38,6 +38,7 @@ export class ViewportAnimator {
   private timeAnchorSec = 0;
   private timeAnchorRatio = 0.5;
   private timePlayheadLockRatio: number | null = null;
+  private timePlayheadForceRatio = false;
   private timeTargetStart = 0;
   private timeTargetEnd = 10;
   private timeTau = 0.036;
@@ -76,7 +77,7 @@ export class ViewportAnimator {
   }
 
   getTargetTimeSpan(vp: Viewport): number {
-    return this.timeActive ? this.timeTargetSpan : Math.max(0.02, vp.tEnd - vp.tStart);
+    return this.timeActive ? this.timeTargetSpan : Math.max(vp.minTimeSpanSec, vp.tEnd - vp.tStart);
   }
 
   cancelTime(): void {
@@ -105,16 +106,25 @@ export class ViewportAnimator {
     anchorSec: number,
     lockPlayhead = false,
     playheadLockRatio?: number,
+    forceLockRatio = false,
   ): void {
-    const curSpan = Math.max(0.02, vp.tEnd - vp.tStart);
+    const curSpan = Math.max(vp.minTimeSpanSec, vp.tEnd - vp.tStart);
     if (!this.shouldAnimate()) {
       this.timeActive = false;
-      vp.zoomTime(factor, anchorSec);
+      if (lockPlayhead && forceLockRatio && playheadLockRatio !== undefined) {
+        const nextSpan = Math.min(vp.durationSec, Math.max(vp.minTimeSpanSec, curSpan * factor));
+        const r = Math.max(0.05, Math.min(0.95, playheadLockRatio));
+        vp.tStart = Math.max(0, Math.min(vp.durationSec - nextSpan, anchorSec - r * nextSpan));
+        vp.tEnd = vp.tStart + nextSpan;
+        vp.clamp();
+      } else {
+        vp.zoomTime(factor, anchorSec);
+      }
       return;
     }
 
     const baseSpan = this.timeActive && this.timeMode !== "bounds" ? this.timeTargetSpan : curSpan;
-    const nextSpan = Math.min(vp.durationSec, Math.max(0.02, baseSpan * factor));
+    const nextSpan = Math.min(vp.durationSec, Math.max(vp.minTimeSpanSec, baseSpan * factor));
     const clampedAnchor = Math.max(0, Math.min(vp.durationSec, anchorSec));
     const ratio = (clampedAnchor - vp.tStart) / Math.max(1e-9, curSpan);
 
@@ -125,14 +135,15 @@ export class ViewportAnimator {
     this.timeAnchorRatio = Math.max(0, Math.min(1, ratio));
     this.timePlayheadLockRatio =
       lockPlayhead && playheadLockRatio !== undefined
-        ? Math.max(0.1, Math.min(0.9, playheadLockRatio))
+        ? Math.max(0.05, Math.min(0.95, playheadLockRatio))
         : null;
+    this.timePlayheadForceRatio = lockPlayhead && forceLockRatio && this.timePlayheadLockRatio !== null;
     this.timeTau = 0.036;
   }
 
   /** Smoothly animates the time window to explicit bounds `[tStart, tEnd]` (Fit, Zoom-to-Selection, Box-Zoom). */
   animateTimeTo(vp: Viewport, tStart: number, tEnd: number, tau = 0.048): void {
-    let span = Math.min(vp.durationSec, Math.max(0.02, tEnd - tStart));
+    let span = Math.min(vp.durationSec, Math.max(vp.minTimeSpanSec, tEnd - tStart));
     const s0 = Math.max(0, Math.min(vp.durationSec - span, tStart));
     const s1 = s0 + span;
     if (!this.shouldAnimate()) {
@@ -142,7 +153,8 @@ export class ViewportAnimator {
       vp.clamp();
       return;
     }
-    if (Math.abs(s0 - vp.tStart) < 1e-5 && Math.abs(s1 - vp.tEnd) < 1e-5) {
+    const eps = Math.min(1e-5, vp.minTimeSpanSec * 0.01);
+    if (Math.abs(s0 - vp.tStart) < eps && Math.abs(s1 - vp.tEnd) < eps) {
       this.timeActive = false;
       return;
     }
@@ -159,13 +171,13 @@ export class ViewportAnimator {
     const dur = vp.durationSec;
     const baseSpan =
       this.timeActive && this.timeMode === "bounds"
-        ? Math.min(dur, Math.max(0.02, this.timeTargetSpan))
-        : Math.min(dur, Math.max(0.02, vp.tEnd - vp.tStart));
+        ? Math.min(dur, Math.max(vp.minTimeSpanSec, this.timeTargetSpan))
+        : Math.min(dur, Math.max(vp.minTimeSpanSec, vp.tEnd - vp.tStart));
     if (baseSpan >= dur - 1e-4) return false;
 
     const baseStart = this.timeActive && this.timeMode === "bounds" ? this.timeTargetStart : vp.tStart;
     const nextStart = Math.max(0, Math.min(dur - baseSpan, baseStart + deltaSec));
-    if (Math.abs(nextStart - baseStart) < 1e-6) return false;
+    if (Math.abs(nextStart - baseStart) < Math.min(1e-6, vp.minTimeSpanSec * 0.005)) return false;
     this.animateTimeTo(vp, nextStart, nextStart + baseSpan, 0.036);
     return true;
   }
@@ -278,13 +290,13 @@ export class ViewportAnimator {
 
     if (this.timeActive) {
       const alpha = 1 - Math.exp(-dt / this.timeTau);
-      const curSpan = Math.max(0.02, vp.tEnd - vp.tStart);
+      const curSpan = Math.max(vp.minTimeSpanSec, vp.tEnd - vp.tStart);
       const prevStart = vp.tStart;
       const prevEnd = vp.tEnd;
 
       if (this.timeMode === "bounds") {
         const logCur = Math.log(curSpan);
-        const logTgt = Math.log(Math.max(0.02, this.timeTargetSpan));
+        const logTgt = Math.log(Math.max(vp.minTimeSpanSec, this.timeTargetSpan));
         const curCenter = 0.5 * (vp.tStart + vp.tEnd);
         const tgtCenter = 0.5 * (this.timeTargetStart + this.timeTargetEnd);
 
@@ -292,7 +304,7 @@ export class ViewportAnimator {
         const nextCenter = curCenter + (tgtCenter - curCenter) * alpha;
         const done =
           Math.abs(logTgt - logCur) < 0.0015 &&
-          Math.abs(tgtCenter - curCenter) < Math.max(1e-4, this.timeTargetSpan * 0.0008);
+          Math.abs(tgtCenter - curCenter) < Math.max(1e-7, Math.min(1e-4, this.timeTargetSpan * 0.0008));
 
         if (done) {
           vp.tStart = this.timeTargetStart;
@@ -305,7 +317,7 @@ export class ViewportAnimator {
         vp.clamp();
       } else {
         const logCur = Math.log(curSpan);
-        const logTgt = Math.log(Math.max(0.02, this.timeTargetSpan));
+        const logTgt = Math.log(Math.max(vp.minTimeSpanSec, this.timeTargetSpan));
         const done = Math.abs(logTgt - logCur) < 0.0012;
         const nextSpan = done ? this.timeTargetSpan : Math.exp(logCur + (logTgt - logCur) * alpha);
 
@@ -317,7 +329,8 @@ export class ViewportAnimator {
         if (this.timeMode === "playhead") {
           const curRatio = Math.max(0, Math.min(1, (anchorSec - vp.tStart) / Math.max(1e-9, curSpan)));
           ratio =
-            this.timePlayheadLockRatio !== null && Math.abs(curRatio - this.timePlayheadLockRatio) < 0.02
+            this.timePlayheadLockRatio !== null &&
+            (this.timePlayheadForceRatio || Math.abs(curRatio - this.timePlayheadLockRatio) < 0.02)
               ? this.timePlayheadLockRatio
               : curRatio;
         }

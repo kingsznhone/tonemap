@@ -89,6 +89,14 @@
     if (!crosshair.active) {
       return hasDoc ? i18n.t("status.hover") : i18n.t("status.ready");
     }
+    if (crosshair.waveAmp !== undefined && crosshair.waveAmp !== null) {
+      const sign = crosshair.waveAmp > 0 ? "+" : "";
+      const ampStr = `${sign}${crosshair.waveAmp.toFixed(4)}`;
+      const dbStr =
+        crosshair.db !== null ? `${crosshair.db > 0 ? "+" : ""}${crosshair.db.toFixed(1)} dBFS` : "-∞ dBFS";
+      const lane = crosshair.waveLane ? `${crosshair.waveLane}: ` : "";
+      return `T: ${formatTimeSec(crosshair.timeSec, true)}   ${lane}${ampStr} (${dbStr})`;
+    }
     const dbStr = crosshair.db !== null ? `${crosshair.db.toFixed(1)} dBFS` : "— dBFS";
     return `T: ${formatTimeSec(crosshair.timeSec, true)}   F: ${formatFreqHz(crosshair.freqHz)} (${crosshair.pitch})   Level: ${dbStr}`;
   });

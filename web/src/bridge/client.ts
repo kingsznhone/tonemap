@@ -10,9 +10,11 @@ import {
   type SpectrogramConfig,
   type StereoRtaFrame,
   type StereoScopeFrame,
+  type WaveformFrame,
   parseRtaBuffer,
   parseScopeBuffer,
   parseTileBuffer,
+  parseWaveBuffer,
 } from "./protocol";
 
 interface RpcResponse<T = unknown> {
@@ -307,5 +309,24 @@ export class TonemapClient {
     if (!resp.ok) return null;
     const buf = await resp.arrayBuffer();
     return parseRtaBuffer(buf);
+  }
+
+  async fetchWaveform(
+    docId: string,
+    startSec: number,
+    endSec: number,
+    maxColumns: number,
+    channelMode: ChannelMode,
+    signal?: AbortSignal,
+  ): Promise<WaveformFrame | null> {
+    if (!this.isNativeHost) return null;
+    const cols = Math.max(64, Math.min(8192, Math.round(maxColumns)));
+    const url =
+      `tonemap://wave/${encodeURIComponent(docId)}` +
+      `?t0=${startSec.toFixed(7)}&t1=${endSec.toFixed(7)}&cols=${cols}&ch=${encodeURIComponent(channelMode)}`;
+    const resp = await fetch(url, signal ? { signal } : undefined);
+    if (!resp.ok) return null;
+    const buf = await resp.arrayBuffer();
+    return parseWaveBuffer(buf);
   }
 }

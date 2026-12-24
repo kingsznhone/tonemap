@@ -144,6 +144,86 @@ test("computeFollowStep uses damped glide on catch-up, honors wheel hold, and sn
   assert.equal(jump.tEnd, 164);
 });
 
+test("computeFollowStep tracks moving playhead with zero velocity lag at deep zoom (20 ms / 50 ms)", () => {
+  const cfg = { enabled: true, mode: "lock", lockRatio: 0.3 };
+  const dt = 1 / 60;
+
+  // 1) Steady-state 60 Hz playback at 20 ms zoom: never triggers false damped lag or lets playhead escape
+  let tStart = 30.0 - 0.3 * 0.02;
+  let tEnd = tStart + 0.02;
+  let playhead = 30.0;
+  let catchup = false;
+  for (let i = 0; i < 60; i++) {
+    playhead += dt;
+    const step = computeFollowStep({
+      tStart,
+      tEnd,
+      durationSec: 200,
+      playheadSec: playhead,
+      config: cfg,
+      loopRange: null,
+      dtSec: dt,
+      catchupActive: catchup,
+      wheelHoldActive: false,
+      playing: true,
+    });
+    tStart = step.tStart;
+    tEnd = step.tEnd;
+    catchup = step.catchupActive;
+    assert.equal(catchup, false);
+    assert.ok(playhead >= tStart && playhead <= tEnd, `playhead escaped viewport at frame ${i}`);
+    assert.ok(Math.abs(tStart - (playhead - 0.3 * 0.02)) < 1e-6);
+  }
+
+  // 2) Active catchup while playing at 50 ms zoom (playhead initially near right edge at 85%):
+  //    velocity feedforward must converge to exact lockRatio (0.0 ms lag) without losing playhead
+  let cStart = 30.0 - 0.85 * 0.05;
+  let cEnd = cStart + 0.05;
+  let cPlayhead = 30.0;
+  let cCatchup = true;
+  for (let i = 0; i < 60; i++) {
+    cPlayhead += dt;
+    const step = computeFollowStep({
+      tStart: cStart,
+      tEnd: cEnd,
+      durationSec: 200,
+      playheadSec: cPlayhead,
+      config: cfg,
+      loopRange: null,
+      dtSec: dt,
+      catchupActive: cCatchup,
+      wheelHoldActive: false,
+      playing: true,
+    });
+    cStart = step.tStart;
+    cEnd = step.tEnd;
+    cCatchup = step.catchupActive;
+    assert.ok(cPlayhead >= cStart && cPlayhead <= cEnd, `playhead outran catchup at frame ${i}`);
+  }
+  assert.ok(Math.abs(cStart - (cPlayhead - 0.3 * 0.05)) < 1e-4, "catchup failed to converge to zero lag");
+});
+
+test("ViewportAnimator.zoomTime with forceLockRatio aligns zoomed page to live playhead at 8% margin", () => {
+  const vp = new Viewport();
+  vp.setBounds(200, 48000);
+  vp.tStart = 30;
+  vp.tEnd = 50;
+
+  const anim = new ViewportAnimator();
+  // Simulate Page Follow zoom re-alignment onto live playhead moving at 1x speed
+  let ph = 31.5;
+  anim.zoomTime(vp, 0.5, ph, true, 0.08, true);
+  for (let i = 0; i < 60 && anim.isTimeActive; i++) {
+    ph += 1 / 60;
+    anim.step(vp, 1 / 60, ph);
+  }
+  assert.equal(anim.isTimeActive, false);
+  const span = vp.tEnd - vp.tStart;
+  assert.ok(Math.abs(span - 10) < 0.05);
+  assert.ok(ph >= vp.tStart && ph <= vp.tEnd);
+  assert.ok(Math.abs((ph - vp.tStart) / span - 0.08) < 1e-4);
+});
+
 test("computeFollowStep pauses scrolling when A-B selection fits in view, and flips cleanly in Page mode", () => {
   // A-B loop [40, 50] fully inside [35, 55]: hold steady without shaking
   const inLoop = computeFollowStep({

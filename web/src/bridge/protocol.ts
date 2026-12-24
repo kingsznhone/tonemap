@@ -500,6 +500,89 @@ export function formatTimestampFull(sec: number): string {
   return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(whole).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
 }
 
+export interface WaveformFrame {
+  mode: "envelope" | "raw";
+  lanes: 1 | 2;
+  isFloatPcm: boolean;
+  hasClip: boolean;
+  count: number;
+  sampleRate: number;
+  startSec: number;
+  endSec: number;
+  maxAbsPeak: number;
+  /** Envelope mode (`mode === "envelope"`): per-lane Float32Array of `[min, max, rms]` triplets (length = count * 3). */
+  envelopes: Float32Array[];
+  /** Raw sample mode (`mode === "raw"`): per-lane Float32Array of consecutive PCM samples (length = count). */
+  samples: Float32Array[];
+}
+
+export function parseWaveBuffer(buf: ArrayBuffer): WaveformFrame | null {
+  if (buf.byteLength < 36) return null;
+  const view = new DataView(buf);
+  const magic =
+    String.fromCharCode(view.getUint8(0)) +
+    String.fromCharCode(view.getUint8(1)) +
+    String.fromCharCode(view.getUint8(2)) +
+    String.fromCharCode(view.getUint8(3));
+  if (magic !== "TMW1") return null;
+
+  const modeByte = view.getUint8(4);
+  const lanesByte = view.getUint8(5);
+  const flags = view.getUint8(6);
+  const count = view.getUint32(8, true);
+  const sampleRate = view.getUint32(12, true);
+  const startSec = view.getFloat64(16, true);
+  const endSec = view.getFloat64(24, true);
+  const maxAbsPeak = view.getFloat32(32, true);
+  if ((lanesByte !== 1 && lanesByte !== 2) || count === 0) return null;
+
+  const lanes = lanesByte as 1 | 2;
+  const isFloatPcm = (flags & 0x01) !== 0;
+  const hasClip = (flags & 0x02) !== 0;
+
+  if (modeByte === 1) {
+    const expected = 36 + lanes * count * 4;
+    if (buf.byteLength < expected) return null;
+    const samples: Float32Array[] = [];
+    for (let l = 0; l < lanes; l++) {
+      samples.push(new Float32Array(buf, 36 + l * count * 4, count));
+    }
+    return {
+      mode: "raw",
+      lanes,
+      isFloatPcm,
+      hasClip,
+      count,
+      sampleRate,
+      startSec,
+      endSec,
+      maxAbsPeak,
+      envelopes: [],
+      samples,
+    };
+  }
+
+  const expected = 36 + lanes * count * 12;
+  if (buf.byteLength < expected) return null;
+  const envelopes: Float32Array[] = [];
+  for (let l = 0; l < lanes; l++) {
+    envelopes.push(new Float32Array(buf, 36 + l * count * 12, count * 3));
+  }
+  return {
+    mode: "envelope",
+    lanes,
+    isFloatPcm,
+    hasClip,
+    count,
+    sampleRate,
+    startSec,
+    endSec,
+    maxAbsPeak,
+    envelopes,
+    samples: [],
+  };
+}
+
 export function formatFreqHz(hz: number): string {
   if (hz >= 1000) {
     return `${(hz / 1000).toFixed(2)} kHz`;

@@ -159,6 +159,35 @@ Payload 格式（仅当 `flags & 0x02` 且 `bins > 0` 时紧随 Header 之后，
 - **单声道**：1 条曲线 `midDb[bins]`；
 - **立体声（`flags & 0x01`）**：按顺序连续存储 4 条曲线：`midDb[bins]`、`sideDb[bins]`、`leftDb[bins]`、`rightDb[bins]`；若同时置位 `flags & 0x08`，紧随其后追加 `int8[bins]`（或量化 `uint8[bins]` → `[-1, +1]`）全频段局部交叉谱相关性数组 `corrSpectrum[bins]`，供 2D 断面右侧相位相关性色带与极光声场粒子弥散复用。
 
+### 2.5 高精度时域波形帧流（`TMW1`）
+
+请求 URI：
+```text
+tonemap://wave/{docId}?t0={startSec}&t1={endSec}&cols={64..8192}&ch={channelMode}
+```
+由 `Engine::sample_waveform_range` 提供，服务主舞台 `Tab` 波形视图：
+- 当请求区间采样数 `≤ 32768` 时直接返回连续原始 PCM（`mode = 1`），前端用于深缩放世界对齐归约、独立采样点与 4× Lanczos-3 模拟真峰值曲线还原；
+- 更大跨度时按世界对齐 2 的幂采样桶返回精确 Peak + RMS 包络（`mode = 0`），命中文档内常驻分层 Mipmap 金字塔（覆盖最高 `256M` 帧，内存封顶约 `24 MB`），单次切片耗时 `< 0.05 ms`。
+
+固定 36 字节小端序 Header：
+
+| 偏移 | 类型 | 字段 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `0..3` | `char[4]` | `magic` | `"TMW1"` |
+| `4` | `uint8` | `mode` | `0` = Peak/RMS 包络三元组，`1` = 连续原始 PCM 采样 |
+| `5` | `uint8` | `lanes` | `1`（单声道 / Left / Right / Mid / Side）或 `2`（立体声 L/R 双轨） |
+| `6` | `uint8` | `flags` | `0x01 = kWaveFlagFloatPcm`（浮点源），`0x02 = kWaveFlagHasClip`（区间含削波/超 0 dBFS） |
+| `7` | `uint8` | `reserved` | 保留 `0` |
+| `8..11` | `uint32` | `count` | 每轨桶数（`mode = 0`，上限 `8192`）或采样点数（`mode = 1`，上限 `32768`） |
+| `12..15` | `uint32` | `sample_rate` | 音频采样率（Hz） |
+| `16..23` | `float64` | `start_sec` | 返回数据首桶/首样本世界时间（秒） |
+| `24..31` | `float64` | `end_sec` | 返回数据末桶/末样本世界时间（秒） |
+| `32..35` | `float32` | `max_abs_peak` | 当前区间实测最大绝对峰值 |
+
+Payload 格式（按轨连续存储）：
+- `mode = 0`：每轨 `float32[count * 3]`，依次为 `(min, max, rms)` 三元组；
+- `mode = 1`：每轨 `float32[count]` 连续原始 PCM 样本。
+
 ---
 
 ## 3. 播放时钟外推同步

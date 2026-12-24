@@ -127,6 +127,16 @@ public:
         double time_sec,
         bool meter_only = false);
 
+    /// Samples a high-precision time-domain waveform slice over `[start_sec, end_sec]`
+    /// in a `TMW1` binary payload (36-byte header + either min/max/rms envelope triplets
+    /// or consecutive raw float32 PCM samples at deep zoom).
+    [[nodiscard]] std::vector<uint8_t> sample_waveform_range(
+        const std::string& doc_id,
+        double start_sec,
+        double end_sec,
+        uint32_t max_columns = 1600,
+        ChannelMode channel_mode = ChannelMode::MonoMix);
+
     /// Returns the active compute backend (Vulkan Discrete / Vulkan Integrated / CPU FFT).
     [[nodiscard]] ComputeBackendInfo compute_backend_info() const;
 

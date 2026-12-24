@@ -29,6 +29,14 @@ struct ParsedRtaUri {
     bool meter_only = false;
 };
 
+struct ParsedWaveUri {
+    std::string doc_id;
+    double start_sec = 0.0;
+    double end_sec = 0.0;
+    uint32_t max_columns = 1600;
+    std::string channel_mode;
+};
+
 /// Percent-decodes a URI path component (e.g. `%20` -> space), preserving literal `+` characters.
 [[nodiscard]] std::string url_decode_component(std::string_view encoded);
 
@@ -40,6 +48,9 @@ struct ParsedRtaUri {
 
 /// Parses `tonemap://rta/<docId>/<timeMs>[?meterOnly=1]`.
 [[nodiscard]] std::optional<ParsedRtaUri> parse_rta_uri(std::string_view uri);
+
+/// Parses `tonemap://wave/<docId>?t0=<sec>&t1=<sec>&cols=<u32>&ch=<mode>`.
+[[nodiscard]] std::optional<ParsedWaveUri> parse_wave_uri(std::string_view uri);
 
 /// Extracts and percent-decodes the normalized relative asset path from `tonemap://app/...`.
 [[nodiscard]] std::optional<std::string> parse_app_asset_rel_path(std::string_view uri);

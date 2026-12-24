@@ -507,3 +507,97 @@ TEST_CASE("PlaybackEngine clearing selection or toggling loop near selection end
     std::error_code ec;
     std::filesystem::remove(tmp, ec);
 }
+
+TEST_CASE("Engine sample_waveform_range returns calibrated TMW1 envelope and raw PCM across channel modes and Over-0dBFS float", "[engine][waveform]") {
+    const auto tmp = std::filesystem::temp_directory_path() / "tonemap_wave_tmw1_test.wav";
+    constexpr uint32_t sr = 48000u;
+    constexpr uint32_t n = sr * 2u;
+    const double over_amp = std::pow(10.0, 3.0 / 20.0);  // +3.0 dBFS (~1.4125) on L, 0.5 (-6 dBFS) on R
+    std::vector<double> l(n), r(n);
+    for (uint32_t i = 0; i < n; ++i) {
+        const double t = static_cast<double>(i) / static_cast<double>(sr);
+        l[i] = over_amp * std::sin(kTwoPi * 440.0 * t);
+        r[i] = 0.5 * std::sin(kTwoPi * 440.0 * t);
+    }
+    write_stereo_float_wav(tmp, sr, 32u, l, r);
+
+    tonemap::Engine engine;
+    auto meta = engine.open_document(path_to_utf8(tmp), nullptr, false);
+    REQUIRE(meta.has_value());
+
+    // 1) Envelope mode over full 2.0 s (dual stereo lanes L + R, world-aligned power-of-2 buckets)
+    {
+        const auto env = engine.sample_waveform_range(meta->doc_id, 0.0, 2.0, 512u, tonemap::ChannelMode::MonoMix);
+        REQUIRE(env.size() >= 36u);
+        REQUIRE(env[0] == 'T');
+        REQUIRE(env[1] == 'M');
+        REQUIRE(env[2] == 'W');
+        REQUIRE(env[3] == '1');
+        REQUIRE(env[4] == 0u);  // envelope mode
+        REQUIRE(env[5] == 2u);  // stereo dual lanes
+        REQUIRE((env[6] & tonemap::kWaveFlagFloatPcm) != 0u);
+        REQUIRE((env[6] & tonemap::kWaveFlagHasClip) != 0u);
+
+        uint32_t env_cols = 0;
+        std::memcpy(&env_cols, env.data() + 8, 4);
+        REQUIRE(env_cols >= 256u);
+        REQUIRE(env_cols <= 512u);
+        REQUIRE(env.size() == 36u + 2u * static_cast<size_t>(env_cols) * 3u * sizeof(float));
+
+        float max_peak = 0.0f;
+        std::memcpy(&max_peak, env.data() + 32, 4);
+        REQUIRE(max_peak == Catch::Approx(static_cast<float>(over_amp)).margin(0.02f));
+
+        const uint32_t mid_c = env_cols / 2u;
+        float l_max = 0.0f, r_max = 0.0f;
+        std::memcpy(&l_max, env.data() + 36u + (mid_c * 3u + 1u) * 4u, 4);
+        std::memcpy(&r_max, env.data() + 36u + ((env_cols + mid_c) * 3u + 1u) * 4u, 4);
+        REQUIRE(l_max == Catch::Approx(static_cast<float>(over_amp)).margin(0.05f));
+        REQUIRE(r_max == Catch::Approx(0.5f).margin(0.03f));
+
+        // Translation invariance: overlapping world-aligned buckets across shifted windows match bit-for-bit
+        const auto w_a = engine.sample_waveform_range(meta->doc_id, 0.20, 1.20, 512u, tonemap::ChannelMode::MonoMix);
+        const auto w_b = engine.sample_waveform_range(meta->doc_id, 0.37, 1.37, 512u, tonemap::ChannelMode::MonoMix);
+        double a_t0 = 0.0, a_t1 = 0.0, b_t0 = 0.0, b_t1 = 0.0;
+        uint32_t a_n = 0, b_n = 0;
+        std::memcpy(&a_n, w_a.data() + 8, 4);
+        std::memcpy(&b_n, w_b.data() + 8, 4);
+        std::memcpy(&a_t0, w_a.data() + 16, 8);
+        std::memcpy(&a_t1, w_a.data() + 24, 8);
+        std::memcpy(&b_t0, w_b.data() + 16, 8);
+        std::memcpy(&b_t1, w_b.data() + 24, 8);
+        const double col_dt_a = (a_t1 - a_t0) / static_cast<double>(a_n);
+        const double col_dt_b = (b_t1 - b_t0) / static_cast<double>(b_n);
+        REQUIRE(col_dt_a == Catch::Approx(col_dt_b).margin(1e-9));
+        const int shift = static_cast<int>(std::llround((b_t0 - a_t0) / col_dt_a));
+        REQUIRE(shift > 0);
+        REQUIRE(shift + 10 < static_cast<int>(a_n));
+        for (int k = 0; k < 10; ++k) {
+            float a_mx = 0.0f, b_mx = 0.0f;
+            std::memcpy(&a_mx, w_a.data() + 36u + (static_cast<size_t>(shift + k) * 3u + 1u) * 4u, 4);
+            std::memcpy(&b_mx, w_b.data() + 36u + (static_cast<size_t>(k) * 3u + 1u) * 4u, 4);
+            REQUIRE(a_mx == Catch::Approx(b_mx).margin(1e-6f));
+        }
+    }
+
+    // 2) Deep-zoom raw PCM mode over 5 ms (240 frames <= 2 * 512) + single Side lane
+    {
+        const auto raw = engine.sample_waveform_range(meta->doc_id, 0.5, 0.505, 512u, tonemap::ChannelMode::Side);
+        REQUIRE(raw.size() > 36u);
+        REQUIRE(raw[4] == 1u);  // raw sample mode
+        REQUIRE(raw[5] == 1u);  // single lane for Side
+        uint32_t count = 0;
+        std::memcpy(&count, raw.data() + 8, 4);
+        REQUIRE(count >= 238u);
+        REQUIRE(count <= 242u);
+        REQUIRE(raw.size() == 36u + static_cast<size_t>(count) * sizeof(float));
+
+        float max_peak = 0.0f;
+        std::memcpy(&max_peak, raw.data() + 32, 4);
+        REQUIRE(max_peak == Catch::Approx(0.5f * (static_cast<float>(over_amp) - 0.5f)).margin(0.02f));
+    }
+
+    REQUIRE(engine.close_document(meta->doc_id));
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}

@@ -29,6 +29,7 @@ export class Viewport {
   durationSec = 10;
   nyquistHz = 24000;
   freqScale: FrequencyScale = "mel";
+  minTimeSpanSec = 0.02;
 
   setBounds(durationSec: number, sampleRate: number): void {
     this.durationSec = Math.max(0.05, durationSec);
@@ -101,7 +102,7 @@ export class Viewport {
 
   clamp(): void {
     let tSpan = this.tEnd - this.tStart;
-    tSpan = Math.min(this.durationSec, Math.max(0.02, tSpan));
+    tSpan = Math.min(this.durationSec, Math.max(this.minTimeSpanSec, tSpan));
     this.tStart = Math.max(0, Math.min(this.durationSec - tSpan, this.tStart));
     this.tEnd = this.tStart + tSpan;
 
@@ -114,7 +115,7 @@ export class Viewport {
 
   zoomTime(factor: number, anchorTime: number): void {
     const oldSpan = this.tEnd - this.tStart;
-    const newSpan = Math.min(this.durationSec, Math.max(0.02, oldSpan * factor));
+    const newSpan = Math.min(this.durationSec, Math.max(this.minTimeSpanSec, oldSpan * factor));
     const ratio = (anchorTime - this.tStart) / Math.max(1e-9, oldSpan);
     this.tStart = anchorTime - ratio * newSpan;
     this.tEnd = this.tStart + newSpan;

@@ -210,6 +210,60 @@ std::optional<ParsedRtaUri> parse_rta_uri(std::string_view uri) {
     return out;
 }
 
+std::optional<ParsedWaveUri> parse_wave_uri(std::string_view uri) {
+    constexpr std::string_view kPrefix = "tonemap://wave/";
+    if (!uri.starts_with(kPrefix)) {
+        return std::nullopt;
+    }
+
+    std::string_view rest;
+    std::string_view query;
+    split_path_and_query(uri.substr(kPrefix.size()), rest, query);
+    while (!rest.empty() && rest.back() == '/') {
+        rest.remove_suffix(1);
+    }
+    if (rest.empty()) {
+        return std::nullopt;
+    }
+
+    ParsedWaveUri out{};
+    out.doc_id = url_decode_component(rest);
+    if (out.doc_id.empty()) {
+        return std::nullopt;
+    }
+
+    bool has_t0 = false;
+    bool has_t1 = false;
+    size_t pos = 0;
+    while (pos < query.size()) {
+        size_t amp = query.find('&', pos);
+        if (amp == std::string_view::npos) amp = query.size();
+        const std::string_view part = query.substr(pos, amp - pos);
+        const size_t eq = part.find('=');
+        if (eq != std::string_view::npos && eq + 1 < part.size()) {
+            const std::string_view key = part.substr(0, eq);
+            const std::string_view val = part.substr(eq + 1);
+            if (key == "t0") {
+                if (!parse_finite_double(val, out.start_sec)) return std::nullopt;
+                has_t0 = true;
+            } else if (key == "t1") {
+                if (!parse_finite_double(val, out.end_sec)) return std::nullopt;
+                has_t1 = true;
+            } else if (key == "cols") {
+                if (!parse_u32(val, out.max_columns)) return std::nullopt;
+            } else if (key == "ch") {
+                out.channel_mode = url_decode_component(val);
+            }
+        }
+        if (amp == query.size()) break;
+        pos = amp + 1;
+    }
+    if (!has_t0 || !has_t1) {
+        return std::nullopt;
+    }
+    return out;
+}
+
 std::optional<std::string> parse_app_asset_rel_path(std::string_view uri) {
     constexpr std::string_view kPrefix = "tonemap://app/";
     if (!uri.starts_with(kPrefix)) {

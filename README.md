@@ -13,7 +13,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/kingsznhone/tonemap/releases"><img src="https://img.shields.io/badge/version-v1.2.4-f59e0b?style=flat-square" alt="Version v1.2.4" /></a>
+    <a href="https://github.com/kingsznhone/tonemap/releases"><img src="https://img.shields.io/badge/version-v1.2.5-f59e0b?style=flat-square" alt="Version v1.2.5" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-10b981?style=flat-square" alt="License GPLv3" /></a>
     <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0284c7?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11" />
     <img src="https://img.shields.io/badge/Linux-x64%20CLI-475569?style=flat-square&logo=linux&logoColor=white" alt="Linux x64 CLI" />
@@ -66,7 +66,7 @@
 - **Zero-Latency WebGL2 GPU Tonemapping & Multi-Hour Recording Ready**
   - Map-grade **240 fps non-linear smooth zooming & panning** (`ViewportAnimator`, toggleable in Preferences `⚙` and honoring `prefers-reduced-motion`, auto-sleeping at 0% GPU render when idle) with **Playhead Follow** (**Smooth Lock** `10%–90%` & **Page Turn** via `F` / `Shift+F`), **zero-black-screen dual-generation tile swaps**, bounded LRU caches (**1 GB C++ tile cache + 512 MB PCM cache + 512 MB WebGL2 tile budget**) and seamless cross-tile boundary stitching; adjust `Floor`, `Ceiling`, `Gamma`, and 9 scientific & mastering colormaps (Inferno, Magma, Plasma, RX Classic, Viridis, Turbo, Ice, SoX, Grayscale) with zero recomputation latency, and export WYSIWYG high-resolution PNG spectrograms.
   - Engineered for **multi-hour recordings** (3 h – 24 h+): 28-level LOD pyramid, persistent random-access seek decoder, Direct-FFT coarse-LOD fast paths (`< 0.5 MB` RAM/tile), and a responsive `H:MM:SS` time ruler with collision-free ticks.
-  - Instant switching between **Mel / Linear / Log** frequency scales (`1 / 2 / 3`), piano pitch grid, and interactive **Harmonic Overtone Cursor** (`H` toggle, `Ctrl+H` 12-TET semitone snap, `Shift+H` pin for `½f` and `2f–8f`).
+  - Instant switching between **Mel / Linear / Log** frequency scales (`1 / 2 / 3`), piano pitch grid, interactive **Harmonic Overtone Cursor** (`H` toggle, `Ctrl+H` 12-TET semitone snap, `Shift+H` pin for `½f` and `2f–8f`), and **`Tab` High-Precision Time-Domain Waveform View** (world-locked Peak + dissolving RMS trilinear mipmap, vertical amplitude zoom via `Alt+Wheel` / `Alt+↑↓`, `±0 dBFS` red ceiling & float over-0 dBFS highlight, and sample-rate-adaptive deep zoom down to individual PCM sample dots + 4× Lanczos-3 inter-sample true-peak curves).
 - **Aurora Spatial Spectrogram, Phase Correlation Strip & Bandpass-Linked Metering**
   - **Aurora Spatial Spectrogram (`L–C–R × Frequency`, `C` hotkey)**: One-click or `C`-key switch on the 2D pane between classic **2D RTA Slice** and **Aurora** — featuring dual **Frequency Rainbow / Stereo Pan L·C·R** coloring (matched 1:1 to the Stereo Pan heatmap), configurable **Fast / Normal / Slow** ping-pong zero-ghosting trail decay, Aurora Glow toggle, and continuous center-pull ribbon.
   - **2D Spectrum Slice & Per-Frequency Phase Correlation Strip**: Live & average curves for Mid `(L+R)`, Side `(L−R)`, `L`, and `R`, **unified tri-state main curves** (live during playback, instant hover on spectrogram, automatic **A-B selection average** in Single / `L/R` / `M/S` when paused with a selection or dragging with `Ctrl`/`Alt`, plus 240 fps bandpass highlight veil), compact grouped envelope matrix & **Top 1/2/3 auto peak pins**, an aligned `8 px` **per-frequency phase correlation strip (`φ`)**, **Tilt compensation** (`0..+7.5 dB/oct`) with automatic vertical `±3 dB` reference corridor, direct hover readout (`Freq · Pitch · dBFS · φ`), and cross-track **Freeze** snapshots.
@@ -138,10 +138,10 @@ All engineering specifications, build instructions, and architecture notes live 
 | [Development, Build & Packaging](./docs/development.md) | Repository layout, unified versioning (`VERSION` / `TONEMAP_VERSION`), Windows build/MSIX scripts, and CI workflows |
 | [System Architecture](./docs/architecture.md) | Three-layer C++20 / WebView2 / WebGL2 architecture, concurrency model, and RAM/VRAM LRU caches |
 | [DSP & GPU Rendering](./docs/dsp-and-rendering.md) | Vulkan Compute / CPU AVX2+FMA & vDSP & PFFFT, Dual-Bounded VQT, 2D Reassignment, Multi-Res STFT, WebGL2 shaders, and Hi-Res audit |
-| [Wire & RPC Protocol](./docs/protocol.md) | JSON-RPC control plane and `tonemap://` binary tile / meter (`TMT1` / `TMT2` / `TMS1` / `TMR1`) specifications |
+| [Wire & RPC Protocol](./docs/protocol.md) | JSON-RPC control plane and `tonemap://` binary tile / meter / waveform (`TMT1` / `TMT2` / `TMS1` / `TMR1` / `TMW1`) specifications |
 | [CLI Guide](./docs/cli.md) | Complete `analyze` / `info` / `render` / `open` / `skill` / `version` usage, JSON schemas, and AI Agent workflows |
 | [Coding Standards](./docs/coding-standards.md) | C++20 / TypeScript conventions, cross-platform boundaries, and testing baselines |
-| [Changelog](./CHANGELOG.md) | Release history from v1.0.0 to v1.2.4 |
+| [Changelog](./CHANGELOG.md) | Release history from v1.0.0 to v1.2.5 |
 | [Roadmap & Backlog](./docs/roadmap.md) | Candidate future ideas & backlog (A/B compare, 5.1/7.1 surround monitor, Batch QC, macOS/Linux — unscheduled) |
 
 ---

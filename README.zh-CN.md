@@ -13,7 +13,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/kingsznhone/tonemap/releases"><img src="https://img.shields.io/badge/version-v1.2.4-f59e0b?style=flat-square" alt="Version v1.2.4" /></a>
+    <a href="https://github.com/kingsznhone/tonemap/releases"><img src="https://img.shields.io/badge/version-v1.2.5-f59e0b?style=flat-square" alt="Version v1.2.5" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-10b981?style=flat-square" alt="License GPLv3" /></a>
     <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0284c7?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11" />
     <img src="https://img.shields.io/badge/Linux-x64%20CLI-475569?style=flat-square&logo=linux&logoColor=white" alt="Linux x64 CLI" />
@@ -66,7 +66,7 @@
 - **WebGL2 GPU 实时色调映射 & 超长多小时录播原生支持**
   - **240 fps 非线性阻尼平滑缩放与平移**（`ViewportAnimator`，可在偏好设置 `⚙` 开关并遵循系统 `prefers-reduced-motion`，静止空闲自动休眠至 `0%` GPU 渲染），内置 **播放头追踪**（`F` / `Shift+F` 在 `10%–90%` **平滑锁定** 与 **翻页模式** 间一键切换）、**零黑屏双代际瓦片无缝接管**、分层有界 LRU 缓存（**1 GB C++ 瓦片缓存 + 512 MB PCM 缓存 + 512 MB WebGL2 瓦片账本**）与跨瓦片水平无缝拼接；拖动 `Floor` / `Ceiling` / `Gamma` 或切换 9 套科学与母带色板零重算延迟，所见即所得导出高清 PNG；
   - 专为 **3–24 小时超长音频** 优化：28 级 LOD 金字塔、独立持久化随机 Seek 解码器、Direct-FFT 粗 LOD 快路径（单块内存 `< 0.5 MB`），配套响应式 `H:MM:SS` 防重叠时间标尺；
-  - 一键切换 **Mel / 线性 / 对数** 频率刻度（`1 / 2 / 3`），支持钢琴音高网格与 **谐波泛音游标**（`H` 开关、`Ctrl+H` 十二平均律半音吸附、`Shift+H` 图钉锁定 `½f` 与 `2f–8f`）。
+  - 一键切换 **Mel / 线性 / 对数** 频率刻度（`1 / 2 / 3`），支持钢琴音高网格、**谐波泛音游标**（`H` 开关、`Ctrl+H` 十二平均律半音吸附、`Shift+H` 图钉锁定 `½f` 与 `2f–8f`）以及 **`Tab` 主舞台高精度时域波形视图**（世界坐标锁定 Peak + 渐隐 RMS 三线性 Mipmap、`Alt+滚轮` / `Alt+↑↓` 纵向振幅缩放、`±0 dBFS` 红线与浮点过曝高亮、全采样率自适应深缩放至独立 PCM 采样点与 4× Lanczos-3 模拟真峰值曲线）。
 - **极光空间频谱、全频段相位相关性色带与频带联动计量**
   - **极光声场（Aurora Spatial Spectrogram，快捷键 `C`）**：点击或按 **`C`** 键在 **2D 频谱断面** 与 **极光声场（`L–C–R` 声像 × 频率 1:1 对齐）** 间秒切，配备专属右键配置与底部快切：支持 **频率彩虹 / 声像 L·C·R** 双着色模式（与主图声像热图 100% 同色系）、**快 / 标准 / 慢** 三档双缓冲无残影余辉与极光辉光开关；
   - **2D 频谱断面与全频段相位相关性色带**：支持 Mid `(L+R)` / Side `(L−R)` / `L` / `R` 曲线、**三态合一主曲线**（播放实时瞬态 / 暂停悬停频谱图即时瞬态 / 暂停离图或按住 `Ctrl`/`Alt` 拖动选区时自动切为 `单线`·`L/R`·`M/S` **A-B 选区平均谱**，并支持 240 fps 带通高亮阴影）、紧凑分组包络矩阵与 **Top 1/2/3 多主峰自动防重叠标注**、右缘 `8 px` **全频段相位相关性色带（`φ`）**、**Tilt 斜率补偿**（`0..+7.5 dB/oct` 自动联动竖直 `±3 dB` 参考走廊）、直接悬停读数（`Freq · Pitch · dBFS · φ`）与跨曲 **Freeze** 冻结对比；
@@ -138,10 +138,10 @@ tonemap skill -o ~/.agents/skills/tonemap/SKILL.md
 | [开发、构建与打包指南](./docs/development.md) | 目录结构、统一版本号（`VERSION` / `TONEMAP_VERSION`）、Windows 本地构建打包与 CI 工作流 |
 | [系统架构设计](./docs/architecture.md) | C++20 / WebView2 / WebGL2 三层架构、并发线程模型与内存/显存 LRU 管理 |
 | [DSP 与 GPU 渲染算法](./docs/dsp-and-rendering.md) | Vulkan Compute / CPU AVX2+FMA・vDSP・PFFFT、全频带双界 VQT、2D 重分配、多分辨率 STFT、WebGL2 着色器与无损鉴定 |
-| [通信协议规范](./docs/protocol.md) | 控制面 JSON-RPC 与 `tonemap://` 二进制瓦片 / 实时表头（`TMT1` / `TMT2` / `TMS1` / `TMR1`）协议 |
+| [通信协议规范](./docs/protocol.md) | 控制面 JSON-RPC 与 `tonemap://` 二进制瓦片 / 表头 / 波形（`TMT1` / `TMT2` / `TMS1` / `TMR1` / `TMW1`）协议 |
 | [CLI 使用指南](./docs/cli.zh-CN.md) | `analyze` / `info` / `render` / `open` / `skill` / `version` 完整用法、JSON Schema 与 AI Agent 集成 |
 | [编码规范](./docs/coding-standards.md) | C++20 / TypeScript 规范、跨平台边界与测试基线 |
-| [更新日志](./CHANGELOG.md) | 从 v1.0.0 至 v1.2.4 的完整版本变更记录 |
+| [更新日志](./CHANGELOG.md) | 从 v1.0.0 至 v1.2.5 的完整版本变更记录 |
 | [后续规划备忘录](./docs/roadmap.md) | 候选演进方向备忘（A/B 对比、5.1/7.1 多声道监听、批量质检、macOS/Linux 宿主，不承诺版本号） |
 
 ---

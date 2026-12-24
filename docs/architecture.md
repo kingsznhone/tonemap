@@ -1,13 +1,13 @@
 # Tonemap 系统架构设计
 
-本文档记录 **Tonemap**（v1.2.4 模块化架构）实际落地的三层跨平台架构、模块目录布局、线程模型、资源 LRU 生命周期、统一版本控制与打包分发方案。
+本文档记录 **Tonemap**（v1.2.5 模块化架构）实际落地的三层跨平台架构、模块目录布局、线程模型、资源 LRU 生命周期、统一版本控制与打包分发方案。
 
 ---
 
 ## 1. 设计原则
 
 1. **双语言栈克制原则**：全项目仅使用 **C++20**（计算与宿主）和 **TypeScript / WebGL2 / Svelte 5**（渲染与界面），零 Electron 运行时体积包袱。
-2. **数据面与控制面彻底分离**：DSP 引擎产出 16-bit 原始 dBFS（`TMT1`）或带声像分量的（`TMT2`）二进制瓦片，以及相位示波器采样包（`TMS1`）与立体声 RTA / 电平表帧（`TMR1`）；色调映射、频率轴重采样、十字准星、泛音标尺、参考斜率走廊与测量尺 HUD 全部在前端零 IPC 完成。
+2. **数据面与控制面彻底分离**：DSP 引擎产出 16-bit 原始 dBFS（`TMT1`）或带声像分量的（`TMT2`）二进制瓦片、相位示波器采样包（`TMS1`）、立体声 RTA / 电平表帧（`TMR1`）以及高精度时域波形包络 / 原始采样流（`TMW1`）；色调映射、频率轴重采样、波形三线性 Mipmap 插值、十字准星、泛音标尺、参考斜率走廊与测量尺 HUD 全部在前端零 IPC 完成。
 3. **地图式按需计算（Tile Pyramid LOD）**：时间轴按 2× 分级构建最多 28 级瓦片金字塔，并引入施密特触发迟滞（Hysteresis）彻底消除边界 LOD 抖动。
 4. **Core 层零平台依赖与高内聚拆分**：`core/` 不含任何 OS 头文件（仅 Windows 可选线程优先级调优宏），按 DSP / Vulkan / CLI / 播放 / 体检拆分为独立编译单元，可独立编译为 `tonemap_core` 静态库、`tonemap` CLI 与 `tonemap_core_tests`（Windows / macOS / Linux 全平台通过）。
 
@@ -25,10 +25,10 @@
 |   slice_interaction.ts · freq_scale.ts · webgl_layer.ts ·             |
 |   tile_manager.ts · overlay_layer.ts · slice_layer.ts ·               |
 |   slice_overlays.ts · slice_nebula.ts · waveform_strip.ts ·           |
-|   axis_drawing.ts · input_controller.ts · viewport.ts ·               |
-|   viewport_animator.ts · playhead_follow.ts · StereoScopeRenderer.ts ·|
-|   ScopeSampling.ts · colormaps.ts · shaders.ts · png_export.ts ·      |
-|   synthetic_demo.ts                                                   |
+|   waveform_view_layer.ts · axis_drawing.ts · input_controller.ts ·    |
+|   viewport.ts · viewport_animator.ts · playhead_follow.ts ·           |
+|   StereoScopeRenderer.ts · ScopeSampling.ts · colormaps.ts ·          |
+|   shaders.ts · png_export.ts · synthetic_demo.ts                      |
 | - web/src/ui/: 薄协调器 + Svelte 5 领域模块 + 按职责分目录组件         |
 |   Inspector.svelte · shortcuts.ts · prefs_store.svelte.ts ·           |
 |   dialog_action.ts · export_actions.ts · formatters.ts                |
@@ -41,7 +41,7 @@
 |            ShortcutsDialog · SettingsDialog · AboutDialog               |
 | - web/src/i18n/: 8 语种模块化本地化（自动匹配系统语言，默认回退英语）   |
 +-------------------------------^-----------------------+---------------+
-  tonemap://app|tile|scope|rta/*| (TMT1/TMT2/TMS1/TMR1) | JSON-RPC
+  tonemap://app|tile|scope|rta|wave/*| (TMT1/2·TMS1·TMR1·TMW1) | JSON-RPC
 +-------------------------------+-----------------------v---------------+
 | Layer 2: host/ (C++20 桌面宿主 `tonemap-gui` + 内嵌 web/dist 资源)      |
 | - host/src/: main.cpp · platform_host.hpp · rpc_dispatcher.hpp/.cpp · |
@@ -105,7 +105,7 @@
 ## 5. 统一版本控制与打包分发
 
 ### 5.1 单一版本源（`VERSION` + `TONEMAP_VERSION`）
-- 仓库根目录 [`VERSION`](../VERSION) 保存基准 SemVer（当前 `1.2.4`），构建时可通过环境变量 `TONEMAP_VERSION` 覆盖（自动剥离可选前导 `v`）。
+- 仓库根目录 [`VERSION`](../VERSION) 保存基准 SemVer（当前 `1.2.5`），构建时可通过环境变量 `TONEMAP_VERSION` 覆盖（自动剥离可选前导 `v`）。
 - **C++ 侧**（`CMakeLists.txt` → `TONEMAP_VERSION_STRING` + `host/resources/tonemap.rc.in`）：同时注入 `tonemap version` 与 Windows `tonemap-gui.exe` `VS_VERSION_INFO`。
 - **Node / Vite 侧**（`web/vite.config.ts` → `__APP_VERSION__`）：自动注入前端 `AboutDialog.svelte`。
 - **打包脚本与 CI**（`scripts/package-windows.ps1`、`scripts/install-dev-msix.ps1`、`cmake/ci-triplets/`、`test.yml` & `release.yml`）：测试（三平台）与打包（Windows + Linux）拆分且共享 vcpkg Release-only 二进制缓存，全平台统一 `1` 天 Artifact 保留；发布 GitHub Release 时自动提取 Tag SemVer 注入全链路，`release.yml` 在 Windows 上通过 `-SkipMsix` 产出便携双 EXE，并同步产出 Linux CLI 压缩包自动挂载至 Release；微软商店 `.msix` 仅在本地通过 `scripts/package-windows.ps1`（自动读取 git 忽略的 `packaging/msix/msstore.local.json`）打包；外部 Agent 可通过 `tonemap skill` 或 [`skills/tonemap/SKILL.md`](../skills/tonemap/SKILL.md) 获取官方 Skill。
