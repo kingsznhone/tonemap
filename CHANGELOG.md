@@ -5,6 +5,22 @@ For candidate future ideas and unscheduled backlog items, see [docs/roadmap.md](
 
 ---
 
+## [1.2.4] - 2026-12-24
+
+### Fixed
+- **Vulkan R2C Odd-Batch Trailing Leak（修复 `VkFFT` 2-for-1 奇数 batch 尾列能量泄漏）**：在 `VulkanContext::clear_r2c_unused_batches` 中，于全部 6 处 `record_r2c` 调用（STFT / Multi-Res / Wavelet / Reassigned）之前通过 `vkCmdFillBuffer` 清零未使用尾批 `[used_batches, total_batches)`，彻底消除偶数批配对读取前一块热区瓦片脏残留、经 8 倍频程 `sqrt(1024)` 逐级放大导致主频谱右下角漏出 1 像素亮橙/黄竖线的问题。
+- **WebGL2 High-DPI Plot Viewport Alignment（修复高分屏主频谱右/下边缘 1 px 错位）**：将 `WebGLLayer` 视口宽高改为基于右/下边界取整后的差值（`Math.round((plot.x + plot.w) * dpr) - plotPxX`），消除小数 DPR 下 1 物理像素偏移。
+- **Level Meter Channel Label Alignment（修复电平表 `L / R` 字符对齐与裁切）**：修正 `LevelMeter.svelte` 中 `L / R` 声道字母与电平指示条的垂直居中对齐及上边界溢出问题。
+
+### Added
+- **Vulkan/CPU Pixel Differential & Odd-Batch Unit Tests（补强 C++ 算法差分与边界单测）**：新增 2 组 Catch2 单测（全量 38 项），覆盖热区污染后的奇数 batch 静音尾顺序无关性、`width = 1 / 3 / 255 / 511` 极小/奇数宽度边界，以及全模式/声道/LOD 的 Vulkan GPU vs CPU 逐像素差分审计。
+- **Git-Tracked Weird-Audio Fixtures & CI Regression Suite（仓库内置异常音频样本集与零依赖 CI 回归套件）**：新增 `tests/fixtures/weird_audio/`（12 份无版权合成样本，约 668 KB，涵盖 VBR MP3 / AAC / Opus / 单声道 Vorbis / 24-bit 96 kHz 超声波 FLAC / 双音轨偏移 MKV / `f32` 超 0 dBFS + `NaN/Inf` / `f64` / 5.1 六声道 / 8 kHz DC+冲激 / 50 ms 超短音频 / 57.6 s 奇数 batch LOD 1）与纯 Python 标准库脚本 `scripts/weird_samples_test.py`（39 项端到端与 GPU/CPU PNG 差分校验），并接入三平台 `.github/workflows/test.yml`。
+
+### Changed
+- **Modularized C++ Core Test Suite（C++ 核心单元测试模块化拆分）**：将原 2,324 行单体 `core_tests.cpp` 按子系统拆分为 `types_and_metrics_tests.cpp`、`dsp_stft_tests.cpp`、`dsp_wavelet_tests.cpp`、`engine_playback_tests.cpp`、`vulkan_compute_tests.cpp` 与共用 `test_helpers.hpp`，缩短增量编译时间并统一临时 WAV 构造脚手架。
+
+---
+
 ## [1.2.3] - 2026-12-24
 
 ### Added
