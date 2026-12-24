@@ -142,7 +142,7 @@ All engineering specifications, build instructions, and architecture notes live 
 | [CLI Guide](./docs/cli.md) | Complete `analyze` / `info` / `render` / `open` / `skill` / `version` usage, JSON schemas, and AI Agent workflows |
 | [Coding Standards](./docs/coding-standards.md) | C++20 / TypeScript conventions, cross-platform boundaries, and testing baselines |
 | [Changelog](./CHANGELOG.md) | Release history from v1.0.0 to v1.2.2 |
-| [Roadmap & Backlog](./docs/roadmap.md) | Candidate future ideas & backlog (A/B compare, 5.1/7.1 surround monitor, Batch QC, live loopback, macOS/Linux — unscheduled) |
+| [Roadmap & Backlog](./docs/roadmap.md) | Candidate future ideas & backlog (A/B compare, 5.1/7.1 surround monitor, Batch QC, macOS/Linux — unscheduled) |
 
 ---
 

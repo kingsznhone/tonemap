@@ -142,7 +142,7 @@ tonemap skill -o ~/.agents/skills/tonemap/SKILL.md
 | [CLI 使用指南](./docs/cli.zh-CN.md) | `analyze` / `info` / `render` / `open` / `skill` / `version` 完整用法、JSON Schema 与 AI Agent 集成 |
 | [编码规范](./docs/coding-standards.md) | C++20 / TypeScript 规范、跨平台边界与测试基线 |
 | [更新日志](./CHANGELOG.md) | 从 v1.0.0 至 v1.2.2 的完整版本变更记录 |
-| [后续规划备忘录](./docs/roadmap.md) | 候选演进方向备忘（A/B 对比、5.1/7.1 多声道监听、批量质检、实时回环、macOS/Linux 宿主，不承诺版本号） |
+| [后续规划备忘录](./docs/roadmap.md) | 候选演进方向备忘（A/B 对比、5.1/7.1 多声道监听、批量质检、macOS/Linux 宿主，不承诺版本号） |
 
 ---
 
