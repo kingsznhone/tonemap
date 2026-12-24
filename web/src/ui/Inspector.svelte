@@ -10,7 +10,7 @@
     StereoScopeFrame,
     VolumeUnit,
   } from "../bridge/protocol";
-  import type { SelectionBox } from "../renderer/spectrogram_renderer";
+  import type { FollowMode, SelectionBox } from "../renderer/spectrogram_renderer";
   import AudioHealthCard from "./cards/AudioHealthCard.svelte";
   import AudioInfoCard from "./cards/AudioInfoCard.svelte";
   import ChannelMonitorCard from "./cards/ChannelMonitorCard.svelte";
@@ -42,6 +42,8 @@
     volumePct: number;
     volumeUnit: VolumeUnit;
     clickAutoPlay: boolean;
+    followMode: FollowMode;
+    followLockRatio: number;
     bandpassSlopeDb: BandpassSlopeDb;
     soloBox: SelectionBox | null;
     getSampleTime: () => number;
@@ -63,6 +65,8 @@
     onVolumeChange: (pct: number) => void;
     onToggleVolumeUnit: () => void;
     onToggleClickAutoPlay: () => void;
+    onSetFollowMode: (mode: FollowMode) => void;
+    onSetFollowLockRatio: (ratio: number) => void;
     onSetBandpassSlope: (slope: BandpassSlopeDb) => void;
     onExitSolo: () => void;
   }
@@ -89,6 +93,8 @@
     volumePct,
     volumeUnit,
     clickAutoPlay,
+    followMode,
+    followLockRatio,
     bandpassSlopeDb,
     soloBox,
     getSampleTime,
@@ -103,6 +109,8 @@
     onVolumeChange,
     onToggleVolumeUnit,
     onToggleClickAutoPlay,
+    onSetFollowMode,
+    onSetFollowLockRatio,
     onSetBandpassSlope,
     onExitSolo,
   }: Props = $props();
@@ -165,12 +173,16 @@
     {volumePct}
     {volumeUnit}
     {clickAutoPlay}
+    {followMode}
+    {followLockRatio}
     {bandpassSlopeDb}
     {soloBox}
     onToggleCollapse={() => onTogglePanelCollapse("playback")}
     {onVolumeChange}
     {onToggleVolumeUnit}
     {onToggleClickAutoPlay}
+    {onSetFollowMode}
+    {onSetFollowLockRatio}
     {onSetBandpassSlope}
     {onExitSolo}
   />

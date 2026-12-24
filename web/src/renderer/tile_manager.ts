@@ -303,6 +303,7 @@ export class TileManager {
     tEnd: number,
     viewportWidthPx: number,
     cssViewportWidthPx?: number,
+    forwardLookaheadTiles = 1,
   ): {
     targetLod: number;
     drawTiles: GpuTile[];
@@ -349,7 +350,7 @@ export class TileManager {
       const visMinTx = Math.max(0, Math.floor(tStart / tileDur));
       const visMaxTx = Math.min(info.numTiles - 1, Math.floor(tEnd / tileDur));
       const minTx = Math.max(0, visMinTx - 1);
-      const maxTx = Math.min(info.numTiles - 1, visMaxTx + 1);
+      const maxTx = Math.min(info.numTiles - 1, visMaxTx + Math.max(1, forwardLookaheadTiles));
       notifyMinTx = minTx;
       notifyMaxTx = maxTx;
       const centerTx = 0.5 * (visMinTx + visMaxTx);

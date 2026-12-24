@@ -60,7 +60,7 @@
         <kbd class={kbdCls}>Wheel</kbd><span>{i18n.t("sc.wheel")}</span>
       </li>
       <li class="flex justify-between items-center">
-        <kbd class={kbdCls}>Ctrl+Wheel / ±</kbd><span>{i18n.t("sc.ctrlWheel")}</span>
+        <kbd class={kbdCls}>Alt+Wheel / ↑↓</kbd><span>{i18n.t("sc.ctrlWheel")}</span>
       </li>
       <li class="flex justify-between items-center">
         <kbd class={kbdCls}>Drag</kbd><span>{i18n.t("sc.drag")}</span>

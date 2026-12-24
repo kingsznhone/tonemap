@@ -1,5 +1,6 @@
 <script lang="ts">
   import { i18n } from "../../i18n/i18n.svelte";
+  import type { SliceBandpassAction, SliceBandpassHit } from "../../renderer/spectrogram_renderer";
 
   interface Props {
     visible: boolean;
@@ -9,6 +10,11 @@
     onFreqWheel?: (clientY: number, deltaY: number) => void;
     onFreqPanStart?: () => void;
     onFreqPanDrag?: (dyPx: number) => void;
+    onBandpassHitTest?: (clientY: number) => SliceBandpassHit;
+    onBandpassStart?: (clientY: number, action: SliceBandpassAction) => void;
+    onBandpassDrag?: (clientY: number) => void;
+    onBandpassCommit?: (clientY: number) => void;
+    onBandpassCancel?: () => void;
     onResetFreqZoom?: () => void;
     paneEl?: HTMLElement;
     canvasEl?: HTMLCanvasElement;
@@ -22,25 +28,73 @@
     onFreqWheel,
     onFreqPanStart,
     onFreqPanDrag,
+    onBandpassHitTest,
+    onBandpassStart,
+    onBandpassDrag,
+    onBandpassCommit,
+    onBandpassCancel,
     onResetFreqZoom,
     paneEl = $bindable(),
     canvasEl = $bindable(),
   }: Props = $props();
 
-  let draggingFreq = $state(false);
+  let dragMode = $state<"none" | "pan" | "bandpass_create" | "bandpass_edge" | "bandpass_move">("none");
+  let hoverHit = $state<SliceBandpassHit>("none");
+  let hovering = false;
+  let lastHoverClientY = 0;
   let dragStartY = 0;
   let dragMoved = false;
+
+  const isBandpassDrag = (m: typeof dragMode) =>
+    m === "bandpass_create" || m === "bandpass_edge" || m === "bandpass_move";
+
+  const cursorClass = $derived(
+    dragMode === "pan" || dragMode === "bandpass_edge"
+      ? "cursor-ns-resize"
+      : dragMode === "bandpass_move"
+        ? "cursor-grabbing"
+        : dragMode === "bandpass_create"
+          ? "cursor-crosshair"
+          : hoverHit === "top" || hoverHit === "bottom"
+            ? "cursor-ns-resize"
+            : hoverHit === "move"
+              ? "cursor-grab"
+              : "cursor-crosshair",
+  );
+
+  function refreshHoverHit(modHeld: boolean): void {
+    if (!hovering || !modHeld || dragMode !== "none") {
+      hoverHit = "none";
+      return;
+    }
+    hoverHit = onBandpassHitTest?.(lastHoverClientY) ?? "none";
+  }
 
   $effect(() => {
     const el = canvasEl;
     if (!el) return;
     const onWheel = (ev: WheelEvent) => {
-      if (!ev.altKey) return;
       ev.preventDefault();
       onFreqWheel?.(ev.clientY, ev.deltaY);
     };
+    const onModKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Control" || ev.key === "Alt" || ev.key === "Meta") {
+        refreshHoverHit(ev.altKey || ev.ctrlKey || ev.metaKey);
+      }
+    };
+    const onBlur = () => {
+      hoverHit = "none";
+    };
     el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
+    window.addEventListener("keydown", onModKey);
+    window.addEventListener("keyup", onModKey);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      window.removeEventListener("keydown", onModKey);
+      window.removeEventListener("keyup", onModKey);
+      window.removeEventListener("blur", onBlur);
+    };
   });
 
   function handleContextMenu(ev: MouseEvent): void {
@@ -51,16 +105,32 @@
 
   function handlePointerDown(ev: PointerEvent): void {
     if (ev.button !== 0 || !canvasEl) return;
-    canvasEl.setPointerCapture(ev.pointerId);
-    draggingFreq = true;
     dragStartY = ev.clientY;
     dragMoved = false;
+    const modHeld = ev.altKey || ev.ctrlKey || ev.metaKey;
+    if (modHeld) {
+      const hit = onBandpassHitTest?.(ev.clientY) ?? "none";
+      if (hit !== "none") {
+        canvasEl.setPointerCapture(ev.pointerId);
+        dragMode = hit === "move" ? "bandpass_move" : "bandpass_edge";
+        onBandpassStart?.(ev.clientY, hit);
+      } else if (ev.altKey) {
+        canvasEl.setPointerCapture(ev.pointerId);
+        dragMode = "bandpass_create";
+        onBandpassStart?.(ev.clientY, "create");
+      }
+      return;
+    }
+    canvasEl.setPointerCapture(ev.pointerId);
+    dragMode = "pan";
     onFreqPanStart?.();
   }
 
   function handlePointerMove(ev: PointerEvent): void {
     if (!canvasEl) return;
-    if (draggingFreq) {
+    hovering = true;
+    lastHoverClientY = ev.clientY;
+    if (dragMode === "pan") {
       const dy = ev.clientY - dragStartY;
       if (Math.abs(dy) > 2) dragMoved = true;
       if (dragMoved) {
@@ -70,15 +140,46 @@
     }
     const rect = canvasEl.getBoundingClientRect();
     onPointerMove?.(ev.clientX - rect.left, ev.clientY - rect.top);
+    if (isBandpassDrag(dragMode)) {
+      const dy = ev.clientY - dragStartY;
+      const threshold = dragMode === "bandpass_create" ? 4 : 2;
+      if (Math.abs(dy) >= threshold) dragMoved = true;
+      if (dragMoved) {
+        onBandpassDrag?.(ev.clientY);
+      }
+      return;
+    }
+    refreshHoverHit(ev.altKey || ev.ctrlKey || ev.metaKey);
   }
 
   function handlePointerUp(ev: PointerEvent): void {
-    if (!draggingFreq) return;
-    draggingFreq = false;
+    if (dragMode === "none") return;
+    const mode = dragMode;
+    const moved = dragMoved;
+    dragMode = "none";
     dragMoved = false;
     if (canvasEl?.hasPointerCapture(ev.pointerId)) {
       canvasEl.releasePointerCapture(ev.pointerId);
     }
+    if (isBandpassDrag(mode) && moved) {
+      onBandpassCommit?.(ev.clientY);
+    }
+    refreshHoverHit(ev.altKey || ev.ctrlKey || ev.metaKey);
+  }
+
+  function handlePointerCancel(ev: PointerEvent): void {
+    if (dragMode === "none") return;
+    const mode = dragMode;
+    const moved = dragMoved;
+    dragMode = "none";
+    dragMoved = false;
+    if (canvasEl?.hasPointerCapture(ev.pointerId)) {
+      canvasEl.releasePointerCapture(ev.pointerId);
+    }
+    if (isBandpassDrag(mode) && moved) {
+      onBandpassCancel?.();
+    }
+    hoverHit = "none";
   }
 </script>
 
@@ -87,18 +188,20 @@
   class="w-56 shrink-0 flex flex-col bg-[#0b0e15] border-l border-slate-400/15"
   hidden={!visible}
   aria-label={i18n.t("slice.title")}
-  data-hint={`${i18n.t("sc.sliceDrag")} · Alt+Wheel: ${i18n.t("sc.ctrlWheel")}`}
+  data-hint={`${i18n.t("sc.sliceDrag")} · Wheel: ${i18n.t("sc.ctrlWheel")} · Ctrl/Alt+Drag: ${i18n.t("sc.altDrag")}`}
   oncontextmenu={handleContextMenu}
 >
   <canvas
     bind:this={canvasEl}
-    class={`block w-full h-full ${draggingFreq ? "cursor-ns-resize" : "cursor-crosshair"}`}
+    class={`block w-full h-full ${cursorClass}`}
     onpointerdown={handlePointerDown}
     onpointermove={handlePointerMove}
     onpointerup={handlePointerUp}
-    onpointercancel={handlePointerUp}
+    onpointercancel={handlePointerCancel}
     onpointerleave={() => {
-      if (!draggingFreq) onPointerLeave?.();
+      hovering = false;
+      hoverHit = "none";
+      if (dragMode === "none") onPointerLeave?.();
     }}
     ondblclick={() => onResetFreqZoom?.()}
   ></canvas>

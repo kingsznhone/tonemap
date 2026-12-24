@@ -1,34 +1,46 @@
 <script lang="ts">
+  import ArrowRightToLine from "@lucide/svelte/icons/arrow-right-to-line";
   import Download from "@lucide/svelte/icons/download";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
+  import LocateFixed from "@lucide/svelte/icons/locate-fixed";
   import Pause from "@lucide/svelte/icons/pause";
+  import Pin from "@lucide/svelte/icons/pin";
   import Play from "@lucide/svelte/icons/play";
   import Repeat from "@lucide/svelte/icons/repeat";
   import Scan from "@lucide/svelte/icons/scan";
   import ZoomIn from "@lucide/svelte/icons/zoom-in";
   import ZoomOut from "@lucide/svelte/icons/zoom-out";
-  import type { AudioDocumentMeta, FrequencyScale } from "../../bridge/protocol";
+  import type { AudioDocumentMeta, ComputeBackendInfo, FrequencyScale } from "../../bridge/protocol";
   import { i18n } from "../../i18n/i18n.svelte";
+  import type { FollowMode } from "../../renderer/spectrogram_renderer";
   import AboutDialog from "../menus/AboutDialog.svelte";
   import LanguageMenu from "../menus/LanguageMenu.svelte";
+  import SettingsDialog from "../menus/SettingsDialog.svelte";
   import ShortcutsDialog from "../menus/ShortcutsDialog.svelte";
 
   interface Props {
     doc: AudioDocumentMeta | null;
     playing: boolean;
     loopEnabled: boolean;
+    followEnabled: boolean;
+    followMode: FollowMode;
     freqScale: FrequencyScale;
     stereoPanMode: boolean;
     showHarmonics: boolean;
     harmonicSnap: boolean;
+    harmonicPinned: boolean;
     showGrid: boolean;
     showWaveStrip: boolean;
     showSlice: boolean;
     showInspector: boolean;
+    smoothAnimations: boolean;
+    computeBackend?: ComputeBackendInfo | null;
     onOpen: () => void;
     onExport: () => void;
     onTogglePlay: () => void;
     onToggleLoop: () => void;
+    onToggleFollow: () => void;
+    onToggleFollowMode: () => void;
     onSetScale: (scale: FrequencyScale) => void;
     onZoomIn: () => void;
     onZoomOut: () => void;
@@ -40,6 +52,8 @@
     onToggleWaveStrip: () => void;
     onToggleSlice: () => void;
     onToggleInspector: () => void;
+    onToggleSmoothAnimations: () => void;
+    onResetAllSettings: () => void;
     onSelectLocale: () => void;
   }
 
@@ -47,18 +61,25 @@
     doc,
     playing,
     loopEnabled,
+    followEnabled,
+    followMode,
     freqScale,
     stereoPanMode,
     showHarmonics,
     harmonicSnap,
+    harmonicPinned,
     showGrid,
     showWaveStrip,
     showSlice,
     showInspector,
+    smoothAnimations,
+    computeBackend = null,
     onOpen,
     onExport,
     onTogglePlay,
     onToggleLoop,
+    onToggleFollow,
+    onToggleFollowMode,
     onSetScale,
     onZoomIn,
     onZoomOut,
@@ -70,6 +91,8 @@
     onToggleWaveStrip,
     onToggleSlice,
     onToggleInspector,
+    onToggleSmoothAnimations,
+    onResetAllSettings,
     onSelectLocale,
   }: Props = $props();
 
@@ -80,18 +103,21 @@
     const bar = toolbarEl;
     if (!bar || "focusGroup" in HTMLElement.prototype) return;
 
-    const getItems = () => Array.from(bar.querySelectorAll<HTMLButtonElement>("button"));
+    const getItems = () =>
+      Array.from(bar.querySelectorAll<HTMLButtonElement | HTMLSelectElement>("button, select")).filter(
+        (el) => el.offsetParent !== null,
+      );
     getItems().forEach((b, i) => (b.tabIndex = i === 0 ? 0 : -1));
 
     const onFocusIn = (ev: FocusEvent) => {
-      const target = ev.target as HTMLButtonElement | null;
+      const target = ev.target as HTMLButtonElement | HTMLSelectElement | null;
       const items = getItems();
       if (target && items.includes(target)) {
         items.forEach((b) => (b.tabIndex = b === target ? 0 : -1));
       }
     };
     const onKeyDown = (ev: KeyboardEvent) => {
-      const target = ev.target as HTMLButtonElement | null;
+      const target = ev.target as HTMLButtonElement | HTMLSelectElement | null;
       const items = getItems();
       const idx = target ? items.indexOf(target) : -1;
       if (idx === -1) return;
@@ -117,8 +143,23 @@
 
   const btnBase =
     "inline-flex items-center justify-center gap-1.5 min-w-8 min-h-8 px-2 xl:px-3 rounded-md border text-[12.5px] xl:text-[13px] font-medium whitespace-nowrap cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-1 motion-safe:transition-colors";
-  const btnDefault = `${btnBase} border-slate-400/15 bg-elevated text-slate-100 hover:not-aria-disabled:bg-hover hover:not-aria-disabled:border-slate-400/35 aria-pressed:bg-amber-500/20 aria-pressed:border-amber-500 aria-pressed:text-amber-100 aria-disabled:opacity-40 aria-disabled:cursor-not-allowed`;
+  // Pure action buttons (Open after doc loaded, Export, Zoom, Fit)
+  const btnAction = `${btnBase} border-slate-400/18 bg-elevated text-slate-200 hover:not-aria-disabled:bg-hover hover:not-aria-disabled:border-slate-400/35 hover:not-aria-disabled:text-white aria-disabled:opacity-40 aria-disabled:cursor-not-allowed`;
+  // Standard view/layout toggle buttons (Scale, Grid, Harmonics hover, Overview, Slice, Panel)
+  const btnToggle = `${btnBase} border-slate-400/12 bg-[#121722] text-slate-400 hover:not-aria-disabled:bg-hover hover:not-aria-disabled:border-slate-400/30 hover:not-aria-disabled:text-slate-200 aria-pressed:bg-slate-200/16 aria-pressed:border-slate-300/55 aria-pressed:text-white aria-pressed:shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] aria-disabled:opacity-40 aria-disabled:cursor-not-allowed`;
+  // Primary CTA when no document is loaded yet
   const btnPrimary = `${btnBase} border-amber-500/55 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30 hover:border-amber-400`;
+  // Semantic accent overrides for live/special states
+  const btnPlayingActive =
+    "border-emerald-400/75! bg-emerald-500/20! text-emerald-200! hover:bg-emerald-500/28! hover:border-emerald-300!";
+  const btnLoopActive =
+    "border-sky-400/70! bg-sky-500/18! text-sky-200! hover:bg-sky-500/26! hover:border-sky-300!";
+  const btnFollowActive =
+    "border-violet-400/75! bg-violet-500/20! text-violet-200! hover:bg-violet-500/28! hover:border-violet-300!";
+  const btnPanActive =
+    "border-cyan-400/75! bg-cyan-500/18! text-cyan-100! hover:bg-cyan-500/26! hover:border-cyan-300!";
+  const btnHarmonicPinned =
+    "border-amber-400/80! bg-amber-500/22! text-amber-100! hover:bg-amber-500/30! hover:border-amber-300!";
   const sepClass = "inline-block h-5 w-0 border-l border-slate-400/30 mx-0.5 xl:mx-1 shrink-0";
   const panDisabled = $derived(Boolean(doc && doc.channels <= 1));
 
@@ -131,6 +172,8 @@
     { id: "linear", labelKey: "scale.linear", tipKey: "scale.linear.tip" },
     { id: "log", labelKey: "scale.log", tipKey: "scale.log.tip" },
   ];
+
+  const activeScaleTipKey = $derived(scales.find((s) => s.id === freqScale)?.tipKey ?? "scale.mel.tip");
 </script>
 
 <header
@@ -147,7 +190,7 @@
     <div role="group" class="inline-flex items-center gap-1" aria-label={i18n.t("toolbar.group.file")}>
       <button
         type="button"
-        class={btnPrimary}
+        class={doc ? btnAction : btnPrimary}
         aria-label={i18n.t("btn.open")}
         title={i18n.t("btn.open.tip")}
         onclick={onOpen}
@@ -157,7 +200,7 @@
       </button>
       <button
         type="button"
-        class={btnDefault}
+        class={btnAction}
         aria-disabled={!doc}
         aria-label={i18n.t("btn.export")}
         title={i18n.t("btn.export.tip")}
@@ -173,7 +216,7 @@
     <div role="group" class="inline-flex items-center gap-1" aria-label={i18n.t("toolbar.group.playback")}>
       <button
         type="button"
-        class={btnDefault}
+        class={`${btnAction} ${playing ? btnPlayingActive : ""}`}
         aria-pressed={playing}
         aria-disabled={!doc}
         aria-label={i18n.t("btn.play.aria")}
@@ -188,7 +231,7 @@
       </button>
       <button
         type="button"
-        class={`${btnDefault} ${loopEnabled ? "border-sky-400/70! bg-sky-400/15! text-sky-200!" : ""}`}
+        class={`${btnToggle} ${loopEnabled ? btnLoopActive : ""}`}
         aria-pressed={loopEnabled}
         aria-label={i18n.t("btn.loop.aria")}
         title={i18n.t("btn.loop.tip")}
@@ -196,22 +239,59 @@
       >
         <Repeat size={15} aria-hidden="true" />
       </button>
+      <button
+        type="button"
+        class={`${btnToggle} ${followEnabled ? btnFollowActive : ""}`}
+        aria-pressed={followEnabled}
+        aria-label={i18n.t("btn.follow.aria")}
+        title={i18n.t(followMode === "page" ? "btn.follow.tipPage" : "btn.follow.tipLock")}
+        onclick={onToggleFollow}
+        oncontextmenu={(ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          onToggleFollowMode();
+        }}
+      >
+        {#if followMode === "page"}
+          <ArrowRightToLine size={15} aria-hidden="true" />
+        {:else}
+          <LocateFixed size={15} aria-hidden="true" />
+        {/if}
+      </button>
     </div>
 
     <span role="separator" aria-orientation="vertical" class={sepClass}></span>
 
     <div role="group" class="inline-flex items-center gap-1" aria-label={i18n.t("toolbar.group.scale")}>
-      {#each scales as sc (sc.id)}
-        <button
-          type="button"
-          class={btnDefault}
-          aria-pressed={freqScale === sc.id}
-          title={i18n.t(sc.tipKey)}
-          onclick={() => onSetScale(sc.id)}
-        >
-          {i18n.t(sc.labelKey)}
-        </button>
-      {/each}
+      <div class="hidden lg:inline-flex items-center gap-1">
+        {#each scales as sc (sc.id)}
+          <button
+            type="button"
+            class={btnToggle}
+            aria-pressed={freqScale === sc.id}
+            title={i18n.t(sc.tipKey)}
+            onclick={() => onSetScale(sc.id)}
+          >
+            {i18n.t(sc.labelKey)}
+          </button>
+        {/each}
+      </div>
+      <select
+        name="freq-scale"
+        class="scale-select inline-flex lg:hidden"
+        aria-label={i18n.t("toolbar.group.scale")}
+        title={i18n.t(activeScaleTipKey)}
+        value={freqScale}
+        onchange={(e) => {
+          const sel = e.currentTarget as HTMLSelectElement;
+          onSetScale(sel.value as FrequencyScale);
+          sel.blur();
+        }}
+      >
+        {#each scales as sc (sc.id)}
+          <option value={sc.id}>{i18n.t(sc.labelKey)}</option>
+        {/each}
+      </select>
     </div>
 
     <span
@@ -227,7 +307,7 @@
     >
       <button
         type="button"
-        class={btnDefault}
+        class={btnAction}
         aria-label={i18n.t("btn.zoomIn.aria")}
         title={i18n.t("btn.zoomIn.tip")}
         onclick={onZoomIn}
@@ -236,7 +316,7 @@
       </button>
       <button
         type="button"
-        class={btnDefault}
+        class={btnAction}
         aria-label={i18n.t("btn.zoomOut.aria")}
         title={i18n.t("btn.zoomOut.tip")}
         onclick={onZoomOut}
@@ -245,7 +325,7 @@
       </button>
       <button
         type="button"
-        class={btnDefault}
+        class={btnAction}
         aria-label={i18n.t("btn.fit.aria")}
         title={i18n.t("btn.fit.tip")}
         onclick={onResetZoom}
@@ -259,7 +339,7 @@
     <div role="group" class="inline-flex items-center gap-1" aria-label={i18n.t("toolbar.group.overlays")}>
       <button
         type="button"
-        class={`${btnDefault} ${stereoPanMode && !panDisabled ? "border-cyan-400/75! bg-cyan-400/15! text-cyan-100!" : ""}`}
+        class={`${btnToggle} ${stereoPanMode && !panDisabled ? btnPanActive : ""}`}
         aria-pressed={stereoPanMode && !panDisabled}
         aria-disabled={panDisabled}
         disabled={panDisabled}
@@ -270,7 +350,7 @@
       </button>
       <button
         type="button"
-        class={btnDefault}
+        class={btnToggle}
         aria-pressed={showGrid}
         title={i18n.t("btn.grid.tip")}
         onclick={onToggleGrid}
@@ -279,10 +359,8 @@
       </button>
       <button
         type="button"
-        class={`${btnDefault} ${
-          showHarmonics && harmonicSnap ? "border-sky-400/75! bg-sky-500/15! text-sky-100!" : ""
-        }`}
-        aria-pressed={showHarmonics}
+        class={`${btnToggle} ${harmonicPinned ? btnHarmonicPinned : ""}`}
+        aria-pressed={showHarmonics || harmonicPinned}
         title={i18n.t("btn.harmonics.tip")}
         onclick={onToggleHarmonics}
         oncontextmenu={(ev) => {
@@ -291,14 +369,27 @@
           onToggleHarmonicSnap();
         }}
       >
+        {#if harmonicPinned}
+          <Pin size={12} class="text-amber-300 shrink-0" aria-hidden="true" />
+        {/if}
         <span>{i18n.t("btn.harmonics")}</span>
         {#if harmonicSnap}
-          <span class="text-[11px] leading-none text-sky-300" aria-hidden="true">♪</span>
+          <span
+            class={`text-[11px] leading-none ${showHarmonics || harmonicPinned ? "text-sky-300" : "text-sky-400/55"}`}
+            aria-hidden="true"
+          >
+            ♪
+          </span>
         {/if}
       </button>
+    </div>
+
+    <span role="separator" aria-orientation="vertical" class={sepClass}></span>
+
+    <div role="group" class="inline-flex items-center gap-1" aria-label={i18n.t("btn.panel")}>
       <button
         type="button"
-        class={btnDefault}
+        class={btnToggle}
         aria-pressed={showWaveStrip}
         title={i18n.t("btn.wave.tip")}
         onclick={onToggleWaveStrip}
@@ -307,7 +398,7 @@
       </button>
       <button
         type="button"
-        class={btnDefault}
+        class={btnToggle}
         aria-pressed={showSlice}
         title={i18n.t("btn.slice.tip")}
         onclick={onToggleSlice}
@@ -316,7 +407,7 @@
       </button>
       <button
         type="button"
-        class={btnDefault}
+        class={btnToggle}
         aria-pressed={showInspector}
         title={i18n.t("btn.panel.tip")}
         onclick={onToggleInspector}
@@ -329,6 +420,7 @@
   <div class="flex items-center gap-1.5 shrink-0">
     <LanguageMenu onSelect={onSelectLocale} />
     <ShortcutsDialog />
+    <SettingsDialog {smoothAnimations} {computeBackend} {onToggleSmoothAnimations} {onResetAllSettings} />
     <AboutDialog />
   </div>
 </header>

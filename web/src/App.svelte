@@ -2,7 +2,14 @@
   import { onMount } from "svelte";
   import { TonemapClient } from "./bridge/client";
   import { SharedFrameCache } from "./bridge/frame_cache";
-  import { type CollapsedPanels, type PanelSectionId, loadPrefs, savePrefs } from "./bridge/prefs";
+  import {
+    type CollapsedPanels,
+    DEFAULT_COLLAPSED_PANELS,
+    DEFAULT_PREFS,
+    type PanelSectionId,
+    loadPrefs,
+    savePrefs,
+  } from "./bridge/prefs";
   import {
     type AudioDocumentMeta,
     type AudioMetrics,
@@ -24,6 +31,7 @@
   import { i18n } from "./i18n/i18n.svelte";
   import {
     type CrosshairReadout,
+    type FollowMode,
     type NebulaColorMode,
     type NebulaDecayMode,
     type OverviewMode,
@@ -118,6 +126,10 @@
   let meterFollowChannel = $state(initialPrefs.meterFollowChannel);
   let meterRangeDb = $state<MeterRangeDb>(initialPrefs.meterRangeDb);
   let loopEnabled = $state(initialPrefs.loopEnabled);
+  let followEnabled = $state(initialPrefs.followEnabled);
+  let followMode = $state<FollowMode>(initialPrefs.followMode);
+  let followLockRatio = $state(initialPrefs.followLockRatio);
+  let smoothAnimations = $state(initialPrefs.smoothAnimations);
 
   let waveletReassigned2d = $state(initialPrefs.waveletReassigned2d);
   let stftReassigned2d = $state(initialPrefs.stftReassigned2d);
@@ -253,6 +265,10 @@
       meterFollowChannel,
       meterRangeDb,
       loopEnabled,
+      followEnabled,
+      followMode,
+      followLockRatio,
+      smoothAnimations,
       channelMode: stft.channelMode,
       transformMode: stft.transformMode,
       adaptiveWindow: Boolean(stft.adaptiveWindow),
@@ -676,6 +692,44 @@
 
   let harmonicsBeforePin: boolean | null = null;
 
+  function syncFollowToRenderer(): void {
+    renderer?.setFollowConfig({
+      enabled: followEnabled,
+      mode: followMode,
+      lockRatio: followLockRatio,
+    });
+  }
+
+  function toggleFollow(): void {
+    followEnabled = !followEnabled;
+    syncFollowToRenderer();
+    liveMessage = followEnabled
+      ? i18n.t(followMode === "page" ? "status.followOnPage" : "status.followOnLock")
+      : i18n.t("status.followOff");
+  }
+
+  function toggleFollowMode(): void {
+    followMode = followMode === "lock" ? "page" : "lock";
+    if (!followEnabled) {
+      followEnabled = true;
+    }
+    syncFollowToRenderer();
+    liveMessage = i18n.t(followMode === "page" ? "status.followOnPage" : "status.followOnLock");
+  }
+
+  function setFollowMode(mode: FollowMode): void {
+    followMode = mode;
+    syncFollowToRenderer();
+    if (followEnabled) {
+      liveMessage = i18n.t(followMode === "page" ? "status.followOnPage" : "status.followOnLock");
+    }
+  }
+
+  function setFollowLockRatio(ratio: number): void {
+    followLockRatio = Math.min(0.9, Math.max(0.1, ratio));
+    syncFollowToRenderer();
+  }
+
   function toggleGrid(): void {
     showGrid = !showGrid;
     renderer?.updateParams({ showGrid });
@@ -961,6 +1015,139 @@
     renderer?.updateParams(patch);
   }
 
+  function handleResetAllSettings(): void {
+    const d = DEFAULT_PREFS;
+    colormap = d.colormap;
+    floorDb = d.floorDb;
+    ceilingDb = d.ceilingDb;
+    gamma = d.gamma;
+    freqScale = d.freqScale;
+    showGrid = d.showGrid;
+    showHarmonics = d.showHarmonics;
+    harmonicSnap = d.harmonicSnap;
+    pinnedHarmonicHz = null;
+    harmonicsBeforePin = null;
+    renderer?.clearPinnedHarmonic();
+
+    showOverview = d.showOverview;
+    overviewMode = d.overviewMode;
+    showOverviewClips = d.showOverviewClips;
+    showSlice = d.showSlice;
+    const narrow = typeof window !== "undefined" && window.innerWidth < INSPECTOR_AUTO_HIDE_PX;
+    inspectorAutoHidden = narrow && d.showInspector;
+    showInspector = narrow ? false : d.showInspector;
+    collapsedPanels = { ...DEFAULT_COLLAPSED_PANELS };
+
+    showEnvelope = d.showEnvelope;
+    showSlicePeak = d.showSlicePeak;
+    showSliceAvg = d.showSliceAvg;
+    showSliceSide = d.showSliceSide;
+    showSliceLeft = d.showSliceLeft;
+    showSliceRight = d.showSliceRight;
+    showSlicePeakPin = d.showSlicePeakPin;
+    slicePeakPinCount = d.slicePeakPinCount;
+    sliceLiveMode = d.sliceLiveMode;
+    sliceViewMode = d.sliceViewMode;
+    nebulaColorMode = d.nebulaColorMode;
+    nebulaDecay = d.nebulaDecay;
+    nebulaShowHalo = d.nebulaShowHalo;
+    sliceTilt = d.sliceTilt;
+
+    volumePct = d.volumePct;
+    volumeUnit = d.volumeUnit;
+    clickAutoPlay = d.clickAutoPlay;
+    bandpassSlopeDb = d.bandpassSlopeDb;
+    meterFollowChannel = d.meterFollowChannel;
+    meterRangeDb = d.meterRangeDb;
+    loopEnabled = d.loopEnabled;
+    followEnabled = d.followEnabled;
+    followMode = d.followMode;
+    followLockRatio = d.followLockRatio;
+    smoothAnimations = d.smoothAnimations;
+
+    preferStereoPan = false;
+    windowSizeCustomized = false;
+    waveletReassigned2d = d.waveletReassigned2d;
+    stftReassigned2d = d.stftReassigned2d;
+    lastStftBase = "multires";
+
+    const nextWindowSize = activeDoc ? defaultStftWindowSize(activeDoc.sampleRate) : 4096;
+    const nextStft: SpectrogramConfig = {
+      streamIndex: stft.streamIndex,
+      channelMode: d.channelMode,
+      transformMode: d.transformMode,
+      windowSize: nextWindowSize,
+      zeroPadFactor: clampZeroPadForWindow(nextWindowSize, d.zeroPadFactor),
+      adaptiveWindow: d.adaptiveWindow,
+      adaptiveBias: d.adaptiveBias,
+      reassigned2d: d.waveletReassigned2d,
+      windowFn: d.windowFn,
+      kaiserBeta: d.kaiserBeta,
+      overlapRatio: d.overlapRatio,
+      waveletQ: d.waveletQ,
+      waveletBinsPerOctave: d.waveletBinsPerOctave,
+      waveletVqtGamma: d.waveletVqtGamma,
+    };
+    stft = nextStft;
+
+    renderer?.updateParams({
+      colormap,
+      floorDb,
+      ceilingDb,
+      gamma,
+      freqScale,
+      showGrid,
+      showHarmonics,
+      harmonicSnap,
+      showEnvelope,
+      showSlicePeak,
+      showSliceAvg,
+      showSliceSide,
+      showSliceLeft,
+      showSliceRight,
+      showSlicePeakPin,
+      slicePeakPinCount,
+      sliceLiveMode,
+      sliceViewMode: isMonoDoc ? "rta" : sliceViewMode,
+      nebulaColorMode,
+      nebulaDecay,
+      nebulaShowHalo,
+      sliceTilt,
+      overviewMode,
+      showOverviewClips,
+      channelMode: nextStft.channelMode,
+      stereoPanMode: false,
+    });
+    renderer?.setLoopEnabled(loopEnabled);
+    renderer?.setSmoothAnimations(smoothAnimations);
+    syncFollowToRenderer();
+
+    if (client.isNativeHost && !isDemoMode) {
+      void client.setVolume(volumePct / 100).catch(() => {});
+      void client.setChannelMode(nextStft.channelMode).catch(() => {});
+      if (activeDoc) {
+        const docId = activeDoc.docId;
+        void client.setLoopEnabled(docId, loopEnabled).catch(() => {});
+        if (soloBox?.hasFreqBand) {
+          void client.setBandpass(docId, true, soloBox.f0, soloBox.f1, bandpassSlopeDb).catch(() => {});
+          scheduleSelectionAnalyze(soloBox, true);
+        }
+        window.clearTimeout(configDebounceTimer);
+        const reqCfgSeq = ++configReqSeq;
+        void client
+          .configureSpectrogram(docId, nextStft)
+          .then((res) => {
+            if (reqCfgSeq !== configReqSeq || activeDoc?.docId !== docId) return;
+            currentLodLevels = res.lodLevels;
+            renderer?.updateGeneration(res.generationId, res.lodLevels);
+          })
+          .catch(() => {});
+      }
+    }
+
+    liveMessage = i18n.t("status.settingsReset");
+  }
+
   function handleStftChange(patch: Partial<SpectrogramConfig>): void {
     const prevMode = stft.transformMode;
     const prevIsWavelet = prevMode === "wavelet" || prevMode === "reassigned";
@@ -1163,6 +1350,11 @@
         onPlaybackRtaFrame: (docId, frame) => {
           bottomDock?.pushPlaybackRtaFrame(docId, frame);
         },
+        onFollowYield: () => {
+          if (!followEnabled) return;
+          followEnabled = false;
+          liveMessage = i18n.t("status.followOff");
+        },
       },
     );
     renderer.updateParams({
@@ -1196,6 +1388,8 @@
       stereoPanMode: stft.channelMode === "stereo_pan",
     });
     renderer.setLoopEnabled(loopEnabled);
+    renderer.setSmoothAnimations(smoothAnimations);
+    syncFollowToRenderer();
     renderer.setOverviewCanvas(showOverview ? (overviewCanvas ?? null) : null);
     renderer.setRtaFetcher((id, tSec, signal) =>
       isDemoMode ? Promise.resolve(null) : frameCache.getRtaFrame(id, tSec, false, signal),
@@ -1275,12 +1469,24 @@
       },
       onTogglePlay: () => void togglePlayback(),
       onToggleLoop: toggleLoop,
+      onToggleFollow: toggleFollow,
+      onToggleFollowMode: toggleFollowMode,
       onExport: () => void handleExportPng(),
       onSetScale: setFrequencyScale,
       onToggleTransformFamily: toggleTransformFamily,
       onSelectChannelMonitor: selectChannelMonitor,
       onToggleStereoPan: toggleStereoPan,
       onToggleSliceViewMode: toggleSliceViewMode,
+      onToggleWaveStrip: () => {
+        showOverview = !showOverview;
+      },
+      onToggleSlice: () => {
+        showSlice = !showSlice;
+      },
+      onToggleInspector: () => {
+        inspectorAutoHidden = false;
+        showInspector = !showInspector;
+      },
       onPanTime: (fraction) => renderer?.panTimeByFraction(fraction),
       onPanFreq: (fraction) => renderer?.panFreqByFraction(fraction),
       onSeekDelta: seekByDelta,
@@ -1313,12 +1519,33 @@
       showInspector = false;
     }
 
+    let pointerActiveSelect: HTMLSelectElement | null = null;
+    const onWindowPointerDown = (ev: PointerEvent) => {
+      pointerActiveSelect = ev.target instanceof HTMLSelectElement ? ev.target : null;
+    };
+    const onWindowPointerUp = () => {
+      // Release focus from range sliders after mouse/touch drag so bare arrow & transport shortcuts work immediately.
+      if (document.activeElement instanceof HTMLInputElement && document.activeElement.type === "range") {
+        document.activeElement.blur();
+      }
+    };
+    const onWindowChange = (ev: Event) => {
+      if (ev.target instanceof HTMLSelectElement && ev.target === pointerActiveSelect) {
+        ev.target.blur();
+        pointerActiveSelect = null;
+      }
+    };
+
     window.addEventListener("contextmenu", onContextMenu);
     window.addEventListener("dragenter", onDragEnter);
     window.addEventListener("dragover", onDragOver);
     window.addEventListener("dragleave", onDragLeave);
     window.addEventListener("drop", onDrop);
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("pointerdown", onWindowPointerDown, true);
+    window.addEventListener("pointerup", onWindowPointerUp, true);
+    window.addEventListener("pointercancel", onWindowPointerUp, true);
+    window.addEventListener("change", onWindowChange, true);
     window.addEventListener("resize", syncResponsiveInspector);
 
     const ro = new ResizeObserver(() => renderer?.resize());
@@ -1335,6 +1562,10 @@
       window.removeEventListener("dragleave", onDragLeave);
       window.removeEventListener("drop", onDrop);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pointerdown", onWindowPointerDown, true);
+      window.removeEventListener("pointerup", onWindowPointerUp, true);
+      window.removeEventListener("pointercancel", onWindowPointerUp, true);
+      window.removeEventListener("change", onWindowChange, true);
       window.removeEventListener("resize", syncResponsiveInspector);
       ro.disconnect();
       window.clearTimeout(selectionAnalyzeTimer);
@@ -1350,18 +1581,25 @@
     doc={activeDoc}
     {playing}
     {loopEnabled}
+    {followEnabled}
+    {followMode}
     {freqScale}
     stereoPanMode={stft.channelMode === "stereo_pan"}
     {showHarmonics}
     {harmonicSnap}
+    harmonicPinned={pinnedHarmonicHz !== null}
     {showGrid}
     showWaveStrip={showOverview}
     {showSlice}
     {showInspector}
+    {smoothAnimations}
+    {computeBackend}
     onOpen={triggerOpenDialog}
     onExport={handleExportPng}
     onTogglePlay={togglePlayback}
     onToggleLoop={toggleLoop}
+    onToggleFollow={toggleFollow}
+    onToggleFollowMode={toggleFollowMode}
     onSetScale={setFrequencyScale}
     onZoomIn={() => renderer?.zoomTimeBy(0.55)}
     onZoomOut={() => renderer?.zoomTimeBy(1.8)}
@@ -1380,6 +1618,11 @@
       inspectorAutoHidden = false;
       showInspector = !showInspector;
     }}
+    onToggleSmoothAnimations={() => {
+      smoothAnimations = !smoothAnimations;
+      renderer?.setSmoothAnimations(smoothAnimations);
+    }}
+    onResetAllSettings={handleResetAllSettings}
     onSelectLocale={() => {
       liveMessage = i18n.t("status.langSwitched");
     }}
@@ -1450,6 +1693,11 @@
           onFreqWheel={(cy, dy) => renderer?.zoomFreqAtClientY(cy, dy)}
           onFreqPanStart={() => renderer?.beginSliceFreqPan()}
           onFreqPanDrag={(dy) => renderer?.dragSliceFreqPan(dy)}
+          onBandpassHitTest={(cy) => renderer?.hitTestSliceBandpass(cy) ?? "none"}
+          onBandpassStart={(cy, action) => renderer?.beginSliceBandpass(cy, action)}
+          onBandpassDrag={(cy) => renderer?.previewSliceBandpass(cy)}
+          onBandpassCommit={(cy) => renderer?.commitSliceBandpass(cy)}
+          onBandpassCancel={() => renderer?.cancelSliceBandpass()}
           onResetFreqZoom={() => renderer?.resetFreqZoom()}
         />
       </div>
@@ -1507,6 +1755,8 @@
         {volumePct}
         {volumeUnit}
         {clickAutoPlay}
+        {followMode}
+        {followLockRatio}
         {bandpassSlopeDb}
         {soloBox}
         getSampleTime={() => renderer?.getActiveSampleTime() ?? 0}
@@ -1528,6 +1778,8 @@
         onToggleClickAutoPlay={() => {
           clickAutoPlay = !clickAutoPlay;
         }}
+        onSetFollowMode={setFollowMode}
+        onSetFollowLockRatio={setFollowLockRatio}
         onSetBandpassSlope={setBandpassSlope}
         onExitSolo={clearLoopAndSolo}
       />

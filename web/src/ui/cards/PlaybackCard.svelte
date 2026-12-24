@@ -1,7 +1,7 @@
 <script lang="ts">
   import { type BandpassSlopeDb, type VolumeUnit, formatFreqHz, formatTimeSec } from "../../bridge/protocol";
   import { i18n } from "../../i18n/i18n.svelte";
-  import type { SelectionBox } from "../../renderer/spectrogram_renderer";
+  import type { FollowMode, SelectionBox } from "../../renderer/spectrogram_renderer";
   import SectionHeader from "./SectionHeader.svelte";
 
   interface Props {
@@ -9,12 +9,16 @@
     volumePct: number;
     volumeUnit: VolumeUnit;
     clickAutoPlay: boolean;
+    followMode: FollowMode;
+    followLockRatio: number;
     bandpassSlopeDb: BandpassSlopeDb;
     soloBox: SelectionBox | null;
     onToggleCollapse: () => void;
     onVolumeChange: (pct: number) => void;
     onToggleVolumeUnit: () => void;
     onToggleClickAutoPlay: () => void;
+    onSetFollowMode: (mode: FollowMode) => void;
+    onSetFollowLockRatio: (ratio: number) => void;
     onSetBandpassSlope: (slope: BandpassSlopeDb) => void;
     onExitSolo: () => void;
   }
@@ -24,17 +28,22 @@
     volumePct,
     volumeUnit,
     clickAutoPlay,
+    followMode,
+    followLockRatio,
     bandpassSlopeDb,
     soloBox,
     onToggleCollapse,
     onVolumeChange,
     onToggleVolumeUnit,
     onToggleClickAutoPlay,
+    onSetFollowMode,
+    onSetFollowLockRatio,
     onSetBandpassSlope,
     onExitSolo,
   }: Props = $props();
 
   const SLOPE_OPTIONS: readonly BandpassSlopeDb[] = [12, 24, 48];
+  const followPosPct = $derived(Math.round(followLockRatio * 100));
 
   // Piece-wise slider mapping (0..150): 0..100 is 1:1 (0..100%), 100..150 is 2:1 (100..200%, +6 dB)
   // so 100% stays at the exact same physical thumb position while extending headroom to 200%.
@@ -148,6 +157,61 @@
         ></span>
       </button>
     </label>
+    <div class="mb-2.5">
+      <div class="text-[12px] text-slate-400 mb-1">{i18n.t("lbl.followMode")}</div>
+      <div
+        class="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#0d1119] border border-slate-400/15"
+        role="group"
+        aria-label={i18n.t("lbl.followMode")}
+      >
+        <button
+          type="button"
+          class={`py-1 rounded-md text-[11.5px] font-medium cursor-pointer transition-colors ${
+            followMode === "lock"
+              ? "bg-violet-500/25 border border-violet-400/75 text-violet-100 shadow-xs"
+              : "border border-transparent text-slate-400 hover:text-slate-100 hover:bg-hover/60"
+          }`}
+          aria-pressed={followMode === "lock"}
+          onclick={() => onSetFollowMode("lock")}
+        >
+          {i18n.t("opt.follow.lock")}
+        </button>
+        <button
+          type="button"
+          class={`py-1 rounded-md text-[11.5px] font-medium cursor-pointer transition-colors ${
+            followMode === "page"
+              ? "bg-violet-500/25 border border-violet-400/75 text-violet-100 shadow-xs"
+              : "border border-transparent text-slate-400 hover:text-slate-100 hover:bg-hover/60"
+          }`}
+          aria-pressed={followMode === "page"}
+          onclick={() => onSetFollowMode("page")}
+        >
+          {i18n.t("opt.follow.page")}
+        </button>
+      </div>
+      {#if followMode === "lock"}
+        <div class="mt-2">
+          <div class="flex justify-between items-baseline mb-0.5">
+            <label class="text-[11.5px] text-slate-400" for="rng-follow-pos">
+              {i18n.t("lbl.followPos")}
+            </label>
+            <span class="text-[11.5px] font-mono tabular-nums text-slate-300">{followPosPct}%</span>
+          </div>
+          <input
+            type="range"
+            id="rng-follow-pos"
+            class="w-full cursor-pointer"
+            min="10"
+            max="90"
+            step="1"
+            value={followPosPct}
+            title={i18n.t("tip.dblClickReset")}
+            oninput={(e) => onSetFollowLockRatio(Number((e.currentTarget as HTMLInputElement).value) / 100)}
+            ondblclick={() => onSetFollowLockRatio(0.3)}
+          />
+        </div>
+      {/if}
+    </div>
     <div class="mb-2.5">
       <div class="text-[12px] text-slate-400 mb-1">{i18n.t("lbl.bandpassSlope")}</div>
       <div

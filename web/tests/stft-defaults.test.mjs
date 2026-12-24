@@ -197,10 +197,11 @@ test("parsePrefsJson validates bounds, preserves stereo_pan, and resets isolated
   assert.equal(legacyStft.waveletReassigned2d, true);
 });
 
-test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle transform on T, and route WASDX channels", () => {
+test("shortcuts route Alt+Up/Down to frequency zoom, toggle loop on R, toggle transform on T, and route WASDX channels", () => {
   let loops = 0;
   let transforms = 0;
-  let freqZooms = 0;
+  const timeZoomFactors = [];
+  const freqZoomFactors = [];
   let exports = 0;
   let harmonics = 0;
   let harmonicSnaps = 0;
@@ -208,6 +209,9 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
   let grids = 0;
   let stereoPans = 0;
   let sliceViews = 0;
+  let waveStrips = 0;
+  let slices = 0;
+  let inspectors = 0;
   const channels = [];
   const pans = [];
   const freqPans = [];
@@ -235,6 +239,15 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
     onToggleSliceViewMode: () => {
       sliceViews++;
     },
+    onToggleWaveStrip: () => {
+      waveStrips++;
+    },
+    onToggleSlice: () => {
+      slices++;
+    },
+    onToggleInspector: () => {
+      inspectors++;
+    },
     onPanTime: (f) => {
       pans.push(f);
     },
@@ -256,9 +269,11 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
     onToggleGrid: () => {
       grids++;
     },
-    onZoomTime: noop,
-    onZoomFreq: () => {
-      freqZooms++;
+    onZoomTime: (factor) => {
+      timeZoomFactors.push(factor);
+    },
+    onZoomFreq: (factor) => {
+      freqZoomFactors.push(factor);
     },
     onResetZoom: noop,
   });
@@ -273,18 +288,80 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
   let prevented = false;
   handler({
     target: null,
-    ctrlKey: true,
+    ctrlKey: false,
     metaKey: false,
-    altKey: false,
-    shiftKey: true,
-    key: "_",
-    code: "Minus",
+    altKey: true,
+    shiftKey: false,
+    key: "ArrowUp",
+    code: "ArrowUp",
     preventDefault: () => {
       prevented = true;
     },
   });
   assert.equal(prevented, true);
-  assert.equal(freqZooms, 1);
+  prevented = false;
+  handler({
+    target: null,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: true,
+    shiftKey: false,
+    key: "ArrowDown",
+    code: "ArrowDown",
+    preventDefault: () => {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, true);
+  assert.deepEqual(freqZoomFactors, [0.65, 1.55]);
+
+  // Ctrl+- no longer triggers frequency zoom
+  prevented = false;
+  handler({
+    target: null,
+    ctrlKey: true,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    key: "-",
+    code: "Minus",
+    preventDefault: () => {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, false);
+  assert.equal(freqZoomFactors.length, 2);
+
+  // Alt+Right zooms in time, Alt+Left zooms out time
+  prevented = false;
+  handler({
+    target: null,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: true,
+    shiftKey: false,
+    key: "ArrowRight",
+    code: "ArrowRight",
+    preventDefault: () => {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, true);
+  prevented = false;
+  handler({
+    target: null,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: true,
+    shiftKey: false,
+    key: "ArrowLeft",
+    code: "ArrowLeft",
+    preventDefault: () => {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, true);
+  assert.deepEqual(timeZoomFactors, [0.6, 1.65]);
 
   prevented = false;
   handler({
@@ -513,6 +590,155 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
   });
   assert.equal(prevented, true);
   assert.equal(sliceViews, 1);
+
+  // I / O / P toggle Overview strip, 2D Slice pane, and Inspector panel (works with IME; Ctrl+I/O/P ignored)
+  for (const [code, key] of [
+    ["KeyI", "Process"],
+    ["KeyO", "o"],
+    ["KeyP", "p"],
+  ]) {
+    prevented = false;
+    handler({
+      target: null,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      key,
+      code,
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    assert.equal(prevented, true);
+  }
+  assert.deepEqual([waveStrips, slices, inspectors], [1, 1, 1]);
+
+  for (const [code, key] of [
+    ["KeyI", "i"],
+    ["KeyO", "o"],
+    ["KeyP", "p"],
+  ]) {
+    prevented = false;
+    handler({
+      target: null,
+      ctrlKey: true,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      key,
+      code,
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    assert.equal(prevented, false);
+  }
+  assert.deepEqual([waveStrips, slices, inspectors], [1, 1, 1]);
+
+  // Range slider focus must not block global shortcuts (Space/R/I/O/P/etc.), while keeping bare arrow nudging
+  let plays = 0;
+  let sliderBlurred = false;
+  class MockRangeInput extends globalThis.HTMLInputElement {
+    type = "range";
+    blur() {
+      sliderBlurred = true;
+    }
+  }
+  const rangeEl = new MockRangeInput();
+  const prevActive = globalThis.document.activeElement;
+  globalThis.document.activeElement = rangeEl;
+
+  const sliderHandler = createShortcutHandler({
+    onEscape: () => false,
+    onTogglePlay: () => {
+      plays++;
+    },
+    onToggleLoop: noop,
+    onExport: noop,
+    onSetScale: noop,
+    onToggleTransformFamily: noop,
+    onToggleHarmonics: noop,
+    onSeekDelta: () => {
+      seeks.push(999);
+    },
+    onZoomTime: noop,
+    onZoomFreq: noop,
+    onResetZoom: noop,
+  });
+
+  // Bare ArrowLeft while range slider is Tab-focused passes through to slider (not intercepted)
+  prevented = false;
+  sliderHandler({
+    target: rangeEl,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    key: "ArrowLeft",
+    code: "ArrowLeft",
+    preventDefault: () => {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, false);
+
+  // Space while range slider is focused still toggles playback and blurs the slider
+  prevented = false;
+  sliderHandler({
+    target: rangeEl,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    key: " ",
+    code: "Space",
+    preventDefault: () => {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, true);
+  assert.equal(plays, 1);
+  assert.equal(sliderBlurred, true);
+
+  // Text input still blocks global shortcuts
+  class MockTextInput extends globalThis.HTMLInputElement {
+    type = "text";
+  }
+  prevented = false;
+  sliderHandler({
+    target: new MockTextInput(),
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    key: " ",
+    code: "Space",
+    preventDefault: () => {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, false);
+  assert.equal(plays, 1);
+  globalThis.document.activeElement = prevActive;
+
+  // Tab and Shift+Tab are suppressed in the main workspace to avoid accidental focus hopping
+  for (const shiftKey of [false, true]) {
+    prevented = false;
+    handler({
+      target: null,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey,
+      key: "Tab",
+      code: "Tab",
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    assert.equal(prevented, true);
+  }
 
   prevented = false;
   handler({

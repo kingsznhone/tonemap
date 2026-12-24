@@ -173,6 +173,98 @@ body,
   }
 }
 
+/* Modern Web Guidance (branded-select-styling): Customizable <select> for compact toolbar Y-axis scale */
+.scale-select {
+  min-height: 2rem;
+  min-width: 4.5rem;
+  padding: 0 0.5rem;
+  border-radius: 0.375rem;
+  border: 1px solid rgb(203 213 225 / 0.5);
+  background-color: rgb(226 232 240 / 0.14);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12);
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.scale-select:hover {
+  background-color: rgb(226 232 240 / 0.22);
+  border-color: rgb(226 232 240 / 0.72);
+}
+
+.scale-select:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 1px;
+}
+
+.scale-select option {
+  background-color: #121621;
+  color: #e2e8f0;
+}
+
+@supports (appearance: base-select) {
+  .scale-select,
+  .scale-select::picker(select) {
+    appearance: base-select;
+  }
+
+  .scale-select::picker-icon {
+    color: #cbd5e1;
+    font-size: 0.72em;
+    transition: rotate 0.14s ease;
+  }
+
+  .scale-select:open::picker-icon {
+    rotate: 180deg;
+  }
+
+  .scale-select::picker(select) {
+    margin-top: 4px;
+    padding: 0.3rem;
+    min-width: 6.5rem;
+    border-radius: 0.5rem;
+    border: 1px solid rgb(148 163 184 / 0.25);
+    background-color: #121621;
+    color: #e2e8f0;
+    box-shadow: 0 20px 35px rgb(0 0 0 / 0.55);
+  }
+
+  .scale-select option {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.38rem 0.55rem;
+    border-radius: 0.375rem;
+    font-size: 12.5px;
+    background-color: transparent;
+    color: #e2e8f0;
+    cursor: pointer;
+  }
+
+  .scale-select option:hover {
+    background-color: var(--color-hover);
+    color: #ffffff;
+  }
+
+  .scale-select option:checked {
+    background-color: rgb(226 232 240 / 0.14);
+    color: #ffffff;
+  }
+
+  .scale-select option::checkmark {
+    color: #f8fafc;
+    font-weight: 700;
+  }
+}
+
 /* Modern Web Guidance: Native modal <dialog> scroll containment & backdrop */
 dialog:modal {
   overscroll-behavior: contain;

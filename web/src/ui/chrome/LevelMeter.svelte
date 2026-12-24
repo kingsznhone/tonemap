@@ -211,21 +211,6 @@
     });
     visObs.observe(canvasEl);
 
-    const resizeCanvas = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 3);
-      const rect = canvasEl.getBoundingClientRect();
-      const pw = Math.max(1, Math.round(rect.width * dpr));
-      const ph = Math.max(1, Math.round(rect.height * dpr));
-      if (canvasEl.width !== pw || canvasEl.height !== ph) {
-        canvasEl.width = pw;
-        canvasEl.height = ph;
-      }
-      sampling.invalidate();
-    };
-    resizeCanvas();
-    const resObs = new ResizeObserver(resizeCanvas);
-    resObs.observe(canvasEl);
-
     const drawBar = (
       x: number,
       y: number,
@@ -338,6 +323,25 @@
         }
       }
     };
+
+    const resizeCanvas = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      const rect = canvasEl.getBoundingClientRect();
+      const pw = Math.max(1, Math.round(rect.width * dpr));
+      const ph = Math.max(1, Math.round(rect.height * dpr));
+      if (canvasEl.width !== pw || canvasEl.height !== ph) {
+        canvasEl.width = pw;
+        canvasEl.height = ph;
+        // Mutating canvas width/height inside ResizeObserver synchronously clears the 2D
+        // backing store right before Paint. Redraw synchronously in the same frame so
+        // horizontal window resizing never flashes blank/black frames.
+        draw();
+      }
+    };
+    resizeCanvas();
+    draw();
+    const resObs = new ResizeObserver(resizeCanvas);
+    resObs.observe(canvasEl);
 
     const tick = (now: number) => {
       rafId = requestAnimationFrame(tick);
@@ -468,12 +472,14 @@
     {/if}
   </div>
 
-  <canvas
-    bind:this={canvasEl}
-    class="block flex-1 min-w-0 h-full cursor-pointer"
-    title={i18n.t("meter.tip")}
-    onclick={clearClipAndHold}
-  ></canvas>
+  <div class="relative flex-1 min-w-0 h-full">
+    <canvas
+      bind:this={canvasEl}
+      class="block w-full h-full cursor-pointer"
+      title={i18n.t("meter.tip")}
+      onclick={clearClipAndHold}
+    ></canvas>
+  </div>
 
   <div class="flex items-center justify-end gap-1.5 shrink-0 w-28">
     <span class="font-mono text-[11px] tabular-nums text-slate-300 whitespace-nowrap">{readoutText}</span>

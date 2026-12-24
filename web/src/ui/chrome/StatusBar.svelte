@@ -113,7 +113,7 @@
       <p role="status" class="m-0 text-amber-200 truncate min-w-0">{liveMessage}</p>
     {/if}
   </div>
-  <div class="flex items-center gap-2 shrink-0 font-mono">
+  <div class="flex items-center gap-2 shrink-0 font-mono tabular-nums">
     {#if backendBadge}
       <span
         class={`hidden xl:inline-flex px-1.5 py-0.5 rounded border text-[11px] leading-none ${backendBadge.cls}`}
@@ -123,10 +123,12 @@
       </span>
       <span class="hidden xl:inline opacity-35">|</span>
     {/if}
-    <span>LOD {diag.targetLod}{diag.inflightCount > 0 ? ` (${diag.inflightCount}…)` : ""}</span>
+    <span class="inline-block w-[6ch] text-left">LOD {diag.targetLod}</span>
     <span class="hidden lg:inline opacity-35">|</span>
-    <span class="hidden lg:inline">{diag.vramMb.toFixed(1)} MB ({diag.cachedTiles})</span>
+    <span class="hidden lg:inline-block min-w-[13ch] text-right">
+      {diag.vramMb.toFixed(1)} MB ({diag.cachedTiles})
+    </span>
     <span class="opacity-35">|</span>
-    <span>{diag.fps} fps</span>
+    <span class="inline-block w-[7ch] text-right">{diag.fps} fps</span>
   </div>
 </footer>

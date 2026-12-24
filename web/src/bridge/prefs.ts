@@ -10,6 +10,7 @@ import type {
   WindowFunction,
 } from "./protocol";
 import type {
+  FollowMode,
   NebulaColorMode,
   NebulaDecayMode,
   OverviewMode,
@@ -73,6 +74,10 @@ export interface PersistedPrefs {
   meterFollowChannel: boolean;
   meterRangeDb: MeterRangeDb;
   loopEnabled: boolean;
+  followEnabled: boolean;
+  followMode: FollowMode;
+  followLockRatio: number;
+  smoothAnimations: boolean;
   channelMode: ChannelMode;
   transformMode: TransformMode;
   adaptiveWindow: boolean;
@@ -124,6 +129,10 @@ export const DEFAULT_PREFS: PersistedPrefs = {
   meterFollowChannel: true,
   meterRangeDb: 60,
   loopEnabled: false,
+  followEnabled: false,
+  followMode: "lock",
+  followLockRatio: 0.3,
+  smoothAnimations: true,
   channelMode: "mono_mix",
   transformMode: "reassigned",
   adaptiveWindow: true,
@@ -165,6 +174,7 @@ const VALID_TILT = new Set<number>([0, 1.5, 3, 4.5, 6, 7.5]);
 const VALID_SLOPE = new Set<BandpassSlopeDb>([12, 24, 48]);
 const VALID_METER_RANGE = new Set<MeterRangeDb>([48, 60, 96]);
 const VALID_VOL_UNIT = new Set<VolumeUnit>(["pct", "db"]);
+const VALID_FOLLOW_MODE = new Set<FollowMode>(["lock", "page"]);
 
 function num(v: unknown, fallback: number, min: number, max: number): number {
   return typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
@@ -275,6 +285,12 @@ export function parsePrefsJson(raw: string | null): PersistedPrefs {
         ? (p["meterRangeDb"] as MeterRangeDb)
         : DEFAULT_PREFS.meterRangeDb,
       loopEnabled: bool(p["loopEnabled"], DEFAULT_PREFS.loopEnabled),
+      followEnabled: bool(p["followEnabled"], DEFAULT_PREFS.followEnabled),
+      followMode: VALID_FOLLOW_MODE.has(p["followMode"] as FollowMode)
+        ? (p["followMode"] as FollowMode)
+        : DEFAULT_PREFS.followMode,
+      followLockRatio: num(p["followLockRatio"], DEFAULT_PREFS.followLockRatio, 0.1, 0.9),
+      smoothAnimations: bool(p["smoothAnimations"], DEFAULT_PREFS.smoothAnimations),
       channelMode,
       transformMode,
       adaptiveWindow: bool(p["adaptiveWindow"], DEFAULT_PREFS.adaptiveWindow),

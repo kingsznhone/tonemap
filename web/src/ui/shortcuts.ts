@@ -6,6 +6,8 @@ interface ShortcutHandlers {
   onEscape: () => boolean;
   onTogglePlay: () => void;
   onToggleLoop: () => void;
+  onToggleFollow?: () => void;
+  onToggleFollowMode?: () => void;
   onExport: () => void;
   onSetScale: (scale: FrequencyScale) => void;
   onToggleTransformFamily: () => void;
@@ -16,6 +18,9 @@ interface ShortcutHandlers {
   onSelectChannelMonitor?: (mode: ChannelMonitorTarget) => void;
   onToggleStereoPan?: () => void;
   onToggleSliceViewMode?: () => void;
+  onToggleWaveStrip?: () => void;
+  onToggleSlice?: () => void;
+  onToggleInspector?: () => void;
   onPanTime?: (fraction: number) => void;
   onPanFreq?: (fraction: number) => void;
   onSeekDelta?: (deltaSec: number) => void;
@@ -26,21 +31,55 @@ interface ShortcutHandlers {
 
 export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) => void {
   return (ev: KeyboardEvent) => {
-    if (
-      ev.target instanceof HTMLInputElement ||
-      ev.target instanceof HTMLSelectElement ||
-      ev.target instanceof HTMLTextAreaElement
-    ) {
+    if (typeof Element !== "undefined" && ev.target instanceof Element && ev.target.closest("dialog[open]")) {
       return;
     }
 
     const noMod = !ev.ctrlKey && !ev.metaKey && !ev.altKey;
     const ctrl = ev.ctrlKey || ev.metaKey;
+    const altOnly = ev.altKey && !ctrl;
+
+    // Prevent Tab / Shift+Tab from cycling browser focus across main-window controls
+    if (ev.key === "Tab" && noMod) {
+      ev.preventDefault();
+      return;
+    }
+
+    if (ev.target instanceof HTMLSelectElement || ev.target instanceof HTMLTextAreaElement) {
+      return;
+    }
+
+    if (ev.target instanceof HTMLInputElement) {
+      if (ev.target.type !== "range") {
+        return;
+      }
+      // Keep native keyboard nudging when a range slider is Tab-focused,
+      // while letting all other global shortcuts (Space, F, R, I/O/P, etc.) pass through.
+      if (
+        noMod &&
+        !ev.shiftKey &&
+        (ev.key === "ArrowLeft" ||
+          ev.key === "ArrowRight" ||
+          ev.key === "ArrowUp" ||
+          ev.key === "ArrowDown" ||
+          ev.key === "Home" ||
+          ev.key === "End" ||
+          ev.key === "PageUp" ||
+          ev.key === "PageDown")
+      ) {
+        return;
+      }
+    }
 
     const blurToolbarButton = () => {
       if (
         document.activeElement instanceof HTMLButtonElement &&
         document.activeElement.closest('[role="toolbar"]')
+      ) {
+        document.activeElement.blur();
+      } else if (
+        document.activeElement instanceof HTMLInputElement &&
+        document.activeElement.type === "range"
       ) {
         document.activeElement.blur();
       }
@@ -69,12 +108,22 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
     } else if (ctrl && ev.key.toLowerCase() === "s") {
       ev.preventDefault();
       h.onExport();
-    } else if (ctrl && isPlusKey) {
+    } else if (altOnly && ev.key === "ArrowUp") {
       ev.preventDefault();
+      blurToolbarButton();
       h.onZoomFreq(0.65);
-    } else if (ctrl && isMinusKey) {
+    } else if (altOnly && ev.key === "ArrowDown") {
       ev.preventDefault();
+      blurToolbarButton();
       h.onZoomFreq(1.55);
+    } else if (altOnly && ev.key === "ArrowRight") {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onZoomTime(0.6);
+    } else if (altOnly && ev.key === "ArrowLeft") {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onZoomTime(1.65);
     } else if (ctrl && h.onPanTime && ev.key === "ArrowLeft") {
       ev.preventDefault();
       blurToolbarButton();
@@ -132,10 +181,28 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       ev.preventDefault();
       blurToolbarButton();
       h.onPinHarmonics();
-    } else if (noMod && ev.key.toLowerCase() === "r") {
+    } else if (noMod && !ev.shiftKey && ev.key.toLowerCase() === "r") {
       ev.preventDefault();
       blurToolbarButton();
       h.onToggleLoop();
+    } else if (
+      noMod &&
+      !ev.shiftKey &&
+      h.onToggleFollow &&
+      (ev.code === "KeyF" || ev.key.toLowerCase() === "f")
+    ) {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onToggleFollow();
+    } else if (
+      noMod &&
+      ev.shiftKey &&
+      h.onToggleFollowMode &&
+      (ev.code === "KeyF" || ev.key.toLowerCase() === "f")
+    ) {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onToggleFollowMode();
     } else if (noMod && !ev.shiftKey && h.onSelectChannelMonitor && ev.code === "KeyW") {
       ev.preventDefault();
       blurToolbarButton();
@@ -174,6 +241,33 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       ev.preventDefault();
       blurToolbarButton();
       h.onToggleSliceViewMode();
+    } else if (
+      noMod &&
+      !ev.shiftKey &&
+      h.onToggleWaveStrip &&
+      (ev.code === "KeyI" || ev.key.toLowerCase() === "i")
+    ) {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onToggleWaveStrip();
+    } else if (
+      noMod &&
+      !ev.shiftKey &&
+      h.onToggleSlice &&
+      (ev.code === "KeyO" || ev.key.toLowerCase() === "o")
+    ) {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onToggleSlice();
+    } else if (
+      noMod &&
+      !ev.shiftKey &&
+      h.onToggleInspector &&
+      (ev.code === "KeyP" || ev.key.toLowerCase() === "p")
+    ) {
+      ev.preventDefault();
+      blurToolbarButton();
+      h.onToggleInspector();
     } else if (noMod && h.onSeekDelta && ev.key === "ArrowLeft") {
       ev.preventDefault();
       blurToolbarButton();

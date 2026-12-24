@@ -1,7 +1,31 @@
-import { type AudioMetrics, formatFreqHz, formatPitchNote } from "../bridge/protocol";
+import { type AudioMetrics, formatFreqHz } from "../bridge/protocol";
 import type { PlotRect } from "./axis_drawing";
 import type { TileAxisMeta } from "./tile_manager";
 import type { Viewport } from "./viewport";
+
+const NOTE_NAMES_TABULAR = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"] as const;
+
+/** Fixed-width 9-char tabular frequency ("359.2  Hz", " 3.47 kHz") so neither digits nor Hz shift when 'k' toggles. */
+export function formatFreqHzTabular(hz: number): string {
+  if (hz >= 1000) {
+    return `${(hz / 1000).toFixed(2).padStart(5, " ")} kHz`;
+  }
+  return `${hz.toFixed(1).padStart(5, " ")}  Hz`;
+}
+
+/** Fixed-width 8-char tabular pitch label ("G8   +7¢", "F#8 +22¢") so note and cents never jitter. */
+export function formatPitchNoteTabular(hz: number): string {
+  if (!Number.isFinite(hz) || hz < 16.35 || hz > 16744.0) return "—";
+  const midiFloat = 69.0 + 12.0 * Math.log2(hz / 440.0);
+  const midi = Math.round(midiFloat);
+  const cents = Math.round((midiFloat - midi) * 100);
+  const name = NOTE_NAMES_TABULAR[((midi % 12) + 12) % 12] ?? "C";
+  const octave = Math.floor(midi / 12) - 1;
+  const notePart = `${name}${octave}`.padEnd(3, " ");
+  const sign = cents >= 0 ? "+" : "-";
+  const centsPart = `${sign}${Math.abs(cents)}¢`.padStart(4, " ");
+  return `${notePart} ${centsPart}`;
+}
 
 export interface SliceActiveCurveData {
   primary: ArrayLike<number>;
@@ -510,7 +534,7 @@ export function drawSliceHoverOverlay(ctx: CanvasRenderingContext2D, params: Sli
   const hx = Math.max(padX, Math.min(padX + innerW, hover.x));
   const hoverPy = hy - plot.y;
   const hoverHz = viewport.screenYToFreq(hoverPy, plot.h);
-  const pitch = formatPitchNote(hoverHz);
+  const pitch = formatPitchNoteTabular(hoverHz);
   const cursorDb = floorDb + ((hx - padX) / innerW) * spanDb;
 
   let curveRawDb: number | null = null;
@@ -551,21 +575,35 @@ export function drawSliceHoverOverlay(ctx: CanvasRenderingContext2D, params: Sli
     ctx.stroke();
   }
 
-  // Floating readout card placed away from cursor vertically
-  const corrStr = hoverCorr !== null ? `  φ ${hoverCorr >= 0 ? "+" : ""}${hoverCorr.toFixed(2)}` : "";
-  const line1 = `${formatFreqHz(hoverHz)}  ${pitch}`;
-  const line2Base = curveRawDb !== null ? `${curveRawDb.toFixed(1)} dB` : `${cursorDb.toFixed(0)} dB`;
-  const line2 =
+  // Floating readout card placed away from cursor vertically with fixed 2-column tabular alignment:
+  // Col 1 (freq / dB) is right-aligned to a fixed rail so units never dance;
+  // Col 2 (tabular pitch / phase) is left-aligned to a fixed rail with reserved width.
+  const fontRow1 = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+  const fontRow2 = "500 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+  const freqStr = formatFreqHzTabular(hoverHz);
+  const corrStr = hoverCorr !== null ? `φ ${hoverCorr >= 0 ? "+" : ""}${hoverCorr.toFixed(2)}` : "";
+  const left2 =
     hoverCorr !== null
-      ? `${line2Base}${corrStr}`
+      ? curveRawDb !== null
+        ? `${curveRawDb.toFixed(1)} dB`
+        : `${cursorDb.toFixed(0)} dB`
       : curveRawDb !== null
-        ? `${curveRawDb.toFixed(1)} dBFS  (${cursorDb.toFixed(0)} dB)`
+        ? `${curveRawDb.toFixed(1)} dBFS`
         : `${cursorDb.toFixed(1)} dBFS`;
-  ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-  const w1 = ctx.measureText(line1).width;
-  ctx.font = "500 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-  const w2 = ctx.measureText(line2).width;
-  const cardW = Math.min(innerW - 4, Math.max(w1, w2) + 12);
+  const right2 = hoverCorr !== null ? corrStr : curveRawDb !== null ? `(${cursorDb.toFixed(0)} dB)` : "";
+
+  ctx.font = fontRow1;
+  const col1W1 = ctx.measureText("99.99 kHz").width;
+  const col2W1 = ctx.measureText("C#9 +50¢").width;
+  ctx.font = fontRow2;
+  const col1W2 = ctx.measureText(hoverCorr !== null ? "-140.0 dB" : "-140.0 dBFS").width;
+  const col2W2 = ctx.measureText(hoverCorr !== null ? "φ +1.00" : "(-140 dB)").width;
+
+  const padInner = 6;
+  const colGap = 10;
+  const leftColW = Math.max(col1W1, col1W2);
+  const rightColW = Math.max(col2W1, col2W2);
+  const cardW = Math.min(innerW - 4, Math.ceil(padInner * 2 + leftColW + colGap + rightColW));
   const cardH = 31;
   const cardX = padX + 2;
   const nearTop = hoverPy < 52;
@@ -579,22 +617,39 @@ export function drawSliceHoverOverlay(ctx: CanvasRenderingContext2D, params: Sli
   ctx.fill();
   ctx.stroke();
 
-  ctx.textAlign = "left";
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(cardX, cardY, cardW, cardH, 4);
+  ctx.clip();
+
+  const col1RightX = cardX + padInner + leftColW;
+  const col2X = col1RightX + colGap;
+
   ctx.textBaseline = "top";
-  ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+  ctx.font = fontRow1;
   ctx.fillStyle = "#e0f2fe";
-  ctx.fillText(line1, cardX + 6, cardY + 4);
-  ctx.font = "500 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-  if (hoverCorr !== null) {
-    ctx.fillStyle = "#cbd5e1";
-    ctx.fillText(line2Base, cardX + 6, cardY + 17);
-    const baseW = ctx.measureText(line2Base).width;
-    ctx.fillStyle = hoverCorr < -0.2 ? "#fb7185" : hoverCorr < 0.2 ? "#fbbf24" : "#34d399";
-    ctx.fillText(corrStr, cardX + 6 + baseW, cardY + 17);
-  } else {
-    ctx.fillStyle = "#cbd5e1";
-    ctx.fillText(line2, cardX + 6, cardY + 17);
+  ctx.textAlign = "right";
+  ctx.fillText(freqStr, col1RightX, cardY + 4);
+  ctx.textAlign = "left";
+  ctx.fillText(pitch, col2X, cardY + 4);
+
+  ctx.font = fontRow2;
+  ctx.fillStyle = "#cbd5e1";
+  ctx.textAlign = "right";
+  ctx.fillText(left2, col1RightX, cardY + 17);
+  if (right2) {
+    ctx.textAlign = "left";
+    ctx.fillStyle =
+      hoverCorr !== null
+        ? hoverCorr < -0.2
+          ? "#fb7185"
+          : hoverCorr < 0.2
+            ? "#fbbf24"
+            : "#34d399"
+        : "#94a3b8";
+    ctx.fillText(right2, col2X, cardY + 17);
   }
+  ctx.restore();
   ctx.restore();
 }
 

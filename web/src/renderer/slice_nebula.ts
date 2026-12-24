@@ -1,6 +1,11 @@
-import { type StereoRtaFrame, formatFreqHz, formatPitchNote } from "../bridge/protocol";
+import { type StereoRtaFrame } from "../bridge/protocol";
 import type { PlotRect } from "./axis_drawing";
-import { sampleCurveRawDb, sampleLinearSpectrum } from "./slice_overlays";
+import {
+  formatFreqHzTabular,
+  formatPitchNoteTabular,
+  sampleCurveRawDb,
+  sampleLinearSpectrum,
+} from "./slice_overlays";
 import type { Viewport } from "./viewport";
 
 export type NebulaColorMode = "freq" | "pan";
@@ -515,7 +520,7 @@ export class NebulaLayer {
       const hx = Math.max(padX, Math.min(padX + innerW, hover.x));
       const hoverPy = hy - plot.y;
       const hoverHz = viewport.screenYToFreq(hoverPy, plot.h);
-      const pitch = formatPitchNote(hoverHz);
+      const pitch = formatPitchNoteTabular(hoverHz);
       const cursorPan = Math.max(-1, Math.min(1, (hx - cx) / Math.max(1, halfW)));
 
       let measuredPan: number | null = null;
@@ -565,20 +570,27 @@ export class NebulaLayer {
         ctx.stroke();
       }
 
+      const fontRow1 = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      const fontRow2 = "500 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      const freqStr = formatFreqHzTabular(hoverHz);
       const panText = formatPanLabel(measuredPan ?? cursorPan);
-      const dbText = measuredDb !== null ? `${measuredDb.toFixed(1).padStart(6, " ")} dB` : "         ";
-      const corrStr = hoverCorr !== null ? `  φ ${hoverCorr >= 0 ? "+" : ""}${hoverCorr.toFixed(2)}` : "";
-      const line1 = `${formatFreqHz(hoverHz)}  ${pitch}`;
-      const line2Base = `${panText} ${dbText}`.trimEnd();
-      const line2 = `${line2Base}${corrStr}`;
+      const dbText = measuredDb !== null ? `${measuredDb.toFixed(1).padStart(6, " ")} dB` : "";
+      const left2 = dbText ? `${panText} ${dbText}` : panText;
+      const corrStr = hoverCorr !== null ? `φ ${hoverCorr >= 0 ? "+" : ""}${hoverCorr.toFixed(2)}` : "";
 
-      ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-      const w1 = ctx.measureText(line1).width;
-      ctx.font = "500 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-      const w2 = ctx.measureText(line2).width;
-      // Use stable card width across hover positions so the readout box never jitters horizontally
-      const minStableW = Math.min(innerW - 4, 156);
-      const cardW = Math.min(innerW - 4, Math.max(minStableW, w1 + 12, w2 + 12));
+      ctx.font = fontRow1;
+      const col1W1 = ctx.measureText("99.99 kHz").width;
+      const col2W1 = ctx.measureText("C#9 +50¢").width;
+      ctx.font = fontRow2;
+      const col1W2 = ctx.measureText("L 100% -140.0 dB").width;
+      const col2W2 = ctx.measureText("φ +1.00").width;
+
+      // Fixed 2-column layout so all 4 fields and card width stay dead steady while sweeping vertically
+      const padInner = 6;
+      const colGap = 8;
+      const leftColW = Math.max(col1W1, col1W2);
+      const rightColW = Math.max(col2W1, col2W2);
+      const cardW = Math.min(innerW - 4, Math.ceil(padInner * 2 + leftColW + colGap + rightColW));
       const cardH = 31;
       const cardX = padX + 2;
       const nearTop = hoverPy < 52;
@@ -592,19 +604,29 @@ export class NebulaLayer {
       ctx.fill();
       ctx.stroke();
 
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(cardX, cardY, cardW, cardH, 4);
+      ctx.clip();
+
+      const col1X = cardX + padInner;
+      const col2X = col1X + leftColW + colGap;
+
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
-      ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      ctx.font = fontRow1;
       ctx.fillStyle = "#e0f2fe";
-      ctx.fillText(line1, cardX + 6, cardY + 4);
-      ctx.font = "500 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      ctx.fillText(freqStr, col1X, cardY + 4);
+      ctx.fillText(pitch, col2X, cardY + 4);
+
+      ctx.font = fontRow2;
       ctx.fillStyle = "#cbd5e1";
-      ctx.fillText(line2Base, cardX + 6, cardY + 17);
+      ctx.fillText(left2, col1X, cardY + 17);
       if (hoverCorr !== null) {
-        const baseW = ctx.measureText(line2Base).width;
         ctx.fillStyle = hoverCorr < -0.2 ? "#fb7185" : hoverCorr < 0.2 ? "#fbbf24" : "#34d399";
-        ctx.fillText(corrStr, cardX + 6 + baseW, cardY + 17);
+        ctx.fillText(corrStr, col2X, cardY + 17);
       }
+      ctx.restore();
       ctx.restore();
     }
   }

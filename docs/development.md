@@ -40,11 +40,11 @@ tonemap/
 ├── skills/tonemap/SKILL.md    # 官方 Agent Skill（同时编译期自动内嵌至 tonemap CLI）
 ├── docs/                      # 架构、协议、DSP、CLI、开发指南、性能检查与 README 展示图
 └── web/                       # Svelte 5 + Tailwind v4 + TypeScript 7 WebGL2 前端
-    ├── tests/                 # Node 原生测试套件（34 项单元测试）
+    ├── tests/                 # Node 原生测试套件（42 项单元测试）
     └── src/
         ├── bridge/            # client.ts · protocol.ts · prefs.ts · frame_cache.ts (SharedFrameCache)
         ├── i18n/              # 8 语种模块化字典与系统语言检测
-        ├── renderer/          # 纯 TS WebGL2 / 覆盖层 / 断面 (`slice_layer.ts` + `slice_overlays.ts` + `slice_nebula.ts`) / 导览轨内核
+        ├── renderer/          # 纯 TS WebGL2 / 覆盖层 / 平滑缩放动画 (`viewport_animator.ts`) / 播放头追踪 (`playhead_follow.ts`) / 断面 (`slice_layer.ts` + `slice_overlays.ts` + `slice_nebula.ts`) / 导览轨内核
         └── ui/                # Inspector.svelte · shortcuts.ts · chrome/ · cards/ · menus/
 ```
 
@@ -54,7 +54,7 @@ tonemap/
 
 全仓库（C++ `tonemap` CLI / Windows `.exe` 文件属性 / MSIX 清单 / 前端关于弹窗 / 打包文件名）共用单一版本源，解析优先级如下：
 
-1. **环境变量 `TONEMAP_VERSION`**（最高优先级，自动去除可选前导 `v`，如 `TONEMAP_VERSION=v1.2.0` → `1.2.0`）；
+1. **环境变量 `TONEMAP_VERSION`**（最高优先级，自动去除可选前导 `v`，如 `TONEMAP_VERSION=v1.2.2` → `1.2.2`）；
 2. **仓库根目录 [`VERSION`](../VERSION)** 文件（本地开发默认读取）。
 
 ---
@@ -72,7 +72,7 @@ npm ci
 npm run format:check   # Prettier 格式校验（自动修复可用 npm run format）
 npm run lint           # oxlint --deny-warnings src tests
 npm run check          # svelte-check --tsconfig ./tsconfig.json
-npm test               # Node 单元测试（34/34 全部通过）
+npm test               # Node 单元测试（42/42 全部通过）
 npm run build          # svelte-check + vite build（产出 web/dist 供宿主内嵌）
 cd ..
 ```

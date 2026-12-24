@@ -193,7 +193,6 @@ export class OverlayLayer {
         showPianoNotes,
         (hz, h) => viewport.freqToPlotY(hz, h),
       );
-      drawTimeAxis(ctx, plot, viewport.tStart, viewport.tEnd, showGrid, (t, w) => viewport.timeToPlotX(t, w));
     }
     ctx.restore();
   }
@@ -254,6 +253,10 @@ export class OverlayLayer {
     }
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // Draw X-axis time ticks & vertical grid dynamically so 240 fps continuous horizontal
+    // scrolling never invalidates the static colorbar / frequency-axis offscreen cache.
+    drawTimeAxis(ctx, plot, viewport.tStart, viewport.tEnd, showGrid, (t, w) => viewport.timeToPlotX(t, w));
+
     ctx.save();
     ctx.beginPath();
     ctx.rect(plot.x, plot.y, plot.w, plot.h);
@@ -448,6 +451,8 @@ export class OverlayLayer {
       ctx.stroke();
       ctx.setLineDash([]);
 
+      const timeText = formatTimeSec(crosshair.timeSec, true);
+      const freqText = formatFreqHz(effectiveFreqHz);
       const dbText = crosshair.db !== null ? `${crosshair.db.toFixed(1)} dBFS` : "— dBFS";
       const panText =
         crosshair.pan !== undefined && crosshair.pan !== null
@@ -459,13 +464,16 @@ export class OverlayLayer {
           : "";
       const snapNote = shouldSnap ? formatNoteNameOnly(effectiveFreqHz) : "";
       const pitchText = shouldSnap && snapNote ? `♪ ${snapNote} (SNAP)` : crosshair.pitch;
-      const line1 = `${formatTimeSec(crosshair.timeSec, true)}  •  ${formatFreqHz(effectiveFreqHz)}`;
-      const line2 = `${dbText}  •  ${pitchText}${panText}`;
+      const right2Text = `${pitchText}${panText}`;
+      const sepText = "  •  ";
       ctx.font = "500 11px 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       const padX = 10;
-      const boxW = Math.max(ctx.measureText(line1).width, ctx.measureText(line2).width) + padX * 2;
+      const sepW = ctx.measureText(sepText).width;
+      const leftColW = Math.max(ctx.measureText(timeText).width, ctx.measureText(dbText).width);
+      const rightColW = Math.max(ctx.measureText(freqText).width, ctx.measureText(right2Text).width);
+      const boxW = leftColW + sepW + rightColW + padX * 2;
       const boxH = 40;
       let bx = cx + 14;
       let by = cy - boxH - 10;
@@ -482,10 +490,19 @@ export class OverlayLayer {
       ctx.fill();
       ctx.stroke();
 
+      const colLeftX = bx + padX;
+      const colSepX = colLeftX + leftColW;
+      const colRightX = colSepX + sepW;
+
       ctx.fillStyle = "#f8fafc";
-      ctx.fillText(line1, bx + padX, by + 13);
+      ctx.fillText(timeText, colLeftX, by + 13);
+      ctx.fillText(sepText, colSepX, by + 13);
+      ctx.fillText(freqText, colRightX, by + 13);
+
       ctx.fillStyle = "#fbbf24";
-      ctx.fillText(line2, bx + padX, by + 28);
+      ctx.fillText(dbText, colLeftX, by + 28);
+      ctx.fillText(sepText, colSepX, by + 28);
+      ctx.fillText(right2Text, colRightX, by + 28);
     }
 
     ctx.restore();

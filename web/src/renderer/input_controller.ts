@@ -3,12 +3,21 @@ import type { DragVisualState } from "./overlay_layer";
 import type { SelectionBox } from "./spectrogram_renderer";
 import type { Viewport } from "./viewport";
 
+export type ViewportChangeKind =
+  "pan_both" | "pan_time" | "zoom_time" | "zoom_time_locked" | "box_zoom" | "freq_only";
+
 interface InputHost {
   hasDocument(): boolean;
   getPlotRect(): PlotRect;
   getViewport(): Viewport;
   getActiveSelection(): SelectionBox | null;
-  onViewportChanged(): void;
+  getTimeZoomAnchorSec?(): number | null;
+  onCancelViewportAnim?(axis: "time" | "freq" | "both"): void;
+  onViewportChanged(kind?: ViewportChangeKind): void;
+  onSmoothPanTime?(deltaSec: number): void;
+  onSmoothZoomTime?(factor: number, anchorSec: number, lockPlayhead: boolean): void;
+  onSmoothZoomFreq?(factor: number, anchorHz: number): void;
+  onSmoothBoxZoom?(t0: number, t1: number, fLo: number, fHi: number): void;
   onPointerHover(plotX: number, plotY: number): void;
   onPointerLeave(): void;
   onSeekClick(timeSec: number): void;
@@ -403,22 +412,37 @@ export class InputController {
 
         if (ev.shiftKey && !ev.altKey && !ev.ctrlKey) {
           const delta = (ev.deltaY > 0 ? 1 : -1) * (vp.tEnd - vp.tStart) * 0.12;
-          vp.tStart += delta;
-          vp.tEnd += delta;
-          vp.clamp();
-          this.host.onViewportChanged();
+          if (this.host.onSmoothPanTime) {
+            this.host.onSmoothPanTime(delta);
+          } else {
+            vp.tStart += delta;
+            vp.tEnd += delta;
+            vp.clamp();
+            this.host.onViewportChanged("pan_time");
+          }
           return;
         }
 
         const factor = ev.deltaY > 0 ? 1.22 : 1 / 1.22;
         if (ev.altKey || mx < 0) {
           const anchorHz = vp.screenYToFreq(Math.min(plot.h, Math.max(0, my)), plot.h);
-          vp.zoomFreq(factor, anchorHz);
+          if (this.host.onSmoothZoomFreq) {
+            this.host.onSmoothZoomFreq(factor, anchorHz);
+          } else {
+            vp.zoomFreq(factor, anchorHz);
+            this.host.onViewportChanged("freq_only");
+          }
         } else {
-          const anchorT = vp.plotXToTime(Math.min(plot.w, Math.max(0, mx)), plot.w);
-          vp.zoomTime(factor, anchorT);
+          const lockedAnchor = this.host.getTimeZoomAnchorSec?.() ?? null;
+          const anchorT =
+            lockedAnchor !== null ? lockedAnchor : vp.plotXToTime(Math.min(plot.w, Math.max(0, mx)), plot.w);
+          if (this.host.onSmoothZoomTime) {
+            this.host.onSmoothZoomTime(factor, anchorT, lockedAnchor !== null);
+          } else {
+            vp.zoomTime(factor, anchorT);
+            this.host.onViewportChanged(lockedAnchor !== null ? "zoom_time_locked" : "zoom_time");
+          }
         }
-        this.host.onViewportChanged();
       },
       { passive: false },
     );
@@ -437,6 +461,13 @@ export class InputController {
 
       const vp = this.host.getViewport();
       el.setPointerCapture(ev.pointerId);
+      if (onFreqAxis) {
+        this.host.onCancelViewportAnim?.("freq");
+      } else if (onTimeAxis) {
+        this.host.onCancelViewportAnim?.("time");
+      } else if (!ev.shiftKey && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+        this.host.onCancelViewportAnim?.("both");
+      }
       this.dragStartX = mx;
       this.dragStartY = my;
       this.dragCurX = Math.min(plot.w, Math.max(0, mx));
@@ -510,7 +541,7 @@ export class InputController {
                 plot.w,
                 plot.h,
               );
-            this.host.onViewportChanged();
+            this.host.onViewportChanged("pan_both");
           } else if (this.dragMode === "pan_time") {
             this.host
               .getViewport()
@@ -524,7 +555,7 @@ export class InputController {
                 plot.w,
                 plot.h,
               );
-            this.host.onViewportChanged();
+            this.host.onViewportChanged("pan_time");
           } else if (this.dragMode === "pan_freq") {
             this.host
               .getViewport()
@@ -538,7 +569,7 @@ export class InputController {
                 plot.w,
                 plot.h,
               );
-            this.host.onViewportChanged();
+            this.host.onViewportChanged("freq_only");
           } else if (this.dragMode === "move_selection" || this.dragMode === "resize_selection") {
             const vp = this.host.getViewport();
             const curT = vp.plotXToTime(this.dragCurX, plot.w);
@@ -637,12 +668,16 @@ export class InputController {
           const fHi = vp.screenYToFreq(y0, plot.h);
           const fLo = vp.screenYToFreq(y1, plot.h);
           if (mode === "box_zoom") {
-            vp.tStart = t0;
-            vp.tEnd = t1;
-            vp.fMin = fLo;
-            vp.fMax = fHi;
-            vp.clamp();
-            this.host.onViewportChanged();
+            if (this.host.onSmoothBoxZoom) {
+              this.host.onSmoothBoxZoom(t0, t1, fLo, fHi);
+            } else {
+              vp.tStart = t0;
+              vp.tEnd = t1;
+              vp.fMin = fLo;
+              vp.fMax = fHi;
+              vp.clamp();
+              this.host.onViewportChanged("box_zoom");
+            }
           } else if (t1 - t0 >= MIN_SELECTION_SEC) {
             this.host.onLoopBandSelect({ t0, t1, f0: fLo, f1: fHi, hasFreqBand: true }, false);
           }
