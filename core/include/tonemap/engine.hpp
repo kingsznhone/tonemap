@@ -107,7 +107,8 @@ public:
         double end_sec,
         double bp_low_hz = 0.0,
         double bp_high_hz = 0.0,
-        uint32_t bp_slope_db = 24);
+        uint32_t bp_slope_db = 24,
+        const std::atomic<bool>* cancel_flag = nullptr);
 
     /// Samples a ~25ms stereo PCM window centered at `time_sec` for the real-time Lissajous
     /// vectorscope and L/R correlation meter. Returns consecutive PCM pairs in a TMS1 payload.

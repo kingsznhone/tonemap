@@ -589,11 +589,13 @@ std::optional<SelectionMetrics> Engine::analyze_selection(
     double end_sec,
     double bp_low_hz,
     double bp_high_hz,
-    uint32_t bp_slope_db) {
+    uint32_t bp_slope_db,
+    const std::atomic<bool>* cancel_flag) {
     auto doc = impl_->find_doc(doc_id);
     if (!doc || doc->closed.load(std::memory_order_acquire)) return std::nullopt;
+    const std::atomic<bool>* eff_cancel = (cancel_flag != nullptr) ? cancel_flag : &doc->closed;
     return compute_selection_metrics(
-        *doc->decoder, doc_id, start_sec, end_sec, bp_low_hz, bp_high_hz, bp_slope_db, &doc->selection_cache);
+        *doc->decoder, doc_id, start_sec, end_sec, bp_low_hz, bp_high_hz, bp_slope_db, &doc->selection_cache, eff_cancel);
 }
 
 std::vector<uint8_t> Engine::sample_stereo_scope(

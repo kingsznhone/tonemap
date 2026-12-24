@@ -6,7 +6,6 @@ interface ShortcutHandlers {
   onEscape: () => boolean;
   onTogglePlay: () => void;
   onToggleLoop: () => void;
-  onOpen: () => void;
   onExport: () => void;
   onSetScale: (scale: FrequencyScale) => void;
   onToggleTransformFamily: () => void;
@@ -67,9 +66,6 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       ev.preventDefault();
       blurToolbarButton();
       h.onTogglePlay();
-    } else if (ctrl && ev.key.toLowerCase() === "o") {
-      ev.preventDefault();
-      h.onOpen();
     } else if (ctrl && ev.key.toLowerCase() === "s") {
       ev.preventDefault();
       h.onExport();

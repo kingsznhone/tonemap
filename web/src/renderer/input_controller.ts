@@ -24,6 +24,98 @@ interface InputHost {
 
 type SelectionHit = "none" | "move" | "n" | "s" | "e" | "w" | "nw" | "ne" | "sw" | "se";
 
+/** Minimum A-B selection / Solo duration (seconds), aligned with C++ PlaybackEngine (>= 25 ms). */
+export const MIN_SELECTION_SEC = 0.025;
+
+export type PlotDoubleClickMod = "none" | "ctrl" | "alt";
+
+export interface PlotDoubleClickViewport {
+  tStart: number;
+  tEnd: number;
+  durationSec: number;
+  fMin: number;
+  fMax: number;
+  nyquistHz: number;
+}
+
+export type PlotDoubleClickAction =
+  | { kind: "none" }
+  | { kind: "zoom_to_selection" }
+  | { kind: "set_selection"; box: SelectionBox; isEdit: boolean };
+
+/**
+ * Pure 3x3 double-click decision matrix on the main spectrogram plot:
+ *   mod: {none, ctrl, alt} x target: {no selection, outside selection, inside selection}.
+ */
+export function resolvePlotDoubleClick(
+  mod: PlotDoubleClickMod,
+  sel: SelectionBox | null,
+  inSelection: boolean,
+  vp: PlotDoubleClickViewport,
+): PlotDoubleClickAction {
+  const inside = sel !== null && inSelection;
+
+  if (mod === "none") {
+    return inside ? { kind: "zoom_to_selection" } : { kind: "none" };
+  }
+
+  const vt0 = Math.max(0, vp.tStart);
+  const vt1 = Math.min(vp.durationSec, vp.tEnd);
+  const vf0 = Math.max(20, vp.fMin);
+  const vf1 = Math.min(vp.nyquistHz, vp.fMax);
+
+  if (mod === "ctrl") {
+    if (inside) {
+      if (sel.hasFreqBand) {
+        // Downgrade Solo bandpass -> pure time A-B selection, preserving [t0, t1] seamlessly
+        return {
+          kind: "set_selection",
+          box: { t0: sel.t0, t1: sel.t1, f0: 0, f1: vp.nyquistHz, hasFreqBand: false },
+          isEdit: true,
+        };
+      }
+      // Already pure time A-B: tighten only if current viewport is strictly narrower than selection
+      if (vt1 - vt0 >= MIN_SELECTION_SEC && vt1 - vt0 < sel.t1 - sel.t0 - 0.005) {
+        return {
+          kind: "set_selection",
+          box: { t0: vt0, t1: vt1, f0: 0, f1: vp.nyquistHz, hasFreqBand: false },
+          isEdit: false,
+        };
+      }
+      return { kind: "none" };
+    }
+    if (vt1 - vt0 >= MIN_SELECTION_SEC) {
+      return {
+        kind: "set_selection",
+        box: { t0: vt0, t1: vt1, f0: 0, f1: vp.nyquistHz, hasFreqBand: false },
+        isEdit: false,
+      };
+    }
+    return { kind: "none" };
+  }
+
+  // mod === "alt"
+  if (inside) {
+    // Preserve [t0, t1] and apply/update bandpass to current visible frequency range seamlessly
+    if (vf1 - vf0 >= 20) {
+      return {
+        kind: "set_selection",
+        box: { t0: sel.t0, t1: sel.t1, f0: vf0, f1: vf1, hasFreqBand: true },
+        isEdit: true,
+      };
+    }
+    return { kind: "none" };
+  }
+  if (vt1 - vt0 >= MIN_SELECTION_SEC && vf1 - vf0 >= 20) {
+    return {
+      kind: "set_selection",
+      box: { t0: vt0, t1: vt1, f0: vf0, f1: vf1, hasFreqBand: true },
+      isEdit: false,
+    };
+  }
+  return { kind: "none" };
+}
+
 /**
  * Handles all mouse/pointer/wheel gestures on the spectrogram & axis canvases.
  */
@@ -202,7 +294,7 @@ export class InputController {
     if (!orig) return null;
     const vp = this.host.getViewport();
     const h = this.resizeHandle;
-    const minDt = 0.015;
+    const minDt = MIN_SELECTION_SEC;
     const minDf = 20;
 
     let t0 = orig.t0;
@@ -309,7 +401,7 @@ export class InputController {
         const mx = ev.clientX - rect.left - plot.x;
         const my = ev.clientY - rect.top - plot.y;
 
-        if (ev.shiftKey && !ev.ctrlKey) {
+        if (ev.shiftKey && !ev.altKey && !ev.ctrlKey) {
           const delta = (ev.deltaY > 0 ? 1 : -1) * (vp.tEnd - vp.tStart) * 0.12;
           vp.tStart += delta;
           vp.tEnd += delta;
@@ -319,7 +411,7 @@ export class InputController {
         }
 
         const factor = ev.deltaY > 0 ? 1.22 : 1 / 1.22;
-        if (ev.ctrlKey || mx < 0) {
+        if (ev.altKey || mx < 0) {
           const anchorHz = vp.screenYToFreq(Math.min(plot.h, Math.max(0, my)), plot.h);
           vp.zoomFreq(factor, anchorHz);
         } else {
@@ -526,7 +618,9 @@ export class InputController {
         if (x1 - x0 > 6) {
           const t0 = vp.plotXToTime(x0, plot.w);
           const t1 = vp.plotXToTime(x1, plot.w);
-          this.host.onLoopBandSelect({ t0, t1, f0: 0, f1: vp.nyquistHz, hasFreqBand: false }, false);
+          if (t1 - t0 >= MIN_SELECTION_SEC) {
+            this.host.onLoopBandSelect({ t0, t1, f0: 0, f1: vp.nyquistHz, hasFreqBand: false }, false);
+          }
         }
         this.host.onDirty();
         return;
@@ -549,7 +643,7 @@ export class InputController {
             vp.fMax = fHi;
             vp.clamp();
             this.host.onViewportChanged();
-          } else {
+          } else if (t1 - t0 >= MIN_SELECTION_SEC) {
             this.host.onLoopBandSelect({ t0, t1, f0: fLo, f1: fHi, hasFreqBand: true }, false);
           }
         }
@@ -576,21 +670,10 @@ export class InputController {
       }
 
       if (mx >= 0 && mx <= plot.w && my >= 0 && my <= plot.h) {
-        if (ev.ctrlKey || ev.metaKey) {
-          const vp = this.host.getViewport();
-          if (vp.durationSec > 0) {
-            this.host.onLoopBandSelect(
-              { t0: 0, t1: vp.durationSec, f0: 0, f1: vp.nyquistHz, hasFreqBand: false },
-              true,
-            );
-            this.host.onDirty();
-          }
-          return;
-        }
-
+        const vp = this.host.getViewport();
         const sel = this.host.getActiveSelection();
+        let inSelection = false;
         if (sel) {
-          const vp = this.host.getViewport();
           const x0 = vp.timeToPlotX(sel.t0, plot.w);
           const x1 = vp.timeToPlotX(sel.t1, plot.w);
           const pad = 10;
@@ -601,9 +684,16 @@ export class InputController {
             const y1 = vp.freqToPlotY(sel.f0, plot.h);
             inY = my >= Math.min(y0, y1) - pad && my <= Math.max(y0, y1) + pad;
           }
-          if (inX && inY) {
-            this.host.onZoomToSelection();
-          }
+          inSelection = inX && inY;
+        }
+
+        const mod: PlotDoubleClickMod = ev.altKey ? "alt" : ev.ctrlKey || ev.metaKey ? "ctrl" : "none";
+        const action = resolvePlotDoubleClick(mod, sel, inSelection, vp);
+        if (action.kind === "zoom_to_selection") {
+          this.host.onZoomToSelection();
+        } else if (action.kind === "set_selection") {
+          this.host.onLoopBandSelect(action.box, action.isEdit);
+          this.host.onDirty();
         }
       }
     });

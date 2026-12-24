@@ -5,6 +5,27 @@ For candidate future ideas and unscheduled backlog items, see [docs/roadmap.md](
 
 ---
 
+## [1.2.1] - 2026-12-24
+
+### Added
+- **Visual Keyboard Shortcuts & Gestures Dialog**：将右侧边栏的「快捷键与手势」卡片拆出，在顶栏语言与关于按钮之间新增独立键盘图标入口，提供按 5 大功能配色高亮的实体键盘键位图、悬停/点击组合键详情栏与鼠标/触控板手势速查网格。
+- **Status Bar Live Control Hover Guide**：复用底部状态栏左下角空闲区，鼠标悬停或键盘聚焦任意按钮、开关、滑块、菜单或 2D 断面时零延迟显示多语言单行功能说明，鼠标移入频谱图时自动让位给实时坐标与 `dBFS` 读数。
+- **2D Pane Vertical Frequency Pan, Alt+Wheel Freq Zoom & 3×3 Double-Click Matrix**：2D 频谱/声场区支持鼠标上下拖动平移频率视野（双击重置频率缩放），纵向频率滚轮缩放统一绑定至 **`Alt+滚轮`**（主频谱区与 2D 区同步生效）；主频谱区落地完整的 `{无辅助键, Ctrl, Alt} × {无选区, 选区外, 选区内}` 3×3 双击矩阵（选区外/无选区以当前视野新建 A-B 或 Solo，选区内 `Alt+双击` 保时间升级/收紧带通、`Ctrl+双击` 保时间降级回纯时间 A-B 且播放不断音）。
+
+### Changed
+- **Welch Linear-Power RMS Average Spectrum Unification**：将全曲体检 `compute_audio_metrics` 的 LRMS 平均谱由旧版逐帧 dB 算术平均统一升级为行业标准的 **Welch 线性功率域 RMS 平均**（与选区 `compute_selection_metrics` 及 Parseval 能量守恒完全一致，彻底消除静音段拉低 10–40 dB 与 `-2.51 dB` 噪声统计偏置）；同时在 `accumulate_stereo_env_avx2` 热循环中彻底去除逐帧 `log10`，长选区抽样上限提升至 `512` 帧。
+- **UI Polish, Layout Stability & 8-Language Terminology Alignment**（响应 Issue #5）：
+  - 顶栏「全览」改为通用 `Scan` 图标，语言按钮隐藏短文本（仅留地球图标与悬停提示），缓解超窄窗口挤压「面板」字样；
+  - 2D 面板左下角模式切换文案改为 **`频谱 / 声场`**（`Magnitude / Panning`，8 语种对齐），`频率彩虹` → **`频率`**、`极光辉光` → **`拖尾效果 / Trail Effect`**，移除两处蓝紫渐变圆点并统一双模式右键菜单宽度；
+  - 固定音频体检 `真峰值 ⇄ 峰值` 表格列宽（`table-fixed` + `tabular-nums`）消除切换跳动，声场悬停 `L / C / R` 读数等宽对齐防晃眼，A-B / Solo 顶部提示栏与角标改为半透明避免遮挡频谱；
+  - 英文悬停提示 `Spectrum` 修正为 `Spectrogram`，音频体检精简冗余标题与底部小字，三段多分辨率中文去掉 `(750 / 3k)` 与全语言对齐；取消 `Ctrl+O` 打开文件快捷键避免误触。
+
+### Fixed
+- **Long-Video Selection Isolation**：将 `selection.analyze` 拆分至宿主独立可抢占取消工作线程（`selection_worker`），并为超 `512 MB` 长视频/超长音频新增零锁争用的独立只读流式解码通道 `AudioDecoder::stream_stereo_range_isolated`，彻底解决长视频选区计算阻塞或卡死播放控制的问题。
+- **Short A-B Selection (`< 25 ms`) Parity**：前后端统一最小选区时长下限为 `25 ms`（新建框选、拖拽改边与 `PlaybackEngine` 三处同口径），消除 `< 15 ms` 极短选区（含 Solo）指针与实际音频表现不一致的问题。
+
+---
+
 ## [1.2.0] - 2026-12-23
 
 ### Added

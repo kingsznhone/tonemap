@@ -1275,7 +1275,6 @@
       },
       onTogglePlay: () => void togglePlayback(),
       onToggleLoop: toggleLoop,
-      onOpen: () => void triggerOpenDialog(),
       onExport: () => void handleExportPng(),
       onSetScale: setFrequencyScale,
       onToggleTransformFamily: toggleTransformFamily,
@@ -1449,6 +1448,9 @@
           onPointerMove={(x, y) => renderer?.setSliceHover(x, y)}
           onPointerLeave={() => renderer?.clearSliceHover()}
           onFreqWheel={(cy, dy) => renderer?.zoomFreqAtClientY(cy, dy)}
+          onFreqPanStart={() => renderer?.beginSliceFreqPan()}
+          onFreqPanDrag={(dy) => renderer?.dragSliceFreqPan(dy)}
+          onResetFreqZoom={() => renderer?.resetFreqZoom()}
         />
       </div>
 

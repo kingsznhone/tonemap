@@ -71,6 +71,16 @@ public:
     /// Returns number of valid frames read before EOF.
     size_t read_stereo_interleaved(int64_t start_sample, size_t count, float* out_interleaved);
 
+    /// Streams `[start_sample, start_sample + num_frames)` interleaved stereo float32 PCM from
+    /// an independent read-only FFmpeg decode context, completely isolated from `decode_mutex_`
+    /// and `seek_mutex_` so long-video selection analysis never stalls real-time playback.
+    /// Returns true if the range reached completion/EOF, false if cancelled or open failed.
+    bool stream_stereo_range_isolated(
+        int64_t start_sample,
+        uint64_t num_frames,
+        const std::atomic<bool>* cancel_flag,
+        const std::function<bool(const float* interleaved, size_t frames)>& visitor) const;
+
     /// Streams through the entire audio track chunk-by-chunk (without thrashing cache)
     /// invoking `visitor(planes, sample_count)` for background metrics computation.
     bool visit_all_chunks(

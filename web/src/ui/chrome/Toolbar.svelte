@@ -4,12 +4,14 @@
   import Pause from "@lucide/svelte/icons/pause";
   import Play from "@lucide/svelte/icons/play";
   import Repeat from "@lucide/svelte/icons/repeat";
+  import Scan from "@lucide/svelte/icons/scan";
   import ZoomIn from "@lucide/svelte/icons/zoom-in";
   import ZoomOut from "@lucide/svelte/icons/zoom-out";
   import type { AudioDocumentMeta, FrequencyScale } from "../../bridge/protocol";
   import { i18n } from "../../i18n/i18n.svelte";
   import AboutDialog from "../menus/AboutDialog.svelte";
   import LanguageMenu from "../menus/LanguageMenu.svelte";
+  import ShortcutsDialog from "../menus/ShortcutsDialog.svelte";
 
   interface Props {
     doc: AudioDocumentMeta | null;
@@ -248,7 +250,7 @@
         title={i18n.t("btn.fit.tip")}
         onclick={onResetZoom}
       >
-        {i18n.t("btn.fit")}
+        <Scan size={15} aria-hidden="true" />
       </button>
     </div>
 
@@ -326,6 +328,7 @@
 
   <div class="flex items-center gap-1.5 shrink-0">
     <LanguageMenu onSelect={onSelectLocale} />
+    <ShortcutsDialog />
     <AboutDialog />
   </div>
 </header>

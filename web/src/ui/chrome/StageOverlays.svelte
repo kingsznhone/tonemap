@@ -127,14 +127,14 @@
     style:right="{MARGIN_RIGHT}px"
   >
     <div
-      class="pointer-events-auto inline-flex items-center gap-2 max-w-full py-1.5 pl-3 pr-2 rounded-full bg-[#0b0f18]/92 border border-sky-400/65 shadow-xl text-sky-100 text-xs sm:text-[13px]"
+      class="pointer-events-auto inline-flex items-center gap-2 max-w-full py-1 pl-2.5 pr-1.5 rounded-lg bg-[#0b0f18]/62 backdrop-blur-[3px] border border-sky-400/45 shadow-lg text-sky-100 text-xs sm:text-[12.5px]"
     >
-      <span class="w-2 h-2 shrink-0 rounded-full bg-sky-400 shadow-[0_0_8px_#38bdf8]" aria-hidden="true"
+      <span class="w-1.5 h-1.5 shrink-0 rounded-full bg-sky-400 shadow-[0_0_8px_#38bdf8]" aria-hidden="true"
       ></span>
-      <span class="font-mono truncate">{soloBannerLabel}</span>
+      <span class="font-mono tabular-nums truncate">{soloBannerLabel}</span>
       <button
         type="button"
-        class="shrink-0 py-0.5 px-2.5 rounded-full border border-sky-400/55 bg-sky-400/20 text-sky-200 text-xs font-semibold cursor-pointer hover:bg-sky-400/35 hover:text-white"
+        class="shrink-0 py-0.5 px-2 rounded-md border border-sky-400/50 bg-sky-400/18 text-sky-200 text-xs font-semibold cursor-pointer hover:bg-sky-400/32 hover:text-white transition-colors"
         onclick={onExitSolo}
       >
         {i18n.t("bandpass.exitShort")}

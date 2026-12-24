@@ -46,6 +46,7 @@ struct SelectionFullBandCache {
     double bp_low_hz = 0.0,
     double bp_high_hz = 0.0,
     uint32_t bp_slope_db = 24,
-    SelectionFullBandCache* fullband_cache = nullptr);
+    SelectionFullBandCache* fullband_cache = nullptr,
+    const std::atomic<bool>* cancel_flag = nullptr);
 
 }  // namespace tonemap

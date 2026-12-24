@@ -201,7 +201,18 @@ bool RpcDispatcher::requires_ui_thread(const std::string& json_str) {
     }
 }
 
-std::optional<std::string> RpcDispatcher::handle_message(const std::string& json_str) {
+bool RpcDispatcher::is_selection_analyze(const std::string& json_str) {
+    try {
+        const auto req = json::parse(json_str);
+        return req.is_object() && req.value("method", "") == "selection.analyze";
+    } catch (...) {
+        return false;
+    }
+}
+
+std::optional<std::string> RpcDispatcher::handle_message(
+    const std::string& json_str,
+    const std::atomic<bool>* cancel_flag) {
     json req;
     try {
         req = json::parse(json_str);
@@ -387,7 +398,8 @@ std::optional<std::string> RpcDispatcher::handle_message(const std::string& json
             const double bp_high_hz = params.value("bpHighHz", 0.0);
             const uint32_t bp_slope_db = params.value("bpSlopeDb", 24u);
 
-            auto res = engine_.analyze_selection(doc_id, start_sec, end_sec, bp_low_hz, bp_high_hz, bp_slope_db);
+            auto res = engine_.analyze_selection(
+                doc_id, start_sec, end_sec, bp_low_hz, bp_high_hz, bp_slope_db, cancel_flag);
             if (!res.has_value()) {
                 return make_err(id, "ANALYZE_FAILED", "Selection analysis unavailable").dump();
             }

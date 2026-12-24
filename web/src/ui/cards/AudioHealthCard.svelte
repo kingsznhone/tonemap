@@ -564,7 +564,13 @@
         </span>
       </div>
 
-      <table class="w-full border-collapse text-[11px] font-mono">
+      <table class="w-full table-fixed border-collapse text-[11px] font-mono tabular-nums">
+        <colgroup>
+          <col class="w-9" />
+          <col class="w-[24%]" />
+          <col class="w-[38%]" />
+          <col class="w-[24%]" />
+        </colgroup>
         <thead>
           <tr class="text-[10px] text-slate-500 border-b border-slate-400/10">
             <th class="text-left font-medium py-1 pl-2.5 pr-1">CH</th>
@@ -572,17 +578,17 @@
             <th class="text-right font-medium py-1 px-1">
               <button
                 type="button"
-                class="inline-flex items-center gap-0.5 bg-transparent border-0 p-0 text-[10px] font-medium font-mono text-slate-300 hover:text-cyan-300 cursor-pointer transition-colors"
+                class="inline-flex items-center justify-end gap-0.5 max-w-full bg-transparent border-0 p-0 text-[10px] font-medium font-mono text-slate-300 hover:text-cyan-300 cursor-pointer transition-colors whitespace-nowrap"
                 title={i18n.t("metrics.peakToggle.tip")}
                 onclick={togglePeakDisplayMode}
               >
-                <span>
+                <span class="truncate">
                   {peakDisplayMode === "tp" ? i18n.t("metrics.tpShort") : i18n.t("metrics.spShort")}
                 </span>
-                <span class="text-[9px] text-slate-500" aria-hidden="true">⇄</span>
+                <span class="text-[9px] text-slate-500 shrink-0" aria-hidden="true">⇄</span>
               </button>
             </th>
-            <th class="text-right font-medium py-1 pl-1 pr-2.5">{i18n.t("metrics.clipShort")}</th>
+            <th class="text-right font-medium py-1 pl-1 pr-2.5 truncate">{i18n.t("metrics.clipShort")}</th>
           </tr>
         </thead>
         <tbody>
@@ -636,10 +642,6 @@
 
     {#if auth}
       <div class="mt-2.5 p-2.5 rounded-md bg-[#0d111a] border border-slate-400/15">
-        <div class="flex items-center justify-between gap-2 mb-2">
-          <span class="text-[11px] font-semibold text-slate-400">{i18n.t("auth.title")}</span>
-        </div>
-
         <div
           class={`px-2.5 py-1.5 rounded-md border text-[12.5px] font-semibold mb-2 ${verdictTone(auth.verdict)}`}
         >
@@ -678,8 +680,6 @@
             </div>
           {/if}
         </dl>
-
-        <p class="mt-2 mb-0 text-[11px] leading-snug text-slate-500">{i18n.t("auth.note")}</p>
       </div>
     {/if}
   {/if}

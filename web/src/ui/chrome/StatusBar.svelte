@@ -13,6 +13,52 @@
 
   let { hasDoc, crosshair, liveMessage, diag, computeBackend = null }: Props = $props();
 
+  let footerEl: HTMLElement | undefined;
+  let hoverGuide = $state("");
+
+  function extractHint(node: EventTarget | null): string {
+    if (!(node instanceof Element)) return "";
+    if (footerEl && footerEl.contains(node)) return "";
+    const el = node.closest("[data-hint], [title]");
+    if (!el || (footerEl && footerEl.contains(el))) return "";
+    const text = (el.getAttribute("data-hint") || el.getAttribute("title") || "").trim();
+    return text.replace(/\s+/g, " ");
+  }
+
+  $effect(() => {
+    const onPointerOver = (ev: PointerEvent) => {
+      hoverGuide = extractHint(ev.target);
+    };
+    const onPointerOut = (ev: PointerEvent) => {
+      hoverGuide = extractHint(ev.relatedTarget);
+    };
+    const onFocusIn = (ev: FocusEvent) => {
+      const hint = extractHint(ev.target);
+      if (hint) hoverGuide = hint;
+    };
+    const onFocusOut = (ev: FocusEvent) => {
+      hoverGuide = extractHint(ev.relatedTarget);
+    };
+    const onClear = () => {
+      hoverGuide = "";
+    };
+
+    document.addEventListener("pointerover", onPointerOver, { passive: true });
+    document.addEventListener("pointerout", onPointerOut, { passive: true });
+    document.addEventListener("focusin", onFocusIn, { passive: true });
+    document.addEventListener("focusout", onFocusOut, { passive: true });
+    document.addEventListener("pointerleave", onClear, { passive: true });
+    window.addEventListener("blur", onClear);
+    return () => {
+      document.removeEventListener("pointerover", onPointerOver);
+      document.removeEventListener("pointerout", onPointerOut);
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("focusout", onFocusOut);
+      document.removeEventListener("pointerleave", onClear);
+      window.removeEventListener("blur", onClear);
+    };
+  });
+
   const backendBadge = $derived.by(() => {
     if (!computeBackend) return null;
     if (computeBackend.kind === "cpu") {
@@ -49,11 +95,21 @@
 </script>
 
 <footer
+  bind:this={footerEl}
   class="flex items-center justify-between gap-3 px-3.5 text-[12.5px] bg-surface border-t border-slate-400/15 text-slate-400 overflow-hidden"
 >
   <div class="flex items-center gap-3 min-w-0 flex-1 overflow-hidden">
-    <span class="font-mono truncate shrink-0 max-w-full">{cursorText}</span>
-    {#if liveMessage}
+    {#if crosshair.active}
+      <span class="font-mono truncate shrink-0 max-w-full">{cursorText}</span>
+    {:else if hoverGuide}
+      <span class="inline-flex items-center gap-1.5 text-sky-200/95 truncate min-w-0 max-w-full">
+        <span class="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" aria-hidden="true"></span>
+        <span class="truncate">{hoverGuide}</span>
+      </span>
+    {:else}
+      <span class="font-mono truncate shrink-0 max-w-full">{cursorText}</span>
+    {/if}
+    {#if liveMessage && (!hoverGuide || crosshair.active)}
       <p role="status" class="m-0 text-amber-200 truncate min-w-0">{liveMessage}</p>
     {/if}
   </div>

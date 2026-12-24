@@ -455,12 +455,11 @@ std::optional<AudioMetrics> compute_audio_metrics(
     const dsp::detail::FftR2cPlan* env_plan = dsp::detail::FftPlanCache::instance().get_r2c(env_window);
     auto& env_fft_bufs = dsp::detail::thread_fft_buffers();
     env_fft_bufs.ensure(env_window);
-    std::vector<float> tmp_spec(env_bins, kDbMin);
 
-    std::vector<float> peak_spec(env_bins, kDbMin);
-    std::vector<float> peak_side_spec(ch >= 2 ? env_bins : 0, kDbMin);
-    std::vector<float> peak_left_spec(ch >= 2 ? env_bins : 0, kDbMin);
-    std::vector<float> peak_right_spec(ch >= 2 ? env_bins : 0, kDbMin);
+    std::vector<float> peak_spec(env_bins, 0.0f);
+    std::vector<float> peak_side_spec(ch >= 2 ? env_bins : 0, 0.0f);
+    std::vector<float> peak_left_spec(ch >= 2 ? env_bins : 0, 0.0f);
+    std::vector<float> peak_right_spec(ch >= 2 ? env_bins : 0, 0.0f);
     std::vector<double> avg_spec_acc(env_bins, 0.0);
     std::vector<double> side_spec_acc(ch >= 2 ? env_bins : 0, 0.0);
     std::vector<double> left_spec_acc(ch >= 2 ? env_bins : 0, 0.0);
@@ -519,11 +518,15 @@ std::optional<AudioMetrics> compute_audio_metrics(
                 peak_right_spec.data(),
                 right_spec_acc.data());
         } else {
-            dsp::detail::execute_frame_db(
-                env_buf.data(), env_buf.size(), env_win, env_window, env_plan, env_fft_bufs, tmp_spec.data());
+            // Linear power accumulation (Welch PSD / RMS energy average) for mono and multichannel mix
+            execute_r2c_raw(env_buf.data(), env_buf.size());
             for (uint32_t k = 0; k < env_bins; ++k) {
-                if (tmp_spec[k] > peak_spec[k]) peak_spec[k] = tmp_spec[k];
-                avg_spec_acc[k] += static_cast<double>(tmp_spec[k]);
+                const float sc_sq = (k == 0u || k + 1u == env_bins) ? env_inv_gc_sq : env_inv_gc_two_sq;
+                const float re = env_fft_bufs.out[k][0];
+                const float im = env_fft_bufs.out[k][1];
+                const float p = (re * re + im * im) * sc_sq;
+                if (p > peak_spec[k]) peak_spec[k] = p;
+                avg_spec_acc[k] += static_cast<double>(p);
             }
             if (ch > 2 && left_env_buf.size() >= env_buf.size()) {
                 execute_r2c_raw(left_env_buf.data(), left_env_buf.size());
@@ -994,6 +997,20 @@ std::optional<AudioMetrics> compute_audio_metrics(
     }
     m.dr_score = dr_valid_ch > 0 ? std::max(0.0, dr_sum / static_cast<double>(dr_valid_ch)) : 0.0;
 
+    // Convert linear-power peak envelopes to dBFS once after full scan (monotone -> bit-identical peak!)
+    constexpr float kMinPowF = 1e-16f;
+    constexpr double kMinPowD = 1e-16;
+    for (uint32_t k = 0; k < env_bins; ++k) {
+        peak_spec[k] = 10.0f * std::log10(std::max(peak_spec[k], kMinPowF));
+    }
+    if (ch >= 2 && peak_side_spec.size() == env_bins) {
+        for (uint32_t k = 0; k < env_bins; ++k) {
+            peak_side_spec[k] = 10.0f * std::log10(std::max(peak_side_spec[k], kMinPowF));
+            peak_left_spec[k] = 10.0f * std::log10(std::max(peak_left_spec[k], kMinPowF));
+            peak_right_spec[k] = 10.0f * std::log10(std::max(peak_right_spec[k], kMinPowF));
+        }
+    }
+
     m.authenticity = analyze_authenticity(
         decoder.meta(), sr, peak_spec, bit_counts, nonzero_samples, sub24_float_samples);
 
@@ -1005,18 +1022,22 @@ std::optional<AudioMetrics> compute_audio_metrics(
     }
     m.avg_spectrum_db.resize(env_bins, kDbMin);
     if (avg_spec_frames > 0) {
+        // Welch linear-power RMS average (matches compute_selection_metrics & Parseval energy conservation)
         const double inv = 1.0 / static_cast<double>(avg_spec_frames);
         for (uint32_t k = 0; k < env_bins; ++k) {
-            m.avg_spectrum_db[k] = static_cast<float>(avg_spec_acc[k] * inv);
+            m.avg_spectrum_db[k] = static_cast<float>(10.0 * std::log10(std::max(avg_spec_acc[k] * inv, kMinPowD)));
         }
         if (ch >= 2 && side_spec_acc.size() == env_bins) {
             m.side_spectrum_db.resize(env_bins, kDbMin);
             m.left_spectrum_db.resize(env_bins, kDbMin);
             m.right_spectrum_db.resize(env_bins, kDbMin);
             for (uint32_t k = 0; k < env_bins; ++k) {
-                m.side_spectrum_db[k] = static_cast<float>(side_spec_acc[k] * inv);
-                m.left_spectrum_db[k] = static_cast<float>(left_spec_acc[k] * inv);
-                m.right_spectrum_db[k] = static_cast<float>(right_spec_acc[k] * inv);
+                m.side_spectrum_db[k] =
+                    static_cast<float>(10.0 * std::log10(std::max(side_spec_acc[k] * inv, kMinPowD)));
+                m.left_spectrum_db[k] =
+                    static_cast<float>(10.0 * std::log10(std::max(left_spec_acc[k] * inv, kMinPowD)));
+                m.right_spectrum_db[k] =
+                    static_cast<float>(10.0 * std::log10(std::max(right_spec_acc[k] * inv, kMinPowD)));
             }
         }
     }
@@ -1182,7 +1203,12 @@ std::optional<SelectionMetrics> compute_selection_metrics(
     double bp_low_hz,
     double bp_high_hz,
     uint32_t bp_slope_db,
-    SelectionFullBandCache* fullband_cache) {
+    SelectionFullBandCache* fullband_cache,
+    const std::atomic<bool>* cancel_flag) {
+    auto is_cancelled = [&]() noexcept -> bool {
+        return cancel_flag != nullptr && cancel_flag->load(std::memory_order_acquire);
+    };
+    if (is_cancelled()) return std::nullopt;
     const uint32_t sr = decoder.sample_rate();
     const uint32_t raw_ch = decoder.channels();
     if (sr == 0u || raw_ch == 0u) return std::nullopt;
@@ -1208,8 +1234,9 @@ std::optional<SelectionMetrics> compute_selection_metrics(
     const uint32_t sub_block_len = std::max(1u, sr / 10u);  // 100 ms sub-blocks
 
     const uint64_t total_sub_blocks = sel_frames / static_cast<uint64_t>(sub_block_len);
+    const bool large_file_isolated = decoder.exceeds_pcm_cache();
     const bool use_parallel =
-        (sel_frames >= 262144u) && !decoder.exceeds_pcm_cache() && (total_sub_blocks >= 8u);
+        (sel_frames >= 262144u) && !large_file_isolated && (total_sub_blocks >= 8u);
     const uint32_t num_workers = use_parallel
         ? std::clamp<uint32_t>(std::thread::hardware_concurrency() / 2u, 2u, 6u)
         : 1u;
@@ -1243,10 +1270,25 @@ std::optional<SelectionMetrics> compute_selection_metrics(
             std::max<int64_t>(
                 min_pre,
                 std::min<int64_t>(32768, static_cast<int64_t>(std::llround(preroll_sec * static_cast<double>(sr))))));
-        if (preroll_frames > 0) {
-            std::vector<float> pre(static_cast<size_t>(preroll_frames) * 2u, 0.0f);
-            const size_t got = decoder.read_stereo_interleaved(
-                seg_s0 - preroll_frames, static_cast<size_t>(preroll_frames), pre.data());
+        if (preroll_frames > 0 && !is_cancelled()) {
+            std::vector<float> pre;
+            size_t got = 0u;
+            if (large_file_isolated) {
+                pre.reserve(static_cast<size_t>(preroll_frames) * 2u);
+                decoder.stream_stereo_range_isolated(
+                    seg_s0 - preroll_frames,
+                    static_cast<uint64_t>(preroll_frames),
+                    cancel_flag,
+                    [&](const float* data, size_t n) {
+                        pre.insert(pre.end(), data, data + n * 2u);
+                        return true;
+                    });
+                got = pre.size() / 2u;
+            } else {
+                pre.assign(static_cast<size_t>(preroll_frames) * 2u, 0.0f);
+                got = decoder.read_stereo_interleaved(
+                    seg_s0 - preroll_frames, static_cast<size_t>(preroll_frames), pre.data());
+            }
             const size_t kw_start = (got > sub_block_len) ? (got - sub_block_len) : 0u;
             const size_t tp_start = (got > 16u) ? (got - 16u) : 0u;
             for (size_t i = 0; i < got; ++i) {
@@ -1342,17 +1384,12 @@ std::optional<SelectionMetrics> compute_selection_metrics(
                 auto& r = bp_res[wi];
                 r.bp_sub_block_mean_sq.reserve(static_cast<size_t>(seg_len / sub_block_len) + 2u);
 
-                constexpr size_t kChunkFrames = 65536u;
-                std::vector<float> buf(kChunkFrames * 2u, 0.0f);
                 uint64_t local_done = 0u;
-                while (local_done < seg_len) {
-                    const size_t req = static_cast<size_t>(std::min<uint64_t>(kChunkFrames, seg_len - local_done));
-                    const size_t got = decoder.read_stereo_interleaved(
-                        seg_s0 + static_cast<int64_t>(local_done), req, buf.data());
-                    if (got == 0u) break;
+                auto process_bp_chunk = [&](const float* data, size_t got) -> bool {
+                    if (is_cancelled()) return false;
                     for (size_t i = 0; i < got; ++i) {
-                        float bl = buf[i * 2u];
-                        float br = buf[i * 2u + 1u];
+                        float bl = data[i * 2u];
+                        float br = data[i * 2u + 1u];
                         bp_filter.process_frame(bl, br);
                         r.bp_sum_sq += static_cast<double>(bl) * static_cast<double>(bl);
                         bp_tp.push(0u, bl);
@@ -1379,6 +1416,21 @@ std::optional<SelectionMetrics> compute_selection_metrics(
                         }
                     }
                     local_done += got;
+                    return !is_cancelled();
+                };
+
+                if (large_file_isolated && n_seg == 1u) {
+                    decoder.stream_stereo_range_isolated(seg_s0, seg_len, cancel_flag, process_bp_chunk);
+                } else {
+                    constexpr size_t kChunkFrames = 65536u;
+                    std::vector<float> buf(kChunkFrames * 2u, 0.0f);
+                    while (local_done < seg_len && !is_cancelled()) {
+                        const size_t req = static_cast<size_t>(std::min<uint64_t>(kChunkFrames, seg_len - local_done));
+                        const size_t got = decoder.read_stereo_interleaved(
+                            seg_s0 + static_cast<int64_t>(local_done), req, buf.data());
+                        if (got == 0u) break;
+                        if (!process_bp_chunk(buf.data(), got)) break;
+                    }
                 }
                 if (wi + 1u == n_seg && local_done > 0u) {
                     bp_tp.flush();
@@ -1398,6 +1450,7 @@ std::optional<SelectionMetrics> compute_selection_metrics(
                 run_bp_seg(0u);
                 for (auto& th : threads) th.join();
             }
+            if (is_cancelled()) return std::nullopt;
 
             std::vector<double> bp_sub_block_mean_sq;
             double bp_total_kw_energy = 0.0;
@@ -1441,7 +1494,7 @@ std::optional<SelectionMetrics> compute_selection_metrics(
     const double parseval_scale = 1.0 / std::max(1e-12, static_cast<double>(fft_size) * sum_w2);
     const dsp::detail::FftR2cPlan* plan = dsp::detail::FftPlanCache::instance().get_r2c(fft_size);
 
-    constexpr size_t kMaxSpecFrames = 256u;
+    constexpr size_t kMaxSpecFrames = 512u;
     size_t n_frames = 1u;
     if (sel_frames > fft_size) {
         const uint64_t hop = fft_size / 2u;
@@ -1627,21 +1680,15 @@ std::optional<SelectionMetrics> compute_selection_metrics(
         const size_t end_fft = static_cast<size_t>(
             std::lower_bound(fft_starts.begin(), fft_starts.end(), rel_end) - fft_starts.begin());
 
-        constexpr size_t kChunkFrames = 65536u;
-        std::vector<float> buf(kChunkFrames * 2u, 0.0f);
         uint64_t local_done = 0u;
-        while (local_done < seg_len) {
-            const size_t req = static_cast<size_t>(std::min<uint64_t>(kChunkFrames, seg_len - local_done));
-            const size_t got = decoder.read_stereo_interleaved(
-                seg_s0 + static_cast<int64_t>(local_done), req, buf.data());
-            if (got == 0u) break;
-
+        auto process_full_chunk = [&](const float* data, size_t got) -> bool {
+            if (is_cancelled()) return false;
             const uint64_t chunk_start = rel_beg + local_done;
             const uint64_t chunk_end = chunk_start + got;
 
             for (size_t i = 0; i < got; ++i) {
-                const float l = buf[i * 2u];
-                const float rr = buf[i * 2u + 1u];
+                const float l = data[i * 2u];
+                const float rr = data[i * 2u + 1u];
 
                 // Channel 0
                 {
@@ -1742,7 +1789,7 @@ std::optional<SelectionMetrics> compute_selection_metrics(
                 const uint64_t w_start = fft_starts[next_fft];
                 if (w_start >= chunk_start) {
                     const size_t off = static_cast<size_t>(w_start - chunk_start);
-                    accumulate_fft_window(buf.data() + off * 2u, req_len);
+                    accumulate_fft_window(data + off * 2u, req_len);
                 } else if (prev_tail_len > 0u && w_start >= prev_tail_start) {
                     const size_t prev_off = static_cast<size_t>(w_start - prev_tail_start);
                     const size_t from_prev = static_cast<size_t>(chunk_start - w_start);
@@ -1754,7 +1801,7 @@ std::optional<SelectionMetrics> compute_selection_metrics(
                             from_prev * 2u * sizeof(float));
                         std::memcpy(
                             splice_pcm.data() + from_prev * 2u,
-                            buf.data(),
+                            data,
                             from_cur * 2u * sizeof(float));
                         accumulate_fft_window(splice_pcm.data(), req_len);
                     }
@@ -1766,16 +1813,11 @@ std::optional<SelectionMetrics> compute_selection_metrics(
                 const uint64_t need_from = fft_starts[next_fft];
                 if (need_from >= chunk_start) {
                     const size_t keep_off = static_cast<size_t>(need_from - chunk_start);
-                    prev_tail.assign(
-                        buf.begin() + static_cast<std::ptrdiff_t>(keep_off * 2u),
-                        buf.begin() + static_cast<std::ptrdiff_t>(got * 2u));
+                    prev_tail.assign(data + keep_off * 2u, data + got * 2u);
                     prev_tail_start = need_from;
                     prev_tail_len = got - keep_off;
                 } else {
-                    prev_tail.insert(
-                        prev_tail.end(),
-                        buf.begin(),
-                        buf.begin() + static_cast<std::ptrdiff_t>(got * 2u));
+                    prev_tail.insert(prev_tail.end(), data, data + got * 2u);
                     prev_tail_len += got;
                 }
             } else {
@@ -1783,10 +1825,25 @@ std::optional<SelectionMetrics> compute_selection_metrics(
             }
 
             local_done += got;
+            return !is_cancelled();
+        };
+
+        if (large_file_isolated && n_seg == 1u) {
+            decoder.stream_stereo_range_isolated(seg_s0, seg_len, cancel_flag, process_full_chunk);
+        } else {
+            constexpr size_t kChunkFrames = 65536u;
+            std::vector<float> buf(kChunkFrames * 2u, 0.0f);
+            while (local_done < seg_len && !is_cancelled()) {
+                const size_t req = static_cast<size_t>(std::min<uint64_t>(kChunkFrames, seg_len - local_done));
+                const size_t got = decoder.read_stereo_interleaved(
+                    seg_s0 + static_cast<int64_t>(local_done), req, buf.data());
+                if (got == 0u) break;
+                if (!process_full_chunk(buf.data(), got)) break;
+            }
         }
 
         // Handle any assigned FFT window whose tail crosses into the next parallel segment
-        while (next_fft < end_fft) {
+        while (next_fft < end_fft && !is_cancelled() && !large_file_isolated) {
             const uint64_t w_start = fft_starts[next_fft];
             const size_t got_w = decoder.read_stereo_interleaved(
                 s0 + static_cast<int64_t>(w_start), req_len, splice_pcm.data());
@@ -1817,6 +1874,7 @@ std::optional<SelectionMetrics> compute_selection_metrics(
         run_full_seg(0u);
         for (auto& th : threads) th.join();
     }
+    if (is_cancelled()) return std::nullopt;
 
     // Reduce worker results in exact chronological order
     uint64_t frames_done = 0u;

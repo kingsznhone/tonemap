@@ -15,7 +15,6 @@
   import AudioInfoCard from "./cards/AudioInfoCard.svelte";
   import ChannelMonitorCard from "./cards/ChannelMonitorCard.svelte";
   import PlaybackCard from "./cards/PlaybackCard.svelte";
-  import ShortcutsCard from "./cards/ShortcutsCard.svelte";
   import StftConfigCard from "./cards/StftConfigCard.svelte";
   import ToneMappingCard from "./cards/ToneMappingCard.svelte";
   import Vectorscope, { type ScopeBandpassFilter } from "./cards/Vectorscope.svelte";
@@ -194,10 +193,5 @@
     collapsed={collapsedPanels.engine}
     onToggleCollapse={() => onTogglePanelCollapse("engine")}
     onChange={onStftChange}
-  />
-
-  <ShortcutsCard
-    collapsed={collapsedPanels.controls}
-    onToggleCollapse={() => onTogglePanelCollapse("controls")}
   />
 </aside>

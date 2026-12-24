@@ -1129,21 +1129,21 @@ void accumulate_stereo_env_avx2(
         if (do_m) {
             const float m_re = 0.5f * (l_re + r_re);
             const float m_im = 0.5f * (l_im + r_im);
-            const float m_db = 10.0f * std::log10(std::max((m_re * m_re + m_im * m_im) * sc_sq, kMinPowerLocal));
-            if (m_db > peak_m[k]) peak_m[k] = m_db;
-            avg_m[k] += static_cast<double>(m_db);
+            const float m_pow = (m_re * m_re + m_im * m_im) * sc_sq;
+            if (m_pow > peak_m[k]) peak_m[k] = m_pow;
+            avg_m[k] += static_cast<double>(m_pow);
         }
         const float s_re = 0.5f * (l_re - r_re);
         const float s_im = 0.5f * (l_im - r_im);
-        const float s_db = 10.0f * std::log10(std::max((s_re * s_re + s_im * s_im) * sc_sq, kMinPowerLocal));
-        const float l_db = 10.0f * std::log10(std::max((l_re * l_re + l_im * l_im) * sc_sq, kMinPowerLocal));
-        const float r_db = 10.0f * std::log10(std::max((r_re * r_re + r_im * r_im) * sc_sq, kMinPowerLocal));
-        if (s_db > peak_s[k]) peak_s[k] = s_db;
-        avg_s[k] += static_cast<double>(s_db);
-        if (l_db > peak_l[k]) peak_l[k] = l_db;
-        avg_l[k] += static_cast<double>(l_db);
-        if (r_db > peak_r[k]) peak_r[k] = r_db;
-        avg_r[k] += static_cast<double>(r_db);
+        const float s_pow = (s_re * s_re + s_im * s_im) * sc_sq;
+        const float l_pow = (l_re * l_re + l_im * l_im) * sc_sq;
+        const float r_pow = (r_re * r_re + r_im * r_im) * sc_sq;
+        if (s_pow > peak_s[k]) peak_s[k] = s_pow;
+        avg_s[k] += static_cast<double>(s_pow);
+        if (l_pow > peak_l[k]) peak_l[k] = l_pow;
+        avg_l[k] += static_cast<double>(l_pow);
+        if (r_pow > peak_r[k]) peak_r[k] = r_pow;
+        avg_r[k] += static_cast<double>(r_pow);
     };
 
     // DC (k = 0)
@@ -1151,15 +1151,12 @@ void accumulate_stereo_env_avx2(
 
     const __m256 v_half = _mm256_set1_ps(0.5f);
     const __m256 v_scale2 = _mm256_set1_ps(inv_gc_two_sq);
-    const __m256 v_min_pow = _mm256_set1_ps(kMinPowerLocal);
-    const __m256 v_ten_log10_2 = _mm256_set1_ps(3.010299956639812f);
 
     auto update_curve_8 = [&](__m256 mag2, float* pk, double* av, uint32_t k) noexcept {
-        const __m256 p = _mm256_max_ps(_mm256_mul_ps(mag2, v_scale2), v_min_pow);
-        const __m256 db = _mm256_mul_ps(fast_log2_avx2(p), v_ten_log10_2);
-        _mm256_storeu_ps(pk + k, _mm256_max_ps(_mm256_loadu_ps(pk + k), db));
-        const __m256d lo = _mm256_cvtps_pd(_mm256_castps256_ps128(db));
-        const __m256d hi = _mm256_cvtps_pd(_mm256_extractf128_ps(db, 1));
+        const __m256 p = _mm256_mul_ps(mag2, v_scale2);
+        _mm256_storeu_ps(pk + k, _mm256_max_ps(_mm256_loadu_ps(pk + k), p));
+        const __m256d lo = _mm256_cvtps_pd(_mm256_castps256_ps128(p));
+        const __m256d hi = _mm256_cvtps_pd(_mm256_extractf128_ps(p, 1));
         _mm256_storeu_pd(av + k, _mm256_add_pd(_mm256_loadu_pd(av + k), lo));
         _mm256_storeu_pd(av + k + 4u, _mm256_add_pd(_mm256_loadu_pd(av + k + 4u), hi));
     };

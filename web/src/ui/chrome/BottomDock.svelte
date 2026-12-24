@@ -102,9 +102,7 @@
       >
         <span
           class={`w-1.5 h-1.5 rounded-full shrink-0 ${
-            sliceViewMode === "nebula"
-              ? "bg-gradient-to-tr from-amber-400 via-cyan-400 to-fuchsia-400 shadow-[0_0_6px_rgba(232,121,249,0.7)]"
-              : "bg-sky-400/80"
+            sliceViewMode === "nebula" ? "bg-fuchsia-400" : "bg-sky-400/80"
           }`}
           aria-hidden="true"
         ></span>

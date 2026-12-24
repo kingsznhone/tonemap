@@ -318,37 +318,33 @@ TEST_CASE("AVX2 true_peak_eval_7x24 and accumulate_stereo_env match scalar refer
                               std::vector<float>& ps, std::vector<double>& as,
                               std::vector<float>& pl, std::vector<double>& al,
                               std::vector<float>& pr, std::vector<double>& ar) {
-        auto pow_to_db = [](float p) -> float {
-            if (p <= 1e-16f) return -160.0f;
-            return std::clamp(10.0f * std::log10(p), -160.0f, 20.0f);
-        };
         for (uint32_t k = 0; k < bins; ++k) {
             const float scale = (k == 0u || k + 1u == bins) ? inv_gc_sq : inv_gc_two_sq;
             const float lr = spec_l[k][0], li = spec_l[k][1];
             const float rr = spec_r[k][0], ri = spec_r[k][1];
             const float mr = 0.5f * (lr + rr), mi = 0.5f * (li + ri);
             const float sr = 0.5f * (lr - rr), si = 0.5f * (li - ri);
-            const float db_m = pow_to_db((mr * mr + mi * mi) * scale);
-            const float db_s = pow_to_db((sr * sr + si * si) * scale);
-            const float db_l = pow_to_db((lr * lr + li * li) * scale);
-            const float db_r = pow_to_db((rr * rr + ri * ri) * scale);
+            const float pm_v = (mr * mr + mi * mi) * scale;
+            const float ps_v = (sr * sr + si * si) * scale;
+            const float pl_v = (lr * lr + li * li) * scale;
+            const float pr_v = (rr * rr + ri * ri) * scale;
             if (with_mid) {
-                if (db_m > pm[k]) pm[k] = db_m;
-                am[k] += static_cast<double>(db_m);
+                if (pm_v > pm[k]) pm[k] = pm_v;
+                am[k] += static_cast<double>(pm_v);
             }
-            if (db_s > ps[k]) ps[k] = db_s;
-            as[k] += static_cast<double>(db_s);
-            if (db_l > pl[k]) pl[k] = db_l;
-            al[k] += static_cast<double>(db_l);
-            if (db_r > pr[k]) pr[k] = db_r;
-            ar[k] += static_cast<double>(db_r);
+            if (ps_v > ps[k]) ps[k] = ps_v;
+            as[k] += static_cast<double>(ps_v);
+            if (pl_v > pl[k]) pl[k] = pl_v;
+            al[k] += static_cast<double>(pl_v);
+            if (pr_v > pr[k]) pr[k] = pr_v;
+            ar[k] += static_cast<double>(pr_v);
         }
     };
 
     for (bool with_mid : {true, false}) {
-        std::vector<float> pm(bins, -160.0f), ps(bins, -160.0f), pl(bins, -160.0f), pr(bins, -160.0f);
+        std::vector<float> pm(bins, 0.0f), ps(bins, 0.0f), pl(bins, 0.0f), pr(bins, 0.0f);
         std::vector<double> am(bins, 0.0), as(bins, 0.0), al(bins, 0.0), ar(bins, 0.0);
-        std::vector<float> rm(bins, -160.0f), rs(bins, -160.0f), rl(bins, -160.0f), rr(bins, -160.0f);
+        std::vector<float> rm(bins, 0.0f), rs(bins, 0.0f), rl(bins, 0.0f), rr(bins, 0.0f);
         std::vector<double> ram(bins, 0.0), ras(bins, 0.0), ral(bins, 0.0), rar(bins, 0.0);
 
         accumulate_stereo_env(
@@ -357,21 +353,22 @@ TEST_CASE("AVX2 true_peak_eval_7x24 and accumulate_stereo_env match scalar refer
             ps.data(), as.data(), pl.data(), al.data(), pr.data(), ar.data());
         run_scalar_ref(with_mid, rm, ram, rs, ras, rl, ral, rr, rar);
 
-        float max_err = 0.0f;
+        auto to_db = [](double p) { return 10.0 * std::log10(std::max(p, 1e-16)); };
+        double max_err = 0.0;
         for (uint32_t k = 0; k < bins; ++k) {
             if (with_mid) {
-                max_err = std::max(max_err, std::abs(pm[k] - rm[k]));
-                max_err = std::max(max_err, static_cast<float>(std::abs(am[k] - ram[k])));
+                max_err = std::max(max_err, std::abs(to_db(pm[k]) - to_db(rm[k])));
+                max_err = std::max(max_err, std::abs(to_db(am[k]) - to_db(ram[k])));
             }
-            max_err = std::max(max_err, std::abs(ps[k] - rs[k]));
-            max_err = std::max(max_err, static_cast<float>(std::abs(as[k] - ras[k])));
-            max_err = std::max(max_err, std::abs(pl[k] - rl[k]));
-            max_err = std::max(max_err, static_cast<float>(std::abs(al[k] - ral[k])));
-            max_err = std::max(max_err, std::abs(pr[k] - rr[k]));
-            max_err = std::max(max_err, static_cast<float>(std::abs(ar[k] - rar[k])));
+            max_err = std::max(max_err, std::abs(to_db(ps[k]) - to_db(rs[k])));
+            max_err = std::max(max_err, std::abs(to_db(as[k]) - to_db(ras[k])));
+            max_err = std::max(max_err, std::abs(to_db(pl[k]) - to_db(rl[k])));
+            max_err = std::max(max_err, std::abs(to_db(al[k]) - to_db(ral[k])));
+            max_err = std::max(max_err, std::abs(to_db(pr[k]) - to_db(rr[k])));
+            max_err = std::max(max_err, std::abs(to_db(ar[k]) - to_db(rar[k])));
         }
         INFO("with_mid=" << with_mid << " max_db_err=" << max_err);
-        REQUIRE(max_err < 1e-4f);
+        REQUIRE(max_err < 1e-4);
     }
 }
 
@@ -424,6 +421,26 @@ TEST_CASE("Multi-threaded long compute_selection_metrics matches full-song metri
     REQUIRE(sel_full->rms_dbfs == Catch::Approx(full_song->rms_dbfs).margin(0.05));
     REQUIRE(sel_full->loudness_range_lu == Catch::Approx(full_song->loudness_range_lu).margin(0.25));
     REQUIRE(sel_full->dr_score == Catch::Approx(full_song->dr_score).margin(0.15));
+
+    // Welch linear-power average parity: full-song AVG curves (M/S/L/R) must match full-song selection AVG closely!
+    REQUIRE(sel_full->avg_spectrum_db.size() == full_song->avg_spectrum_db.size());
+    REQUIRE(sel_full->side_spectrum_db.size() == full_song->side_spectrum_db.size());
+    REQUIRE(sel_full->left_spectrum_db.size() == full_song->left_spectrum_db.size());
+    REQUIRE(sel_full->right_spectrum_db.size() == full_song->right_spectrum_db.size());
+    // Check the 3 dominant tone bins (300 Hz, 3200 Hz, 5400 Hz) match closely across all 4 LRMS curves
+    // (within 0.15 dB on active signal bins > -40 dB, and within 0.6 dB on -90 dB quantization floor).
+    const double bin_hz = 48000.0 / 4096.0;
+    for (double f_hz : {300.0, 3200.0, 5400.0}) {
+        const size_t k = static_cast<size_t>(std::llround(f_hz / bin_hz));
+        auto check_bin = [](float got, float ref) {
+            const float tol = (ref > -40.0f) ? 0.15f : 0.6f;
+            REQUIRE(got == Catch::Approx(ref).margin(tol));
+        };
+        check_bin(sel_full->avg_spectrum_db[k], full_song->avg_spectrum_db[k]);
+        check_bin(sel_full->side_spectrum_db[k], full_song->side_spectrum_db[k]);
+        check_bin(sel_full->left_spectrum_db[k], full_song->left_spectrum_db[k]);
+        check_bin(sel_full->right_spectrum_db[k], full_song->right_spectrum_db[k]);
+    }
 
     // Parallel bandpass fast path (cached) vs parallel uncached full+bandpass path
     auto bp_cached = tonemap::compute_selection_metrics(dec, "doc-par", 0.0, 6.5, 1500.0, 6500.0, 24u, &cache);

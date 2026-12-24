@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_PREFS, parsePrefsJson } from "../src/bridge/prefs.ts";
+import { resolvePlotDoubleClick } from "../src/renderer/input_controller.ts";
 import {
   clampZeroPadForWindow,
   defaultStftWindowSize,
@@ -218,7 +219,6 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
     onToggleLoop: () => {
       loops++;
     },
-    onOpen: noop,
     onExport: () => {
       exports++;
     },
@@ -528,4 +528,57 @@ test("shortcuts intercept Ctrl+Shift+- (key='_'), toggle loop on R, toggle trans
     },
   });
   assert.equal(prevented, true);
+});
+
+test("resolvePlotDoubleClick enforces the 3x3 modifier x selection matrix", () => {
+  const fullVp = { tStart: 0, tEnd: 120, durationSec: 120, fMin: 0, fMax: 24000, nyquistHz: 24000 };
+  const zoomVp = { tStart: 30, tEnd: 60, durationSec: 120, fMin: 300, fMax: 5000, nyquistHz: 24000 };
+  const timeSel = { t0: 20, t1: 40, f0: 0, f1: 24000, hasFreqBand: false };
+  const soloSel = { t0: 20, t1: 40, f0: 500, f1: 4000, hasFreqBand: true };
+  const fullSel = { t0: 0, t1: 120, f0: 0, f1: 24000, hasFreqBand: false };
+
+  // Row 1: bare double-click -> only zooms when inside an active selection
+  assert.deepEqual(resolvePlotDoubleClick("none", null, false, fullVp), { kind: "none" });
+  assert.deepEqual(resolvePlotDoubleClick("none", timeSel, false, fullVp), { kind: "none" });
+  assert.deepEqual(resolvePlotDoubleClick("none", timeSel, true, fullVp), { kind: "zoom_to_selection" });
+
+  // Row 2: Ctrl+Double-Click
+  assert.deepEqual(resolvePlotDoubleClick("ctrl", null, false, zoomVp), {
+    kind: "set_selection",
+    box: { t0: 30, t1: 60, f0: 0, f1: 24000, hasFreqBand: false },
+    isEdit: false,
+  });
+  assert.deepEqual(resolvePlotDoubleClick("ctrl", timeSel, false, zoomVp), {
+    kind: "set_selection",
+    box: { t0: 30, t1: 60, f0: 0, f1: 24000, hasFreqBand: false },
+    isEdit: false,
+  });
+  assert.deepEqual(resolvePlotDoubleClick("ctrl", soloSel, true, fullVp), {
+    kind: "set_selection",
+    box: { t0: 20, t1: 40, f0: 0, f1: 24000, hasFreqBand: false },
+    isEdit: true,
+  });
+  assert.deepEqual(resolvePlotDoubleClick("ctrl", timeSel, true, fullVp), { kind: "none" });
+  assert.deepEqual(resolvePlotDoubleClick("ctrl", fullSel, true, zoomVp), {
+    kind: "set_selection",
+    box: { t0: 30, t1: 60, f0: 0, f1: 24000, hasFreqBand: false },
+    isEdit: false,
+  });
+
+  // Row 3: Alt+Double-Click
+  assert.deepEqual(resolvePlotDoubleClick("alt", null, false, zoomVp), {
+    kind: "set_selection",
+    box: { t0: 30, t1: 60, f0: 300, f1: 5000, hasFreqBand: true },
+    isEdit: false,
+  });
+  assert.deepEqual(resolvePlotDoubleClick("alt", timeSel, false, zoomVp), {
+    kind: "set_selection",
+    box: { t0: 30, t1: 60, f0: 300, f1: 5000, hasFreqBand: true },
+    isEdit: false,
+  });
+  assert.deepEqual(resolvePlotDoubleClick("alt", timeSel, true, zoomVp), {
+    kind: "set_selection",
+    box: { t0: 20, t1: 40, f0: 300, f1: 5000, hasFreqBand: true },
+    isEdit: true,
+  });
 });

@@ -125,7 +125,7 @@
   bind:this={menuEl}
   popover="auto"
   id="slice-context-menu"
-  class="fixed m-0 inset-auto p-1.5 min-w-58 rounded-lg border border-slate-400/35 bg-surface/96 text-slate-100 shadow-2xl"
+  class="fixed m-0 inset-auto p-1.5 w-62 rounded-lg border border-slate-400/35 bg-surface/96 text-slate-100 shadow-2xl"
 >
   <div role="menu" tabindex="-1" aria-label={i18n.t("slice.title")}>
     {#if isStereo}
@@ -202,9 +202,7 @@
         onclick={onToggleNebulaShowHalo}
       >
         <span class="inline-flex items-center gap-2">
-          <span
-            class={`w-2 h-2 rounded-full bg-gradient-to-tr from-cyan-400 via-violet-400 to-fuchsia-400 ${nebulaShowHalo ? "" : "opacity-30"}`}
-          ></span>
+          <span class={`w-2 h-2 rounded-full bg-violet-400 ${nebulaShowHalo ? "" : "opacity-30"}`}></span>
           <span class={nebulaShowHalo ? "text-slate-100" : "text-slate-400"}>
             {i18n.t("nebula.halo")}
           </span>

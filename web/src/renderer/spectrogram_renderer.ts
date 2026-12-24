@@ -819,6 +819,31 @@ export class SpectrogramRenderer {
     this.invalidateViewport();
   }
 
+  private slicePanOrigFMin = 0;
+  private slicePanOrigFMax = 0;
+
+  beginSliceFreqPan(): void {
+    this.slicePanOrigFMin = this.viewport.fMin;
+    this.slicePanOrigFMax = this.viewport.fMax;
+  }
+
+  dragSliceFreqPan(dyPx: number): void {
+    if (!this.doc) return;
+    const plot = this.getPlotRect();
+    if (plot.h <= 1) return;
+    this.viewport.panFromOrigin(
+      this.viewport.tStart,
+      this.viewport.tEnd,
+      this.slicePanOrigFMin,
+      this.slicePanOrigFMax,
+      0,
+      dyPx,
+      plot.w,
+      plot.h,
+    );
+    this.invalidateViewport();
+  }
+
   zoomFreqAtClientY(clientY: number, deltaY: number): void {
     if (!this.doc) return;
     const rect = this.overlayCanvas.getBoundingClientRect();

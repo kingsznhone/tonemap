@@ -3,6 +3,7 @@
 #include "tonemap/engine.hpp"
 #include "tonemap/types.hpp"
 
+#include <atomic>
 #include <functional>
 #include <optional>
 #include <string>
@@ -22,7 +23,10 @@ public:
 
     /// Handles a single JSON-RPC request string and returns a JSON response string.
     /// Returns std::nullopt if the message is not an RPC request (e.g. control hint).
-    [[nodiscard]] std::optional<std::string> handle_message(const std::string& json_str);
+    /// Optional `cancel_flag` allows host workers to abort long-running `selection.analyze` calls.
+    [[nodiscard]] std::optional<std::string> handle_message(
+        const std::string& json_str,
+        const std::atomic<bool>* cancel_flag = nullptr);
 
     /// Returns true if the RPC message MUST execute on the native UI/STA thread
     /// (native modal dialogs) or is a lock-free O(1) atomic hint (`tile.setViewport`,
@@ -30,6 +34,10 @@ public:
     /// (`document.open`, `document.close`, `spectrogram.configure`, `playback.play/seek/...`,
     /// `system.computeInfo`) return false so the host can offload them to a background worker.
     [[nodiscard]] static bool requires_ui_thread(const std::string& json_str);
+
+    /// Returns true if the RPC message is `selection.analyze` so the host can isolate it on
+    /// a dedicated preemptible worker and never block `playback.*` controls on long media.
+    [[nodiscard]] static bool is_selection_analyze(const std::string& json_str);
 
     // Host -> Web event serializers
     [[nodiscard]] static std::string make_file_dropped_event(const std::vector<std::string>& paths);

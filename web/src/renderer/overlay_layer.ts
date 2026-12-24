@@ -290,7 +290,7 @@ export class OverlayLayer {
         if (bw + 8 <= lw) {
           const bx = Math.max(plot.x + 4, lx0 + 4);
           const by = Math.max(plot.y + 4, ly0 + 4);
-          ctx.fillStyle = "rgba(8, 15, 28, 0.82)";
+          ctx.fillStyle = "rgba(8, 15, 28, 0.56)";
           ctx.beginPath();
           ctx.roundRect(bx, by, bw, 17, 4);
           ctx.fill();

@@ -156,16 +156,16 @@
   aria-haspopup="menu"
   aria-expanded={open}
   {...{ commandfor: "lang-menu", command: "toggle-popover" } as Record<string, string>}
-  class={`inline-flex items-center justify-center gap-1.5 min-h-8 px-2.5 rounded-md border text-[12.5px] font-medium whitespace-nowrap cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-1 motion-safe:transition-colors ${
+  class={`inline-flex items-center justify-center gap-1 min-w-8 min-h-8 px-2 rounded-md border text-[12.5px] font-medium whitespace-nowrap cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-1 motion-safe:transition-colors ${
     open
       ? "border-amber-500/70 bg-amber-500/15 text-amber-100"
       : "border-slate-400/20 bg-transparent text-slate-300 hover:bg-hover hover:text-slate-100"
   }`}
-  title={i18n.t("btn.lang.tip")}
+  aria-label={`${i18n.t("btn.lang.tip")} (${i18n.currentOption.nativeLabel})`}
+  title={`${i18n.t("btn.lang.tip")} (${i18n.currentOption.nativeLabel})`}
 >
   <Globe size={14} aria-hidden="true" />
-  <span>{i18n.currentOption.shortLabel}</span>
-  <ChevronDown size={13} class={`transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+  <ChevronDown size={12} class={`transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
 </button>
 <!-- Placed immediately after trigger so browsers add no implicit aria-details -->
 <div

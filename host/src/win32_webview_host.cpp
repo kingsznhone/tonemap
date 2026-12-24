@@ -299,13 +299,23 @@ struct AppState : std::enable_shared_from_this<AppState> {
     std::queue<std::function<void()>> ui_tasks;
     std::unique_ptr<SerialWorker> scope_worker;
     std::unique_ptr<SerialWorker> rpc_worker;
+    std::unique_ptr<SerialWorker> selection_worker;
+    std::mutex selection_cancel_mutex;
+    std::shared_ptr<std::atomic<bool>> active_selection_cancel;
     std::atomic<uint64_t> latest_scope_seq{0};
     std::atomic<uint64_t> latest_rta_full_seq{0};
     std::atomic<uint64_t> latest_rta_meter_seq{0};
 
     ~AppState() {
         shutting_down.store(true, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lk(selection_cancel_mutex);
+            if (active_selection_cancel) {
+                active_selection_cancel->store(true, std::memory_order_release);
+            }
+        }
         // Finish jobs while the UI queue, Engine and WebView still exist.
+        selection_worker.reset();
         rpc_worker.reset();
         scope_worker.reset();
         drain_ui_tasks();
@@ -928,6 +938,34 @@ int run_native_host(Engine& engine, const HostOptions& options) {
                                             if (auto reply = raw_state->dispatcher->handle_message(msg)) {
                                                 raw_state->post_json_to_web(*reply);
                                             }
+                                        } else if (RpcDispatcher::is_selection_analyze(msg)) {
+                                            // Isolate selection.analyze on a dedicated preemptible worker so long-video
+                                            // scans never block playback.play / pause / seek / bandpass on rpc_worker!
+                                            if (!raw_state->selection_worker) {
+                                                raw_state->selection_worker = std::make_unique<SerialWorker>();
+                                            }
+                                            auto cancel = std::make_shared<std::atomic<bool>>(false);
+                                            {
+                                                std::lock_guard<std::mutex> lk(raw_state->selection_cancel_mutex);
+                                                if (raw_state->active_selection_cancel) {
+                                                    raw_state->active_selection_cancel->store(true, std::memory_order_release);
+                                                }
+                                                raw_state->active_selection_cancel = cancel;
+                                            }
+                                            std::weak_ptr<AppState> weak_self = raw_state->shared_from_this();
+                                            raw_state->selection_worker->enqueue([weak_self, msg, cancel]() {
+                                                auto st = weak_self.lock();
+                                                if (!st || st->shutting_down.load(std::memory_order_acquire) || !st->dispatcher) {
+                                                    return;
+                                                }
+                                                if (auto reply = st->dispatcher->handle_message(msg, cancel.get())) {
+                                                    st->post_ui([weak_self, reply = std::move(*reply)]() {
+                                                        if (auto s = weak_self.lock()) {
+                                                            s->post_json_to_web(reply);
+                                                        }
+                                                    });
+                                                }
+                                            });
                                         } else {
                                             if (!raw_state->rpc_worker) {
                                                 raw_state->rpc_worker = std::make_unique<SerialWorker>();
@@ -1016,8 +1054,15 @@ int run_native_host(Engine& engine, const HostOptions& options) {
 
     state->shutting_down.store(true, std::memory_order_release);
     engine.set_callbacks({});
-    // Drain/stop host RPC & scope workers before Engine::shutdown() so no background RPC
+    // Drain/stop host RPC, selection & scope workers before Engine::shutdown() so no background RPC
     // calls into Engine after shutdown begins.
+    {
+        std::lock_guard<std::mutex> lk(state->selection_cancel_mutex);
+        if (state->active_selection_cancel) {
+            state->active_selection_cancel->store(true, std::memory_order_release);
+        }
+    }
+    state->selection_worker.reset();
     state->rpc_worker.reset();
     state->scope_worker.reset();
     // Stop and join all Engine worker/metrics/prewarm threads BEFORE releasing COM/WebView2 state.

@@ -91,8 +91,10 @@ void fft_power_to_db_inplace(
     const float* src24,
     const float* phases_7x24) noexcept;
 
-/// Fused stereo envelope accumulation: derives Mid=0.5*(L+R), Side=0.5*(L-R), L, R in dBFS
-/// from R2C spectra `spec_l` & `spec_r`, updates running peak maxima and double average sums.
+/// Fused stereo envelope accumulation in the linear power domain (Welch PSD / RMS energy average):
+/// derives Mid=0.5*(L+R), Side=0.5*(L-R), L, R scaled linear powers from R2C spectra `spec_l` & `spec_r`,
+/// updates running linear-power peak maxima (`float*`) and double linear-power sums (`double*`).
+/// Callers convert peak & averaged powers to dBFS once after the full scan (zero log10 in hot loop!).
 /// Pass `peak_m == nullptr` / `avg_m == nullptr` to update only Side/Left/Right (multichannel mode).
 void accumulate_stereo_env(
     const std::array<float, 2>* spec_l,

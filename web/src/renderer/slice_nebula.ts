@@ -82,9 +82,10 @@ export function freqToNebulaRgb(hz: number): [number, number, number] {
 }
 
 function formatPanLabel(pan: number): string {
-  const pct = Math.round(Math.abs(pan) * 100);
-  if (pct < 3) return "C";
-  return pan < 0 ? `L${pct}%` : `R${pct}%`;
+  const pct = Math.min(100, Math.round(Math.abs(pan) * 100));
+  if (pct < 3) return "  C  ";
+  const num = String(pct).padStart(3, " ");
+  return pan < 0 ? `L${num}%` : `R${num}%`;
 }
 
 /**
@@ -565,17 +566,19 @@ export class NebulaLayer {
       }
 
       const panText = formatPanLabel(measuredPan ?? cursorPan);
-      const dbText = measuredDb !== null ? `${measuredDb.toFixed(1)} dB` : "";
+      const dbText = measuredDb !== null ? `${measuredDb.toFixed(1).padStart(6, " ")} dB` : "         ";
       const corrStr = hoverCorr !== null ? `  φ ${hoverCorr >= 0 ? "+" : ""}${hoverCorr.toFixed(2)}` : "";
       const line1 = `${formatFreqHz(hoverHz)}  ${pitch}`;
-      const line2Base = dbText ? `${panText}  ${dbText}` : panText;
+      const line2Base = `${panText} ${dbText}`.trimEnd();
       const line2 = `${line2Base}${corrStr}`;
 
       ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
       const w1 = ctx.measureText(line1).width;
       ctx.font = "500 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
       const w2 = ctx.measureText(line2).width;
-      const cardW = Math.min(innerW - 4, Math.max(w1, w2) + 12);
+      // Use stable card width across hover positions so the readout box never jitters horizontally
+      const minStableW = Math.min(innerW - 4, 156);
+      const cardW = Math.min(innerW - 4, Math.max(minStableW, w1 + 12, w2 + 12));
       const cardH = 31;
       const cardX = padX + 2;
       const nearTop = hoverPy < 52;

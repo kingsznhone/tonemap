@@ -600,8 +600,10 @@ PlaybackClockAnchor PlaybackEngine::play(
     const int64_t prev_loop_e = impl_->loop_end_sample.load(std::memory_order_acquire);
     const bool prev_loop = impl_->loop_enabled.load(std::memory_order_acquire);
 
+    // Minimum A-B selection duration shared with the web frontend (25 ms; 1 ms rounding slack).
+    constexpr double kMinSelectionSpanSec = 0.024;
     bool selection_changed = false;
-    if (selection_range.has_value() && selection_range->second > selection_range->first + 0.01) {
+    if (selection_range.has_value() && selection_range->second > selection_range->first + kMinSelectionSpanSec) {
         const int64_t new_s = std::max<int64_t>(0, static_cast<int64_t>(std::llround(selection_range->first * static_cast<double>(sr))));
         const int64_t new_e = std::max<int64_t>(1, static_cast<int64_t>(std::llround(selection_range->second * static_cast<double>(sr))));
         impl_->loop_start_sample.store(new_s, std::memory_order_release);
@@ -774,7 +776,8 @@ PlaybackClockAnchor PlaybackEngine::set_selection_range(const std::string& doc_i
         return impl_->make_anchor_nolock(impl_->active_doc_id, impl_->sample_rate);
     }
     const uint32_t sr = impl_->sample_rate;
-    if (end_sec <= start_sec + 0.01) {
+    constexpr double kMinSelectionSpanSec = 0.024;
+    if (end_sec <= start_sec + kMinSelectionSpanSec) {
         return impl_->make_anchor_nolock(doc_id, sr);
     }
 
