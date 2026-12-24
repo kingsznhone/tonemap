@@ -72,6 +72,11 @@
   );
 
   const MAX_DB = 0;
+  const STEREO_TOP_Y = 5;
+  const STEREO_BAR_H = 7;
+  const STEREO_GAP = 3;
+  const SINGLE_BAR_Y = 8;
+  const SINGLE_BAR_H = 10;
   const minDb = $derived(-rangeDb);
   const dbTicks = $derived<readonly number[]>(
     rangeDb === 48
@@ -283,15 +288,10 @@
       };
 
       if (isSingleBar) {
-        const barH = 10;
-        const barY = Math.max(4, Math.round((ch - 14 - barH) * 0.5) + 1);
-        drawTrough(padL, barY, barW, barH);
+        drawTrough(padL, SINGLE_BAR_Y, barW, SINGLE_BAR_H);
       } else {
-        const barH = 7;
-        const gap = 3;
-        const topY = 5;
-        drawTrough(padL, topY, barW, barH);
-        drawTrough(padL, topY + barH + gap, barW, barH);
+        drawTrough(padL, STEREO_TOP_Y, barW, STEREO_BAR_H);
+        drawTrough(padL, STEREO_TOP_Y + STEREO_BAR_H + STEREO_GAP, barW, STEREO_BAR_H);
       }
 
       // Bottom dBFS scale ticks (cached offscreen so 240 fps ticks never call measureText/fillText)
@@ -377,15 +377,18 @@
       const barW = Math.max(20, cw - padL - padR);
 
       if (isSingleBar) {
-        const barH = 10;
-        const barY = Math.max(4, Math.round((ch - 14 - barH) * 0.5) + 1);
-        drawBarDynamic(padL, barY, barW, barH, dispRms[0], dispPeak[0], holdPeak[0]);
+        drawBarDynamic(padL, SINGLE_BAR_Y, barW, SINGLE_BAR_H, dispRms[0], dispPeak[0], holdPeak[0]);
       } else {
-        const barH = 7;
-        const gap = 3;
-        const topY = 5;
-        drawBarDynamic(padL, topY, barW, barH, dispRms[0], dispPeak[0], holdPeak[0]);
-        drawBarDynamic(padL, topY + barH + gap, barW, barH, dispRms[1], dispPeak[1], holdPeak[1]);
+        drawBarDynamic(padL, STEREO_TOP_Y, barW, STEREO_BAR_H, dispRms[0], dispPeak[0], holdPeak[0]);
+        drawBarDynamic(
+          padL,
+          STEREO_TOP_Y + STEREO_BAR_H + STEREO_GAP,
+          barW,
+          STEREO_BAR_H,
+          dispRms[1],
+          dispPeak[1],
+          holdPeak[1],
+        );
       }
     };
 
@@ -584,16 +587,27 @@
   ondblclick={clearClipAndHold}
   oncontextmenu={openMenu}
 >
-  <div
-    class={`flex flex-col justify-center shrink-0 w-3.5 text-[10px] font-mono font-semibold leading-none ${
-      isSingleBar ? `pb-3 ${singleBarLabelCls}` : "gap-1.25 pb-3 text-slate-400"
-    }`}
-  >
+  <div class="relative h-full shrink-0 w-3.5 font-mono font-semibold leading-none">
     {#if isSingleBar}
-      <span>{singleBarLabel}</span>
+      <span
+        class={`absolute inset-x-0 flex items-center justify-center text-[10px] ${singleBarLabelCls}`}
+        style={`top: ${SINGLE_BAR_Y}px; height: ${SINGLE_BAR_H}px;`}
+      >
+        {singleBarLabel}
+      </span>
     {:else}
-      <span class="text-sky-300/90">L</span>
-      <span class="text-pink-300/90">R</span>
+      <span
+        class="absolute inset-x-0 flex items-center justify-center text-[9px] text-sky-300/90"
+        style={`top: ${STEREO_TOP_Y}px; height: ${STEREO_BAR_H}px;`}
+      >
+        L
+      </span>
+      <span
+        class="absolute inset-x-0 flex items-center justify-center text-[9px] text-pink-300/90"
+        style={`top: ${STEREO_TOP_Y + STEREO_BAR_H + STEREO_GAP}px; height: ${STEREO_BAR_H}px;`}
+      >
+        R
+      </span>
     {/if}
   </div>
 
