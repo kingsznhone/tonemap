@@ -5,6 +5,21 @@ For candidate future ideas and unscheduled backlog items, see [docs/roadmap.md](
 
 ---
 
+## [1.2.6] - 2026-12-25
+
+### Changed
+- **Low-Power Waveform Playhead-Follow Rendering Overhaul（低功耗节能本波形跟随 30×+ 性能优化）**：
+  - 将波形视图重构为 **双层离屏缓存架构**：`staticBgCanvas` 独立缓存背景、Y 轴刻度文字、水平网格、超 `0 dB` 淡红区与右侧 dBFS 图例（水平滚动期间 `0` 次重绘）；`waveStripCanvas` 在播放跟随与水平平移等稳定缩放跨度下将当前波形帧一次性预烘焙至世界锁定离屏条带（最高 `4096` 物理像素宽），后续连续上百帧仅以 **单次 GPU 亚像素 `drawImage()`** 平移，彻底消除节能本 2 秒跟随场景下每帧重算 3–6 万多边形顶点导致的掉帧卡顿；
+  - 新增 `web/tests/waveform-perf.test.mjs` 性能回归单测（前端测试增至 **56/56 通过**），验证连续 60 帧滚动仅烘焙 1 次条带、活跃缩放期自动直绘不浪费烘焙。
+- **Waveform Renderer Modularization（波形渲染内核模块化拆分）**：将原 1,554 行单体 `waveform_view_layer.ts` 按职责清晰拆分为 `waveform_view_layer.ts`（双层缓存编排）、`waveform_buckets.ts`（三线性父子桶去重归约、斜边多边形与 4× Lanczos 原始折线）与 `waveform_chrome.ts`（声道配色、坐标轴、前景红线与悬停 HUD）。
+
+### Fixed
+- **Waveform Steep-Slope Aliasing & Vertical Cliff Continuity（修复中近景波形斜坡阶梯锯齿与近垂直陡崖断线）**：
+  - 将多边形桶顶点由直角平顶台阶改为 **每桶 1 顶点真斜边抗锯齿丝带**（顶点数再减半，彻底消除缩放时类似无抗锯齿的阶梯锯齿感），并引入基于单段最大真实斜率 `max(slopeL, slopeR)` 的法向线宽补偿与包络内侧余量重分配，确保 89° 近垂直陡崖中段保持均匀完整线宽、零断线且绝不撑出真实 `dBFS` 极值；
+  - 将原始采样抗锯齿折线（`drawRawPolylineLane`）切入阈值提前至 `samplesPerCssPx <= 6.0`，让 192 kHz 下的 `20–40 ms` 区间直接呈现逐采样点平滑曲线。
+
+---
+
 ## [1.2.5] - 2026-12-25
 
 ### Added
