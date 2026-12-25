@@ -3,6 +3,7 @@ import type {
   BandpassSlopeDb,
   ChannelMode,
   ColormapId,
+  ComputePreference,
   FrequencyScale,
   MeterRangeDb,
   TransformMode,
@@ -77,6 +78,7 @@ export interface PersistedPrefs {
   followMode: FollowMode;
   followLockRatio: number;
   smoothAnimations: boolean;
+  computePreference: ComputePreference;
   channelMode: ChannelMode;
   transformMode: TransformMode;
   adaptiveWindow: boolean;
@@ -132,6 +134,7 @@ export const DEFAULT_PREFS: PersistedPrefs = {
   followMode: "lock",
   followLockRatio: 0.3,
   smoothAnimations: true,
+  computePreference: "auto",
   channelMode: "mono_mix",
   transformMode: "reassigned",
   adaptiveWindow: true,
@@ -174,6 +177,12 @@ const VALID_SLOPE = new Set<BandpassSlopeDb>([12, 24, 48]);
 const VALID_METER_RANGE = new Set<MeterRangeDb>([48, 60, 96]);
 const VALID_VOL_UNIT = new Set<VolumeUnit>(["pct", "db"]);
 const VALID_FOLLOW_MODE = new Set<FollowMode>(["lock", "page"]);
+const VALID_COMPUTE_PREF = new Set<ComputePreference>([
+  "auto",
+  "vulkan_discrete",
+  "vulkan_integrated",
+  "cpu",
+]);
 
 function num(v: unknown, fallback: number, min: number, max: number): number {
   return typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
@@ -296,6 +305,9 @@ export function parsePrefsJson(raw: string | null): PersistedPrefs {
         : DEFAULT_PREFS.followMode,
       followLockRatio: num(p["followLockRatio"], DEFAULT_PREFS.followLockRatio, 0.1, 0.9),
       smoothAnimations: bool(p["smoothAnimations"], DEFAULT_PREFS.smoothAnimations),
+      computePreference: VALID_COMPUTE_PREF.has(p["computePreference"] as ComputePreference)
+        ? (p["computePreference"] as ComputePreference)
+        : DEFAULT_PREFS.computePreference,
       channelMode,
       transformMode,
       adaptiveWindow: bool(p["adaptiveWindow"], DEFAULT_PREFS.adaptiveWindow),

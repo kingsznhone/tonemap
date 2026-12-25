@@ -278,6 +278,14 @@ export const EN_DICT = {
   "settings.smoothAnimDesc":
     "Non-linear eased zoom, Shift+Wheel, Ctrl+Arrows, Fit, and Playhead Follow glide",
   "settings.sec.engine": "Compute Backend",
+  "settings.computeMode": "Spectrogram DSP Device",
+  "settings.compute.auto": "Auto (Recommended)",
+  "settings.compute.vkDiscrete": "Vulkan Discrete GPU",
+  "settings.compute.vkIntegrated": "Vulkan Integrated GPU (UMA)",
+  "settings.compute.cpu": "CPU Only (AVX2 / PFFFT)",
+  "settings.computeSwitching": "Switching compute backend…",
+  "settings.computeDesc":
+    "Controls the C++ STFT / Wavelet / Reassigned DSP engine (WebGL2 display GPU is assigned by the OS)",
   "settings.sec.reset": "Reset",
   "settings.resetAll": "Reset Defaults",
   "settings.resetAllDesc":

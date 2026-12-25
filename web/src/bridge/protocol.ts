@@ -207,11 +207,20 @@ export interface SelectionMetrics {
 }
 
 export type ComputeBackendKind = "cpu" | "vulkan_discrete" | "vulkan_integrated";
+export type ComputePreference = "auto" | "vulkan_discrete" | "vulkan_integrated" | "cpu";
+
+export interface ComputeDeviceEntry {
+  kind: ComputeBackendKind;
+  deviceName: string;
+  apiVersion: string;
+}
 
 export interface ComputeBackendInfo {
   kind: ComputeBackendKind;
   deviceName: string;
   apiVersion: string;
+  preference?: ComputePreference;
+  availableDevices?: ComputeDeviceEntry[];
 }
 
 export interface PlaybackClockAnchor {

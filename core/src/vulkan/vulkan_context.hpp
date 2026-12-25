@@ -200,13 +200,16 @@ public:
     VulkanContext& operator=(const VulkanContext&) = delete;
 
     [[nodiscard]] ComputeBackendInfo backend_info() const;
+    [[nodiscard]] std::vector<ComputeBackendInfo> available_devices() const;
     [[nodiscard]] bool ready() const noexcept;
+    void set_preference(ComputePreference pref);
     void prewarm();
     void shutdown() noexcept;
     void mark_device_lost() noexcept;
 
     static void set_enabled(bool enabled) noexcept;
     [[nodiscard]] static bool is_enabled() noexcept;
+    [[nodiscard]] static ComputePreference preference() noexcept;
 
     [[nodiscard]] std::mutex& submit_mutex() noexcept { return submit_mutex_; }
     [[nodiscard]] uint32_t max_compute_work_group_count_x() const noexcept { return max_compute_work_group_count_x_; }
@@ -280,7 +283,7 @@ private:
         }
     };
 
-    void init();
+    void init(ComputePreference pref = ComputePreference::Auto);
     void teardown() noexcept;
     void save_pipeline_cache() const noexcept;
     [[nodiscard]] uint32_t find_mem_type(
@@ -297,9 +300,11 @@ private:
         VkMemoryPropertyFlags prefer = 0);
     ComputePipe create_pipe(const char* glsl_source, uint32_t num_bindings, uint32_t push_bytes);
 
-    bool available_ = false;
+    std::atomic<bool> available_{false};
     std::atomic<bool> device_lost_{false};
+    mutable std::mutex info_mutex_;
     ComputeBackendInfo info_{};
+    std::vector<ComputeBackendInfo> available_devices_;
 
     VkInstance instance_ = VK_NULL_HANDLE;
     VkPhysicalDevice phys_ = VK_NULL_HANDLE;

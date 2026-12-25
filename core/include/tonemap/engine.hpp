@@ -140,6 +140,14 @@ public:
     /// Returns the active compute backend (Vulkan Discrete / Vulkan Integrated / CPU FFT).
     [[nodiscard]] ComputeBackendInfo compute_backend_info() const;
 
+    /// Returns all detected hardware Vulkan compute backends (Discrete first, then Integrated).
+    [[nodiscard]] std::vector<ComputeBackendInfo> available_compute_backends() const;
+
+    /// Switches the runtime compute preference (Auto / VulkanDiscrete / VulkanIntegrated / Cpu),
+    /// re-tuning & clearing the tile cache so newly rendered tiles run on the selected backend.
+    [[nodiscard]] ComputeBackendInfo set_compute_preference(ComputePreference pref);
+    [[nodiscard]] ComputePreference compute_preference() const noexcept;
+
     /// Asynchronously initializes the Vulkan Compute backend (if available) and pre-warms
     /// common FFT plans on a background thread so the first song opens with zero GPU init stall.
     void prewarm_compute_backend();

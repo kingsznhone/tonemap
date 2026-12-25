@@ -85,6 +85,7 @@ struct AppState : std::enable_shared_from_this<AppState> {
     std::mutex queue_mutex;
     std::queue<std::function<void()>> ui_tasks;
     std::unique_ptr<SerialWorker> scope_worker;
+    std::unique_ptr<SerialWorker> wave_worker;
     std::unique_ptr<SerialWorker> rpc_worker;
     std::unique_ptr<SerialWorker> selection_worker;
     std::mutex selection_cancel_mutex;
@@ -110,6 +111,7 @@ struct AppState : std::enable_shared_from_this<AppState> {
         // Finish jobs while the UI queue, Engine and WebView still exist.
         selection_worker.reset();
         rpc_worker.reset();
+        wave_worker.reset();
         scope_worker.reset();
     }
 
@@ -245,16 +247,18 @@ struct AppState : std::enable_shared_from_this<AppState> {
     }
 
     void enqueue_latest_binary_request(
+        std::unique_ptr<SerialWorker> AppState::*worker_member,
         std::atomic<uint64_t> AppState::*seq_member,
         ICoreWebView2WebResourceRequestedEventArgs* args,
         std::function<std::vector<uint8_t>(Engine&)> compute_fn) {
         if (!env || !engine || shutting_down.load(std::memory_order_acquire)) return;
         const auto req_id = defer_web_request(args);
         if (!req_id.has_value()) return;
-        if (!scope_worker) scope_worker = std::make_unique<SerialWorker>();
+        auto& worker = this->*worker_member;
+        if (!worker) worker = std::make_unique<SerialWorker>();
         const uint64_t seq = (this->*seq_member).fetch_add(1, std::memory_order_acq_rel) + 1u;
         std::weak_ptr<AppState> weak_self = shared_from_this();
-        scope_worker->enqueue(
+        worker->enqueue(
             [weak_self, seq, seq_member, req_id = *req_id, compute_fn = std::move(compute_fn)]() {
                 auto st = weak_self.lock();
                 if (!st || st->shutting_down.load(std::memory_order_acquire)) return;
@@ -285,7 +289,7 @@ struct AppState : std::enable_shared_from_this<AppState> {
     void handle_scope_request(
         const ParsedScopeUri& parsed,
         ICoreWebView2WebResourceRequestedEventArgs* args) {
-        enqueue_latest_binary_request(&AppState::latest_scope_seq, args, [parsed](Engine& eng) {
+        enqueue_latest_binary_request(&AppState::scope_worker, &AppState::latest_scope_seq, args, [parsed](Engine& eng) {
             return eng.sample_stereo_scope(
                 parsed.doc_id,
                 parsed.time_sec,
@@ -300,7 +304,7 @@ struct AppState : std::enable_shared_from_this<AppState> {
         const ParsedRtaUri& parsed,
         ICoreWebView2WebResourceRequestedEventArgs* args) {
         auto seq_member = parsed.meter_only ? &AppState::latest_rta_meter_seq : &AppState::latest_rta_full_seq;
-        enqueue_latest_binary_request(seq_member, args, [parsed](Engine& eng) {
+        enqueue_latest_binary_request(&AppState::scope_worker, seq_member, args, [parsed](Engine& eng) {
             return eng.sample_stereo_rta(parsed.doc_id, parsed.time_sec, parsed.meter_only);
         });
     }
@@ -314,7 +318,7 @@ struct AppState : std::enable_shared_from_this<AppState> {
         else if (parsed.channel_mode == "mid") ch = ChannelMode::Mid;
         else if (parsed.channel_mode == "side") ch = ChannelMode::Side;
         else if (parsed.channel_mode == "stereo_pan") ch = ChannelMode::StereoPan;
-        enqueue_latest_binary_request(&AppState::latest_wave_seq, args, [parsed, ch](Engine& eng) {
+        enqueue_latest_binary_request(&AppState::wave_worker, &AppState::latest_wave_seq, args, [parsed, ch](Engine& eng) {
             return eng.sample_waveform_range(
                 parsed.doc_id,
                 parsed.start_sec,

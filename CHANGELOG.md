@@ -7,6 +7,9 @@ For candidate future ideas and unscheduled backlog items, see [docs/roadmap.md](
 
 ## [1.2.6] - 2026-12-25
 
+### Added
+- **Runtime Compute Backend Selector in Preferences（高级设置支持实时切换计算后端）**：在设置弹窗「计算后端」区域新增下拉选择框（支持全 8 语种与本地持久化），可在 **自动优先（独显 → 核显 → CPU） / Vulkan 独显 / Vulkan 核显 (UMA) / 纯 CPU 硬算（AVX2 / PFFFT）** 之间免重启热切换，切换时安全重建目标物理设备上下文、自适应调整瓦片缓存预算并立即重绘在屏频谱，方便双显卡笔记本对比独显、核显 UMA 与纯 CPU 性能表现。
+
 ### Changed
 - **WebGL2 GPU-Accelerated Waveform Renderer（波形视图全面升级至 WebGL2 GPU 硬件渲染）**：
   - 新增 `webgl_waveform.ts`（复用 `WebGLLayer` 同一 WebGL2 上下文与 `glCanvas`，与频谱图保持对称的「GPU 数据面 + 透明 2D 叠加层」分层架构）：
@@ -14,6 +17,9 @@ For candidate future ideas and unscheduled backlog items, see [docs/roadmap.md](
     - **深缩放原始采样与 4× Lanczos 曲线（Instanced SDF Capsule）**：单次 `drawArraysInstanced` 绘制上万段带精确圆角衔接的原始采样折线、4× Lanczos-3 虚线曲线、采样点圆点与超 0 dBFS 削波条，彻底消除 4K 核显深缩放 `lineJoin="round"` 暴跌至 5 fps 的瓶颈；
   - `overlayCanvas`（`waveform_view_layer.ts`）将坐标轴、网格、±0 dBFS 警戒红线与 `L/R` 徽标一次性烘焙至透明 `staticBgCanvas`（滚动零重绘），同时保留 Canvas2D 双层缓存路径作为 WebGL 上下文丢失或无头单测兜底；
   - 新增 `web/tests/waveform-perf.test.mjs` 性能回归单测（前端测试增至 **60/60 通过**），覆盖 GPU 模式零离屏重烤、GLSL ES 3.00 精度匹配校验、1080p/4K 兜底滚动以及 200 组采样率 × 分辨率 × 缩放跨度防重拉风暴扫描。
+- **Multi-Core Full-Track Audio Metrics & Dedicated `wave_worker`（全曲体检多核并行流水线与波形独立工作线程）**：
+  - 将全曲音频体检（`core/src/metrics/audio_metrics_full.cpp`）升级为 **「1 顺序解码生产者 + 2–6 `BELOW_NORMAL` 后台分析线程」有界流式并行流水线**：按精确 3 秒 `dr_block_len` 边界切片并携带 `max(100 ms K-weighting 预热, env_window, 24-tap TruePeak FIR)` 前置重叠窗，最后按严格时序归约；在不抢占前端合成且保持 `O(1)` 有界队列内存的前提下，显著加速 192 kHz / 384 kHz Hi-Res 与长音轨冷开体检，全套 **71/71 EBU Tech 3341/3342 与实验室声学校准零误差通过**；
+  - 在 Windows 宿主（`host/src/win32_webview_host.cpp`）中为 `tonemap://wave/*` 拆出独立 `wave_worker`，避免首次切换波形视图构建 24 MB Mipmap 金字塔时阻塞同帧 `tonemap://rta/*` 与 `tonemap://scope/*` 实时电平/示波器流。
 - **Waveform Renderer Modularization（波形渲染内核模块化拆分）**：将原 1,554 行单体 `waveform_view_layer.ts` 按职责清晰拆分为 `webgl_waveform.ts`（WebGL2 GPU 波形与原始折线着色器）、`waveform_view_layer.ts`（透明叠加层缓存与 Canvas2D 兜底）、`waveform_buckets.ts`（三线性父子桶去重归约与斜率法向线宽补偿）与 `waveform_chrome.ts`（声道配色、坐标轴、红线与悬停 HUD）。
 
 ### Fixed

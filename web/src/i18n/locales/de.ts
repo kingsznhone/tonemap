@@ -279,6 +279,14 @@ export const DE_DICT: Record<TranslationKey, string> = {
   "settings.smoothAnim": "Sanfte Ansichtsanimationen",
   "settings.smoothAnimDesc": "Weiches Zoomen, Shift+Mausrad, Strg+Pfeile, Einpassen und Playhead-Übergänge",
   "settings.sec.engine": "Rechen-Backend",
+  "settings.computeMode": "Spektrogramm-DSP-Gerät",
+  "settings.compute.auto": "Automatisch (Empfohlen)",
+  "settings.compute.vkDiscrete": "Vulkan Dedizierte GPU",
+  "settings.compute.vkIntegrated": "Vulkan Integrierte GPU (UMA)",
+  "settings.compute.cpu": "Nur CPU (AVX2 / PFFFT)",
+  "settings.computeSwitching": "Rechen-Backend wird gewechselt…",
+  "settings.computeDesc":
+    "Steuert die C++ STFT-/Wavelet-/Reassigned-DSP-Engine (WebGL2-Anzeige-GPU folgt den OS-Einstellungen)",
   "settings.sec.reset": "Zurücksetzen",
   "settings.resetAll": "Standardwerte",
   "settings.resetAllDesc":

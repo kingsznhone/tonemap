@@ -74,6 +74,13 @@ enum class ComputeBackendKind : uint8_t {
     VulkanIntegrated = 2,
 };
 
+enum class ComputePreference : uint8_t {
+    Auto = 0,
+    VulkanDiscrete = 1,
+    VulkanIntegrated = 2,
+    Cpu = 3,
+};
+
 struct ComputeBackendInfo {
     ComputeBackendKind kind = ComputeBackendKind::Cpu;
     std::string device_name = "CPU (AVX2/PFFFT)";

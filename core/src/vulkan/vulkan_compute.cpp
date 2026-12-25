@@ -8,6 +8,13 @@ ComputeBackendInfo backend_info() {
     return ComputeBackendInfo{};
 }
 
+std::vector<ComputeBackendInfo> available_devices() {
+    return {};
+}
+
+void set_preference(ComputePreference) {}
+ComputePreference preference() noexcept { return ComputePreference::Cpu; }
+
 void prewarm() {}
 
 void invalidate_pcm_cache(uint64_t) noexcept {}
@@ -38,6 +45,18 @@ namespace tonemap::dsp::vk {
 
 ComputeBackendInfo backend_info() {
     return detail::get_context().backend_info();
+}
+
+std::vector<ComputeBackendInfo> available_devices() {
+    return detail::get_context().available_devices();
+}
+
+void set_preference(ComputePreference pref) {
+    detail::get_context().set_preference(pref);
+}
+
+ComputePreference preference() noexcept {
+    return detail::VulkanContext::preference();
 }
 
 void prewarm() {

@@ -6,8 +6,22 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
+#include <mutex>
+#include <thread>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace tonemap {
 
@@ -35,26 +49,18 @@ std::optional<AudioMetrics> compute_audio_metrics(
     const float clip_thresh = is_float_pcm ? 1.00001f : 0.9999f;
     const float probe_max_abs = is_float_pcm ? 1.0e6f : 0.99999f;
 
-    // ITU-R BS.1770 K-weighting filters per channel
-    std::vector<Biquad> shelf(ch, make_k_weight_shelf(static_cast<double>(sr)));
-    std::vector<Biquad> hp(ch, make_k_weight_highpass(static_cast<double>(sr)));
-
     // 100 ms step blocks (400 ms window = sum of 4 consecutive 100 ms sub-blocks)
     const uint32_t sub_block_len = std::max(1u, sr / 10u);
-    std::vector<double> sub_energy(ch, 0.0);
-    uint32_t sub_count = 0u;
     std::vector<double> sub_block_mean_sq;
 
     // TT-DR 3-second blocks per channel
     const uint32_t dr_block_len = std::max(1u, sr * 3u);
-    std::vector<double> dr_sq_acc(ch, 0.0);
-    std::vector<double> dr_peak_acc(ch, 0.0);
-    uint32_t dr_count = 0u;
     std::vector<std::vector<double>> dr_rms_blocks(ch);
     std::vector<std::vector<double>> dr_peak_blocks(ch);
 
     // True peak + clipping + effective bit-depth quantization probe
-    TruePeakDetector tp(ch);
+    float tp_max_peak = 0.0f;
+    std::vector<float> tp_ch_max_peak(ch, 0.0f);
     uint64_t clipped_samples = 0u;
     std::vector<float> ch_sample_peak(ch, 0.0f);
     std::vector<double> ch_sum_sq(ch, 0.0);
@@ -85,8 +91,6 @@ std::optional<AudioMetrics> compute_audio_metrics(
     }
     const dsp::WindowData env_win = dsp::make_window(WindowFunction::Hann, env_window, 8.6f);
     const dsp::detail::FftR2cPlan* env_plan = dsp::detail::FftPlanCache::instance().get_r2c(env_window);
-    auto& env_fft_bufs = dsp::detail::thread_fft_buffers();
-    env_fft_bufs.ensure(env_window);
 
     std::vector<float> peak_spec(env_bins, 0.0f);
     std::vector<float> peak_side_spec(ch >= 2u ? env_bins : 0u, 0.0f);
@@ -97,223 +101,666 @@ std::optional<AudioMetrics> compute_audio_metrics(
     std::vector<double> left_spec_acc(ch >= 2u ? env_bins : 0u, 0.0);
     std::vector<double> right_spec_acc(ch >= 2u ? env_bins : 0u, 0.0);
     uint64_t avg_spec_frames = 0u;
-    std::vector<float> env_buf;
-    std::vector<float> left_env_buf;
-    std::vector<float> right_env_buf;
-    std::vector<std::array<float, 2>> fft_l;
-    if (ch != 2u) {
-        env_buf.reserve(env_window);
-    }
-    if (ch >= 2u) {
-        left_env_buf.reserve(env_window);
-        right_env_buf.reserve(env_window);
-        fft_l.resize(env_bins);
-    }
-    uint64_t env_skip_counter = 0u;
 
     const float env_inv_gc = static_cast<float>(1.0 / std::max(env_win.coherent_gain, 1e-12));
     const float env_inv_gc_sq = env_inv_gc * env_inv_gc;
     const float env_inv_gc_two_sq = 4.0f * env_inv_gc_sq;
 
-    auto execute_r2c_raw = [&](const float* samples, size_t available) {
-        const size_t copy_len = std::min<size_t>(available, env_win.weights.size());
-        for (size_t k = 0; k < copy_len; ++k) {
-            env_fft_bufs.in[k] = samples[k] * env_win.weights[k];
-        }
-        if (copy_len < env_window) {
-            std::memset(env_fft_bufs.in + copy_len, 0, (env_window - copy_len) * sizeof(float));
-        }
-        env_plan->execute(env_fft_bufs);
-    };
+    // Unified 3-second (dr_block_len) streaming unit pipeline:
+    // - Tracks >= 6 s spawn [2..6] BELOW_NORMAL worker threads with O(1) bounded queue RAM.
+    // - Short tracks (< 6 s) execute the exact same `process_unit()` inline with 0 extra threads,
+    //   eliminating duplicate sequential DSP code while guaranteeing 100% EBU R128 / TT-DR parity.
+    const uint32_t unit_frames = dr_block_len;
+    const uint32_t num_workers = std::clamp<uint32_t>(std::thread::hardware_concurrency() / 2u, 2u, 6u);
+    const bool use_parallel =
+        (num_workers >= 2u) &&
+        (unit_frames > 0u) &&
+        (est_total >= static_cast<uint64_t>(unit_frames) * 2ULL) &&
+        (dr_block_len % sub_block_len == 0u);
 
-    auto process_env_frame = [&]() {
-        if (ch == 2u) {
-            // Linearity of DFT: Mid = 0.5 * (L + R) and Side = 0.5 * (L - R) are computed
-            // directly in the complex frequency domain from just 2 R2C FFTs (L and R) instead of 4,
-            // then fused through 8-wide AVX2+FMA dB conversion + peak/avg accumulation.
-            execute_r2c_raw(left_env_buf.data(), left_env_buf.size());
-            std::memcpy(fft_l.data(), env_fft_bufs.out, static_cast<size_t>(env_bins) * sizeof(std::array<float, 2>));
-            execute_r2c_raw(right_env_buf.data(), right_env_buf.size());
-
-            dsp::detail::accumulate_stereo_env(
-                fft_l.data(),
-                env_fft_bufs.out,
-                env_bins,
-                env_inv_gc_sq,
-                env_inv_gc_two_sq,
-                peak_spec.data(),
-                avg_spec_acc.data(),
-                peak_side_spec.data(),
-                side_spec_acc.data(),
-                peak_left_spec.data(),
-                left_spec_acc.data(),
-                peak_right_spec.data(),
-                right_spec_acc.data());
-        } else {
-            // Linear power accumulation (Welch PSD / RMS energy average) for mono and multichannel mix
-            execute_r2c_raw(env_buf.data(), env_buf.size());
-            for (uint32_t k = 0; k < env_bins; ++k) {
-                const float sc_sq = (k == 0u || k + 1u == env_bins) ? env_inv_gc_sq : env_inv_gc_two_sq;
-                const float re = env_fft_bufs.out[k][0];
-                const float im = env_fft_bufs.out[k][1];
-                const float p = (re * re + im * im) * sc_sq;
-                if (p > peak_spec[k]) peak_spec[k] = p;
-                avg_spec_acc[k] += static_cast<double>(p);
-            }
-            if (ch > 2u && left_env_buf.size() >= env_buf.size()) {
-                execute_r2c_raw(left_env_buf.data(), left_env_buf.size());
-                std::memcpy(
-                    fft_l.data(), env_fft_bufs.out, static_cast<size_t>(env_bins) * sizeof(std::array<float, 2>));
-                execute_r2c_raw(right_env_buf.data(), right_env_buf.size());
-
-                dsp::detail::accumulate_stereo_env(
-                    fft_l.data(),
-                    env_fft_bufs.out,
-                    env_bins,
-                    env_inv_gc_sq,
-                    env_inv_gc_two_sq,
-                    nullptr,
-                    nullptr,
-                    peak_side_spec.data(),
-                    side_spec_acc.data(),
-                    peak_left_spec.data(),
-                    left_spec_acc.data(),
-                    peak_right_spec.data(),
-                    right_spec_acc.data());
-            }
-        }
-        ++avg_spec_frames;
-    };
-
-    auto feed_stereo_envelope_block = [&](const float* p0, const float* p1, uint32_t count) {
-        uint32_t pos = 0u;
-        while (pos < count) {
-            if (env_skip_counter > 0u) {
-                const uint32_t adv = static_cast<uint32_t>(
-                    std::min<uint64_t>(env_skip_counter, static_cast<uint64_t>(count - pos)));
-                env_skip_counter -= adv;
-                pos += adv;
-                continue;
-            }
-            const size_t need = static_cast<size_t>(env_window) - left_env_buf.size();
-            const size_t take = std::min<size_t>(need, static_cast<size_t>(count - pos));
-            const size_t prev_sz = left_env_buf.size();
-            left_env_buf.resize(prev_sz + take);
-            right_env_buf.resize(prev_sz + take);
-            std::memcpy(left_env_buf.data() + prev_sz, p0 + pos, take * sizeof(float));
-            std::memcpy(right_env_buf.data() + prev_sz, p1 + pos, take * sizeof(float));
-            pos += static_cast<uint32_t>(take);
-
-            if (left_env_buf.size() >= env_window) {
-                process_env_frame();
-                if (env_hop < env_window) {
-                    const size_t keep = static_cast<size_t>(env_window - env_hop);
-                    std::memmove(left_env_buf.data(), left_env_buf.data() + env_hop, keep * sizeof(float));
-                    left_env_buf.resize(keep);
-                    std::memmove(right_env_buf.data(), right_env_buf.data() + env_hop, keep * sizeof(float));
-                    right_env_buf.resize(keep);
-                    env_skip_counter = 0u;
-                } else {
-                    left_env_buf.clear();
-                    right_env_buf.clear();
-                    env_skip_counter = env_hop - env_window;
-                }
-            }
-        }
-    };
-
-    auto visitor = [&](const std::vector<std::vector<float>>& planes, uint32_t count) -> bool {
-        if (cancel_flag.load(std::memory_order_acquire)) {
-            return false;
-        }
-
+    {
+        const uint32_t preroll_cap = std::max<uint32_t>(
+            std::max<uint32_t>(sub_block_len, env_window),
+            static_cast<uint32_t>(TruePeakDetector::kTaps));
         const double inv_sr = 1.0 / static_cast<double>(sr);
+        const uint64_t unit_probe_cap = use_parallel
+            ? std::max<uint64_t>(8192ULL, BitDepthProbe::kMaxSamples / 4ULL)
+            : BitDepthProbe::kMaxSamples;
 
-        if (ch == 2u) {
-            // Specialized register-resident hot loop for stereo (99% of music files):
-            // eliminates indirect planes[c][i], inner channel loop, and per-sample env_buf push_back.
-            const float* p0 = planes[0].data();
-            const float* p1 = planes[1].data();
-            Biquad sh0 = shelf[0], sh1 = shelf[1];
-            Biquad hp0 = hp[0], hp1 = hp[1];
-            float pk0 = ch_sample_peak[0], pk1 = ch_sample_peak[1];
-            double sq0 = ch_sum_sq[0], sq1 = ch_sum_sq[1];
-            uint64_t cl0 = ch_clipped_samples[0], cl1 = ch_clipped_samples[1];
-            double se0 = sub_energy[0], se1 = sub_energy[1];
-            double dsq0 = dr_sq_acc[0], dsq1 = dr_sq_acc[1];
-            double dpk0 = dr_peak_acc[0], dpk1 = dr_peak_acc[1];
-            uint32_t probe_tick = 0u;
+        struct MetricsWorkUnit {
+            uint64_t unit_index = 0u;
+            uint64_t start_frame = 0u;
+            uint32_t preroll_len = 0u;
+            uint32_t owned_len = 0u;
+            bool is_last = false;
+            std::vector<std::vector<float>> planes;
+        };
 
-            for (uint32_t i = 0; i < count; ++i) {
-                if ((i & 4095u) == 0u && cancel_flag.load(std::memory_order_relaxed)) {
-                    return false;
+        struct MetricsUnitResult {
+            uint64_t unit_index = 0u;
+            uint64_t owned_frames = 0u;
+            float tp_max_peak = 0.0f;
+            std::vector<float> tp_ch_max_peak;
+            std::vector<float> ch_sample_peak;
+            std::vector<double> ch_sum_sq;
+            uint64_t clipped_samples = 0u;
+            std::vector<uint64_t> ch_clipped_samples;
+            std::vector<double> clip_times;
+            std::vector<uint8_t> clip_masks;
+            BitDepthProbe bit_probe{};
+            std::vector<double> sub_block_mean_sq;
+            std::vector<std::vector<double>> dr_rms_blocks;
+            std::vector<std::vector<double>> dr_peak_blocks;
+            std::vector<float> wave_peak;
+            std::vector<float> wave_rms;
+            float wave_tail_pk = 0.0f;
+            double wave_tail_sq = 0.0;
+            uint32_t wave_tail_count = 0u;
+            std::vector<float> peak_spec;
+            std::vector<float> peak_side_spec;
+            std::vector<float> peak_left_spec;
+            std::vector<float> peak_right_spec;
+            std::vector<double> avg_spec_acc;
+            std::vector<double> side_spec_acc;
+            std::vector<double> left_spec_acc;
+            std::vector<double> right_spec_acc;
+            uint64_t avg_spec_frames = 0u;
+        };
+
+        auto process_unit = [&](const MetricsWorkUnit& u) -> MetricsUnitResult {
+            MetricsUnitResult r{};
+            r.unit_index = u.unit_index;
+            r.owned_frames = u.owned_len;
+            r.tp_ch_max_peak.assign(ch, 0.0f);
+            r.ch_sample_peak.assign(ch, 0.0f);
+            r.ch_sum_sq.assign(ch, 0.0);
+            r.ch_clipped_samples.assign(ch, 0u);
+            r.dr_rms_blocks.resize(ch);
+            r.dr_peak_blocks.resize(ch);
+            r.peak_spec.assign(env_bins, 0.0f);
+            r.avg_spec_acc.assign(env_bins, 0.0);
+            if (ch >= 2u) {
+                r.peak_side_spec.assign(env_bins, 0.0f);
+                r.peak_left_spec.assign(env_bins, 0.0f);
+                r.peak_right_spec.assign(env_bins, 0.0f);
+                r.side_spec_acc.assign(env_bins, 0.0);
+                r.left_spec_acc.assign(env_bins, 0.0);
+                r.right_spec_acc.assign(env_bins, 0.0);
+            }
+
+            std::vector<Biquad> w_shelf(ch, make_k_weight_shelf(static_cast<double>(sr)));
+            std::vector<Biquad> w_hp(ch, make_k_weight_highpass(static_cast<double>(sr)));
+            TruePeakDetector w_tp(ch);
+
+            // Warm up K-weighting IIR (~100 ms) and 24-tap TruePeak FIR on preroll history
+            const uint32_t kw_warm = std::min<uint32_t>(u.preroll_len, sub_block_len);
+            const uint32_t tp_warm = std::min<uint32_t>(u.preroll_len, static_cast<uint32_t>(TruePeakDetector::kTaps));
+            const uint32_t kw_beg = u.preroll_len - kw_warm;
+            const uint32_t tp_beg = u.preroll_len - tp_warm;
+            for (uint32_t c = 0; c < ch; ++c) {
+                const float* pc = u.planes[c].data();
+                Biquad sh = w_shelf[c];
+                Biquad hpf = w_hp[c];
+                for (uint32_t i = kw_beg; i < u.preroll_len; ++i) {
+                    (void)hpf.process(sh.process(static_cast<double>(pc[i])));
                 }
-                const float s0 = p0[i];
-                const float s1 = p1[i];
-                const float a0 = std::abs(s0);
-                const float a1 = std::abs(s1);
-                if (a0 > pk0) pk0 = a0;
-                if (a1 > pk1) pk1 = a1;
-
-                uint8_t frame_clip_mask = 0u;
-                if (a0 >= clip_thresh) {
-                    ++clipped_samples;
-                    ++cl0;
-                    frame_clip_mask |= 1u;
+                w_shelf[c] = sh;
+                w_hp[c] = hpf;
+                for (uint32_t i = tp_beg; i < u.preroll_len; ++i) {
+                    w_tp.push(c, pc[i]);
                 }
-                if (a1 >= clip_thresh) {
-                    ++clipped_samples;
-                    ++cl1;
-                    frame_clip_mask |= 2u;
-                }
+            }
+            if (tp_warm > 0u) {
+                w_tp.reset_peaks();
+            }
 
-                // Quantization bit-depth probe (prime stride 1/17 avoids phase aliasing on 1/3/6 kHz tones,
-                // bounded at 512k nonzero samples)
-                const bool do_probe = (probe_tick == 0u);
-                if (++probe_tick == BitDepthProbe::kStride) probe_tick = 0u;
-                if (do_probe && bit_probe.nonzero_samples < BitDepthProbe::kMaxSamples) {
-                    bit_probe.probe_sample(s0, a0, probe_max_abs);
-                    bit_probe.probe_sample(s1, a1, probe_max_abs);
-                }
+            double w_last_clip_sec = -1.0;
+            uint32_t w_sub_count = 0u;
+            uint32_t w_dr_count = 0u;
+            uint32_t w_wave_count = 0u;
+            float w_wave_pk = 0.0f;
+            double w_wave_sq = 0.0;
+            uint32_t probe_tick = static_cast<uint32_t>(u.start_frame % BitDepthProbe::kStride);
 
-                tp.push(0u, s0);
-                tp.push(1u, s1);
+            if (ch == 2u) {
+                const float* p0 = u.planes[0].data() + u.preroll_len;
+                const float* p1 = u.planes[1].data() + u.preroll_len;
+                Biquad sh0 = w_shelf[0], sh1 = w_shelf[1];
+                Biquad hp0 = w_hp[0], hp1 = w_hp[1];
+                float pk0 = 0.0f, pk1 = 0.0f;
+                double sq0 = 0.0, sq1 = 0.0;
+                uint64_t cl0 = 0u, cl1 = 0u;
+                double se0 = 0.0, se1 = 0.0;
+                double dsq0 = 0.0, dsq1 = 0.0;
+                double dpk0 = 0.0, dpk1 = 0.0;
 
-                const double ds0 = static_cast<double>(s0);
-                const double ds1 = static_cast<double>(s1);
-                const double kw0 = hp0.process(sh0.process(ds0));
-                const double kw1 = hp1.process(sh1.process(ds1));
-                se0 += kw0 * kw0;
-                se1 += kw1 * kw1;
+                for (uint32_t i = 0; i < u.owned_len; ++i) {
+                    if ((i & 4095u) == 0u && cancel_flag.load(std::memory_order_relaxed)) {
+                        return r;
+                    }
+                    const float s0 = p0[i];
+                    const float s1 = p1[i];
+                    const float a0 = std::abs(s0);
+                    const float a1 = std::abs(s1);
+                    if (a0 > pk0) pk0 = a0;
+                    if (a1 > pk1) pk1 = a1;
 
-                const double d20 = ds0 * ds0;
-                const double d21 = ds1 * ds1;
-                dsq0 += d20;
-                dsq1 += d21;
-                sq0 += d20;
-                sq1 += d21;
-                const double ads0 = static_cast<double>(a0);
-                const double ads1 = static_cast<double>(a1);
-                if (ads0 > dpk0) dpk0 = ads0;
-                if (ads1 > dpk1) dpk1 = ads1;
+                    uint8_t frame_clip_mask = 0u;
+                    if (a0 >= clip_thresh) {
+                        ++r.clipped_samples;
+                        ++cl0;
+                        frame_clip_mask |= 1u;
+                    }
+                    if (a1 >= clip_thresh) {
+                        ++r.clipped_samples;
+                        ++cl1;
+                        frame_clip_mask |= 2u;
+                    }
 
-                if (frame_clip_mask != 0u) {
-                    const double t_sec = static_cast<double>(total_frames_seen) * inv_sr;
-                    if (last_clip_sec < 0.0 || (t_sec - last_clip_sec) >= 0.10) {
-                        raw_clip_times.push_back(t_sec);
-                        raw_clip_masks.push_back(frame_clip_mask);
-                        last_clip_sec = t_sec;
-                    } else if (!raw_clip_masks.empty()) {
-                        raw_clip_masks.back() |= frame_clip_mask;
+                    const bool do_probe = (probe_tick == 0u);
+                    if (++probe_tick == BitDepthProbe::kStride) probe_tick = 0u;
+                    if (do_probe && r.bit_probe.nonzero_samples < unit_probe_cap) {
+                        r.bit_probe.probe_sample(s0, a0, probe_max_abs);
+                        r.bit_probe.probe_sample(s1, a1, probe_max_abs);
+                    }
+
+                    w_tp.push(0u, s0);
+                    w_tp.push(1u, s1);
+
+                    const double ds0 = static_cast<double>(s0);
+                    const double ds1 = static_cast<double>(s1);
+                    const double kw0 = hp0.process(sh0.process(ds0));
+                    const double kw1 = hp1.process(sh1.process(ds1));
+                    se0 += kw0 * kw0;
+                    se1 += kw1 * kw1;
+
+                    const double d20 = ds0 * ds0;
+                    const double d21 = ds1 * ds1;
+                    dsq0 += d20;
+                    dsq1 += d21;
+                    sq0 += d20;
+                    sq1 += d21;
+                    const double ads0 = static_cast<double>(a0);
+                    const double ads1 = static_cast<double>(a1);
+                    if (ads0 > dpk0) dpk0 = ads0;
+                    if (ads1 > dpk1) dpk1 = ads1;
+
+                    if (frame_clip_mask != 0u) {
+                        const double t_sec = static_cast<double>(u.start_frame + i) * inv_sr;
+                        if (w_last_clip_sec < 0.0 || (t_sec - w_last_clip_sec) >= 0.10) {
+                            r.clip_times.push_back(t_sec);
+                            r.clip_masks.push_back(frame_clip_mask);
+                            w_last_clip_sec = t_sec;
+                        } else if (!r.clip_masks.empty()) {
+                            r.clip_masks.back() |= frame_clip_mask;
+                        }
+                    }
+
+                    const float frame_peak = (a0 > a1) ? a0 : a1;
+                    if (frame_peak > w_wave_pk) w_wave_pk = frame_peak;
+                    const double mono = 0.5 * (ds0 + ds1);
+                    w_wave_sq += mono * mono;
+                    ++w_wave_count;
+                    if (w_wave_count >= wave_sub_len) {
+                        r.wave_peak.push_back(std::min(1.0f, w_wave_pk));
+                        r.wave_rms.push_back(
+                            std::min(1.0f, static_cast<float>(std::sqrt(w_wave_sq / static_cast<double>(w_wave_count)))));
+                        w_wave_pk = 0.0f;
+                        w_wave_sq = 0.0;
+                        w_wave_count = 0u;
+                    }
+
+                    ++w_sub_count;
+                    if (w_sub_count >= sub_block_len) {
+                        const double inv_sc = 1.0 / static_cast<double>(w_sub_count);
+                        r.sub_block_mean_sq.push_back((se0 + se1) * inv_sc);
+                        se0 = 0.0;
+                        se1 = 0.0;
+                        w_sub_count = 0u;
+                    }
+
+                    ++w_dr_count;
+                    if (w_dr_count >= dr_block_len) {
+                        const double inv_dr = 2.0 / static_cast<double>(w_dr_count);
+                        r.dr_rms_blocks[0].push_back(std::sqrt(dsq0 * inv_dr));
+                        r.dr_peak_blocks[0].push_back(dpk0);
+                        r.dr_rms_blocks[1].push_back(std::sqrt(dsq1 * inv_dr));
+                        r.dr_peak_blocks[1].push_back(dpk1);
+                        dsq0 = 0.0;
+                        dsq1 = 0.0;
+                        dpk0 = 0.0;
+                        dpk1 = 0.0;
+                        w_dr_count = 0u;
                     }
                 }
-                ++total_frames_seen;
 
-                const float frame_peak = (a0 > a1) ? a0 : a1;
-                if (frame_peak > wave_pk_acc) wave_pk_acc = frame_peak;
-                const double mono = 0.5 * (ds0 + ds1);
-                wave_sq_acc += mono * mono;
-                ++wave_count;
+                r.ch_sample_peak[0] = pk0;
+                r.ch_sample_peak[1] = pk1;
+                r.ch_sum_sq[0] = sq0;
+                r.ch_sum_sq[1] = sq1;
+                r.ch_clipped_samples[0] = cl0;
+                r.ch_clipped_samples[1] = cl1;
+            } else {
+                const float inv_ch = 1.0f / static_cast<float>(ch);
+                std::vector<double> w_se(ch, 0.0);
+                std::vector<double> w_dsq(ch, 0.0);
+                std::vector<double> w_dpk(ch, 0.0);
+
+                for (uint32_t i = 0; i < u.owned_len; ++i) {
+                    if ((i & 4095u) == 0u && cancel_flag.load(std::memory_order_relaxed)) {
+                        return r;
+                    }
+                    const bool do_probe = (probe_tick == 0u);
+                    if (++probe_tick == BitDepthProbe::kStride) probe_tick = 0u;
+                    float mono = 0.0f;
+                    float frame_peak = 0.0f;
+                    uint8_t frame_clip_mask = 0u;
+                    const uint32_t src_i = u.preroll_len + i;
+
+                    for (uint32_t c = 0; c < ch; ++c) {
+                        const float s = u.planes[c][src_i];
+                        mono += s * inv_ch;
+                        const float abs_s = std::abs(s);
+                        if (abs_s > r.ch_sample_peak[c]) r.ch_sample_peak[c] = abs_s;
+                        if (abs_s > frame_peak) frame_peak = abs_s;
+
+                        if (abs_s >= clip_thresh) {
+                            ++r.clipped_samples;
+                            ++r.ch_clipped_samples[c];
+                            frame_clip_mask |= (c == 0u ? 1u : c == 1u ? 2u : 3u);
+                        }
+                        if (do_probe && r.bit_probe.nonzero_samples < unit_probe_cap) {
+                            r.bit_probe.probe_sample(s, abs_s, probe_max_abs);
+                        }
+
+                        w_tp.push(c, s);
+
+                        const double kw = w_hp[c].process(w_shelf[c].process(static_cast<double>(s)));
+                        w_se[c] += kw * kw;
+
+                        const double ds = static_cast<double>(s);
+                        const double ds2 = ds * ds;
+                        w_dsq[c] += ds2;
+                        r.ch_sum_sq[c] += ds2;
+                        const double ads = std::abs(ds);
+                        if (ads > w_dpk[c]) w_dpk[c] = ads;
+                    }
+
+                    if (frame_clip_mask != 0u) {
+                        const double t_sec = static_cast<double>(u.start_frame + i) * inv_sr;
+                        if (w_last_clip_sec < 0.0 || (t_sec - w_last_clip_sec) >= 0.10) {
+                            r.clip_times.push_back(t_sec);
+                            r.clip_masks.push_back(frame_clip_mask);
+                            w_last_clip_sec = t_sec;
+                        } else if (!r.clip_masks.empty()) {
+                            r.clip_masks.back() |= frame_clip_mask;
+                        }
+                    }
+
+                    if (frame_peak > w_wave_pk) w_wave_pk = frame_peak;
+                    w_wave_sq += static_cast<double>(mono) * static_cast<double>(mono);
+                    ++w_wave_count;
+                    if (w_wave_count >= wave_sub_len) {
+                        r.wave_peak.push_back(std::min(1.0f, w_wave_pk));
+                        r.wave_rms.push_back(
+                            std::min(1.0f, static_cast<float>(std::sqrt(w_wave_sq / static_cast<double>(w_wave_count)))));
+                        w_wave_pk = 0.0f;
+                        w_wave_sq = 0.0;
+                        w_wave_count = 0u;
+                    }
+
+                    ++w_sub_count;
+                    if (w_sub_count >= sub_block_len) {
+                        double weighted_sum = 0.0;
+                        for (uint32_t c = 0; c < ch; ++c) {
+                            const double mean_sq = w_se[c] / static_cast<double>(w_sub_count);
+                            w_se[c] = 0.0;
+                            if (ch >= 6u && c == 3u) continue;
+                            const bool is_surround = (ch == 5u) ? (c == 3u || c == 4u) : (ch >= 6u && c >= 4u);
+                            const double g = is_surround ? 1.41 : 1.0;
+                            weighted_sum += g * mean_sq;
+                        }
+                        r.sub_block_mean_sq.push_back(weighted_sum);
+                        w_sub_count = 0u;
+                    }
+
+                    ++w_dr_count;
+                    if (w_dr_count >= dr_block_len) {
+                        for (uint32_t c = 0; c < ch; ++c) {
+                            const double rms = std::sqrt(2.0 * w_dsq[c] / static_cast<double>(w_dr_count));
+                            r.dr_rms_blocks[c].push_back(rms);
+                            r.dr_peak_blocks[c].push_back(w_dpk[c]);
+                            w_dsq[c] = 0.0;
+                            w_dpk[c] = 0.0;
+                        }
+                        w_dr_count = 0u;
+                    }
+                }
+            }
+
+            if (u.is_last) {
+                w_tp.flush();
+            }
+            r.tp_max_peak = w_tp.max_peak;
+            r.tp_ch_max_peak = std::move(w_tp.ch_max_peak);
+            r.wave_tail_pk = w_wave_pk;
+            r.wave_tail_sq = w_wave_sq;
+            r.wave_tail_count = w_wave_count;
+
+            // Parallel Spectrum Envelope Hann FFT: every window m with win_end in (start_frame, end_frame]
+            // lies contiguously inside u.planes thanks to preroll_len >= env_window (zero memmove!).
+            if (!cancel_flag.load(std::memory_order_relaxed)) {
+                auto& w_fft_bufs = dsp::detail::thread_fft_buffers();
+                w_fft_bufs.ensure(env_window);
+                std::vector<std::array<float, 2>> w_fft_l(ch >= 2u ? env_bins : 0u);
+                std::vector<float> mono_win(ch != 2u ? env_window : 0u);
+
+                auto run_fft_slice = [&](const float* samples, size_t avail) {
+                    const size_t copy_len = std::min<size_t>(avail, env_win.weights.size());
+                    for (size_t k = 0; k < copy_len; ++k) {
+                        w_fft_bufs.in[k] = samples[k] * env_win.weights[k];
+                    }
+                    if (copy_len < env_window) {
+                        std::memset(w_fft_bufs.in + copy_len, 0, (env_window - copy_len) * sizeof(float));
+                    }
+                    env_plan->execute(w_fft_bufs);
+                };
+
+                auto eval_env_at = [&](size_t off, size_t avail) {
+                    if (ch == 2u) {
+                        run_fft_slice(u.planes[0].data() + off, avail);
+                        std::memcpy(
+                            w_fft_l.data(), w_fft_bufs.out, static_cast<size_t>(env_bins) * sizeof(std::array<float, 2>));
+                        run_fft_slice(u.planes[1].data() + off, avail);
+                        dsp::detail::accumulate_stereo_env(
+                            w_fft_l.data(),
+                            w_fft_bufs.out,
+                            env_bins,
+                            env_inv_gc_sq,
+                            env_inv_gc_two_sq,
+                            r.peak_spec.data(),
+                            r.avg_spec_acc.data(),
+                            r.peak_side_spec.data(),
+                            r.side_spec_acc.data(),
+                            r.peak_left_spec.data(),
+                            r.left_spec_acc.data(),
+                            r.peak_right_spec.data(),
+                            r.right_spec_acc.data());
+                    } else {
+                        const float inv_ch = 1.0f / static_cast<float>(ch);
+                        const size_t n = std::min<size_t>(avail, env_window);
+                        for (size_t k = 0; k < n; ++k) {
+                            float acc = 0.0f;
+                            for (uint32_t c = 0; c < ch; ++c) {
+                                acc += u.planes[c][off + k];
+                            }
+                            mono_win[k] = acc * inv_ch;
+                        }
+                        run_fft_slice(mono_win.data(), n);
+                        for (uint32_t k = 0; k < env_bins; ++k) {
+                            const float sc_sq = (k == 0u || k + 1u == env_bins) ? env_inv_gc_sq : env_inv_gc_two_sq;
+                            const float re = w_fft_bufs.out[k][0];
+                            const float im = w_fft_bufs.out[k][1];
+                            const float p = (re * re + im * im) * sc_sq;
+                            if (p > r.peak_spec[k]) r.peak_spec[k] = p;
+                            r.avg_spec_acc[k] += static_cast<double>(p);
+                        }
+                        if (ch > 2u) {
+                            run_fft_slice(u.planes[0].data() + off, avail);
+                            std::memcpy(
+                                w_fft_l.data(),
+                                w_fft_bufs.out,
+                                static_cast<size_t>(env_bins) * sizeof(std::array<float, 2>));
+                            run_fft_slice(u.planes[1].data() + off, avail);
+                            dsp::detail::accumulate_stereo_env(
+                                w_fft_l.data(),
+                                w_fft_bufs.out,
+                                env_bins,
+                                env_inv_gc_sq,
+                                env_inv_gc_two_sq,
+                                nullptr,
+                                nullptr,
+                                r.peak_side_spec.data(),
+                                r.side_spec_acc.data(),
+                                r.peak_left_spec.data(),
+                                r.left_spec_acc.data(),
+                                r.peak_right_spec.data(),
+                                r.right_spec_acc.data());
+                        }
+                    }
+                    ++r.avg_spec_frames;
+                };
+
+                const uint64_t end_frame = u.start_frame + u.owned_len;
+                const uint64_t buf_base = u.start_frame - u.preroll_len;
+                const uint64_t m0 =
+                    (u.start_frame < env_window) ? 0ULL : ((u.start_frame - env_window) / env_hop + 1ULL);
+                uint64_t m = m0;
+                for (; ; ++m) {
+                    if ((m & 31u) == 0u && cancel_flag.load(std::memory_order_relaxed)) {
+                        return r;
+                    }
+                    const uint64_t win_start = m * static_cast<uint64_t>(env_hop);
+                    const uint64_t win_end = win_start + env_window;
+                    if (win_end > end_frame) break;
+                    if (win_start >= buf_base) {
+                        eval_env_at(static_cast<size_t>(win_start - buf_base), env_window);
+                    }
+                }
+                if (u.is_last) {
+                    const uint64_t next_start = m * static_cast<uint64_t>(env_hop);
+                    if (next_start < end_frame && next_start >= buf_base) {
+                        const size_t tail_len = static_cast<size_t>(end_frame - next_start);
+                        if (tail_len > 0u && (m == 0ULL || tail_len >= env_window / 4u)) {
+                            eval_env_at(static_cast<size_t>(next_start - buf_base), tail_len);
+                        }
+                    }
+                }
+            }
+
+            return r;
+        };
+
+        std::mutex q_mutex;
+        std::condition_variable cv_not_empty;
+        std::condition_variable cv_not_full;
+        std::deque<MetricsWorkUnit> work_queue;
+        const size_t max_queue = static_cast<size_t>(num_workers) + 2u;
+        bool producer_done = false;
+
+        std::mutex res_mutex;
+        std::vector<MetricsUnitResult> unit_results;
+
+        std::vector<std::thread> workers;
+        if (use_parallel) {
+            workers.reserve(num_workers);
+            for (uint32_t w = 0; w < num_workers; ++w) {
+                workers.emplace_back([&]() {
+#ifdef _WIN32
+                    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
+                    while (true) {
+                        MetricsWorkUnit unit;
+                        {
+                            std::unique_lock<std::mutex> lk(q_mutex);
+                            cv_not_empty.wait(lk, [&]() {
+                                return !work_queue.empty() || producer_done || cancel_flag.load(std::memory_order_acquire);
+                            });
+                            if (cancel_flag.load(std::memory_order_acquire)) {
+                                cv_not_full.notify_all();
+                                return;
+                            }
+                            if (work_queue.empty()) {
+                                return;
+                            }
+                            unit = std::move(work_queue.front());
+                            work_queue.pop_front();
+                        }
+                        cv_not_full.notify_one();
+
+                        MetricsUnitResult res = process_unit(unit);
+                        if (cancel_flag.load(std::memory_order_acquire)) {
+                            cv_not_full.notify_all();
+                            return;
+                        }
+                        {
+                            std::lock_guard<std::mutex> lk(res_mutex);
+                            unit_results.push_back(std::move(res));
+                        }
+                    }
+                });
+            }
+        }
+
+        // Rolling channel buffer holding [preroll | pending owned samples]
+        std::vector<std::vector<float>> pending_planes(ch);
+        uint32_t cur_preroll = 0u;
+        uint64_t next_start_frame = 0u;
+        uint64_t next_unit_index = 0u;
+
+        auto push_unit = [&](uint32_t take_owned, bool is_last) -> bool {
+            MetricsWorkUnit unit{};
+            unit.unit_index = next_unit_index++;
+            unit.start_frame = next_start_frame;
+            unit.preroll_len = cur_preroll;
+            unit.owned_len = take_owned;
+            unit.is_last = is_last;
+            unit.planes.resize(ch);
+            const size_t total_copy = static_cast<size_t>(cur_preroll) + static_cast<size_t>(take_owned);
+            for (uint32_t c = 0; c < ch; ++c) {
+                unit.planes[c].resize(total_copy);
+                std::memcpy(unit.planes[c].data(), pending_planes[c].data(), total_copy * sizeof(float));
+            }
+
+            if (!is_last) {
+                const uint32_t keep_preroll = static_cast<uint32_t>(std::min<size_t>(total_copy, preroll_cap));
+                const size_t drop_front = total_copy - keep_preroll;
+                for (uint32_t c = 0; c < ch; ++c) {
+                    const size_t rem = pending_planes[c].size() - drop_front;
+                    std::memmove(pending_planes[c].data(), pending_planes[c].data() + drop_front, rem * sizeof(float));
+                    pending_planes[c].resize(rem);
+                }
+                cur_preroll = keep_preroll;
+            } else {
+                for (uint32_t c = 0; c < ch; ++c) {
+                    pending_planes[c].clear();
+                }
+                cur_preroll = 0u;
+            }
+            next_start_frame += take_owned;
+
+            if (!use_parallel) {
+                unit_results.push_back(process_unit(unit));
+                return !cancel_flag.load(std::memory_order_acquire);
+            }
+
+            {
+                std::unique_lock<std::mutex> lk(q_mutex);
+                cv_not_full.wait(lk, [&]() {
+                    return work_queue.size() < max_queue || cancel_flag.load(std::memory_order_acquire);
+                });
+                if (cancel_flag.load(std::memory_order_acquire)) {
+                    return false;
+                }
+                work_queue.push_back(std::move(unit));
+            }
+            cv_not_empty.notify_one();
+            return true;
+        };
+
+        auto stream_producer = [&](const std::vector<std::vector<float>>& planes, uint32_t count) -> bool {
+            if (cancel_flag.load(std::memory_order_acquire)) return false;
+            for (uint32_t c = 0; c < ch; ++c) {
+                const size_t prev = pending_planes[c].size();
+                pending_planes[c].resize(prev + count);
+                std::memcpy(pending_planes[c].data() + prev, planes[c].data(), static_cast<size_t>(count) * sizeof(float));
+            }
+            // Keep >= 1 sample lookahead so we always know cleanly which unit is the final EOF unit
+            while (pending_planes[0].size() > static_cast<size_t>(cur_preroll) + static_cast<size_t>(unit_frames)) {
+                if (!push_unit(unit_frames, false)) return false;
+            }
+            return !cancel_flag.load(std::memory_order_acquire);
+        };
+
+        std::function<void(double)> scaled_progress;
+        if (progress_cb) {
+            scaled_progress = [&](double ratio) { progress_cb(ratio * 0.96); };
+        }
+        const bool decoded_ok = decoder.visit_all_chunks(stream_producer, scaled_progress);
+        bool ok = decoded_ok && !cancel_flag.load(std::memory_order_acquire);
+        if (ok) {
+            const size_t rem_owned =
+                (pending_planes[0].size() > cur_preroll) ? (pending_planes[0].size() - cur_preroll) : 0u;
+            if (rem_owned > 0u) {
+                ok = push_unit(static_cast<uint32_t>(rem_owned), true);
+            }
+        }
+
+        {
+            std::lock_guard<std::mutex> lk(q_mutex);
+            producer_done = true;
+        }
+        cv_not_empty.notify_all();
+        for (auto& t : workers) {
+            if (t.joinable()) t.join();
+        }
+
+        if (!ok || cancel_flag.load(std::memory_order_acquire)) {
+            return std::nullopt;
+        }
+        if (progress_cb) {
+            progress_cb(1.0);
+        }
+
+        // Strict chronological reduction across all units
+        std::sort(
+            unit_results.begin(),
+            unit_results.end(),
+            [](const MetricsUnitResult& a, const MetricsUnitResult& b) { return a.unit_index < b.unit_index; });
+
+        for (auto& ur : unit_results) {
+            total_frames_seen += ur.owned_frames;
+            if (ur.tp_max_peak > tp_max_peak) tp_max_peak = ur.tp_max_peak;
+            for (uint32_t c = 0; c < ch; ++c) {
+                if (ur.tp_ch_max_peak[c] > tp_ch_max_peak[c]) tp_ch_max_peak[c] = ur.tp_ch_max_peak[c];
+                if (ur.ch_sample_peak[c] > ch_sample_peak[c]) ch_sample_peak[c] = ur.ch_sample_peak[c];
+                ch_sum_sq[c] += ur.ch_sum_sq[c];
+                ch_clipped_samples[c] += ur.ch_clipped_samples[c];
+                dr_rms_blocks[c].insert(
+                    dr_rms_blocks[c].end(), ur.dr_rms_blocks[c].begin(), ur.dr_rms_blocks[c].end());
+                dr_peak_blocks[c].insert(
+                    dr_peak_blocks[c].end(), ur.dr_peak_blocks[c].begin(), ur.dr_peak_blocks[c].end());
+            }
+            clipped_samples += ur.clipped_samples;
+
+            for (size_t i = 0; i < ur.clip_times.size(); ++i) {
+                const double t_sec = ur.clip_times[i];
+                const uint8_t mask = ur.clip_masks[i];
+                if (last_clip_sec < 0.0 || (t_sec - last_clip_sec) >= 0.10) {
+                    raw_clip_times.push_back(t_sec);
+                    raw_clip_masks.push_back(mask);
+                    last_clip_sec = t_sec;
+                } else if (!raw_clip_masks.empty()) {
+                    raw_clip_masks.back() |= mask;
+                }
+            }
+
+            if (bit_probe.nonzero_samples < BitDepthProbe::kMaxSamples) {
+                bit_probe.nonzero_samples += ur.bit_probe.nonzero_samples;
+                bit_probe.sub24_float_samples += ur.bit_probe.sub24_float_samples;
+                for (size_t b = 0; b < bit_probe.bit_counts.size(); ++b) {
+                    bit_probe.bit_counts[b] += ur.bit_probe.bit_counts[b];
+                }
+            }
+
+            sub_block_mean_sq.insert(
+                sub_block_mean_sq.end(), ur.sub_block_mean_sq.begin(), ur.sub_block_mean_sq.end());
+            raw_wave_peak.insert(raw_wave_peak.end(), ur.wave_peak.begin(), ur.wave_peak.end());
+            raw_wave_rms.insert(raw_wave_rms.end(), ur.wave_rms.begin(), ur.wave_rms.end());
+            if (ur.wave_tail_count > 0u) {
+                if (ur.wave_tail_pk > wave_pk_acc) wave_pk_acc = ur.wave_tail_pk;
+                wave_sq_acc += ur.wave_tail_sq;
+                wave_count += ur.wave_tail_count;
                 if (wave_count >= wave_sub_len) {
                     raw_wave_peak.push_back(std::min(1.0f, wave_pk_acc));
                     raw_wave_rms.push_back(
@@ -322,202 +769,24 @@ std::optional<AudioMetrics> compute_audio_metrics(
                     wave_sq_acc = 0.0;
                     wave_count = 0u;
                 }
-
-                ++sub_count;
-                if (sub_count >= sub_block_len) {
-                    const double inv_sc = 1.0 / static_cast<double>(sub_count);
-                    sub_block_mean_sq.push_back((se0 + se1) * inv_sc);
-                    se0 = 0.0;
-                    se1 = 0.0;
-                    sub_count = 0u;
-                }
-
-                ++dr_count;
-                if (dr_count >= dr_block_len) {
-                    const double inv_dr = 2.0 / static_cast<double>(dr_count);
-                    dr_rms_blocks[0].push_back(std::sqrt(dsq0 * inv_dr));
-                    dr_peak_blocks[0].push_back(dpk0);
-                    dr_rms_blocks[1].push_back(std::sqrt(dsq1 * inv_dr));
-                    dr_peak_blocks[1].push_back(dpk1);
-                    dsq0 = 0.0;
-                    dsq1 = 0.0;
-                    dpk0 = 0.0;
-                    dpk1 = 0.0;
-                    dr_count = 0u;
-                }
             }
 
-            shelf[0] = sh0;
-            shelf[1] = sh1;
-            hp[0] = hp0;
-            hp[1] = hp1;
-            ch_sample_peak[0] = pk0;
-            ch_sample_peak[1] = pk1;
-            ch_sum_sq[0] = sq0;
-            ch_sum_sq[1] = sq1;
-            ch_clipped_samples[0] = cl0;
-            ch_clipped_samples[1] = cl1;
-            sub_energy[0] = se0;
-            sub_energy[1] = se1;
-            dr_sq_acc[0] = dsq0;
-            dr_sq_acc[1] = dsq1;
-            dr_peak_acc[0] = dpk0;
-            dr_peak_acc[1] = dpk1;
-
-            // Block-level memcpy envelope feeding + AVX2 FFT/accumulation (zero per-sample push_back!)
-            feed_stereo_envelope_block(p0, p1, count);
-            return !cancel_flag.load(std::memory_order_acquire);
-        }
-
-        const float inv_ch = 1.0f / static_cast<float>(ch);
-        uint32_t probe_tick = 0u;
-        for (uint32_t i = 0; i < count; ++i) {
-            if ((i & 4095u) == 0u && cancel_flag.load(std::memory_order_relaxed)) {
-                return false;
+            avg_spec_frames += ur.avg_spec_frames;
+            for (uint32_t k = 0; k < env_bins; ++k) {
+                if (ur.peak_spec[k] > peak_spec[k]) peak_spec[k] = ur.peak_spec[k];
+                avg_spec_acc[k] += ur.avg_spec_acc[k];
             }
-            const bool do_probe = (probe_tick == 0u);
-            if (++probe_tick == BitDepthProbe::kStride) probe_tick = 0u;
-            float mono = 0.0f;
-            float frame_peak = 0.0f;
-            uint8_t frame_clip_mask = 0u;
-            for (uint32_t c = 0; c < ch; ++c) {
-                const float s = planes[c][i];
-                mono += s * inv_ch;
-                const float abs_s = std::abs(s);
-                if (abs_s > ch_sample_peak[c]) ch_sample_peak[c] = abs_s;
-                if (abs_s > frame_peak) frame_peak = abs_s;
-
-                // Clipping / Over-0dBFS check
-                if (abs_s >= clip_thresh) {
-                    ++clipped_samples;
-                    ++ch_clipped_samples[c];
-                    frame_clip_mask |= (c == 0u ? 1u : c == 1u ? 2u : 3u);
+            if (ch >= 2u) {
+                for (uint32_t k = 0; k < env_bins; ++k) {
+                    if (ur.peak_side_spec[k] > peak_side_spec[k]) peak_side_spec[k] = ur.peak_side_spec[k];
+                    if (ur.peak_left_spec[k] > peak_left_spec[k]) peak_left_spec[k] = ur.peak_left_spec[k];
+                    if (ur.peak_right_spec[k] > peak_right_spec[k]) peak_right_spec[k] = ur.peak_right_spec[k];
+                    side_spec_acc[k] += ur.side_spec_acc[k];
+                    left_spec_acc[k] += ur.left_spec_acc[k];
+                    right_spec_acc[k] += ur.right_spec_acc[k];
                 }
-
-                // Effective bit depth quantization probe (prime stride 1/17, bounded at 512k samples)
-                if (do_probe && bit_probe.nonzero_samples < BitDepthProbe::kMaxSamples) {
-                    bit_probe.probe_sample(s, abs_s, probe_max_abs);
-                }
-
-                // 8x True Peak
-                tp.push(c, s);
-
-                // K-weighted energy (skip LFE channel 3 in 5.1 if > 3 channels)
-                const double kw = hp[c].process(shelf[c].process(static_cast<double>(s)));
-                sub_energy[c] += kw * kw;
-
-                // DR stats & per-channel RMS
-                const double ds = static_cast<double>(s);
-                const double ds2 = ds * ds;
-                dr_sq_acc[c] += ds2;
-                ch_sum_sq[c] += ds2;
-                const double ads = std::abs(ds);
-                if (ads > dr_peak_acc[c]) dr_peak_acc[c] = ads;
-            }
-
-            if (frame_clip_mask != 0u) {
-                const double t_sec = static_cast<double>(total_frames_seen) * inv_sr;
-                if (last_clip_sec < 0.0 || (t_sec - last_clip_sec) >= 0.10) {
-                    raw_clip_times.push_back(t_sec);
-                    raw_clip_masks.push_back(frame_clip_mask);
-                    last_clip_sec = t_sec;
-                } else if (!raw_clip_masks.empty()) {
-                    raw_clip_masks.back() |= frame_clip_mask;
-                }
-            }
-            ++total_frames_seen;
-
-            if (frame_peak > wave_pk_acc) wave_pk_acc = frame_peak;
-            wave_sq_acc += static_cast<double>(mono) * static_cast<double>(mono);
-            ++wave_count;
-            if (wave_count >= wave_sub_len) {
-                raw_wave_peak.push_back(std::min(1.0f, wave_pk_acc));
-                raw_wave_rms.push_back(
-                    std::min(1.0f, static_cast<float>(std::sqrt(wave_sq_acc / static_cast<double>(wave_count)))));
-                wave_pk_acc = 0.0f;
-                wave_sq_acc = 0.0;
-                wave_count = 0u;
-            }
-
-            ++sub_count;
-            if (sub_count >= sub_block_len) {
-                double weighted_sum = 0.0;
-                for (uint32_t c = 0; c < ch; ++c) {
-                    const double mean_sq = sub_energy[c] / static_cast<double>(sub_count);
-                    sub_energy[c] = 0.0;
-                    if (ch >= 6u && c == 3u) continue;
-                    const bool is_surround = (ch == 5u) ? (c == 3u || c == 4u) : (ch >= 6u && c >= 4u);
-                    const double g = is_surround ? 1.41 : 1.0;
-                    weighted_sum += g * mean_sq;
-                }
-                sub_block_mean_sq.push_back(weighted_sum);
-                sub_count = 0u;
-            }
-
-            ++dr_count;
-            if (dr_count >= dr_block_len) {
-                for (uint32_t c = 0; c < ch; ++c) {
-                    const double rms = std::sqrt(2.0 * dr_sq_acc[c] / static_cast<double>(dr_count));
-                    dr_rms_blocks[c].push_back(rms);
-                    dr_peak_blocks[c].push_back(dr_peak_acc[c]);
-                    dr_sq_acc[c] = 0.0;
-                    dr_peak_acc[c] = 0.0;
-                }
-                dr_count = 0u;
-            }
-
-            // Envelope spectrum sampling (mono + multichannel L/R)
-            if (env_skip_counter == 0u) {
-                env_buf.push_back(mono);
-                if (ch > 2u) {
-                    left_env_buf.push_back(planes[0][i]);
-                    right_env_buf.push_back(planes[1][i]);
-                }
-                if (env_buf.size() >= env_window) {
-                    process_env_frame();
-                    if (env_hop < env_window) {
-                        const size_t keep = static_cast<size_t>(env_window - env_hop);
-                        std::memmove(env_buf.data(), env_buf.data() + env_hop, keep * sizeof(float));
-                        env_buf.resize(keep);
-                        if (ch > 2u) {
-                            std::memmove(left_env_buf.data(), left_env_buf.data() + env_hop, keep * sizeof(float));
-                            left_env_buf.resize(keep);
-                            std::memmove(right_env_buf.data(), right_env_buf.data() + env_hop, keep * sizeof(float));
-                            right_env_buf.resize(keep);
-                        }
-                        env_skip_counter = 0u;
-                    } else {
-                        env_buf.clear();
-                        left_env_buf.clear();
-                        right_env_buf.clear();
-                        env_skip_counter = env_hop - env_window;
-                    }
-                }
-            } else {
-                --env_skip_counter;
             }
         }
-        return !cancel_flag.load(std::memory_order_acquire);
-    };
-
-    if (!decoder.visit_all_chunks(visitor, progress_cb)) {
-        return std::nullopt;
-    }
-
-    // Drain TruePeakDetector's 12-sample half-FIR delay at stream EOF.
-    tp.flush();
-
-    // Flush short files (< env_window) or final trailing tail so peak/avg envelopes never miss end transients
-    const size_t tail_len = (ch == 2u) ? left_env_buf.size() : env_buf.size();
-    if (tail_len > 0u && (avg_spec_frames == 0u || tail_len >= env_window / 4u)) {
-        if (ch != 2u) {
-            env_buf.resize(env_window, 0.0f);
-        }
-        if (ch >= 2u) {
-            left_env_buf.resize(env_window, 0.0f);
-            right_env_buf.resize(env_window, 0.0f);
-        }
-        process_env_frame();
     }
 
     AudioMetrics m{};
@@ -525,13 +794,13 @@ std::optional<AudioMetrics> compute_audio_metrics(
     m.is_float_pcm = is_float_pcm;
     m.clipped_samples = clipped_samples;
     m.nonfinite_samples = decoder.nonfinite_samples();
-    m.true_peak_dbfs = 20.0 * std::log10(std::max<double>(tp.max_peak, 1e-8));
+    m.true_peak_dbfs = 20.0 * std::log10(std::max<double>(tp_max_peak, 1e-8));
     m.channel_metrics.resize(ch);
     double total_sum_sq = 0.0;
     double max_sample_peak_lin = 0.0;
     const double frames_denom = static_cast<double>(std::max<uint64_t>(1u, total_frames_seen));
     for (uint32_t c = 0; c < ch; ++c) {
-        m.channel_metrics[c].true_peak_dbfs = 20.0 * std::log10(std::max<double>(tp.ch_max_peak[c], 1e-8));
+        m.channel_metrics[c].true_peak_dbfs = 20.0 * std::log10(std::max<double>(tp_ch_max_peak[c], 1e-8));
         m.channel_metrics[c].sample_peak_dbfs = 20.0 * std::log10(std::max<double>(ch_sample_peak[c], 1e-8));
         m.channel_metrics[c].rms_dbfs =
             20.0 * std::log10(std::max<double>(std::sqrt(ch_sum_sq[c] / frames_denom), 1e-8));

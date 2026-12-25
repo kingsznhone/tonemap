@@ -73,6 +73,13 @@ struct RenderedTile {
 /// native Vulkan Discrete GPU -> native Vulkan Integrated GPU -> CPU FFT, rejecting software drivers).
 [[nodiscard]] ComputeBackendInfo compute_backend_info();
 
+/// Returns all detected hardware Vulkan GPUs eligible for compute (Discrete first, then Integrated).
+[[nodiscard]] std::vector<ComputeBackendInfo> available_compute_backends();
+
+/// Selects the active compute backend preference at runtime (Auto / VulkanDiscrete / VulkanIntegrated / Cpu).
+void set_compute_preference(ComputePreference pref);
+[[nodiscard]] ComputePreference compute_preference() noexcept;
+
 /// Enables or disables Vulkan Compute acceleration (true = auto-probe GPU, false = force CPU FFT).
 void set_gpu_compute_enabled(bool enabled) noexcept;
 [[nodiscard]] bool is_gpu_compute_enabled() noexcept;

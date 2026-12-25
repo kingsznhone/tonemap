@@ -3,6 +3,7 @@ import {
   type AudioMetrics,
   type ChannelMode,
   type ComputeBackendInfo,
+  type ComputePreference,
   type LodInfo,
   type ParsedTile,
   type PlaybackClockAnchor,
@@ -162,6 +163,10 @@ export class TonemapClient {
 
   getComputeInfo(): Promise<ComputeBackendInfo> {
     return this.call("system.computeInfo");
+  }
+
+  setComputePreference(preference: ComputePreference): Promise<ComputeBackendInfo> {
+    return this.call("system.setComputePreference", { preference });
   }
 
   openAudioDialog(multiple = false): Promise<{ paths: string[] }> {

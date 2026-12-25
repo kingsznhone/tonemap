@@ -268,15 +268,41 @@ std::optional<std::string> RpcDispatcher::handle_request(
     const json& id = req["id"];
 
     try {
-        if (method == "system.computeInfo") {
+        if (method == "system.computeInfo" || method == "system.setComputePreference") {
+            if (method == "system.setComputePreference") {
+                const std::string pref_str = params.value("preference", "auto");
+                ComputePreference pref = ComputePreference::Auto;
+                if (pref_str == "vulkan_discrete") pref = ComputePreference::VulkanDiscrete;
+                else if (pref_str == "vulkan_integrated") pref = ComputePreference::VulkanIntegrated;
+                else if (pref_str == "cpu") pref = ComputePreference::Cpu;
+                (void)engine_.set_compute_preference(pref);
+            }
             const auto info = engine_.compute_backend_info();
-            const char* kind_str = "cpu";
-            if (info.kind == ComputeBackendKind::VulkanDiscrete) kind_str = "vulkan_discrete";
-            else if (info.kind == ComputeBackendKind::VulkanIntegrated) kind_str = "vulkan_integrated";
+            const auto kind_to_str = [](ComputeBackendKind k) -> const char* {
+                if (k == ComputeBackendKind::VulkanDiscrete) return "vulkan_discrete";
+                if (k == ComputeBackendKind::VulkanIntegrated) return "vulkan_integrated";
+                return "cpu";
+            };
+            const auto pref = engine_.compute_preference();
+            const char* pref_str = "auto";
+            if (pref == ComputePreference::VulkanDiscrete) pref_str = "vulkan_discrete";
+            else if (pref == ComputePreference::VulkanIntegrated) pref_str = "vulkan_integrated";
+            else if (pref == ComputePreference::Cpu) pref_str = "cpu";
+
+            json avail = json::array();
+            for (const auto& d : engine_.available_compute_backends()) {
+                avail.push_back({
+                    {"kind", kind_to_str(d.kind)},
+                    {"deviceName", d.device_name},
+                    {"apiVersion", d.api_version},
+                });
+            }
             return make_ok(id, {
-                {"kind", kind_str},
+                {"kind", kind_to_str(info.kind)},
                 {"deviceName", info.device_name},
                 {"apiVersion", info.api_version},
+                {"preference", pref_str},
+                {"availableDevices", std::move(avail)},
             }).dump();
         }
 

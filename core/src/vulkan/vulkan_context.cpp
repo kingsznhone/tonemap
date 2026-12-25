@@ -49,6 +49,7 @@ void CachedFftPlanDeleter::operator()(CachedFftPlan* p) const noexcept {
 namespace {
 
 std::atomic<bool> g_gpu_enabled{true};
+std::atomic<uint8_t> g_preference{static_cast<uint8_t>(ComputePreference::Auto)};
 std::atomic<bool> g_context_initialized{false};
 
 std::string to_lower_ascii(const char* s) {
@@ -140,10 +141,11 @@ std::vector<uint32_t> compile_glsl_compute_to_spv(const char* glsl_source) {
 VulkanContext::VulkanContext() {
     g_context_initialized.store(true, std::memory_order_release);
     try {
-        init();
+        init(preference());
     } catch (...) {
         teardown();
-        available_ = false;
+        available_.store(false, std::memory_order_release);
+        std::lock_guard<std::mutex> lk(info_mutex_);
         info_ = ComputeBackendInfo{};
     }
 }
@@ -153,22 +155,83 @@ VulkanContext::~VulkanContext() {
 }
 
 ComputeBackendInfo VulkanContext::backend_info() const {
-    if (!available_ || device_lost_.load(std::memory_order_acquire) || !g_gpu_enabled.load(std::memory_order_acquire)) {
+    if (!available_.load(std::memory_order_acquire) ||
+        device_lost_.load(std::memory_order_acquire) ||
+        !g_gpu_enabled.load(std::memory_order_acquire)) {
         return ComputeBackendInfo{};
     }
+    std::lock_guard<std::mutex> lk(info_mutex_);
     return info_;
 }
 
+std::vector<ComputeBackendInfo> VulkanContext::available_devices() const {
+    std::lock_guard<std::mutex> lk(info_mutex_);
+    return available_devices_;
+}
+
 bool VulkanContext::ready() const noexcept {
-    return available_ && !device_lost_.load(std::memory_order_acquire) && g_gpu_enabled.load(std::memory_order_acquire);
+    return available_.load(std::memory_order_acquire) &&
+        !device_lost_.load(std::memory_order_acquire) &&
+        g_gpu_enabled.load(std::memory_order_acquire);
 }
 
 void VulkanContext::set_enabled(bool enabled) noexcept {
     g_gpu_enabled.store(enabled, std::memory_order_release);
+    g_preference.store(
+        static_cast<uint8_t>(enabled ? ComputePreference::Auto : ComputePreference::Cpu),
+        std::memory_order_release);
 }
 
 bool VulkanContext::is_enabled() noexcept {
     return g_gpu_enabled.load(std::memory_order_acquire);
+}
+
+ComputePreference VulkanContext::preference() noexcept {
+    return static_cast<ComputePreference>(g_preference.load(std::memory_order_acquire));
+}
+
+void VulkanContext::set_preference(ComputePreference pref) {
+    std::lock_guard<std::mutex> lock(submit_mutex_);
+    g_preference.store(static_cast<uint8_t>(pref), std::memory_order_release);
+    if (pref == ComputePreference::Cpu) {
+        g_gpu_enabled.store(false, std::memory_order_release);
+        return;
+    }
+
+    g_gpu_enabled.store(true, std::memory_order_release);
+
+    // Check whether the currently active Vulkan physical device already matches `pref`.
+    bool already_matches = false;
+    if (available_.load(std::memory_order_acquire) && !device_lost_.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> il(info_mutex_);
+        if (pref == ComputePreference::VulkanDiscrete) {
+            already_matches = (info_.kind == ComputeBackendKind::VulkanDiscrete);
+        } else if (pref == ComputePreference::VulkanIntegrated) {
+            already_matches = (info_.kind == ComputeBackendKind::VulkanIntegrated);
+        } else {
+            bool has_discrete = false;
+            for (const auto& d : available_devices_) {
+                if (d.kind == ComputeBackendKind::VulkanDiscrete) {
+                    has_discrete = true;
+                    break;
+                }
+            }
+            already_matches = has_discrete
+                ? (info_.kind == ComputeBackendKind::VulkanDiscrete)
+                : (info_.kind == ComputeBackendKind::VulkanIntegrated);
+        }
+    }
+    if (already_matches) return;
+
+    teardown();
+    device_lost_.store(false, std::memory_order_release);
+    try {
+        init(pref);
+    } catch (...) {
+        teardown();
+        std::lock_guard<std::mutex> il(info_mutex_);
+        info_ = ComputeBackendInfo{};
+    }
 }
 
 void VulkanContext::mark_device_lost() noexcept {
@@ -294,7 +357,7 @@ void VulkanContext::shutdown() noexcept {
     teardown();
 }
 
-void VulkanContext::init() {
+void VulkanContext::init(ComputePreference pref) {
     if (volkInitialize() != VK_SUCCESS) {
         return;
     }
@@ -341,13 +404,20 @@ void VulkanContext::init() {
     std::vector<VkPhysicalDevice> devs(dev_count);
     TONEMAP_VK_CHECK(vkEnumeratePhysicalDevices(instance_, &dev_count, devs.data()));
 
-    // Auto-select strictly hardware GPUs: Discrete GPU > Integrated GPU; reject CPU/software/wrappers
+    // Enumerate all eligible hardware GPUs (Discrete > Integrated) and select per `pref`.
     VkPhysicalDevice best_dev = VK_NULL_HANDLE;
     uint32_t best_qf = 0;
     int best_tier = -1;  // 2 = discrete, 1 = integrated
     uint64_t best_vram = 0;
     VkPhysicalDeviceProperties best_props{};
     VkPhysicalDeviceMemoryProperties best_mem{};
+
+    struct FoundDevice {
+        int tier = 0;
+        uint64_t vram = 0;
+        ComputeBackendInfo info{};
+    };
+    std::vector<FoundDevice> found_devices;
 
     for (VkPhysicalDevice d : devs) {
         VkPhysicalDeviceProperties props{};
@@ -391,6 +461,20 @@ void VulkanContext::init() {
         }
 
         const int tier = (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) ? 2 : 1;
+        ComputeBackendInfo cand_info{};
+        cand_info.kind = (tier == 2) ? ComputeBackendKind::VulkanDiscrete : ComputeBackendKind::VulkanIntegrated;
+        cand_info.device_name = props.deviceName;
+        cand_info.api_version = std::to_string(VK_API_VERSION_MAJOR(props.apiVersion)) + "." +
+            std::to_string(VK_API_VERSION_MINOR(props.apiVersion)) + "." +
+            std::to_string(VK_API_VERSION_PATCH(props.apiVersion));
+        found_devices.push_back(FoundDevice{tier, dev_vram, std::move(cand_info)});
+
+        const bool allowed =
+            (pref == ComputePreference::Auto) ||
+            (pref == ComputePreference::VulkanDiscrete && tier == 2) ||
+            (pref == ComputePreference::VulkanIntegrated && tier == 1);
+        if (!allowed) continue;
+
         if (tier > best_tier || (tier == best_tier && dev_vram > best_vram)) {
             best_tier = tier;
             best_vram = dev_vram;
@@ -399,6 +483,27 @@ void VulkanContext::init() {
             best_props = props;
             best_mem = mp;
         }
+    }
+
+    // Keep highest-VRAM representative per tier (Discrete first, then Integrated) for Settings UI
+    std::sort(found_devices.begin(), found_devices.end(), [](const FoundDevice& a, const FoundDevice& b) {
+        return (a.tier != b.tier) ? (a.tier > b.tier) : (a.vram > b.vram);
+    });
+    {
+        std::vector<ComputeBackendInfo> dedup;
+        bool seen_discrete = false;
+        bool seen_integrated = false;
+        for (const auto& fd : found_devices) {
+            if (fd.info.kind == ComputeBackendKind::VulkanDiscrete && !seen_discrete) {
+                seen_discrete = true;
+                dedup.push_back(fd.info);
+            } else if (fd.info.kind == ComputeBackendKind::VulkanIntegrated && !seen_integrated) {
+                seen_integrated = true;
+                dedup.push_back(fd.info);
+            }
+        }
+        std::lock_guard<std::mutex> il(info_mutex_);
+        available_devices_ = std::move(dedup);
     }
 
     if (best_dev == VK_NULL_HANDLE) {
@@ -503,15 +608,19 @@ void VulkanContext::init() {
         submit_wait(cmd);
     }
 
-    info_.kind = (best_tier == 2) ? ComputeBackendKind::VulkanDiscrete : ComputeBackendKind::VulkanIntegrated;
-    info_.device_name = best_props.deviceName;
-    info_.api_version = std::to_string(VK_API_VERSION_MAJOR(best_props.apiVersion)) + "." +
-        std::to_string(VK_API_VERSION_MINOR(best_props.apiVersion)) + "." +
-        std::to_string(VK_API_VERSION_PATCH(best_props.apiVersion));
-    available_ = true;
+    {
+        std::lock_guard<std::mutex> il(info_mutex_);
+        info_.kind = (best_tier == 2) ? ComputeBackendKind::VulkanDiscrete : ComputeBackendKind::VulkanIntegrated;
+        info_.device_name = best_props.deviceName;
+        info_.api_version = std::to_string(VK_API_VERSION_MAJOR(best_props.apiVersion)) + "." +
+            std::to_string(VK_API_VERSION_MINOR(best_props.apiVersion)) + "." +
+            std::to_string(VK_API_VERSION_PATCH(best_props.apiVersion));
+    }
+    available_.store(true, std::memory_order_release);
 }
 
 void VulkanContext::teardown() noexcept {
+    available_.store(false, std::memory_order_release);
     if (device_ != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(device_);
         if (!device_lost_.load(std::memory_order_acquire)) {
@@ -590,7 +699,15 @@ void VulkanContext::teardown() noexcept {
         vkDestroyInstance(instance_, nullptr);
         instance_ = VK_NULL_HANDLE;
     }
-    available_ = false;
+    phys_ = VK_NULL_HANDLE;
+    queue_ = VK_NULL_HANDLE;
+    queue_family_ = 0;
+    dir_kern = DirectKernCache{};
+    {
+        std::lock_guard<std::mutex> il(info_mutex_);
+        info_ = ComputeBackendInfo{};
+    }
+    available_.store(false, std::memory_order_release);
 }
 
 uint32_t VulkanContext::find_mem_type(
@@ -630,6 +747,9 @@ void VulkanContext::ensure_buf(
     VkMemoryPropertyFlags req,
     bool map,
     VkMemoryPropertyFlags prefer) {
+    if (device_ == VK_NULL_HANDLE) {
+        throw std::runtime_error("Vulkan device unavailable");
+    }
     const VkDeviceSize aligned = std::max<VkDeviceSize>(256, (need_sz + 255u) & ~VkDeviceSize{255u});
     if (b.buf != VK_NULL_HANDLE && b.size >= aligned) return;
     const VkDeviceSize prev_size = b.size;
@@ -743,6 +863,9 @@ VkDescriptorSet VulkanContext::alloc_ds(const ComputePipe& cp, const std::vector
 }
 
 VkCommandBuffer VulkanContext::begin_cmd() {
+    if (device_ == VK_NULL_HANDLE) {
+        throw std::runtime_error("Vulkan device unavailable");
+    }
     TONEMAP_VK_CHECK(vkResetCommandPool(device_, cmd_pool_, 0));
     TONEMAP_VK_CHECK(vkResetDescriptorPool(device_, desc_pool_, 0));
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};

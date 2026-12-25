@@ -57,7 +57,9 @@
                                 | C++ 进程内直接调用     |
 +-------------------------------+-----------------------v---------------+
 | Layer 1: core/ (`tonemap_core` 静态库 + `tonemap` CLI + `libpng`)     |
-| - core/src/: engine.cpp · audio_decoder.cpp · playback_engine.cpp     |
+| - core/src/: engine.cpp · engine_realtime.cpp · engine_internal.hpp ·  |
+|              audio_decoder.cpp · audio_decoder_seek.cpp ·              |
+|              decoder_internal.hpp · playback_engine.cpp                |
 | - core/src/metrics/: metrics_internal.hpp · audio_metrics_full.cpp ·  |
 |                      audio_metrics_selection.cpp ·                    |
 |                      audio_authenticity.cpp                           |
@@ -77,9 +79,9 @@
 
 ## 3. 核心数据流与线程模型
 
-- **Host / UI 主线程**：仅处理 Win32 消息循环、WebView2 回调与异步结果派发，不执行重计算；`tonemap://scope/*` 与 `tonemap://rta/*` 经 `SerialWorker` 在独立工作线程执行 PCM 读取与 FFT/电平计算，再通过 WebView2 Deferral 回到界面线程完成响应。
+- **Host / UI 主线程**：仅处理 Win32 消息循环、WebView2 回调与异步结果派发，不执行重计算；`tonemap://scope/*` / `tonemap://rta/*` 经 `scope_worker`，`tonemap://wave/*` 经独立 `wave_worker`（互不阻塞），各自在常驻 `SerialWorker` 工作线程执行 PCM 读取与 FFT/电平/波形 Mipmap 计算，再通过 WebView2 Deferral 回到界面线程完成响应。
 - **前端 `SharedFrameCache`（`web/src/bridge/frame_cache.ts`）与播放态单 IPC 复用**：以 `14 ms` 去重窗口（`DEFAULT_FRAME_DEDUP_MS = 14`）合并同一 `(docId, round(timeSec * 1000))` 帧的 `TMR1` 与 `TMS1` 请求并共享在途 Promise；播放期间开启 2D 断面时，`SpectrogramRenderer.onPlaybackRtaFrame` 直接把已取回的 `TMR1` 帧推送至 `LevelMeter`（`externalRtaDriven`），消除同帧重复 `TMR1` 拉取。
-- **单文档 `SelectionFullBandCache` 与长选区多核并行分片（`core/src/metrics/`）**：`compute_selection_metrics`（`audio_metrics_selection.cpp`）与全曲体检（`audio_metrics_full.cpp`）共用 `metrics_internal.hpp` 的 BS.1770 / EBU LRA / TT-DR / 8× TruePeak 内核，将局部响度/真峰值与 2D 均谱 FFT 合并为单遍扫描，对 `≥ 262,144` 帧且命中内存 PCM LRU 的长选区按精确 `100 ms` 边界切分至 `2..6` 核并行计算；同时为每个文档维护 1 项按 `(stream_index, s0, s1)` 隔离的全频段选区缓存，使 `Alt+Drag` 频带扫频跳过全频段与 FFT 重算。
+- **多核全曲体检流式流水线与 `SelectionFullBandCache`（`core/src/metrics/`）**：全曲体检（`audio_metrics_full.cpp`）与选区分析（`audio_metrics_selection.cpp`）共用 `metrics_internal.hpp` 的 BS.1770 / EBU LRA / TT-DR / 8× TruePeak 内核——全曲体检对 `≥ 6 s` 音轨采用「1 解码线程 + `2..6` 条 `BELOW_NORMAL` 工作线程」的有界 3 秒分片流式并行流水线（含 100 ms IIR/FIR/Hann 重叠预热与严格时序归约），选区分析对 `≥ 262,144` 帧且命中内存 PCM LRU 的长选区按精确 `100 ms` 边界并行切分，同时为每个文档维护 1 项按 `(stream_index, s0, s1)` 隔离的全频段选区缓存，使 `Alt+Drag` 频带扫频跳过全频段与 FFT 重算。
 - **Core 工作线程池 + Vulkan Compute 自动探测与异步预热**：
   - 线程池大小钳位在 `[2, 6]`（半数逻辑核），采用 LIFO 调度优先响应最新在屏瓦片，并在 Windows 上设为 `THREAD_PRIORITY_BELOW_NORMAL` 防止重计算抢占 DWM / WebView2 合成；
   - 启动阶段由 `Engine::prewarm_compute_backend()` 通过 `std::call_once` 派生后台线程执行 `dsp::vk::prewarm()`，异步完成 `volk` 硬件探测（**原生独显 → 原生核显 → CPU AVX2+FMA / Apple vDSP / PFFFT 兜底**，严格过滤 `CPU`/`VIRTUAL_GPU` 及 Dozen/WARP/llvmpipe/SwiftShader 软渲染层）、磁盘持久化 `VkPipelineCache` 载入、9 个内嵌 GLSL 450 着色器 SPIR-V 编译、关键 VkFFT / CPU FFT 计划与持久化 Staging 缓冲预热，零阻塞首屏启动；

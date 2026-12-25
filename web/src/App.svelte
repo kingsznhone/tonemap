@@ -9,6 +9,7 @@
     type BandpassSlopeDb,
     type ColormapId,
     type ComputeBackendInfo,
+    type ComputePreference,
     type FrequencyScale,
     type LodInfo,
     type SelectionMetrics,
@@ -82,6 +83,8 @@
   let playing = $state(false);
   let isDemoMode = $state(false);
   let computeBackend = $state<ComputeBackendInfo | null>(null);
+  let computeSwitching = $state(false);
+  let computeReqSeq = 0;
   let soloBox = $state<SelectionBox | null>(null);
   let dragDepth = $state(0);
   let liveMessage = $state("");
@@ -861,6 +864,36 @@
     renderer?.updateParams(patch);
   }
 
+  function applyComputePreference(pref: ComputePreference, forceReconfigure = true): void {
+    prefs.computePreference = pref;
+    if (!client.isNativeHost) return;
+    const seq = ++computeReqSeq;
+    computeSwitching = true;
+    void client
+      .setComputePreference(pref)
+      .then((info) => {
+        if (seq !== computeReqSeq) return;
+        computeBackend = info;
+        computeSwitching = false;
+        renderer?.setComputeBackend(info.kind);
+        if (forceReconfigure && activeDoc && !isDemoMode) {
+          const docId = activeDoc.docId;
+          const reqCfgSeq = ++configReqSeq;
+          void client
+            .configureSpectrogram(docId, prefs.stft)
+            .then((res) => {
+              if (reqCfgSeq !== configReqSeq || activeDoc?.docId !== docId) return;
+              currentLodLevels = res.lodLevels;
+              renderer?.updateGeneration(res.generationId, res.lodLevels);
+            })
+            .catch(() => {});
+        }
+      })
+      .catch(() => {
+        if (seq === computeReqSeq) computeSwitching = false;
+      });
+  }
+
   function handleResetAllSettings(): void {
     const nextStft = prefs.resetAll({
       streamIndex: prefs.stft.streamIndex,
@@ -882,6 +915,7 @@
     syncFollowToRenderer();
 
     if (client.isNativeHost && !isDemoMode) {
+      applyComputePreference(prefs.computePreference, false);
       void client.setVolume(prefs.volumePct / 100).catch(() => {});
       void client.setChannelMode(nextStft.channelMode).catch(() => {});
       if (activeDoc) {
@@ -1098,8 +1132,11 @@
     if (client.isNativeHost) {
       void client.setChannelMode(prefs.stft.channelMode).catch(() => {});
       void client.setVolume(prefs.volumePct / 100).catch(() => {});
-      void client
-        .getComputeInfo()
+      const initBackend =
+        prefs.computePreference !== "auto"
+          ? client.setComputePreference(prefs.computePreference)
+          : client.getComputeInfo();
+      void initBackend
         .then((info) => {
           computeBackend = info;
           renderer?.setComputeBackend(info.kind);
@@ -1298,6 +1335,8 @@
     showInspector={prefs.showInspector}
     smoothAnimations={prefs.smoothAnimations}
     {computeBackend}
+    computePreference={prefs.computePreference}
+    {computeSwitching}
     onOpen={triggerOpenDialog}
     onExport={handleExportPng}
     onTogglePlay={togglePlayback}
@@ -1326,6 +1365,7 @@
       prefs.smoothAnimations = !prefs.smoothAnimations;
       renderer?.setSmoothAnimations(prefs.smoothAnimations);
     }}
+    onChangeComputePreference={(pref) => applyComputePreference(pref, true)}
     onResetAllSettings={handleResetAllSettings}
     onSelectLocale={() => {
       liveMessage = i18n.t("status.langSwitched");

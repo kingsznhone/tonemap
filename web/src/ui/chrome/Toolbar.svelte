@@ -10,7 +10,12 @@
   import Scan from "@lucide/svelte/icons/scan";
   import ZoomIn from "@lucide/svelte/icons/zoom-in";
   import ZoomOut from "@lucide/svelte/icons/zoom-out";
-  import type { AudioDocumentMeta, ComputeBackendInfo, FrequencyScale } from "../../bridge/protocol";
+  import type {
+    AudioDocumentMeta,
+    ComputeBackendInfo,
+    ComputePreference,
+    FrequencyScale,
+  } from "../../bridge/protocol";
   import { i18n } from "../../i18n/i18n.svelte";
   import type { FollowMode } from "../../renderer/spectrogram_renderer";
   import AboutDialog from "../menus/AboutDialog.svelte";
@@ -35,6 +40,8 @@
     showInspector: boolean;
     smoothAnimations: boolean;
     computeBackend?: ComputeBackendInfo | null;
+    computePreference?: ComputePreference;
+    computeSwitching?: boolean;
     onOpen: () => void;
     onExport: () => void;
     onTogglePlay: () => void;
@@ -53,6 +60,7 @@
     onToggleSlice: () => void;
     onToggleInspector: () => void;
     onToggleSmoothAnimations: () => void;
+    onChangeComputePreference?: (pref: ComputePreference) => void;
     onResetAllSettings: () => void;
     onSelectLocale: () => void;
   }
@@ -74,6 +82,8 @@
     showInspector,
     smoothAnimations,
     computeBackend = null,
+    computePreference = "auto",
+    computeSwitching = false,
     onOpen,
     onExport,
     onTogglePlay,
@@ -92,6 +102,7 @@
     onToggleSlice,
     onToggleInspector,
     onToggleSmoothAnimations,
+    onChangeComputePreference,
     onResetAllSettings,
     onSelectLocale,
   }: Props = $props();
@@ -422,7 +433,15 @@
   <div class="flex items-center gap-1.5 shrink-0">
     <LanguageMenu onSelect={onSelectLocale} />
     <ShortcutsDialog />
-    <SettingsDialog {smoothAnimations} {computeBackend} {onToggleSmoothAnimations} {onResetAllSettings} />
+    <SettingsDialog
+      {smoothAnimations}
+      {computeBackend}
+      {computePreference}
+      {computeSwitching}
+      {onToggleSmoothAnimations}
+      {onChangeComputePreference}
+      {onResetAllSettings}
+    />
     <AboutDialog />
   </div>
 </header>

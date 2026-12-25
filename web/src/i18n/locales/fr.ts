@@ -280,6 +280,14 @@ export const FR_DICT: Record<TranslationKey, string> = {
   "settings.smoothAnim": "Animations de vue fluides",
   "settings.smoothAnimDesc": "Zoom fluide, Shift+Molette, Ctrl+Flèches, ajustement et transitions de suivi",
   "settings.sec.engine": "Moteur de calcul",
+  "settings.computeMode": "Périphérique DSP du spectrogramme",
+  "settings.compute.auto": "Automatique (Recommandé)",
+  "settings.compute.vkDiscrete": "GPU dédié Vulkan",
+  "settings.compute.vkIntegrated": "GPU intégré Vulkan (UMA)",
+  "settings.compute.cpu": "CPU uniquement (AVX2 / PFFFT)",
+  "settings.computeSwitching": "Changement du moteur de calcul…",
+  "settings.computeDesc":
+    "Contrôle le moteur C++ STFT / Ondelettes / Réassignation (le GPU WebGL2 suit les paramètres du système)",
   "settings.sec.reset": "Réinitialisation",
   "settings.resetAll": "Valeurs par défaut",
   "settings.resetAllDesc":

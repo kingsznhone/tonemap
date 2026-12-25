@@ -3,23 +3,36 @@
   import Settings from "@lucide/svelte/icons/settings";
   import X from "@lucide/svelte/icons/x";
   import { onDestroy } from "svelte";
-  import type { ComputeBackendInfo } from "../../bridge/protocol";
+  import type { ComputeBackendInfo, ComputePreference } from "../../bridge/protocol";
   import { i18n } from "../../i18n/i18n.svelte";
   import { modalDialog } from "../dialog_action";
 
   interface Props {
     smoothAnimations: boolean;
     computeBackend?: ComputeBackendInfo | null;
+    computePreference?: ComputePreference;
+    computeSwitching?: boolean;
     onToggleSmoothAnimations: () => void;
+    onChangeComputePreference?: (pref: ComputePreference) => void;
     onResetAllSettings: () => void;
   }
 
   let {
     smoothAnimations,
     computeBackend = null,
+    computePreference = "auto",
+    computeSwitching = false,
     onToggleSmoothAnimations,
+    onChangeComputePreference,
     onResetAllSettings,
   }: Props = $props();
+
+  let discreteGpu = $derived(
+    computeBackend?.availableDevices?.find((d) => d.kind === "vulkan_discrete") ?? null,
+  );
+  let integratedGpu = $derived(
+    computeBackend?.availableDevices?.find((d) => d.kind === "vulkan_integrated") ?? null,
+  );
 
   let triggerEl = $state<HTMLButtonElement | undefined>(undefined);
   let dialogEl: HTMLDialogElement;
@@ -121,14 +134,51 @@
         <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
           {i18n.t("settings.sec.engine")}
         </div>
+        {#if onChangeComputePreference}
+          <label for="compute-backend-select" class="block text-[12px] font-medium text-slate-200 mb-1.5">
+            {i18n.t("settings.computeMode")}
+          </label>
+          <select
+            id="compute-backend-select"
+            value={computePreference}
+            disabled={computeSwitching}
+            onchange={(e) => {
+              const next = (e.currentTarget as HTMLSelectElement).value as ComputePreference;
+              onChangeComputePreference(next);
+            }}
+            class="w-full mb-2 px-2.5 py-1.5 rounded-lg bg-[#0b0e15] border border-slate-400/25 text-[12.5px] text-slate-100 focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-1 cursor-pointer disabled:opacity-50"
+          >
+            <option value="auto">{i18n.t("settings.compute.auto")}</option>
+            {#if discreteGpu || computePreference === "vulkan_discrete"}
+              <option value="vulkan_discrete">
+                {discreteGpu
+                  ? `${i18n.t("settings.compute.vkDiscrete")} · ${discreteGpu.deviceName}`
+                  : i18n.t("settings.compute.vkDiscrete")}
+              </option>
+            {/if}
+            {#if integratedGpu || computePreference === "vulkan_integrated"}
+              <option value="vulkan_integrated">
+                {integratedGpu
+                  ? `${i18n.t("settings.compute.vkIntegrated")} · ${integratedGpu.deviceName}`
+                  : i18n.t("settings.compute.vkIntegrated")}
+              </option>
+            {/if}
+            <option value="cpu">{i18n.t("settings.compute.cpu")}</option>
+          </select>
+        {/if}
         <div
-          class="px-3 py-2 rounded-lg bg-[#0b0e15] border border-slate-400/15 font-mono text-[12px] text-slate-300 truncate"
+          class="px-3 py-2 rounded-lg bg-[#0b0e15] border border-slate-400/15 font-mono text-[11.5px] text-slate-300 truncate"
           title={computeBackend.deviceName}
         >
-          {computeBackend.kind === "cpu"
-            ? computeBackend.deviceName || "CPU (AVX2 / PFFFT)"
-            : `Vulkan ${computeBackend.apiVersion} · ${computeBackend.deviceName}`}
+          {computeSwitching
+            ? i18n.t("settings.computeSwitching")
+            : computeBackend.kind === "cpu"
+              ? computeBackend.deviceName || "CPU (AVX2 / PFFFT)"
+              : `Vulkan ${computeBackend.apiVersion} · ${computeBackend.deviceName}`}
         </div>
+        <p class="m-0 mt-1.5 text-[11px] text-slate-400 leading-relaxed">
+          {i18n.t("settings.computeDesc")}
+        </p>
       </div>
     {/if}
 

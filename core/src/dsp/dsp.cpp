@@ -460,6 +460,18 @@ ComputeBackendInfo compute_backend_info() {
     return info;
 }
 
+std::vector<ComputeBackendInfo> available_compute_backends() {
+    return vk::available_devices();
+}
+
+void set_compute_preference(ComputePreference pref) {
+    vk::set_preference(pref);
+}
+
+ComputePreference compute_preference() noexcept {
+    return vk::preference();
+}
+
 void set_gpu_compute_enabled(bool enabled) noexcept {
     vk::set_enabled(enabled);
 }

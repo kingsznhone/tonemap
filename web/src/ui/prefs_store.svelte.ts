@@ -9,6 +9,7 @@ import {
 import {
   type BandpassSlopeDb,
   type ColormapId,
+  type ComputePreference,
   type FrequencyScale,
   type MeterRangeDb,
   type SpectrogramConfig,
@@ -101,6 +102,7 @@ export class PrefsStore {
   followMode = $state<FollowMode>(DEFAULT_PREFS.followMode);
   followLockRatio = $state(DEFAULT_PREFS.followLockRatio);
   smoothAnimations = $state(DEFAULT_PREFS.smoothAnimations);
+  computePreference = $state<ComputePreference>(DEFAULT_PREFS.computePreference);
 
   waveletReassigned2d = $state(DEFAULT_PREFS.waveletReassigned2d);
   stftReassigned2d = $state(DEFAULT_PREFS.stftReassigned2d);
@@ -153,6 +155,7 @@ export class PrefsStore {
     this.followMode = loaded.followMode;
     this.followLockRatio = loaded.followLockRatio;
     this.smoothAnimations = loaded.smoothAnimations;
+    this.computePreference = loaded.computePreference;
 
     this.waveletReassigned2d = loaded.waveletReassigned2d;
     this.stftReassigned2d = loaded.stftReassigned2d;
@@ -218,6 +221,7 @@ export class PrefsStore {
       followMode: this.followMode,
       followLockRatio: this.followLockRatio,
       smoothAnimations: this.smoothAnimations,
+      computePreference: this.computePreference,
       channelMode: this.stft.channelMode,
       transformMode: this.stft.transformMode,
       adaptiveWindow: Boolean(this.stft.adaptiveWindow),

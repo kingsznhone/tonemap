@@ -277,6 +277,14 @@ export const JA_DICT: Record<TranslationKey, string> = {
   "settings.smoothAnim": "スムーズビューポートアニメーション",
   "settings.smoothAnimDesc": "ズーム、Shift+ホイール、Ctrl+矢印、全体表示、追従の補間にイージングを適用",
   "settings.sec.engine": "計算バックエンド",
+  "settings.computeMode": "スペクトログラム DSP デバイス",
+  "settings.compute.auto": "自動（推奨）",
+  "settings.compute.vkDiscrete": "Vulkan 外部 GPU",
+  "settings.compute.vkIntegrated": "Vulkan 内蔵 GPU (UMA)",
+  "settings.compute.cpu": "CPU のみ（AVX2 / PFFFT）",
+  "settings.computeSwitching": "計算バックエンドを切替中…",
+  "settings.computeDesc":
+    "C++ STFT / ウェーブレット / 再配置 DSP を切替（WebGL2 表示 GPU は OS 設定に従います）",
   "settings.sec.reset": "リセット",
   "settings.resetAll": "既定値に戻す",
   "settings.resetAllDesc":

@@ -12,6 +12,7 @@ endif()
 
 add_library(tonemap_core STATIC
     src/audio_decoder.cpp
+    src/audio_decoder_seek.cpp
     src/metrics/audio_authenticity.cpp
     src/metrics/audio_metrics_full.cpp
     src/metrics/audio_metrics_selection.cpp
@@ -21,6 +22,7 @@ add_library(tonemap_core STATIC
     src/dsp/dsp_wavelet.cpp
     src/dsp/fft_backend.cpp
     src/engine.cpp
+    src/engine_realtime.cpp
     src/playback_engine.cpp
     src/vulkan/vulkan_compute.cpp
     src/vulkan/vulkan_context.cpp

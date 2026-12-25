@@ -18,6 +18,13 @@ enum class DispatchResult : uint8_t {
 /// Returns the auto-probed compute backend info (Vulkan Discrete -> Vulkan Integrated -> CPU FFT).
 [[nodiscard]] ComputeBackendInfo backend_info();
 
+/// Returns all eligible hardware Vulkan GPUs detected on the system (Discrete first, then Integrated).
+[[nodiscard]] std::vector<ComputeBackendInfo> available_devices();
+
+/// Switches the active Vulkan/CPU compute preference at runtime (thread-safe).
+void set_preference(ComputePreference pref);
+[[nodiscard]] ComputePreference preference() noexcept;
+
 /// Initializes the Vulkan Compute backend and pre-warms common FFT plans (safe to call from a background thread).
 void prewarm();
 
