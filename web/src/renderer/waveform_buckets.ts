@@ -4,7 +4,7 @@ import type { Viewport } from "./viewport";
 import type { LanePalette } from "./waveform_chrome";
 
 /** 3-lobe Lanczos windowed-sinc kernel for smooth 4x inter-sample true-peak visualization at deep zoom. */
-function lanczos3(x: number): number {
+export function lanczos3(x: number): number {
   const ax = Math.abs(x);
   if (ax < 1e-6) return 1.0;
   if (ax >= 3.0) return 0.0;
@@ -21,6 +21,7 @@ export class WaveBucketScratch {
   colRms = new Float32Array(0);
   colYTop = new Float32Array(0);
   colYBot = new Float32Array(0);
+  colSlope = new Float32Array(0);
 
   ensure(cols: number): void {
     if (this.capacity >= cols) return;
@@ -32,6 +33,7 @@ export class WaveBucketScratch {
     this.colRms = new Float32Array(cap);
     this.colYTop = new Float32Array(cap);
     this.colYBot = new Float32Array(cap);
+    this.colSlope = new Float32Array(cap);
   }
 }
 
@@ -113,6 +115,24 @@ function emitTrilinearPair(
     n++;
   }
   return n;
+}
+
+/**
+ * Mirrors C++ `Engine::sample_waveform_range`'s exact power-of-2 bucket size selection so
+ * `scheduleWaveformFetch` never enters a 240 Hz refetch storm when `pxPerBucket` lands in (0.85, 1.0].
+ */
+export function computeExpectedWaveBin(t0: number, t1: number, sampleRate: number, cols: number): number {
+  const sr = Math.max(1, sampleRate);
+  const clampedCols = Math.max(64, Math.min(8192, Math.round(cols)));
+  const s0 = Math.floor(Math.max(0, t0) * sr);
+  const s1 = Math.max(s0 + 1, Math.ceil(Math.max(0, t1) * sr));
+  const numFrames = s1 - s0;
+  const targetBin = Math.max(1, Math.ceil(numFrames / clampedCols));
+  let bin = 1;
+  while (bin < targetBin && bin < 1073741824) {
+    bin <<= 1;
+  }
+  return bin;
 }
 
 /**
@@ -260,11 +280,11 @@ export function collectWorldBuckets(
 }
 
 /**
- * Draws a world-locked antialiased diagonal Peak + RMS ribbon and over-0 dBFS clip highlights
- * in identity device-pixel coordinates (`ctx.setTransform(1,0,0,1,0,0)`).
+ * Collects world-locked trilinear buckets and computes slope-aware perpendicular thickness
+ * compensated `(colX, colYTop, colYBot, colSlope)` in physical device pixels.
+ * Shared by both the WebGL2 GPU triangle-strip renderer and the Canvas2D fallback renderer.
  */
-export function drawWorldLockedPolygon(
-  ctx: CanvasRenderingContext2D,
+export function prepareSlopeCompensatedRibbon(
   scratch: WaveBucketScratch,
   frame: WaveformFrame | null,
   laneIdx: number,
@@ -276,14 +296,8 @@ export function drawWorldLockedPolygon(
   laneHPx: number,
   ampMax: number,
   minPeakH: number,
-  clipW: number,
-  minClipH: number,
   minBucketPx: number,
-  rmsWeight: number,
-  peakFill: string,
-  palette: LanePalette,
-  isFloatPcm: boolean,
-): void {
+): { count: number; effBucketPxW: number } {
   const { count: n, effBucketPxW } = collectWorldBuckets(
     scratch,
     frame,
@@ -294,9 +308,9 @@ export function drawWorldLockedPolygon(
     colsPx,
     minBucketPx,
   );
-  if (n === 0) return;
+  if (n === 0) return { count: 0, effBucketPxW };
 
-  const { colX, colMn, colMx, colRms, colYTop, colYBot } = scratch;
+  const { colX, colMn, colMx, colYTop, colYBot, colSlope } = scratch;
   const laneMidPx = laneTopPx + laneHPx * 0.5;
   const scaleY = (laneHPx * 0.5) / ampMax;
   const halfMinPeak = minPeakH * 0.5;
@@ -311,6 +325,7 @@ export function drawWorldLockedPolygon(
     }
     colYTop[k] = yTop;
     colYBot[k] = yBot;
+    colSlope[k] = 0;
   }
 
   // Slope-aware perpendicular thickness compensation: 1-vertex diagonal edges render with
@@ -334,7 +349,9 @@ export function drawWorldLockedPolygon(
           : 0;
       const slopeR =
         k + 1 < n ? Math.abs(0.5 * (nextTop + nextBot) - yMid) / Math.max(0.25, colX[k + 1]! - colX[k]!) : 0;
-      const reqH = minPeakH * Math.hypot(1, slopeL > slopeR ? slopeL : slopeR);
+      const maxSlope = slopeL > slopeR ? slopeL : slopeR;
+      colSlope[k] = maxSlope;
+      const reqH = minPeakH * Math.hypot(1, maxSlope);
       const deficit = reqH - curH;
       if (deficit > 0) {
         const loBound = Math.min(yT, prevOrigTop, nextTop);
@@ -360,6 +377,54 @@ export function drawWorldLockedPolygon(
       prevOrigBot = yB;
     }
   }
+
+  return { count: n, effBucketPxW };
+}
+
+/**
+ * Draws a world-locked antialiased diagonal Peak + RMS ribbon and over-0 dBFS clip highlights
+ * in identity device-pixel coordinates (`ctx.setTransform(1,0,0,1,0,0)`).
+ */
+export function drawWorldLockedPolygon(
+  ctx: CanvasRenderingContext2D,
+  scratch: WaveBucketScratch,
+  frame: WaveformFrame | null,
+  laneIdx: number,
+  tStart: number,
+  tEnd: number,
+  plotPxX: number,
+  colsPx: number,
+  laneTopPx: number,
+  laneHPx: number,
+  ampMax: number,
+  minPeakH: number,
+  clipW: number,
+  minClipH: number,
+  minBucketPx: number,
+  rmsWeight: number,
+  peakFill: string,
+  palette: LanePalette,
+  isFloatPcm: boolean,
+): void {
+  const { count: n, effBucketPxW } = prepareSlopeCompensatedRibbon(
+    scratch,
+    frame,
+    laneIdx,
+    tStart,
+    tEnd,
+    plotPxX,
+    colsPx,
+    laneTopPx,
+    laneHPx,
+    ampMax,
+    minPeakH,
+    minBucketPx,
+  );
+  if (n === 0) return;
+
+  const { colX, colMn, colMx, colRms, colYTop, colYBot } = scratch;
+  const laneMidPx = laneTopPx + laneHPx * 0.5;
+  const scaleY = (laneHPx * 0.5) / ampMax;
 
   // Pass 1: Peak ribbon
   ctx.fillStyle = peakFill;

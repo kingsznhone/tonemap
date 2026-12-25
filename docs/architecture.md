@@ -23,7 +23,7 @@
 | - web/src/renderer/: 纯 TS 渲染内核（零框架依赖，rAF 零 GC 热路径）    |
 |   spectrogram_renderer.ts · playback_clock.ts · rta_feed.ts ·         |
 |   slice_interaction.ts · freq_scale.ts · webgl_layer.ts ·             |
-|   tile_manager.ts · overlay_layer.ts · slice_layer.ts ·               |
+|   webgl_waveform.ts · tile_manager.ts · overlay_layer.ts ·            |
 |   slice_overlays.ts · slice_nebula.ts · waveform_strip.ts ·           |
 |   waveform_view_layer.ts · waveform_buckets.ts · waveform_chrome.ts · |
 |   axis_drawing.ts · input_controller.ts · viewport.ts ·               |

@@ -20,9 +20,13 @@ const { Viewport } = await import(
 const waveChromeUrl = JSON.stringify(
   await toDataUrl("../src/renderer/waveform_chrome.ts", { '"../bridge/protocol"': protocolUrl }),
 );
+const waveBucketsMod = await import(
+  await toDataUrl("../src/renderer/waveform_buckets.ts", { '"./waveform_chrome"': waveChromeUrl })
+);
 const waveBucketsUrl = JSON.stringify(
   await toDataUrl("../src/renderer/waveform_buckets.ts", { '"./waveform_chrome"': waveChromeUrl }),
 );
+const { computeExpectedWaveBin } = waveBucketsMod;
 const { WaveformViewLayer } = await import(
   await toDataUrl("../src/renderer/waveform_view_layer.ts", {
     '"./waveform_buckets"': waveBucketsUrl,
@@ -174,5 +178,135 @@ test("WaveformViewLayer avoids baking oversized strip while span is actively zoo
     assert.equal(layer.directDrawCount, 15);
   } finally {
     globalThis.document = prevDoc;
+  }
+});
+
+test("WaveformViewLayer in gpuWaveform mode skips offscreen strip & Canvas2D polygon tessellation completely", () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement: () => createMockCanvas(3840, 2160),
+  };
+
+  try {
+    const layer = new WaveformViewLayer();
+    const targetCanvas = createMockCanvas(3840, 2160);
+    const ctx = targetCanvas.getContext("2d");
+    const vp = new Viewport();
+    vp.setBounds(200, 48000);
+    const plot = { x: 64, y: 16, w: 1800, h: 900 };
+    const frame = makeEnvelopeFrame(10.0, 14.0, 8192, 48000);
+
+    for (let i = 0; i < 61; i++) {
+      vp.tStart = 10.5 + i * (1 / 60);
+      vp.tEnd = vp.tStart + 2.0;
+      layer.render(
+        ctx,
+        plot,
+        1920,
+        1080,
+        2.0,
+        vp,
+        frame,
+        1.08,
+        "mono_mix",
+        true,
+        false,
+        true,
+        true,
+        [],
+        null,
+        true,
+      );
+    }
+
+    assert.equal(layer.bgBuildCount, 1, "transparent GPU chrome must build only once");
+    assert.equal(layer.stripBakeCount, 0, "GPU waveform mode must never bake a Canvas2D strip");
+    assert.equal(layer.directDrawCount, 0, "GPU waveform mode must never run Canvas2D polygon tessellation");
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("WebGLWaveformRenderer GLSL ES 3.00 shaders declare matching highp float & int precisions", async () => {
+  const src = await readFile(new URL("../src/renderer/webgl_waveform.ts", import.meta.url), "utf8");
+  const shaders = [...src.matchAll(/`#version 300 es[\s\S]*?`/g)].map((m) => m[0]);
+  assert.equal(shaders.length, 4, "expected 2 vertex + 2 fragment shaders");
+  for (const sh of shaders) {
+    assert.match(sh, /precision highp float;/, "shader must declare precision highp float");
+    assert.match(
+      sh,
+      /precision highp int;/,
+      "shader must declare precision highp int to avoid VS/FS link mismatch",
+    );
+  }
+});
+
+test("WaveformViewLayer preserves forward strip runway on 4K HiDPI monitors (colsPx=3600)", () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement: () => createMockCanvas(3840, 2160),
+  };
+
+  try {
+    const layer = new WaveformViewLayer();
+    const targetCanvas = createMockCanvas(3840, 2160);
+    const ctx = targetCanvas.getContext("2d");
+    const vp = new Viewport();
+    vp.setBounds(200, 48000);
+    // 4K maximized @ 200% DPI: cssWidth=1920, plot.w=1800 -> colsPx=3600
+    const plot = { x: 64, y: 16, w: 1800, h: 900 };
+    const frame = makeEnvelopeFrame(10.0, 14.0, 8192, 48000);
+
+    for (let i = 0; i < 61; i++) {
+      vp.tStart = 10.5 + i * (1 / 60);
+      vp.tEnd = vp.tStart + 2.0;
+      layer.render(ctx, plot, 1920, 1080, 2.0, vp, frame, 1.08, "mono_mix", true, false, true, true);
+    }
+
+    assert.equal(layer.bgBuildCount, 1);
+    assert.equal(layer.stripBakeCount, 1, "4K strip must NOT re-bake every frame while scrolling");
+    assert.equal(layer.directDrawCount, 1);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("computeExpectedWaveBin prevents perpetual refetch loops across all zoom spans and HiDPI widths", () => {
+  const dur = 240;
+  for (const sr of [44100, 48000, 96000, 192000]) {
+    for (const plotPxW of [1200, 1900, 2600, 3400, 3600]) {
+      const targetVisCols = Math.min(4096, Math.round(plotPxW * 2));
+      const maxTotalOverscan = Math.max(0.3, Math.min(1.0, 8192 / targetVisCols - 1));
+      for (const span of [0.6, 1.0, 1.5, 2.0, 2.5, 3.3, 5.0, 12.0, 45.0, 120.0]) {
+        const totalPad = Math.min(dur * 0.5, span * maxTotalOverscan);
+        const tStart = 60.0;
+        const t0 = Math.max(0, tStart - totalPad * 0.12);
+        const t1 = Math.min(dur, tStart + span + totalPad * 0.88);
+        const reqSpan = t1 - t0;
+        const cols = Math.max(256, Math.min(8192, Math.round(targetVisCols * (reqSpan / span))));
+
+        // Ensure 4K screens still retain generous forward runway past the lookahead trigger
+        if (tStart + span + totalPad * 0.88 < dur) {
+          const lookahead = Math.min(0.25, span * 0.2);
+          assert.ok(
+            t1 - (tStart + span) - lookahead >= span * 0.5,
+            `4K overscan starved at plotPxW=${plotPxW} span=${span}`,
+          );
+        }
+
+        // Frame returned by C++ has world-aligned bin_samples = expectedBin
+        const returnedBin = computeExpectedWaveBin(t0, t1, sr, cols);
+        // On the next playback frame (+16 ms), checking expectedBin must match returnedBin (0 refetch!)
+        const tStartNext = tStart + 1 / 60;
+        const n0 = Math.max(0, tStartNext - totalPad * 0.12);
+        const n1 = Math.min(dur, tStartNext + span + totalPad * 0.88);
+        const nCols = Math.max(256, Math.min(8192, Math.round(targetVisCols * ((n1 - n0) / span))));
+        const nextExpected = computeExpectedWaveBin(n0, n1, sr, nCols);
+        assert.ok(
+          returnedBin <= nextExpected,
+          `refetch storm at sr=${sr} plotPxW=${plotPxW} span=${span}: returned=${returnedBin} next=${nextExpected}`,
+        );
+      }
+    }
   }
 });

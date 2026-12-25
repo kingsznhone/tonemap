@@ -44,6 +44,7 @@ import { type TileFetcher, TileManager } from "./tile_manager";
 import { MARGIN_LEFT, MARGIN_TOP, Viewport } from "./viewport";
 import { ViewportAnimator } from "./viewport_animator";
 import { type OverviewMode, OverviewStripLayer } from "./waveform_strip";
+import { computeExpectedWaveBin } from "./waveform_buckets";
 import {
   WAVE_AMP_DEFAULT,
   WAVE_AMP_MAX,
@@ -52,6 +53,7 @@ import {
   computeDefaultWaveAmpMax,
 } from "./waveform_view_layer";
 import { WebGLLayer } from "./webgl_layer";
+import { WebGLWaveformRenderer } from "./webgl_waveform";
 
 export type MainViewMode = "spectrogram" | "waveform";
 export type WaveformFetcher = (
@@ -176,6 +178,7 @@ export class SpectrogramRenderer {
 
   private readonly viewport = new Viewport();
   private readonly webgl: WebGLLayer;
+  private readonly waveGl: WebGLWaveformRenderer;
   private readonly overlay: OverlayLayer;
   private readonly slice: SliceLayer | null;
   private sliceVisible = false;
@@ -325,14 +328,17 @@ export class SpectrogramRenderer {
       this.params.colormap,
       () => {
         this.tileManager.clearAll();
+        this.waveGl?.onContextLost();
       },
       () => {
         this.tileManager.clearAll();
+        this.waveGl?.onContextRestored();
         this.glDirty = true;
         this.minimapDirty = true;
         this.dirty = true;
       },
     );
+    this.waveGl = new WebGLWaveformRenderer(this.webgl.gl);
     this.overlay = new OverlayLayer(overlayCanvas);
     this.slice = sliceCanvas ? new SliceLayer(sliceCanvas) : null;
 
@@ -474,6 +480,7 @@ export class SpectrogramRenderer {
     this.input.destroy();
     this.setOverviewCanvas(null);
     this.tileManager.clearAll();
+    this.waveGl.destroy();
     this.webgl.destroy();
   }
 
@@ -811,7 +818,9 @@ export class SpectrogramRenderer {
     const plot = this.getPlotRect();
     const effDpr = Math.min(this.dpr, 2);
     const plotPxW = Math.max(1, plot.w * effDpr);
-    const targetVisCols = plotPxW * 2;
+    // Cap visible target columns at 4096 so 4K HiDPI monitors still get full 1.0x overscan runway
+    // within the 8192-column C++ response cap (still >1.2x physical px / >2.4x CSS px on 4K).
+    const targetVisCols = Math.min(4096, Math.round(plotPxW * 2));
     const playing = this.clock.isPlaying;
 
     let leftPad: number;
@@ -834,8 +843,8 @@ export class SpectrogramRenderer {
       const maxTotalOverscan = Math.max(0.3, Math.min(1.0, 8192 / targetVisCols - 1));
       const totalPad = Math.min(dur * 0.5, span * maxTotalOverscan);
       if (playing) {
-        leftPad = totalPad * 0.25;
-        rightPad = totalPad * 0.75;
+        leftPad = totalPad * 0.12;
+        rightPad = totalPad * 0.88;
       } else {
         leftPad = totalPad * 0.5;
         rightPad = totalPad * 0.5;
@@ -858,8 +867,9 @@ export class SpectrogramRenderer {
     const ch = this.params.channelMode;
 
     // Skip refetch when current frame already covers [tStart, tEnd] (plus forward playback
-    // lookahead margin) at matching zoom & channel. Pre-fetch the next 2x finer mip level once
-    // native bucket width passes 0.85 device px so the finer frame lands invisibly with zero pop.
+    // lookahead margin) at matching or finer power-of-2 bucket resolution. Comparing against the
+    // exact `expectedBin` C++ would return guarantees zero perpetual refetch / strip-rebake storms
+    // at any zoom level or HiDPI monitor width (e.g. 2.8K / 4K).
     if (!immediate && this.waveFrame && this.waveFrameDocId === docId && this.waveFrameChannelMode === ch) {
       const f = this.waveFrame;
       const fSpan = Math.max(1e-9, f.endSec - f.startSec);
@@ -873,7 +883,11 @@ export class SpectrogramRenderer {
       const covers = f.startSec <= this.viewport.tStart + coverTol && f.endSec >= needEnd - coverTol;
       const pxPerBucket = (plotPxW * (fSpan / Math.max(1, f.count))) / Math.max(1e-9, span);
       const wantsRaw = visSamples <= 24000 && f.mode !== "raw";
-      if (covers && !wantsRaw && (f.mode === "raw" || (pxPerBucket >= 0.25 && pxPerBucket <= 0.85))) {
+      const sr = Math.max(1, this.doc.sampleRate);
+      const curBin = Math.max(1, Math.round((fSpan / Math.max(1, f.count)) * sr));
+      const expectedBin = computeExpectedWaveBin(reqT0, reqT1, sr, cols);
+      const resolutionOk = curBin <= expectedBin && pxPerBucket >= 0.25;
+      if (covers && !wantsRaw && (f.mode === "raw" || resolutionOk)) {
         if (!this.waveInflight) {
           this.ensureWaveformOverview();
         }
@@ -1535,9 +1549,10 @@ export class SpectrogramRenderer {
     this.webgl.flush();
     const plot = this.getPlotRect();
     if (this.isWaveformView()) {
+      const gpuWave = this.waveGl.isReady;
       return compositeCanvasToSrgbPngBlob(
         this.glCanvas,
-        this.overlay.staticCanvas,
+        null,
         this.doc,
         this.dpr,
         MARGIN_LEFT,
@@ -1559,6 +1574,8 @@ export class SpectrogramRenderer {
             this.doc !== null,
             this.metrics?.clippedTimesSec,
             this.waveOverviewFrame,
+            gpuWave,
+            !gpuWave,
           );
           if (this.doc) {
             this.overlay.drawTimeAxisForExport(ctx, plot, this.dpr, this.viewport, this.params.showGrid);
@@ -1828,6 +1845,21 @@ export class SpectrogramRenderer {
       }
       const isStereoDoc = Boolean(this.doc && this.doc.channels >= 2);
       const isFloatPcm = Boolean(this.metrics?.isFloatPcm ?? this.doc?.isFloatPcm);
+      const gpuWave = this.waveGl.isReady;
+      if (gpuWave) {
+        this.waveGl.render(
+          plot,
+          this.dpr,
+          this.viewport,
+          this.waveFrame,
+          this.waveAmpMax,
+          this.params.channelMode,
+          isStereoDoc,
+          isFloatPcm,
+          hasDoc,
+          this.waveOverviewFrame,
+        );
+      }
       const waveHover =
         this.crosshair.active && hasDoc
           ? this.waveLayer.sampleHoverInfo(
@@ -1863,6 +1895,7 @@ export class SpectrogramRenderer {
         this.metrics?.clippedTimesSec,
         false,
         this.waveOverviewFrame,
+        gpuWave,
       );
     } else {
       if (this.glDirty) {

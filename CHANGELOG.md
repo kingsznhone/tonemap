@@ -8,12 +8,18 @@ For candidate future ideas and unscheduled backlog items, see [docs/roadmap.md](
 ## [1.2.6] - 2026-12-25
 
 ### Changed
-- **Low-Power Waveform Playhead-Follow Rendering Overhaul（低功耗节能本波形跟随 30×+ 性能优化）**：
-  - 将波形视图重构为 **双层离屏缓存架构**：`staticBgCanvas` 独立缓存背景、Y 轴刻度文字、水平网格、超 `0 dB` 淡红区与右侧 dBFS 图例（水平滚动期间 `0` 次重绘）；`waveStripCanvas` 在播放跟随与水平平移等稳定缩放跨度下将当前波形帧一次性预烘焙至世界锁定离屏条带（最高 `4096` 物理像素宽），后续连续上百帧仅以 **单次 GPU 亚像素 `drawImage()`** 平移，彻底消除节能本 2 秒跟随场景下每帧重算 3–6 万多边形顶点导致的掉帧卡顿；
-  - 新增 `web/tests/waveform-perf.test.mjs` 性能回归单测（前端测试增至 **56/56 通过**），验证连续 60 帧滚动仅烘焙 1 次条带、活跃缩放期自动直绘不浪费烘焙。
-- **Waveform Renderer Modularization（波形渲染内核模块化拆分）**：将原 1,554 行单体 `waveform_view_layer.ts` 按职责清晰拆分为 `waveform_view_layer.ts`（双层缓存编排）、`waveform_buckets.ts`（三线性父子桶去重归约、斜边多边形与 4× Lanczos 原始折线）与 `waveform_chrome.ts`（声道配色、坐标轴、前景红线与悬停 HUD）。
+- **WebGL2 GPU-Accelerated Waveform Renderer（波形视图全面升级至 WebGL2 GPU 硬件渲染）**：
+  - 新增 `webgl_waveform.ts`（复用 `WebGLLayer` 同一 WebGL2 上下文与 `glCanvas`，与频谱图保持对称的「GPU 数据面 + 透明 2D 叠加层」分层架构）：
+    - **包络丝带渲染（`TRIANGLE_STRIP` + `dFdx/dFdy` 解析亚像素抗锯齿）**：直接将世界锁定三线性桶以 `O(N)` 三角带提交 GPU（单帧 `< 0.2 ms`），彻底绕开 Chromium Skia 对万级顶点凹多边形的 CPU 扫描线三角化（`GrTriangulator`）以及 50–200 MB 离屏 MSAA 画布周期性重烤卡顿；
+    - **深缩放原始采样与 4× Lanczos 曲线（Instanced SDF Capsule）**：单次 `drawArraysInstanced` 绘制上万段带精确圆角衔接的原始采样折线、4× Lanczos-3 虚线曲线、采样点圆点与超 0 dBFS 削波条，彻底消除 4K 核显深缩放 `lineJoin="round"` 暴跌至 5 fps 的瓶颈；
+  - `overlayCanvas`（`waveform_view_layer.ts`）将坐标轴、网格、±0 dBFS 警戒红线与 `L/R` 徽标一次性烘焙至透明 `staticBgCanvas`（滚动零重绘），同时保留 Canvas2D 双层缓存路径作为 WebGL 上下文丢失或无头单测兜底；
+  - 新增 `web/tests/waveform-perf.test.mjs` 性能回归单测（前端测试增至 **60/60 通过**），覆盖 GPU 模式零离屏重烤、GLSL ES 3.00 精度匹配校验、1080p/4K 兜底滚动以及 200 组采样率 × 分辨率 × 缩放跨度防重拉风暴扫描。
+- **Waveform Renderer Modularization（波形渲染内核模块化拆分）**：将原 1,554 行单体 `waveform_view_layer.ts` 按职责清晰拆分为 `webgl_waveform.ts`（WebGL2 GPU 波形与原始折线着色器）、`waveform_view_layer.ts`（透明叠加层缓存与 Canvas2D 兜底）、`waveform_buckets.ts`（三线性父子桶去重归约与斜率法向线宽补偿）与 `waveform_chrome.ts`（声道配色、坐标轴、红线与悬停 HUD）。
 
 ### Fixed
+- **4K / Integrated-GPU Waveform Stutter & Deep-Zoom 5 FPS Drop（修复 4K 核显波形跟随周期性卡顿与深缩放暴跌 5 fps）**：
+  - 将波形几何绘制整体迁至 WebGL2 GPU（`TRIANGLE_STRIP` + Instanced SDF Capsule），彻底根除 Chromium Skia CPU 凹多边形三角化导致的「每 2–3 秒卡顿 1 秒、CPU 顶满 100%」以及深缩放 2 万段 `lineJoin="round"` 折线跌至 5 fps 的问题；
+  - 将 `scheduleWaveformFetch()` 的清晰度命中判定由 `pxPerBucket <= 0.85` 改为与 C++ `nextPow2` 对齐的精确桶宽匹配 `curBin <= computeExpectedWaveBin(...)`，并将单屏目标列数封顶于 `4096`（前瞻偏置 `88%`），消除全分辨率下的 240 Hz 重复拉取风暴。
 - **Waveform Steep-Slope Aliasing & Vertical Cliff Continuity（修复中近景波形斜坡阶梯锯齿与近垂直陡崖断线）**：
   - 将多边形桶顶点由直角平顶台阶改为 **每桶 1 顶点真斜边抗锯齿丝带**（顶点数再减半，彻底消除缩放时类似无抗锯齿的阶梯锯齿感），并引入基于单段最大真实斜率 `max(slopeL, slopeR)` 的法向线宽补偿与包络内侧余量重分配，确保 89° 近垂直陡崖中段保持均匀完整线宽、零断线且绝不撑出真实 `dBFS` 极值；
   - 将原始采样抗锯齿折线（`drawRawPolylineLane`）切入阈值提前至 `samplesPerCssPx <= 6.0`，让 192 kHz 下的 `20–40 ms` 区间直接呈现逐采样点平滑曲线。

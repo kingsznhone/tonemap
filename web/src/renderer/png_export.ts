@@ -32,7 +32,7 @@ function ensurePngSrgbChunk(pngBytes: Uint8Array): Uint8Array {
 
 export async function compositeCanvasToSrgbPngBlob(
   glCanvas: HTMLCanvasElement,
-  staticOverlayCanvas: HTMLCanvasElement,
+  staticOverlayCanvas: HTMLCanvasElement | null,
   doc: AudioDocumentMeta | null,
   dpr: number,
   marginLeft: number,
@@ -46,7 +46,9 @@ export async function compositeCanvasToSrgbPngBlob(
   if (!ctx) return null;
 
   ctx.drawImage(glCanvas, 0, 0);
-  ctx.drawImage(staticOverlayCanvas, 0, 0);
+  if (staticOverlayCanvas) {
+    ctx.drawImage(staticOverlayCanvas, 0, 0);
+  }
   drawOverlayExtras?.(ctx);
 
   if (doc) {

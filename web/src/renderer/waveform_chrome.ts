@@ -255,13 +255,18 @@ export function drawWaveformStaticBackground(
   showGrid: boolean,
   hasDoc: boolean,
   frame: WaveformFrame | null,
+  transparentPlot = false,
+  channelMode: ChannelMode = "mono_mix",
+  isStereoDoc = false,
 ): void {
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, cssWidth, cssHeight);
 
-  ctx.fillStyle = "#070a10";
-  ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
+  if (!transparentPlot) {
+    ctx.fillStyle = "#070a10";
+    ctx.fillRect(plot.x, plot.y, plot.w, plot.h);
+  }
   ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
   ctx.lineWidth = 1;
   ctx.strokeRect(plot.x - 0.5, plot.y - 0.5, plot.w + 1, plot.h + 1);
@@ -280,8 +285,10 @@ export function drawWaveformStaticBackground(
     const ampToY = (a: number) => laneMid - (a / ampMax) * halfH;
 
     if (lanes === 2) {
-      ctx.fillStyle = li === 0 ? "rgba(15, 23, 42, 0.35)" : "rgba(15, 23, 42, 0.24)";
-      ctx.fillRect(plot.x, laneTop, plot.w, laneH);
+      if (!transparentPlot) {
+        ctx.fillStyle = li === 0 ? "rgba(15, 23, 42, 0.35)" : "rgba(15, 23, 42, 0.24)";
+        ctx.fillRect(plot.x, laneTop, plot.w, laneH);
+      }
       if (li === 1) {
         ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
         ctx.lineWidth = 1;
@@ -310,6 +317,48 @@ export function drawWaveformStaticBackground(
       }
       ctx.restore();
     }
+
+    // When WebGL2 renders the waveform underneath on glCanvas, bake the static ±0 dBFS
+    // reference lines and L/R badges once into the cached chrome canvas too (0 per-frame work).
+    if (transparentPlot) {
+      const palette = lanePaletteFor(lanes, li, channelMode, isStereoDoc);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(plot.x, laneTop, plot.w, laneH);
+      ctx.clip();
+      if (ampMax >= 1.0) {
+        const yPos1 = Math.round(ampToY(1.0)) + 0.5;
+        const yNeg1 = Math.round(ampToY(-1.0)) + 0.5;
+        ctx.strokeStyle = "rgba(239, 68, 68, 0.78)";
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        if (yPos1 >= laneTop && yPos1 <= laneTop + laneH) {
+          ctx.beginPath();
+          ctx.moveTo(plot.x, yPos1);
+          ctx.lineTo(plot.x + plot.w, yPos1);
+          ctx.stroke();
+        }
+        if (yNeg1 >= laneTop && yNeg1 <= laneTop + laneH) {
+          ctx.beginPath();
+          ctx.moveTo(plot.x, yNeg1);
+          ctx.lineTo(plot.x + plot.w, yNeg1);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      }
+      const label = laneLabelFor(lanes, li, channelMode, isStereoDoc);
+      ctx.font = "600 10.5px 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      const tw = ctx.measureText(label).width;
+      ctx.fillStyle = "rgba(7, 10, 16, 0.72)";
+      ctx.beginPath();
+      ctx.roundRect(plot.x + 6, laneTop + 5, tw + 10, 16, 4);
+      ctx.fill();
+      ctx.fillStyle = palette.badgeText;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, plot.x + 11, laneTop + 13.5);
+      ctx.restore();
+    }
   }
 
   ctx.restore();
@@ -327,7 +376,26 @@ export function drawWaveformForegroundOverlays(
   channelMode: ChannelMode,
   isStereoDoc: boolean,
   clippedTimesSec?: number[],
+  clipsOnly = false,
 ): void {
+  if (clipsOnly) {
+    if (!clippedTimesSec || clippedTimesSec.length === 0) return;
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.beginPath();
+    ctx.rect(plot.x, plot.y, plot.w, laneH);
+    ctx.clip();
+    ctx.fillStyle = "rgba(239, 68, 68, 0.85)";
+    for (let i = 0; i < clippedTimesSec.length; i++) {
+      const ct = clippedTimesSec[i]!;
+      if (ct < viewport.tStart || ct > viewport.tEnd) continue;
+      const cx = plot.x + viewport.timeToPlotX(ct, plot.w);
+      ctx.fillRect(cx - 1, plot.y, 2, 5);
+    }
+    ctx.restore();
+    return;
+  }
+
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 

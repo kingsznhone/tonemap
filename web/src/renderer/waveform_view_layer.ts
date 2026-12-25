@@ -75,6 +75,8 @@ export class WaveformViewLayer {
     hasDoc: boolean,
     clippedTimesSec?: number[],
     overviewFrame: WaveformFrame | null = null,
+    gpuWaveform = false,
+    clearTarget = true,
   ): void {
     const pw = Math.max(1, Math.round(cssWidth * dpr));
     const ph = Math.max(1, Math.round(cssHeight * dpr));
@@ -85,12 +87,13 @@ export class WaveformViewLayer {
     const laneGap = lanes === 2 ? 8 : 0;
     const laneH = (plot.h - laneGap) / lanes;
 
-    // 1) Static chrome layer (background, Y-axis, horizontal grid, right dBFS legend):
-    //    independent of horizontal scroll tStart/tEnd so scrolling never redraws text or grid.
+    // 1) Static chrome layer (background/axes/grid/legend, plus ±0 dBFS red lines & L/R badges
+    //    when WebGL2 renders the waveform on glCanvas underneath): 0 rebuilds while scrolling.
     const bgKey =
       `${pw}|${ph}|${plot.x}|${plot.y}|${plot.w}|${plot.h}|${ampMax.toFixed(5)}|` +
       `${lanes}|${channelMode}|${isStereoDoc ? 1 : 0}|${isFloatPcm ? 1 : 0}|` +
-      `${showGrid ? 1 : 0}|${hasDoc ? 1 : 0}|${frame?.mode ?? "none"}|${frame?.hasClip ? 1 : 0}`;
+      `${showGrid ? 1 : 0}|${hasDoc ? 1 : 0}|${frame?.mode ?? "none"}|${frame?.hasClip ? 1 : 0}|` +
+      `${gpuWaveform ? 1 : 0}`;
 
     let drewBgFromCache = false;
     if (typeof document !== "undefined") {
@@ -121,11 +124,16 @@ export class WaveformViewLayer {
             showGrid,
             hasDoc,
             frame,
+            gpuWaveform,
+            channelMode,
+            isStereoDoc,
           );
         }
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+        if (clearTarget) {
+          ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+        }
         ctx.drawImage(this.staticBgCanvas, 0, 0);
         ctx.restore();
         drewBgFromCache = true;
@@ -146,10 +154,33 @@ export class WaveformViewLayer {
         showGrid,
         hasDoc,
         frame,
+        gpuWaveform,
+        channelMode,
+        isStereoDoc,
       );
     }
 
     if (!hasDoc) return;
+
+    if (gpuWaveform) {
+      // Waveform geometry is already rendered at full 4K/240Hz speed by WebGLWaveformRenderer
+      // onto glCanvas underneath; overlay only needs dynamic clip tick markers.
+      drawWaveformForegroundOverlays(
+        ctx,
+        plot,
+        dpr,
+        viewport,
+        lanes,
+        laneGap,
+        laneH,
+        ampMax,
+        channelMode,
+        isStereoDoc,
+        clippedTimesSec,
+        true,
+      );
+      return;
+    }
 
     // 2) Waveform data layer: bake current frame once into a world-locked offscreen strip during
     //    steady-zoom scrolling/playback and blit with 1 GPU drawImage() per frame.
@@ -271,16 +302,21 @@ export class WaveformViewLayer {
         this.waveStripCtx = this.waveStripCanvas.getContext("2d");
       }
       if (this.waveStripCanvas && this.waveStripCtx) {
-        const MAX_STRIP_PX = 4096;
+        // Scale strip cap up to 8192 px on HiDPI/4K displays (all D3D11/Skia GPUs support >= 8192)
+        // so steady-zoom playback always retains generous forward runway (~0.85x span) instead of
+        // collapsing to 0 ms forward margin when colsPx approaches 4096.
+        const maxStripPx = Math.min(8192, Math.max(4096, Math.ceil(colsPx * 2.0)));
         const pxPerSec = colsPx / span;
-        const maxStripDur = MAX_STRIP_PX / pxPerSec;
-        let stripT0 = Math.max(frame.startSec, viewport.tStart - span * 0.15);
+        const maxStripDur = maxStripPx / pxPerSec;
+        const extraDur = Math.max(0, maxStripDur - span);
+        const backPad = Math.min(span * 0.15, extraDur * 0.15);
+        let stripT0 = Math.max(frame.startSec, viewport.tStart - backPad);
         let stripT1 = Math.min(frame.endSec, stripT0 + maxStripDur);
         if (stripT1 < viewport.tEnd) {
           stripT1 = Math.min(frame.endSec, viewport.tEnd);
           stripT0 = Math.max(frame.startSec, stripT1 - maxStripDur);
         }
-        const stripW = Math.max(colsPx, Math.min(MAX_STRIP_PX, Math.ceil((stripT1 - stripT0) * pxPerSec)));
+        const stripW = Math.max(colsPx, Math.min(maxStripPx, Math.ceil((stripT1 - stripT0) * pxPerSec)));
         stripT1 = stripT0 + stripW / pxPerSec;
 
         if (this.waveStripCanvas.width !== stripW || this.waveStripCanvas.height !== plotPxH) {

@@ -660,6 +660,7 @@ export class OverlayLayer {
     clippedTimesSec?: number[],
     forExport = false,
     overviewFrame: WaveformFrame | null = null,
+    gpuWaveform = false,
   ): void {
     const ctx = this.ctx;
     waveLayer.render(
@@ -678,6 +679,7 @@ export class OverlayLayer {
       hasDoc,
       clippedTimesSec,
       overviewFrame,
+      gpuWaveform,
     );
     if (!hasDoc) return;
 
