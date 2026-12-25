@@ -64,7 +64,7 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
     // Prevent Tab / Shift+Tab from cycling browser focus; bare Tab toggles Spectrogram <-> Waveform
     if (ev.key === "Tab" && noMod) {
       ev.preventDefault();
-      if (!ev.shiftKey) {
+      if (!ev.shiftKey && !ev.repeat) {
         h.onToggleMainViewMode?.();
       }
       return;
@@ -122,8 +122,10 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       return;
     }
 
-    if (ev.key === "Escape" && h.onEscape()) {
-      ev.preventDefault();
+    if (ev.key === "Escape") {
+      if (!ev.repeat && h.onEscape()) {
+        ev.preventDefault();
+      }
       return;
     }
     const inToolbar =
@@ -133,10 +135,12 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
 
     if (ev.code === "Space") {
       ev.preventDefault();
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onTogglePlay();
     } else if (ctrl && !ev.shiftKey && !ev.altKey && (ev.code === "KeyS" || ev.key.toLowerCase() === "s")) {
       ev.preventDefault();
+      if (ev.repeat) return;
       h.onExport();
     } else if (altOnly && ev.key === "ArrowUp") {
       ev.preventDefault();
@@ -172,22 +176,28 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       h.onPanFreq(ev.shiftKey ? -0.03 : -0.15);
     } else if (ctrl && h.onToggleHarmonicSnap && (ev.code === "KeyH" || ev.key.toLowerCase() === "h")) {
       ev.preventDefault();
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onToggleHarmonicSnap();
     } else if (ctrl && isZeroKey) {
       ev.preventDefault();
+      if (ev.repeat) return;
       h.onResetZoom();
     } else if (noMod && ev.key === "1") {
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onSetScale("mel");
     } else if (noMod && ev.key === "2") {
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onSetScale("linear");
     } else if (noMod && ev.key === "3") {
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onSetScale("log");
     } else if (noMod && !ev.shiftKey && (ev.code === "KeyT" || ev.key.toLowerCase() === "t")) {
       ev.preventDefault();
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onToggleTransformFamily();
     } else if (
@@ -197,9 +207,11 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       (ev.code === "KeyG" || ev.key.toLowerCase() === "g")
     ) {
       ev.preventDefault();
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onToggleGrid();
     } else if (noMod && !ev.shiftKey && (ev.code === "KeyH" || ev.key.toLowerCase() === "h")) {
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onToggleHarmonics();
     } else if (
@@ -209,10 +221,12 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       (ev.code === "KeyH" || ev.key.toLowerCase() === "h")
     ) {
       ev.preventDefault();
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onPinHarmonics();
     } else if (noMod && !ev.shiftKey && (ev.code === "KeyR" || ev.key.toLowerCase() === "r")) {
       ev.preventDefault();
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onToggleLoop();
     } else if (
@@ -222,6 +236,7 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       (ev.code === "KeyF" || ev.key.toLowerCase() === "f")
     ) {
       ev.preventDefault();
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onToggleFollow();
     } else if (
@@ -231,26 +246,32 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       (ev.code === "KeyF" || ev.key.toLowerCase() === "f")
     ) {
       ev.preventDefault();
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onToggleFollowMode();
     } else if (noMod && !ev.shiftKey && h.onSelectChannelMonitor && ev.code === "KeyW") {
       ev.preventDefault();
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onSelectChannelMonitor("mid");
     } else if (noMod && !ev.shiftKey && h.onSelectChannelMonitor && ev.code === "KeyA") {
       ev.preventDefault();
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onSelectChannelMonitor("left");
     } else if (noMod && !ev.shiftKey && h.onSelectChannelMonitor && ev.code === "KeyS") {
       ev.preventDefault();
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onSelectChannelMonitor("mono_mix");
     } else if (noMod && !ev.shiftKey && h.onSelectChannelMonitor && ev.code === "KeyD") {
       ev.preventDefault();
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onSelectChannelMonitor("right");
     } else if (noMod && !ev.shiftKey && h.onSelectChannelMonitor && ev.code === "KeyX") {
       ev.preventDefault();
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onSelectChannelMonitor("side");
     } else if (
@@ -260,6 +281,7 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       (ev.code === "KeyV" || ev.key.toLowerCase() === "v")
     ) {
       ev.preventDefault();
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onToggleStereoPan();
     } else if (
@@ -269,6 +291,7 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       (ev.code === "KeyC" || ev.key.toLowerCase() === "c")
     ) {
       ev.preventDefault();
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onToggleSliceViewMode();
     } else if (
@@ -278,6 +301,7 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       (ev.code === "KeyI" || ev.key.toLowerCase() === "i")
     ) {
       ev.preventDefault();
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onToggleWaveStrip();
     } else if (
@@ -287,6 +311,7 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       (ev.code === "KeyO" || ev.key.toLowerCase() === "o")
     ) {
       ev.preventDefault();
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onToggleSlice();
     } else if (
@@ -296,6 +321,7 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       (ev.code === "KeyP" || ev.key.toLowerCase() === "p")
     ) {
       ev.preventDefault();
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onToggleInspector();
     } else if (noMod && !(inToolbar && !ev.shiftKey) && h.onSeekDelta && ev.key === "ArrowLeft") {
@@ -307,6 +333,7 @@ export function createShortcutHandler(h: ShortcutHandlers): (ev: KeyboardEvent) 
       blurToolbarButton();
       h.onSeekDelta(ev.shiftKey ? 1 : 5);
     } else if (noMod && isZeroKey) {
+      if (ev.repeat) return;
       blurToolbarButton();
       h.onResetZoom();
     } else if (noMod && isPlusKey) {

@@ -813,3 +813,108 @@ test("resolvePlotDoubleClick enforces the 3x3 modifier x selection matrix", () =
     isEdit: true,
   });
 });
+
+test("createShortcutHandler ignores key-repeat on discrete toggles while keeping continuous zoom/pan/seek", () => {
+  let toggles = 0;
+  let zooms = 0;
+  let pans = 0;
+  let seeks = 0;
+  const bump = () => {
+    toggles++;
+  };
+  const handler = createShortcutHandler({
+    onEscape: () => {
+      toggles++;
+      return true;
+    },
+    onTogglePlay: bump,
+    onToggleLoop: bump,
+    onToggleFollow: bump,
+    onToggleFollowMode: bump,
+    onExport: bump,
+    onSetScale: bump,
+    onToggleTransformFamily: bump,
+    onToggleHarmonics: bump,
+    onToggleHarmonicSnap: bump,
+    onPinHarmonics: bump,
+    onToggleGrid: bump,
+    onSelectChannelMonitor: bump,
+    onToggleStereoPan: bump,
+    onToggleSliceViewMode: bump,
+    onToggleMainViewMode: bump,
+    onToggleWaveStrip: bump,
+    onToggleSlice: bump,
+    onToggleInspector: bump,
+    onPanTime: () => {
+      pans++;
+    },
+    onPanFreq: () => {
+      pans++;
+    },
+    onSeekDelta: () => {
+      seeks++;
+    },
+    onZoomTime: () => {
+      zooms++;
+    },
+    onZoomFreq: () => {
+      zooms++;
+    },
+    onResetZoom: bump,
+  });
+
+  const fire = (spec) => {
+    let prevented = false;
+    handler({
+      target: null,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      repeat: false,
+      preventDefault: () => {
+        prevented = true;
+      },
+      ...spec,
+    });
+    return prevented;
+  };
+
+  // Discrete toggles fire on initial press (repeat: false) and ignore repeat: true
+  const discreteKeys = [
+    { key: "Tab", code: "Tab" },
+    { key: " ", code: "Space" },
+    { key: "t", code: "KeyT" },
+    { key: "r", code: "KeyR" },
+    { key: "f", code: "KeyF" },
+    { key: "v", code: "KeyV" },
+    { key: "c", code: "KeyC" },
+    { key: "i", code: "KeyI" },
+    { key: "o", code: "KeyO" },
+    { key: "p", code: "KeyP" },
+    { key: "g", code: "KeyG" },
+    { key: "h", code: "KeyH" },
+    { key: "1", code: "Digit1" },
+    { key: "0", code: "Digit0" },
+    { key: "s", code: "KeyS", ctrlKey: true },
+  ];
+  for (const k of discreteKeys) {
+    const before = toggles;
+    fire({ ...k, repeat: false });
+    assert.equal(toggles, before + 1, `expected initial press for ${k.code}`);
+    fire({ ...k, repeat: true });
+    assert.equal(toggles, before + 1, `expected repeat ignored for ${k.code}`);
+  }
+  // Tab repeat still calls preventDefault so focus never escapes
+  assert.equal(fire({ key: "Tab", code: "Tab", repeat: true }), true);
+
+  // Continuous navigation & zoom shortcuts still repeat smoothly when held
+  fire({ key: "+", code: "Equal", repeat: true });
+  fire({ key: "-", code: "Minus", repeat: true });
+  fire({ key: "ArrowUp", code: "ArrowUp", altKey: true, repeat: true });
+  fire({ key: "ArrowRight", code: "ArrowRight", ctrlKey: true, repeat: true });
+  fire({ key: "ArrowRight", code: "ArrowRight", repeat: true });
+  assert.equal(zooms, 3);
+  assert.equal(pans, 1);
+  assert.equal(seeks, 1);
+});

@@ -76,7 +76,7 @@ npm ci
 npm run format:check   # Prettier 格式校验（自动修复可用 npm run format）
 npm run lint           # oxlint --deny-warnings src tests
 npm run check          # svelte-check --tsconfig ./tsconfig.json
-npm test               # Node 单元测试（60/60 全部通过）
+npm test               # Node 单元测试（61/61 全部通过）
 npm run build          # svelte-check + vite build（产出 web/dist 供宿主内嵌）
 cd ..
 ```
