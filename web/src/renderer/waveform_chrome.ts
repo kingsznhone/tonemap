@@ -1,6 +1,5 @@
 import { type ChannelMode, type WaveformFrame, formatTimeSec } from "../bridge/protocol";
 import type { PlotRect } from "./axis_drawing";
-import type { Viewport } from "./viewport";
 
 export interface WaveformHoverInfo {
   laneLabel: string;
@@ -368,34 +367,13 @@ export function drawWaveformForegroundOverlays(
   ctx: CanvasRenderingContext2D,
   plot: PlotRect,
   dpr: number,
-  viewport: Viewport,
   lanes: 1 | 2,
   laneGap: number,
   laneH: number,
   ampMax: number,
   channelMode: ChannelMode,
   isStereoDoc: boolean,
-  clippedTimesSec?: number[],
-  clipsOnly = false,
 ): void {
-  if (clipsOnly) {
-    if (!clippedTimesSec || clippedTimesSec.length === 0) return;
-    ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.beginPath();
-    ctx.rect(plot.x, plot.y, plot.w, laneH);
-    ctx.clip();
-    ctx.fillStyle = "rgba(239, 68, 68, 0.85)";
-    for (let i = 0; i < clippedTimesSec.length; i++) {
-      const ct = clippedTimesSec[i]!;
-      if (ct < viewport.tStart || ct > viewport.tEnd) continue;
-      const cx = plot.x + viewport.timeToPlotX(ct, plot.w);
-      ctx.fillRect(cx - 1, plot.y, 2, 5);
-    }
-    ctx.restore();
-    return;
-  }
-
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
@@ -431,16 +409,6 @@ export function drawWaveformForegroundOverlays(
         ctx.stroke();
       }
       ctx.setLineDash([]);
-    }
-
-    if (clippedTimesSec && clippedTimesSec.length > 0 && li === 0) {
-      ctx.fillStyle = "rgba(239, 68, 68, 0.85)";
-      for (let i = 0; i < clippedTimesSec.length; i++) {
-        const ct = clippedTimesSec[i]!;
-        if (ct < viewport.tStart || ct > viewport.tEnd) continue;
-        const cx = plot.x + viewport.timeToPlotX(ct, plot.w);
-        ctx.fillRect(cx - 1, laneTop, 2, 5);
-      }
     }
 
     const label = laneLabelFor(lanes, li, channelMode, isStereoDoc);

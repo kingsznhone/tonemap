@@ -421,6 +421,7 @@
       renderer,
       client,
       isDemoMode,
+      isWaveformMode: mainViewMode !== "spectrogram",
       activeDoc,
       t: (key, vars) => i18n.t(key, vars),
     };
@@ -441,7 +442,7 @@
   }
 
   async function handleCopyReadout(r: CrosshairReadout): Promise<void> {
-    liveMessage = await copyReadout(r, (key, vars) => i18n.t(key, vars));
+    liveMessage = await copyReadout(r, (key, vars) => i18n.t(key, vars), mainViewMode !== "spectrogram");
   }
 
   let playbackReqSeq = 0;
@@ -1325,6 +1326,7 @@
     followEnabled={prefs.followEnabled}
     followMode={prefs.followMode}
     freqScale={prefs.freqScale}
+    isWaveformMode={mainViewMode !== "spectrogram"}
     stereoPanMode={prefs.stft.channelMode === "stereo_pan"}
     showHarmonics={prefs.showHarmonics}
     harmonicSnap={prefs.harmonicSnap}
@@ -1347,6 +1349,7 @@
     onZoomIn={() => renderer?.zoomTimeBy(0.55)}
     onZoomOut={() => renderer?.zoomTimeBy(1.8)}
     onResetZoom={() => renderer?.resetZoom()}
+    onToggleMainViewMode={toggleMainViewMode}
     onToggleStereoPan={toggleStereoPan}
     onToggleHarmonics={toggleHarmonics}
     onToggleHarmonicSnap={toggleHarmonicSnap}
@@ -1404,15 +1407,10 @@
             isNativeHost={client.isNativeHost}
             isDraggingFile={dragDepth > 0}
             isTransitioning={Boolean(diag.isTransitioning)}
-            isWaveformMode={mainViewMode === "waveform"}
             {soloBox}
             onOpenDialog={triggerOpenDialog}
             onLoadDemo={loadDemoSignal}
             onExitSolo={clearLoopAndSolo}
-            onExitWaveform={() => {
-              mainViewMode = "spectrogram";
-              renderer?.setMainViewMode("spectrogram");
-            }}
           />
 
           <ContextMenu
@@ -1449,7 +1447,7 @@
           onBandpassDrag={(cy) => renderer?.previewSliceBandpass(cy)}
           onBandpassCommit={(cy) => renderer?.commitSliceBandpass(cy)}
           onBandpassCancel={() => renderer?.cancelSliceBandpass()}
-          onResetFreqZoom={() => renderer?.resetFreqZoom()}
+          onResetFreqZoom={() => renderer?.resetFreqZoom(true)}
         />
       </div>
 
@@ -1577,5 +1575,12 @@
     onToggleNebulaShowHalo={toggleNebulaShowHalo}
   />
 
-  <StatusBar hasDoc={Boolean(activeDoc)} {crosshair} {liveMessage} {diag} {computeBackend} />
+  <StatusBar
+    hasDoc={Boolean(activeDoc)}
+    isWaveformMode={mainViewMode !== "spectrogram"}
+    {crosshair}
+    {liveMessage}
+    {diag}
+    {computeBackend}
+  />
 </div>

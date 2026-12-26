@@ -9,20 +9,23 @@ export interface ExportActionDeps {
   renderer: SpectrogramRenderer | null;
   client: TonemapClient;
   isDemoMode: boolean;
+  isWaveformMode?: boolean;
   activeDoc: AudioDocumentMeta | null;
   t: TranslateFn;
 }
 
-/** Exports the composite spectrogram canvas to a PNG file (native dialog or browser download). */
+/** Exports the composite spectrogram or waveform canvas to a PNG file (native dialog or browser download). */
 export async function exportPng(deps: ExportActionDeps): Promise<string | null> {
-  const { activeDoc, renderer, client, t } = deps;
+  const { activeDoc, renderer, client, isWaveformMode = false, t } = deps;
   if (!activeDoc || !renderer) return null;
   const dataUrl = await renderer.exportCompositePng();
   if (!dataUrl) return null;
-  const base = (activeDoc.filePath.split(/[\\/]/).pop() ?? "spectrogram").replace(/\.[^.]+$/, "");
+  const fallbackName = isWaveformMode ? "waveform" : "spectrogram";
+  const suffix = isWaveformMode ? "waveform" : "tonemap";
+  const base = (activeDoc.filePath.split(/[\\/]/).pop() ?? fallbackName).replace(/\.[^.]+$/, "");
   if (client.isNativeHost) {
     try {
-      const { savedPath } = await client.exportPng(`${base}-tonemap.png`, dataUrl);
+      const { savedPath } = await client.exportPng(`${base}-${suffix}.png`, dataUrl);
       return savedPath ? t("status.exported", { path: savedPath }) : null;
     } catch (err) {
       return t("status.exportFailed", {
@@ -32,20 +35,20 @@ export async function exportPng(deps: ExportActionDeps): Promise<string | null> 
   }
   const a = document.createElement("a");
   a.href = dataUrl;
-  a.download = `${base}-tonemap.png`;
+  a.download = `${base}-${suffix}.png`;
   a.click();
   return t("status.downloaded");
 }
 
-/** Copies the composite spectrogram image to the system clipboard as `image/png`. */
+/** Copies the composite spectrogram or waveform image to the system clipboard as `image/png`. */
 export async function copySpectrogramImage(deps: ExportActionDeps): Promise<string | null> {
-  const { activeDoc, renderer, t } = deps;
+  const { activeDoc, renderer, isWaveformMode = false, t } = deps;
   if (!activeDoc || !renderer) return null;
   try {
     const blob = await renderer.exportCompositeBlob();
     if (!blob) throw new Error("Empty image");
     await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-    return t("status.imageCopied");
+    return t(isWaveformMode ? "status.waveImageCopied" : "status.imageCopied");
   } catch {
     return t("status.copyFailed");
   }
@@ -62,10 +65,30 @@ export async function copyTimestamp(timeSec: number, t: TranslateFn): Promise<st
   }
 }
 
-/** Copies the formatted crosshair readout (`time | freq (pitch) | dBFS`) to the system clipboard. */
-export async function copyReadout(readout: CrosshairReadout, t: TranslateFn): Promise<string> {
-  const dbStr = readout.db !== null ? `${readout.db.toFixed(1)} dBFS` : "— dBFS";
-  const text = `${formatTimeSec(readout.timeSec, true)} | ${formatFreqHz(readout.freqHz)} (${readout.pitch}) | ${dbStr}`;
+/** Copies the formatted crosshair readout to the system clipboard (amplitude+dBFS in waveform mode, freq+pitch+dBFS in spectrogram mode). */
+export async function copyReadout(
+  readout: CrosshairReadout,
+  t: TranslateFn,
+  isWaveformMode = false,
+): Promise<string> {
+  let text: string;
+  if (isWaveformMode || (readout.waveAmp !== undefined && readout.waveAmp !== null)) {
+    const lane = readout.waveLane ? `${readout.waveLane}: ` : "";
+    const ampStr =
+      readout.waveAmp !== undefined && readout.waveAmp !== null
+        ? `${readout.waveAmp > 0 ? "+" : ""}${readout.waveAmp.toFixed(4)}`
+        : "—";
+    const dbStr =
+      readout.db !== null
+        ? `${readout.db > 0 ? "+" : ""}${readout.db.toFixed(1)} dBFS`
+        : readout.waveAmp !== undefined && readout.waveAmp !== null
+          ? "-∞ dBFS"
+          : "— dBFS";
+    text = `${formatTimeSec(readout.timeSec, true)} | ${lane}${ampStr} | ${dbStr}`;
+  } else {
+    const dbStr = readout.db !== null ? `${readout.db.toFixed(1)} dBFS` : "— dBFS";
+    text = `${formatTimeSec(readout.timeSec, true)} | ${formatFreqHz(readout.freqHz)} (${readout.pitch}) | ${dbStr}`;
+  }
   try {
     await navigator.clipboard.writeText(text);
     return t("status.readoutCopied");

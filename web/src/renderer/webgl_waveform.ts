@@ -356,6 +356,7 @@ export class WebGLWaveformRenderer {
     isFloatPcm: boolean,
     hasDoc: boolean,
     overviewFrame: WaveformFrame | null = null,
+    showClipHighlights = true,
   ): void {
     if (!this.isReady) return;
     const gl = this.gl;
@@ -454,6 +455,7 @@ export class WebGLWaveformRenderer {
           palette.rgb,
           laneBg,
           isFloatPcm,
+          showClipHighlights,
         );
       } else {
         const coveredByPrimary =
@@ -503,6 +505,7 @@ export class WebGLWaveformRenderer {
               ovColor,
               rmsColor,
               isFloatPcm,
+              showClipHighlights,
             );
             continue;
           }
@@ -527,6 +530,7 @@ export class WebGLWaveformRenderer {
             ovColor,
             rmsColor,
             isFloatPcm,
+            showClipHighlights,
           );
           const covX0 = Math.max(
             plotPxX,
@@ -564,6 +568,7 @@ export class WebGLWaveformRenderer {
             peakColor,
             rmsColor,
             isFloatPcm,
+            showClipHighlights,
           );
         }
       }
@@ -593,6 +598,7 @@ export class WebGLWaveformRenderer {
     peakColor: [number, number, number, number],
     rmsColor: [number, number, number, number],
     isFloatPcm: boolean,
+    showClipHighlights: boolean,
   ): void {
     const { count: n, effBucketPxW } = prepareSlopeCompensatedRibbon(
       this.scratch,
@@ -670,6 +676,7 @@ export class WebGLWaveformRenderer {
     }
 
     // Pass 3: Over-0 dBFS excursions (> +1.0 / < -1.0) & hard clips (>= 0.9999)
+    if (!showClipHighlights) return;
     const yPos1 = laneMidPx - scaleY;
     const yNeg1 = laneMidPx + scaleY;
     const clipThresh = isFloatPcm ? 1.0001 : 0.9999;
@@ -729,6 +736,7 @@ export class WebGLWaveformRenderer {
     rgb: [number, number, number],
     laneBg: [number, number, number],
     isFloatPcm: boolean,
+    showClipHighlights: boolean,
   ): void {
     const samples = frame.samples[laneIdx];
     const count = frame.count;
@@ -837,7 +845,7 @@ export class WebGLWaveformRenderer {
 
     for (let i = firstVis; i <= lastVis; i++) {
       const v = samples[i]!;
-      const isOver = Math.abs(v) >= clipThresh;
+      const isOver = showClipHighlights && Math.abs(v) >= clipThresh;
       if (!showDots && !isOver) continue;
       const x = plotPxX + (frame.startSec + i * dtSample - viewport.tStart) * invSpanCols;
       const y = laneMidPx - v * scaleY;

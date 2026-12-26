@@ -508,6 +508,7 @@ export function drawWorldLockedPolygon(
   peakFill: string,
   palette: LanePalette,
   isFloatPcm: boolean,
+  showClipHighlights = true,
 ): void {
   const { count: n, effBucketPxW } = prepareSlopeCompensatedRibbon(
     scratch,
@@ -576,6 +577,7 @@ export function drawWorldLockedPolygon(
   }
 
   // Pass 3: Over-0 dBFS excursions (> +1.0 / < -1.0) & flat-top hard clips (>= 0.9999)
+  if (!showClipHighlights) return;
   const yPos1 = laneMidPx - scaleY;
   const yNeg1 = laneMidPx + scaleY;
   const clipThresh = isFloatPcm ? 1.0001 : 0.9999;
@@ -609,6 +611,7 @@ export function drawRawPolylineLane(
   ampMax: number,
   palette: LanePalette,
   isFloatPcm: boolean,
+  showClipHighlights = true,
 ): void {
   const samples = frame.samples[laneIdx];
   const count = frame.count;
@@ -678,7 +681,7 @@ export function drawRawPolylineLane(
 
   for (let i = firstVis; i <= lastVis; i++) {
     const v = samples[i]!;
-    const isOver = Math.abs(v) >= clipThresh;
+    const isOver = showClipHighlights && Math.abs(v) >= clipThresh;
     if (!showDots && !isOver) continue;
     const x = plot.x + viewport.timeToPlotX(frame.startSec + i * dtSample, plot.w);
     const y = ampToY(v);

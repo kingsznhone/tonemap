@@ -10,12 +10,10 @@
     isNativeHost: boolean;
     isDraggingFile: boolean;
     isTransitioning?: boolean;
-    isWaveformMode?: boolean;
     soloBox: SelectionBox | null;
     onOpenDialog: () => void;
     onLoadDemo: () => void;
     onExitSolo: () => void;
-    onExitWaveform?: () => void;
   }
 
   let {
@@ -23,12 +21,10 @@
     isNativeHost,
     isDraggingFile,
     isTransitioning = false,
-    isWaveformMode = false,
     soloBox,
     onOpenDialog,
     onLoadDemo,
     onExitSolo,
-    onExitWaveform,
   }: Props = $props();
 
   const soloBannerLabel = $derived(formatSoloLabel(soloBox));
@@ -106,25 +102,6 @@
       class="px-5 py-3 rounded-lg bg-amber-500/15 text-amber-200 font-semibold text-sm sm:text-base text-center max-w-full"
     >
       {i18n.t("drop.release")}
-    </div>
-  </div>
-{/if}
-
-{#if hasDoc && isWaveformMode && onExitWaveform}
-  <div class="absolute top-6 right-16 z-15 pointer-events-none" style:right="{MARGIN_RIGHT + 8}px">
-    <div
-      class="pointer-events-auto inline-flex items-center gap-2 py-1 pl-2.5 pr-1.5 rounded-lg bg-[#0b0f18]/70 backdrop-blur-[3px] border border-cyan-400/35 shadow-lg text-slate-200 text-xs"
-    >
-      <span class="w-1.5 h-1.5 shrink-0 rounded-full bg-cyan-400 shadow-[0_0_8px_#22d3ee]" aria-hidden="true"
-      ></span>
-      <span class="font-medium">{i18n.t("wave.badge")}</span>
-      <button
-        type="button"
-        class="shrink-0 py-0.5 px-2 rounded-md border border-slate-400/30 bg-slate-200/10 text-slate-200 text-[11.5px] font-medium cursor-pointer hover:bg-slate-200/20 hover:text-white transition-colors"
-        onclick={onExitWaveform}
-      >
-        {i18n.t("wave.backShort")}
-      </button>
     </div>
   </div>
 {/if}

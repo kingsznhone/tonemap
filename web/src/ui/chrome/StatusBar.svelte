@@ -5,13 +5,21 @@
 
   interface Props {
     hasDoc: boolean;
+    isWaveformMode?: boolean;
     crosshair: CrosshairReadout;
     liveMessage: string;
     diag: RendererDiagnostics;
     computeBackend?: ComputeBackendInfo | null;
   }
 
-  let { hasDoc, crosshair, liveMessage, diag, computeBackend = null }: Props = $props();
+  let {
+    hasDoc,
+    isWaveformMode = false,
+    crosshair,
+    liveMessage,
+    diag,
+    computeBackend = null,
+  }: Props = $props();
 
   let footerEl: HTMLElement | undefined;
   let hoverGuide = $state("");
@@ -87,15 +95,19 @@
 
   const cursorText = $derived.by(() => {
     if (!crosshair.active) {
-      return hasDoc ? i18n.t("status.hover") : i18n.t("status.ready");
+      if (!hasDoc) return i18n.t("status.ready");
+      return isWaveformMode ? i18n.t("status.hoverWave") : i18n.t("status.hover");
     }
-    if (crosshair.waveAmp !== undefined && crosshair.waveAmp !== null) {
-      const sign = crosshair.waveAmp > 0 ? "+" : "";
-      const ampStr = `${sign}${crosshair.waveAmp.toFixed(4)}`;
-      const dbStr =
-        crosshair.db !== null ? `${crosshair.db > 0 ? "+" : ""}${crosshair.db.toFixed(1)} dBFS` : "-∞ dBFS";
-      const lane = crosshair.waveLane ? `${crosshair.waveLane}: ` : "";
-      return `T: ${formatTimeSec(crosshair.timeSec, true)}   ${lane}${ampStr} (${dbStr})`;
+    if (isWaveformMode || (crosshair.waveAmp !== undefined && crosshair.waveAmp !== null)) {
+      if (crosshair.waveAmp !== undefined && crosshair.waveAmp !== null) {
+        const sign = crosshair.waveAmp > 0 ? "+" : "";
+        const ampStr = `${sign}${crosshair.waveAmp.toFixed(4)}`;
+        const dbStr =
+          crosshair.db !== null ? `${crosshair.db > 0 ? "+" : ""}${crosshair.db.toFixed(1)} dBFS` : "-∞ dBFS";
+        const lane = crosshair.waveLane ? `${crosshair.waveLane}: ` : "";
+        return `T: ${formatTimeSec(crosshair.timeSec, true)}   ${lane}${ampStr} (${dbStr})`;
+      }
+      return `T: ${formatTimeSec(crosshair.timeSec, true)}   Level: — dBFS`;
     }
     const dbStr = crosshair.db !== null ? `${crosshair.db.toFixed(1)} dBFS` : "— dBFS";
     return `T: ${formatTimeSec(crosshair.timeSec, true)}   F: ${formatFreqHz(crosshair.freqHz)} (${crosshair.pitch})   Level: ${dbStr}`;

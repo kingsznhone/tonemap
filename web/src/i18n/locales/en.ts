@@ -168,8 +168,11 @@ export const EN_DICT = {
   "metrics.ready": "Ready",
   "metrics.lufs": "Integrated",
   "metrics.lra": "Loudness Range (LRA)",
-  "metrics.clipPins": "Overview Pins",
-  "metrics.clipPins.tip": "Show or hide red clipping markers on the top overview strip",
+  "btn.mainView.aria": "Toggle Spectrogram / Waveform View",
+  "btn.mainView.tip": "Switch main view between Spectrogram and Waveform (Tab)",
+  "metrics.clipPins": "Clip Markers",
+  "metrics.clipPins.tip":
+    "Show or hide clipping markers on the overview strip and flat-top highlights on the waveform",
   "metrics.chTable": "Peaks & Clips",
   "metrics.tpShort": "True Pk",
   "metrics.spShort": "Peak",
@@ -317,6 +320,7 @@ export const EN_DICT = {
   "sc.dblClick": "Reset Zoom (Overview / Axes)",
 
   "status.hover": "Hover spectrogram for dBFS readout",
+  "status.hoverWave": "Hover waveform for amplitude & dBFS readout",
   "status.ready": "Ready",
   "status.opening": "Opening {name}…",
   "status.loaded": "Loaded {name}",
@@ -343,9 +347,12 @@ export const EN_DICT = {
   "ctx.playHere": "Play from {time}",
   "ctx.copyTimestamp": "Copy Timestamp ({time})",
   "ctx.copyReadout": "Copy Readout ({freq} · {db})",
+  "ctx.copyWaveReadout": "Copy Readout ({amp} · {db})",
   "ctx.exitSolo": "Exit Loop & Bandpass Solo (Esc)",
   "ctx.exportPng": "Export Spectrogram PNG…",
+  "ctx.exportWavePng": "Export Waveform PNG…",
   "ctx.copyImage": "Copy Spectrogram Image",
+  "ctx.copyWaveImage": "Copy Waveform Image",
   "ctx.fitView": "Fit Full Track (0)",
   "ctx.showWaveform": "Waveform View (Tab)",
   "ctx.showSpectrogram": "Back to Spectrogram (Tab)",
@@ -355,6 +362,7 @@ export const EN_DICT = {
   "status.timestampCopied": "Copied timestamp: {time}",
   "status.readoutCopied": "Copied readout to clipboard",
   "status.imageCopied": "Copied spectrogram image to clipboard",
+  "status.waveImageCopied": "Copied waveform image to clipboard",
   "status.copyFailed": "Copy to clipboard failed",
 } as const;
 

@@ -386,7 +386,7 @@ export class SpectrogramRenderer {
       onSelectionPreview: (box, immediate) => this.callbacks.onSelectionPreview?.(box, immediate),
       onLoopBandSelect: (box, isEdit) => this.callbacks.onLoopBandSelect?.(box, isEdit),
       onCancelFreqAnim: () => this.vpAnim.cancelFreq(),
-      onSmoothZoomFreq: (factor, anchorHz) => this.handleSmoothZoomFreq(factor, anchorHz),
+      onSmoothZoomFreq: (factor, anchorHz) => this.handleSmoothZoomFreq(factor, anchorHz, true),
       onViewportChanged: () => this.invalidateViewport(),
     });
 
@@ -406,7 +406,7 @@ export class SpectrogramRenderer {
       onSmoothPanTime: (deltaSec) => this.handleSmoothPanTime(deltaSec),
       onSmoothZoomTime: (factor, anchorSec, lockPlayhead) =>
         this.handleSmoothZoomTime(factor, anchorSec, lockPlayhead),
-      onSmoothZoomFreq: (factor, anchorHz) => this.handleSmoothZoomFreq(factor, anchorHz),
+      onSmoothZoomFreq: (factor, anchorHz) => this.handleSmoothZoomFreq(factor, anchorHz, true),
       onSmoothBoxZoom: (t0, t1, fLo, fHi) => this.handleSmoothBoxZoom(t0, t1, fLo, fHi),
       onPointerHover: (mx, my) => {
         this.pointerPlotX = mx;
@@ -681,10 +681,14 @@ export class SpectrogramRenderer {
     return frozen;
   }
 
-  focusTimePoint(timeSec: number, halfSpanSec = 0.45): void {
+  focusTimePoint(timeSec: number, defaultHalfSpanSec = 0.45): void {
     if (!this.doc) return;
     const dur = this.viewport.durationSec;
-    const span = Math.min(dur, Math.max(0.05, halfSpanSec * 2));
+    const currentSpan = Math.max(this.viewport.minTimeSpanSec, this.viewport.tEnd - this.viewport.tStart);
+    const isFullOverview = currentSpan >= dur * 0.98;
+    const span = isFullOverview
+      ? Math.min(dur, Math.max(this.viewport.minTimeSpanSec, defaultHalfSpanSec * 2))
+      : Math.min(dur, currentSpan);
     let t0 = timeSec - span * 0.5;
     let t1 = timeSec + span * 0.5;
     if (t0 < 0) {
@@ -763,7 +767,33 @@ export class SpectrogramRenderer {
     }
 
     this.crosshairDirty = true;
+    this.emitDiagnosticsNow();
     this.invalidateViewport();
+  }
+
+  private isWaveformViewportCovered(): boolean {
+    const f = this.waveFrame;
+    if (!f || !this.doc || this.waveFrameDocId !== this.doc.docId) return false;
+    if (this.waveFrameChannelMode !== this.params.channelMode) return false;
+    const span = Math.max(1e-6, this.viewport.tEnd - this.viewport.tStart);
+    const tol = Math.min(1e-4, span * 0.02);
+    return f.startSec <= this.viewport.tStart + tol && f.endSec >= this.viewport.tEnd - tol;
+  }
+
+  private computeStageTransitioning(tileTransitioning: boolean): boolean {
+    if (this.isWaveformView()) {
+      return this.waveInflight && !this.isWaveformViewportCovered();
+    }
+    return tileTransitioning;
+  }
+
+  private emitDiagnosticsNow(): void {
+    const st = this.tileManager.stats;
+    this.diagOut.cachedTiles = st.cachedTiles;
+    this.diagOut.vramMb = st.vramMb;
+    this.diagOut.inflightCount = this.isWaveformView() ? (this.waveInflight ? 1 : 0) : st.inflightCount;
+    this.diagOut.isTransitioning = this.computeStageTransitioning(st.isTransitioning);
+    this.callbacks.onDiagnostics?.(this.diagOut);
   }
 
   private computeDefaultWaveAmp(): number {
@@ -907,6 +937,9 @@ export class SpectrogramRenderer {
     this.waveInflight = true;
     this.wavePendingRefetch = false;
     this.waveLastFetchKey = `${docId}|${ch}|${t0.toFixed(7)}|${t1.toFixed(7)}|${liveCols}`;
+    if (!this.isWaveformViewportCovered()) {
+      this.emitDiagnosticsNow();
+    }
 
     void fetcher(docId, t0, t1, liveCols, ch, ac.signal)
       .then((frame) => {
@@ -936,6 +969,7 @@ export class SpectrogramRenderer {
           // never drops the overview request behind a concurrent live viewport fetch.
           this.ensureWaveformOverview();
         }
+        this.emitDiagnosticsNow();
       })
       .catch(() => {
         if (!ac.signal.aborted) {
@@ -944,6 +978,7 @@ export class SpectrogramRenderer {
             this.wavePendingRefetch = false;
             this.scheduleWaveformFetch(false);
           }
+          this.emitDiagnosticsNow();
         }
       });
   }
@@ -1234,9 +1269,9 @@ export class SpectrogramRenderer {
     this.invalidateTimeViewport();
   }
 
-  private handleSmoothZoomFreq(factor: number, anchorHz: number): void {
+  private handleSmoothZoomFreq(factor: number, anchorHz: number, forceFreqAxis = false): void {
     if (!this.doc) return;
-    if (this.isWaveformView()) {
+    if (this.isWaveformView() && !forceFreqAxis) {
       this.zoomWaveAmp(factor);
       return;
     }
@@ -1429,9 +1464,9 @@ export class SpectrogramRenderer {
     this.invalidateTimeViewport();
   }
 
-  resetFreqZoom(): void {
+  resetFreqZoom(forceFreqAxis = false): void {
     if (!this.doc) return;
-    if (this.isWaveformView()) {
+    if (this.isWaveformView() && !forceFreqAxis) {
       this.waveAmpUserAdjusted = false;
       this.animateWaveAmpTo(this.computeDefaultWaveAmp());
       return;
@@ -1557,7 +1592,7 @@ export class SpectrogramRenderer {
             Boolean(this.metrics?.isFloatPcm ?? this.doc?.isFloatPcm),
             this.params.showGrid,
             this.doc !== null,
-            this.metrics?.clippedTimesSec,
+            this.params.showOverviewClips,
             this.waveOverviewFrame,
             gpuWave,
             !gpuWave,
@@ -1766,12 +1801,7 @@ export class SpectrogramRenderer {
     }
     if (now - this.lastDiagEmit >= 250) {
       this.lastDiagEmit = now;
-      const st = this.tileManager.stats;
-      this.diagOut.cachedTiles = st.cachedTiles;
-      this.diagOut.vramMb = st.vramMb;
-      this.diagOut.inflightCount = st.inflightCount;
-      this.diagOut.isTransitioning = st.isTransitioning;
-      this.callbacks.onDiagnostics?.(this.diagOut);
+      this.emitDiagnosticsNow();
     }
 
     // Idle sleep: only schedule the next animation frame when playback, dirty rendering,
@@ -1779,6 +1809,7 @@ export class SpectrogramRenderer {
     const st = this.tileManager.stats;
     const followPending =
       this.followConfig.enabled && (this.followCatchup || this.followWheelHoldUntil > now);
+    const activeInflight = this.isWaveformView() ? this.waveInflight : st.inflightCount > 0;
     const needsNextFrame =
       this._dirty ||
       this.crosshairPendingEmit ||
@@ -1787,16 +1818,12 @@ export class SpectrogramRenderer {
       this.waveAmpAnimActive ||
       followPending ||
       this.rtaFeed.hasPendingWork ||
-      st.inflightCount > 0;
+      activeInflight;
     if (needsNextFrame) {
       this.ensureLoopRunning();
     } else {
       this.diagOut.fps = 0;
-      this.diagOut.cachedTiles = st.cachedTiles;
-      this.diagOut.vramMb = st.vramMb;
-      this.diagOut.inflightCount = st.inflightCount;
-      this.diagOut.isTransitioning = st.isTransitioning;
-      this.callbacks.onDiagnostics?.(this.diagOut);
+      this.emitDiagnosticsNow();
       this.fpsFrames = 0;
       this.fpsLastTime = now;
     }
@@ -1843,6 +1870,7 @@ export class SpectrogramRenderer {
           isFloatPcm,
           hasDoc,
           this.waveOverviewFrame,
+          this.params.showOverviewClips,
         );
       }
       const waveHover =
@@ -1877,7 +1905,7 @@ export class SpectrogramRenderer {
         this.pointerPlotX,
         this.pointerPlotY,
         waveHover,
-        this.metrics?.clippedTimesSec,
+        this.params.showOverviewClips,
         false,
         this.waveOverviewFrame,
         gpuWave,

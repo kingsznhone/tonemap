@@ -1,8 +1,15 @@
 <script lang="ts">
   import ArrowRightToLine from "@lucide/svelte/icons/arrow-right-to-line";
+  import AudioLines from "@lucide/svelte/icons/audio-lines";
+  import Columns2 from "@lucide/svelte/icons/columns-2";
   import Download from "@lucide/svelte/icons/download";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
+  import Grid3x3 from "@lucide/svelte/icons/grid-3x3";
+  import Headphones from "@lucide/svelte/icons/headphones";
   import LocateFixed from "@lucide/svelte/icons/locate-fixed";
+  import Music from "@lucide/svelte/icons/music";
+  import PanelRight from "@lucide/svelte/icons/panel-right";
+  import PanelTop from "@lucide/svelte/icons/panel-top";
   import Pause from "@lucide/svelte/icons/pause";
   import Pin from "@lucide/svelte/icons/pin";
   import Play from "@lucide/svelte/icons/play";
@@ -30,6 +37,7 @@
     followEnabled: boolean;
     followMode: FollowMode;
     freqScale: FrequencyScale;
+    isWaveformMode?: boolean;
     stereoPanMode: boolean;
     showHarmonics: boolean;
     harmonicSnap: boolean;
@@ -52,6 +60,7 @@
     onZoomIn: () => void;
     onZoomOut: () => void;
     onResetZoom: () => void;
+    onToggleMainViewMode?: () => void;
     onToggleStereoPan: () => void;
     onToggleHarmonics: () => void;
     onToggleHarmonicSnap: () => void;
@@ -72,6 +81,7 @@
     followEnabled,
     followMode,
     freqScale,
+    isWaveformMode = false,
     stereoPanMode,
     showHarmonics,
     harmonicSnap,
@@ -94,6 +104,7 @@
     onZoomIn,
     onZoomOut,
     onResetZoom,
+    onToggleMainViewMode,
     onToggleStereoPan,
     onToggleHarmonics,
     onToggleHarmonicSnap,
@@ -276,7 +287,7 @@
     <span role="separator" aria-orientation="vertical" class={sepClass}></span>
 
     <div role="group" class="inline-flex items-center gap-1" aria-label={i18n.t("toolbar.group.scale")}>
-      <div class="hidden lg:inline-flex items-center gap-1">
+      <div class="hidden xl:inline-flex items-center gap-1">
         {#each scales as sc (sc.id)}
           <button
             type="button"
@@ -291,7 +302,7 @@
       </div>
       <select
         name="freq-scale"
-        class="scale-select inline-flex lg:hidden"
+        class="scale-select inline-flex xl:hidden"
         aria-label={i18n.t("toolbar.group.scale")}
         title={i18n.t(activeScaleTipKey)}
         value={freqScale}
@@ -350,30 +361,85 @@
     <span role="separator" aria-orientation="vertical" class={sepClass}></span>
 
     <div role="group" class="inline-flex items-center gap-1" aria-label={i18n.t("toolbar.group.overlays")}>
+      {#if onToggleMainViewMode}
+        <button
+          type="button"
+          role="switch"
+          aria-checked={isWaveformMode}
+          aria-label={i18n.t("btn.mainView.aria")}
+          title={i18n.t("btn.mainView.tip")}
+          class="relative grid grid-cols-2 items-center p-[2px] gap-[2px] h-8 w-16 shrink-0 rounded-md border border-slate-400/20 bg-[#121722] cursor-pointer select-none hover:border-slate-400/40 focus-visible:outline-2 focus-visible:outline-sky-400 focus-visible:outline-offset-1 motion-safe:transition-colors"
+          onclick={onToggleMainViewMode}
+        >
+          <span
+            aria-hidden="true"
+            class={`pointer-events-none absolute top-[2px] bottom-[2px] rounded-[4px] border motion-safe:transition-[left,right,background-color,border-color,box-shadow] motion-safe:duration-200 motion-safe:ease-out ${
+              isWaveformMode
+                ? "left-[calc(50%+1px)] right-[2px] bg-cyan-500/22 border-cyan-400/70 shadow-[0_0_8px_rgba(34,211,238,0.22)]"
+                : "left-[2px] right-[calc(50%+1px)] bg-amber-500/20 border-amber-400/65 shadow-[0_0_8px_rgba(245,158,11,0.18)]"
+            }`}
+          ></span>
+          <span
+            class={`relative z-10 inline-flex items-center justify-center w-full h-full motion-safe:transition-colors ${
+              !isWaveformMode ? "text-amber-200" : "text-slate-500"
+            }`}
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M3 19h18" opacity="0.45" />
+              <path d="M5 16v-4.5" />
+              <path d="M9.67 16V5" />
+              <path d="M14.33 16V8" />
+              <path d="M19 16v-3" />
+            </svg>
+          </span>
+          <span
+            class={`relative z-10 inline-flex items-center justify-center w-full h-full motion-safe:transition-colors ${
+              isWaveformMode ? "text-cyan-200" : "text-slate-500"
+            }`}
+          >
+            <AudioLines size={15} aria-hidden="true" />
+          </span>
+        </button>
+      {/if}
       <button
         type="button"
         class={`${btnToggle} ${stereoPanMode && !panDisabled ? btnPanActive : ""}`}
         aria-pressed={stereoPanMode && !panDisabled}
         aria-disabled={panDisabled}
         disabled={panDisabled}
+        aria-label={i18n.t("btn.stereoPan")}
         title={i18n.t("btn.stereoPan.tip")}
         onclick={() => !panDisabled && onToggleStereoPan()}
       >
-        {i18n.t("btn.stereoPan")}
+        <Headphones size={15} class="lg:hidden shrink-0" aria-hidden="true" />
+        <span class="hidden lg:inline">{i18n.t("btn.stereoPan")}</span>
       </button>
       <button
         type="button"
         class={btnToggle}
         aria-pressed={showGrid}
+        aria-label={i18n.t("btn.grid")}
         title={i18n.t("btn.grid.tip")}
         onclick={onToggleGrid}
       >
-        {i18n.t("btn.grid")}
+        <Grid3x3 size={15} class="lg:hidden shrink-0" aria-hidden="true" />
+        <span class="hidden lg:inline">{i18n.t("btn.grid")}</span>
       </button>
       <button
         type="button"
         class={`${btnToggle} ${harmonicPinned ? btnHarmonicPinned : ""}`}
         aria-pressed={showHarmonics || harmonicPinned}
+        aria-label={i18n.t("btn.harmonics")}
         title={i18n.t("btn.harmonics.tip")}
         onclick={onToggleHarmonics}
         oncontextmenu={(ev) => {
@@ -384,11 +450,17 @@
       >
         {#if harmonicPinned}
           <Pin size={12} class="text-amber-300 shrink-0" aria-hidden="true" />
+        {:else}
+          <Music
+            size={15}
+            class={`lg:hidden shrink-0 ${harmonicSnap ? "text-sky-300" : ""}`}
+            aria-hidden="true"
+          />
         {/if}
-        <span>{i18n.t("btn.harmonics")}</span>
+        <span class="hidden lg:inline">{i18n.t("btn.harmonics")}</span>
         {#if harmonicSnap}
           <span
-            class={`text-[11px] leading-none ${showHarmonics || harmonicPinned ? "text-sky-300" : "text-sky-400/55"}`}
+            class={`hidden lg:inline text-[11px] leading-none ${showHarmonics || harmonicPinned ? "text-sky-300" : "text-sky-400/55"}`}
             aria-hidden="true"
           >
             ♪
@@ -404,28 +476,34 @@
         type="button"
         class={btnToggle}
         aria-pressed={showWaveStrip}
+        aria-label={i18n.t("btn.wave")}
         title={i18n.t("btn.wave.tip")}
         onclick={onToggleWaveStrip}
       >
-        {i18n.t("btn.wave")}
+        <PanelTop size={15} class="xl:hidden shrink-0" aria-hidden="true" />
+        <span class="hidden xl:inline">{i18n.t("btn.wave")}</span>
       </button>
       <button
         type="button"
         class={btnToggle}
         aria-pressed={showSlice}
+        aria-label={i18n.t("btn.slice")}
         title={i18n.t("btn.slice.tip")}
         onclick={onToggleSlice}
       >
-        {i18n.t("btn.slice")}
+        <Columns2 size={15} class="xl:hidden shrink-0" aria-hidden="true" />
+        <span class="hidden xl:inline">{i18n.t("btn.slice")}</span>
       </button>
       <button
         type="button"
         class={btnToggle}
         aria-pressed={showInspector}
+        aria-label={i18n.t("btn.panel")}
         title={i18n.t("btn.panel.tip")}
         onclick={onToggleInspector}
       >
-        {i18n.t("btn.panel")}
+        <PanelRight size={15} class="xl:hidden shrink-0" aria-hidden="true" />
+        <span class="hidden xl:inline">{i18n.t("btn.panel")}</span>
       </button>
     </div>
   </div>

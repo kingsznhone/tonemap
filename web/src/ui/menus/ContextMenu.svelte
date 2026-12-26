@@ -41,6 +41,27 @@
   let menuEl: HTMLDivElement | undefined;
   let readout = $state<CrosshairReadout | null>(null);
 
+  const readoutMenuLabel = $derived.by(() => {
+    if (!readout) return "";
+    if (isWaveformMode) {
+      const hasAmp = readout.waveAmp !== undefined && readout.waveAmp !== null;
+      const ampStr = hasAmp
+        ? `${readout.waveLane ? `${readout.waveLane} ` : ""}${readout.waveAmp! > 0 ? "+" : ""}${readout.waveAmp!.toFixed(4)}`
+        : "—";
+      const dbStr =
+        readout.db !== null
+          ? `${readout.db > 0 ? "+" : ""}${readout.db.toFixed(1)} dBFS`
+          : hasAmp
+            ? "-∞ dBFS"
+            : "— dBFS";
+      return i18n.t("ctx.copyWaveReadout", { amp: ampStr, db: dbStr });
+    }
+    return i18n.t("ctx.copyReadout", {
+      freq: formatFreqHz(readout.freqHz),
+      db: readout.db !== null ? `${readout.db.toFixed(1)} dBFS` : "— dBFS",
+    });
+  });
+
   export function openAt(clientX: number, clientY: number, snap: CrosshairReadout | null): void {
     if (!menuEl || !anchorEl) return;
     readout = snap;
@@ -156,12 +177,9 @@
           if (r) onCopyReadout(r);
         }}
       >
-        {i18n.t("ctx.copyReadout", {
-          freq: formatFreqHz(readout.freqHz),
-          db: readout.db !== null ? `${readout.db.toFixed(1)} dBFS` : "— dBFS",
-        })}
+        {readoutMenuLabel}
       </button>
-      {#if readout.freqHz >= 20}
+      {#if !isWaveformMode && readout.freqHz >= 20}
         <button
           type="button"
           role="menuitem"
@@ -177,7 +195,7 @@
       {/if}
     {/if}
 
-    {#if hasPinnedHarmonic}
+    {#if !isWaveformMode && hasPinnedHarmonic}
       <button
         type="button"
         role="menuitem"
@@ -216,7 +234,7 @@
       </button>
     {/if}
 
-    {#if readout || hasSolo || hasPinnedHarmonic}
+    {#if readout || hasSolo || (!isWaveformMode && hasPinnedHarmonic)}
       <div role="separator" class="my-1 mx-1.5 border-t border-slate-400/15"></div>
     {/if}
 
@@ -229,7 +247,7 @@
         onExportPng();
       }}
     >
-      {i18n.t("ctx.exportPng")}
+      {isWaveformMode ? i18n.t("ctx.exportWavePng") : i18n.t("ctx.exportPng")}
     </button>
     <button
       type="button"
@@ -240,7 +258,7 @@
         onCopyImage();
       }}
     >
-      {i18n.t("ctx.copyImage")}
+      {isWaveformMode ? i18n.t("ctx.copyWaveImage") : i18n.t("ctx.copyImage")}
     </button>
 
     <div role="separator" class="my-1 mx-1.5 border-t border-slate-400/15"></div>

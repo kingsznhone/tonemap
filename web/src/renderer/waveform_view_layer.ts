@@ -73,7 +73,7 @@ export class WaveformViewLayer {
     isFloatPcm: boolean,
     showGrid: boolean,
     hasDoc: boolean,
-    clippedTimesSec?: number[],
+    showClipHighlights = true,
     overviewFrame: WaveformFrame | null = null,
     gpuWaveform = false,
     clearTarget = true,
@@ -163,22 +163,8 @@ export class WaveformViewLayer {
     if (!hasDoc) return;
 
     if (gpuWaveform) {
-      // Waveform geometry is already rendered at full 4K/240Hz speed by WebGLWaveformRenderer
-      // onto glCanvas underneath; overlay only needs dynamic clip tick markers.
-      drawWaveformForegroundOverlays(
-        ctx,
-        plot,
-        dpr,
-        viewport,
-        lanes,
-        laneGap,
-        laneH,
-        ampMax,
-        channelMode,
-        isStereoDoc,
-        clippedTimesSec,
-        true,
-      );
+      // Waveform geometry + clip highlights are rendered at full 4K/240Hz speed by WebGLWaveformRenderer
+      // onto glCanvas underneath; static transparent chrome (±0 dBFS lines, L/R badges) is already blitted above.
       return;
     }
 
@@ -223,6 +209,7 @@ export class WaveformViewLayer {
           channelMode,
           isStereoDoc,
           isFloatPcm,
+          showClipHighlights,
         );
       }
     }
@@ -245,23 +232,12 @@ export class WaveformViewLayer {
         channelMode,
         isStereoDoc,
         isFloatPcm,
+        showClipHighlights,
       );
     }
 
-    // 3) Lightweight foreground overlays above waveform (±0 dBFS red lines, clip ticks, L/R badges)
-    drawWaveformForegroundOverlays(
-      ctx,
-      plot,
-      dpr,
-      viewport,
-      lanes,
-      laneGap,
-      laneH,
-      ampMax,
-      channelMode,
-      isStereoDoc,
-      clippedTimesSec,
-    );
+    // 3) Lightweight foreground overlays above waveform (±0 dBFS red lines, L/R badges)
+    drawWaveformForegroundOverlays(ctx, plot, dpr, lanes, laneGap, laneH, ampMax, channelMode, isStereoDoc);
   }
 
   private renderViaOffscreenStrip(
@@ -283,10 +259,11 @@ export class WaveformViewLayer {
     channelMode: ChannelMode,
     isStereoDoc: boolean,
     isFloatPcm: boolean,
+    showClipHighlights: boolean,
   ): boolean {
     const stripKey =
       `${colsPx}|${plotPxH}|${ampMax.toFixed(5)}|${lanes}|${channelMode}|` +
-      `${isStereoDoc ? 1 : 0}|${isFloatPcm ? 1 : 0}|${dpr.toFixed(3)}`;
+      `${isStereoDoc ? 1 : 0}|${isFloatPcm ? 1 : 0}|${showClipHighlights ? 1 : 0}|${dpr.toFixed(3)}`;
 
     let stripHit =
       this.waveStripCanvas !== null &&
@@ -363,6 +340,7 @@ export class WaveformViewLayer {
             peakFill,
             palette,
             isFloatPcm,
+            showClipHighlights,
           );
           sctx.restore();
         }
@@ -412,6 +390,7 @@ export class WaveformViewLayer {
     channelMode: ChannelMode,
     isStereoDoc: boolean,
     isFloatPcm: boolean,
+    showClipHighlights: boolean,
   ): void {
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -425,7 +404,19 @@ export class WaveformViewLayer {
       ctx.rect(plot.x, laneTop, plot.w, laneH);
       ctx.clip();
       if (frame && frame.mode === "raw" && li < frame.samples.length && samplesPerCssPx <= 6.0) {
-        drawRawPolylineLane(ctx, plot, laneTop, laneH, viewport, frame, li, ampMax, palette, isFloatPcm);
+        drawRawPolylineLane(
+          ctx,
+          plot,
+          laneTop,
+          laneH,
+          viewport,
+          frame,
+          li,
+          ampMax,
+          palette,
+          isFloatPcm,
+          showClipHighlights,
+        );
       } else {
         this.drawEnvelopeLaneWithBackdrop(
           ctx,
@@ -440,6 +431,7 @@ export class WaveformViewLayer {
           ampMax,
           palette,
           isFloatPcm,
+          showClipHighlights,
         );
       }
       ctx.restore();
@@ -460,6 +452,7 @@ export class WaveformViewLayer {
     ampMax: number,
     palette: LanePalette,
     isFloatPcm: boolean,
+    showClipHighlights: boolean,
   ): void {
     const plotPxX = Math.round(plot.x * dpr);
     const colsPx = Math.max(1, Math.round((plot.x + plot.w) * dpr) - plotPxX);
@@ -508,6 +501,7 @@ export class WaveformViewLayer {
         peakFill,
         palette,
         isFloatPcm,
+        showClipHighlights,
       );
     } else {
       // Rapid zoom-out / fast pan: split at exact integer device pixels between high-detail
@@ -549,6 +543,7 @@ export class WaveformViewLayer {
           peakFill,
           palette,
           isFloatPcm,
+          showClipHighlights,
         );
         ctx.restore();
       };

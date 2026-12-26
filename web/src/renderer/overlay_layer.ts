@@ -657,7 +657,7 @@ export class OverlayLayer {
     pointerPlotX: number,
     pointerPlotY: number,
     hoverInfo: WaveformHoverInfo | null,
-    clippedTimesSec?: number[],
+    showClipHighlights = true,
     forExport = false,
     overviewFrame: WaveformFrame | null = null,
     gpuWaveform = false,
@@ -677,7 +677,7 @@ export class OverlayLayer {
       isFloatPcm,
       showGrid,
       hasDoc,
-      clippedTimesSec,
+      showClipHighlights,
       overviewFrame,
       gpuWaveform,
     );

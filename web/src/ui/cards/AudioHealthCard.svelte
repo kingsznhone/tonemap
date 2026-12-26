@@ -175,6 +175,9 @@
     return selectionMetrics.integratedLufs - metrics.integratedLufs;
   });
   const clipCount = $derived(metrics?.clippedTimesSec?.length ?? 0);
+  const activeClipSec = $derived(
+    clipIdx >= 0 && metrics?.clippedTimesSec ? metrics.clippedTimesSec[clipIdx] : undefined,
+  );
   const channelRows = $derived.by(() => {
     const cm = soloBox ? selectionMetrics?.channelMetrics : metrics?.channelMetrics;
     if (!cm || cm.length === 0) return [];
@@ -506,72 +509,83 @@
           soloBox ? "border-cyan-400/20 bg-cyan-950/25" : "border-slate-400/15 bg-[#0d111a]"
         }`}
       >
-        <span class="font-medium truncate">{i18n.t("metrics.chTable")}</span>
-        <span class="inline-flex items-center gap-2 shrink-0">
-          {#if !soloBox && clipCount > 0}
-            <span class="inline-flex items-center gap-1">
-              <span class="text-rose-300 font-mono">
-                {clipIdx >= 0 ? `${clipIdx + 1}/${clipCount}` : `${clipCount}`}
-              </span>
-              <button
-                type="button"
-                class="w-4 h-4 p-0 inline-flex items-center justify-center rounded border border-rose-400/40 bg-rose-500/15 text-rose-200 cursor-pointer hover:bg-rose-500/30"
-                title={i18n.t("wave.clipPrev")}
-                aria-label={i18n.t("wave.clipPrev")}
-                onclick={() => onJumpClip(-1)}
-              >
-                <svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path
-                    d="M10.25 3.25L5.5 8l4.75 4.75"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
-                </svg>
-              </button>
-              <button
-                type="button"
-                class="w-4 h-4 p-0 inline-flex items-center justify-center rounded border border-rose-400/40 bg-rose-500/15 text-rose-200 cursor-pointer hover:bg-rose-500/30"
-                title={i18n.t("wave.clipNext")}
-                aria-label={i18n.t("wave.clipNext")}
-                onclick={() => onJumpClip(1)}
-              >
-                <svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path
-                    d="M5.75 3.25L10.5 8l-4.75 4.75"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
-                </svg>
-              </button>
-            </span>
-          {/if}
-          <button
-            type="button"
-            role="switch"
-            aria-checked={showOverviewClips}
-            class="inline-flex items-center gap-1 bg-transparent border-0 p-0 text-[10.5px] text-slate-300 hover:text-white cursor-pointer"
-            title={i18n.t("metrics.clipPins.tip")}
-            onclick={onToggleOverviewClips}
+        <span class="font-medium whitespace-nowrap">{i18n.t("metrics.chTable")}</span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={showOverviewClips}
+          class="inline-flex items-center gap-1.5 shrink-0 bg-transparent border-0 p-0 text-[10.5px] text-slate-300 hover:text-white cursor-pointer"
+          title={i18n.t("metrics.clipPins.tip")}
+          onclick={onToggleOverviewClips}
+        >
+          <span class="text-slate-400">{i18n.t("metrics.clipPins")}</span>
+          <span
+            class={`relative inline-block w-6.5 h-3.5 rounded-full transition-colors ${
+              showOverviewClips ? "bg-rose-500/80" : "bg-slate-600/70"
+            }`}
           >
-            <span class="text-slate-400">{i18n.t("metrics.clipPins")}</span>
             <span
-              class={`relative inline-block w-6.5 h-3.5 rounded-full transition-colors ${
-                showOverviewClips ? "bg-rose-500/80" : "bg-slate-600/70"
+              class={`absolute top-0.5 left-0.5 w-2.5 h-2.5 rounded-full bg-white transition-transform ${
+                showOverviewClips ? "translate-x-3" : ""
               }`}
-            >
-              <span
-                class={`absolute top-0.5 left-0.5 w-2.5 h-2.5 rounded-full bg-white transition-transform ${
-                  showOverviewClips ? "translate-x-3" : ""
-                }`}
-              ></span>
-            </span>
-          </button>
-        </span>
+            ></span>
+          </span>
+        </button>
       </div>
+      {#if !soloBox && clipCount > 0}
+        <div
+          class="flex items-center justify-between gap-2 px-2.5 py-1 border-b border-rose-400/15 bg-rose-500/8 text-[10.5px]"
+        >
+          <span
+            class="inline-flex items-center gap-1.5 min-w-0 text-rose-200 font-mono tabular-nums truncate"
+          >
+            <span>
+              {clipIdx >= 0
+                ? i18n.t("wave.clipJump", { idx: clipIdx + 1, total: clipCount })
+                : `${i18n.t("metrics.clipShort")} (${clipCount})`}
+            </span>
+            {#if activeClipSec !== undefined}
+              <span class="text-rose-300/80">· {formatTimeSec(activeClipSec, true)}</span>
+            {/if}
+          </span>
+          <span class="inline-flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              class="w-4.5 h-4.5 p-0 inline-flex items-center justify-center rounded border border-rose-400/40 bg-rose-500/15 text-rose-200 cursor-pointer hover:bg-rose-500/30"
+              title={i18n.t("wave.clipPrev")}
+              aria-label={i18n.t("wave.clipPrev")}
+              onclick={() => onJumpClip(-1)}
+            >
+              <svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M10.25 3.25L5.5 8l4.75 4.75"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="w-4.5 h-4.5 p-0 inline-flex items-center justify-center rounded border border-rose-400/40 bg-rose-500/15 text-rose-200 cursor-pointer hover:bg-rose-500/30"
+              title={i18n.t("wave.clipNext")}
+              aria-label={i18n.t("wave.clipNext")}
+              onclick={() => onJumpClip(1)}
+            >
+              <svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M5.75 3.25L10.5 8l-4.75 4.75"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </button>
+          </span>
+        </div>
+      {/if}
 
       <table class="w-full table-fixed border-collapse text-[11px] font-mono tabular-nums">
         <colgroup>

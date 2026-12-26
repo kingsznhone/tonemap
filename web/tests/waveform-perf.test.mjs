@@ -213,7 +213,7 @@ test("WaveformViewLayer in gpuWaveform mode skips offscreen strip & Canvas2D pol
         false,
         true,
         true,
-        [],
+        true,
         null,
         true,
       );

@@ -641,7 +641,9 @@ export class InputController {
         }
 
         if (!moved && mode === "box_zoom") {
-          this.host.onShiftClick(vp.screenYToFreq(this.dragStartY, plot.h));
+          if (!this.host.isWaveformMode?.()) {
+            this.host.onShiftClick(vp.screenYToFreq(this.dragStartY, plot.h));
+          }
           return;
         }
 
