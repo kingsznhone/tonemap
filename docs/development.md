@@ -44,7 +44,7 @@ tonemap/
 ├── skills/tonemap/SKILL.md    # 官方 Agent Skill（同时编译期自动内嵌至 tonemap CLI）
 ├── docs/                      # 架构、协议、DSP、CLI、开发指南、性能检查与 README 展示图
 └── web/                       # Svelte 5 + Tailwind v4 + TypeScript 7 WebGL2 前端
-    ├── tests/                 # Node 原生测试套件（57 项单元测试）
+    ├── tests/                 # Node 原生测试套件（62 项单元测试）
     └── src/
         ├── bridge/            # client.ts · protocol.ts · prefs.ts · frame_cache.ts (SharedFrameCache)
         ├── i18n/              # 8 语种模块化字典与系统语言检测
@@ -58,7 +58,7 @@ tonemap/
 
 全仓库（C++ `tonemap` CLI / Windows `.exe` 文件属性 / MSIX 清单 / 前端关于弹窗 / 打包文件名）共用单一版本源，解析优先级如下：
 
-1. **环境变量 `TONEMAP_VERSION`**（最高优先级，自动去除可选前导 `v`，如 `TONEMAP_VERSION=v1.2.6` → `1.2.6`）；
+1. **环境变量 `TONEMAP_VERSION`**（最高优先级，自动去除可选前导 `v`，如 `TONEMAP_VERSION=v1.2.7` → `1.2.7`）；
 2. **仓库根目录 [`VERSION`](../VERSION)** 文件（本地开发默认读取）。
 
 ---
@@ -76,7 +76,7 @@ npm ci
 npm run format:check   # Prettier 格式校验（自动修复可用 npm run format）
 npm run lint           # oxlint --deny-warnings src tests
 npm run check          # svelte-check --tsconfig ./tsconfig.json
-npm test               # Node 单元测试（61/61 全部通过）
+npm test               # Node 单元测试（62/62 全部通过）
 npm run build          # svelte-check + vite build（产出 web/dist 供宿主内嵌）
 cd ..
 ```
@@ -104,8 +104,9 @@ ctest --test-dir build/release --output-on-failure
 
 # 3. 运行 Wave 3 实验室声学校准与 BS.1770-4 / EBU R128 合规测试套件
 #    - 自动运行 Suite A（解析矢量）、Suite B（粉红/布朗斜率与 GPU/CPU 像素一致性）、
+#      Suite E（IEEE Float32/64 抗过曝与 NaN 容错）、Suite F（TT-DR / 高频与多核边界 ISP / 5.1 声道加权 / 多核与选区一致性 / Butterworth 12/24/48 dB/oct 带通）、
 #      Suite C（materials/authenticity_tests/ 若存在）及 Suite D（materials/ebu-r128/ 若存在）
-#    - 放入官方 EBU Tech 3341 / 3342 WAV 测试包至 materials/ebu-r128/ 后可完整验证 71/71 项指标
+#    - 放入官方 EBU Tech 3341 / 3342 WAV 测试包至 materials/ebu-r128/ 后可完整验证 91/91 项指标
 python scripts/lab_calibration.py
 
 # 4. 一键打包 Windows 单文件便携版（GUI + CLI）与 Microsoft Store MSIX

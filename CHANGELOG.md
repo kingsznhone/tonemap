@@ -5,27 +5,45 @@ For candidate future ideas and unscheduled backlog items, see [docs/roadmap.md](
 
 ---
 
-## [1.2.6] - 2026-12-25
+## [1.2.7] - 2026-12-26
 
 ### Added
 - **Runtime Compute Backend Selector in Preferences（高级设置支持实时切换计算后端）**：在设置弹窗「计算后端」区域新增下拉选择框（支持全 8 语种与本地持久化），可在 **自动优先（独显 → 核显 → CPU） / Vulkan 独显 / Vulkan 核显 (UMA) / 纯 CPU 硬算（AVX2 / PFFFT）** 之间免重启热切换，切换时安全重建目标物理设备上下文、自适应调整瓦片缓存预算并立即重绘在屏频谱，方便双显卡笔记本对比独显、核显 UMA 与纯 CPU 性能表现。
+- **CLI Selection & Bandpass Audit + Suite F Lab Calibration（`tonemap analyze` 新增 `--range` / `--bandpass` 与实验室校准 F 套件）**：
+  - `tonemap analyze` 新增 `--range <start>:<end>` 与 `--bandpass <lo>:<hi>[:<slope>]` 选项（及 `loudness.rmsDbfs` / `selection` JSON 字段），支持命令行直接审计 A-B 选区与 12/24/48 dB/oct 级联 Butterworth 带通频段计量；
+  - `scripts/lab_calibration.py` 扩充 **Suite F（20 项新增校验，全套增至 91/91 项零误差通过）**，覆盖 TT-DR (DR14) 跨采样率脉冲解析校准、20.16 kHz (`0.42 fs`) / 3.000 s 多核接缝 / EOF 尾段 True Peak ISP、BS.1770-4 5.1 LFE 剔除与环绕 `+1.49 dB` 加权、全曲多核 vs 选区并行一致性以及 12/24/48 dB/oct Butterworth 截止点与倍频程滚降精度。
 
 ### Changed
 - **WebGL2 GPU-Accelerated Waveform Renderer（波形视图全面升级至 WebGL2 GPU 硬件渲染）**：
   - 新增 `webgl_waveform.ts`（复用 `WebGLLayer` 同一 WebGL2 上下文与 `glCanvas`，与频谱图保持对称的「GPU 数据面 + 透明 2D 叠加层」分层架构）：
     - **包络丝带渲染（`TRIANGLE_STRIP` + `dFdx/dFdy` 解析亚像素抗锯齿）**：直接将世界锁定三线性桶以 `O(N)` 三角带提交 GPU（单帧 `< 0.2 ms`），彻底绕开 Chromium Skia 对万级顶点凹多边形的 CPU 扫描线三角化（`GrTriangulator`）以及 50–200 MB 离屏 MSAA 画布周期性重烤卡顿；
     - **深缩放原始采样与 4× Lanczos 曲线（Instanced SDF Capsule）**：单次 `drawArraysInstanced` 绘制上万段带精确圆角衔接的原始采样折线、4× Lanczos-3 虚线曲线、采样点圆点与超 0 dBFS 削波条，彻底消除 4K 核显深缩放 `lineJoin="round"` 暴跌至 5 fps 的瓶颈；
-  - `overlayCanvas`（`waveform_view_layer.ts`）将坐标轴、网格、±0 dBFS 警戒红线与 `L/R` 徽标一次性烘焙至透明 `staticBgCanvas`（滚动零重绘），同时保留 Canvas2D 双层缓存路径作为 WebGL 上下文丢失或无头单测兜底；
-  - 新增 `web/tests/waveform-perf.test.mjs` 性能回归单测（前端测试增至 **60/60 通过**），覆盖 GPU 模式零离屏重烤、GLSL ES 3.00 精度匹配校验、1080p/4K 兜底滚动以及 200 组采样率 × 分辨率 × 缩放跨度防重拉风暴扫描。
+  - `overlayCanvas`（`waveform_view_layer.ts`）将坐标轴、网格、±0 dBFS 警戒红线与 `L/R` 徽标一次性烘焙至透明 `staticBgCanvas`（滚动零重绘），同时保留 Canvas2D 双层缓存路径作为 WebGL 上下文丢失或无头单测兜底。
 - **Multi-Core Full-Track Audio Metrics & Dedicated `wave_worker`（全曲体检多核并行流水线与波形独立工作线程）**：
-  - 将全曲音频体检（`core/src/metrics/audio_metrics_full.cpp`）升级为 **「1 顺序解码生产者 + 2–6 `BELOW_NORMAL` 后台分析线程」有界流式并行流水线**：按精确 3 秒 `dr_block_len` 边界切片并携带 `max(100 ms K-weighting 预热, env_window, 24-tap TruePeak FIR)` 前置重叠窗，最后按严格时序归约；在不抢占前端合成且保持 `O(1)` 有界队列内存的前提下，显著加速 192 kHz / 384 kHz Hi-Res 与长音轨冷开体检，全套 **71/71 EBU Tech 3341/3342 与实验室声学校准零误差通过**；
+  - 将全曲音频体检（`core/src/metrics/audio_metrics_full.cpp`）升级为 **「1 顺序解码生产者 + 2–6 `BELOW_NORMAL` 后台分析线程」有界流式并行流水线**：按精确 3 秒 `dr_block_len` 边界切片并携带 `max(100 ms K-weighting 预热, env_window, 24-tap TruePeak FIR)` 前置重叠窗，最后按严格时序归约；在不抢占前端合成且保持 `O(1)` 有界队列内存的前提下，显著加速 192 kHz / 384 kHz Hi-Res 与长音轨冷开体检，全套 **91/91 项实验室声学校准与 EBU Tech 3341/3342 零误差通过**；
   - 在 Windows 宿主（`host/src/win32_webview_host.cpp`）中为 `tonemap://wave/*` 拆出独立 `wave_worker`，避免首次切换波形视图构建 24 MB Mipmap 金字塔时阻塞同帧 `tonemap://rta/*` 与 `tonemap://scope/*` 实时电平/示波器流。
-- **Waveform Renderer Modularization（波形渲染内核模块化拆分）**：将原 1,554 行单体 `waveform_view_layer.ts` 按职责清晰拆分为 `webgl_waveform.ts`（WebGL2 GPU 波形与原始折线着色器）、`waveform_view_layer.ts`（透明叠加层缓存与 Canvas2D 兜底）、`waveform_buckets.ts`（三线性父子桶去重归约与斜率法向线宽补偿）与 `waveform_chrome.ts`（声道配色、坐标轴、红线与悬停 HUD）。
+- **C++ Core Modularization（C++ 核心引擎与解码器模块化拆分）**：将单体 `engine.cpp` 拆分为 `engine_internal.hpp` + `engine.cpp` + `engine_realtime.cpp`，将单体 `audio_decoder.cpp` 拆分为 `decoder_internal.hpp` + `audio_decoder.cpp` + `audio_decoder_seek.cpp`，并去重短音轨/长音轨体检内核。
 
 ### Fixed
 - **4K / Integrated-GPU Waveform Stutter & Deep-Zoom 5 FPS Drop（修复 4K 核显波形跟随周期性卡顿与深缩放暴跌 5 fps）**：
   - 将波形几何绘制整体迁至 WebGL2 GPU（`TRIANGLE_STRIP` + Instanced SDF Capsule），彻底根除 Chromium Skia CPU 凹多边形三角化导致的「每 2–3 秒卡顿 1 秒、CPU 顶满 100%」以及深缩放 2 万段 `lineJoin="round"` 折线跌至 5 fps 的问题；
-  - 将 `scheduleWaveformFetch()` 的清晰度命中判定由 `pxPerBucket <= 0.85` 改为与 C++ `nextPow2` 对齐的精确桶宽匹配 `curBin <= computeExpectedWaveBin(...)`，并将单屏目标列数封顶于 `4096`（前瞻偏置 `88%`），消除全分辨率下的 240 Hz 重复拉取风暴。
+  - 将 `scheduleWaveformFetch()` 的清晰度命中判定由 `pxPerBucket <= 0.85` 改为与 C++ `nextPow2` 对齐的精确桶宽匹配 `curBin <= computeExpectedWaveBin(...)`，并将单屏目标列数封顶于 `4096`，消除全分辨率下的 240 Hz 重复拉取风暴。
+- **Waveform Page-Follow Right-Edge Solid Block Flash（修复波形翻页跟踪播放右侧瞬时色块闪烁）**：
+  - 将 C++ `Engine::sample_waveform_range` 原始采样上限由 `32,768` 提升至 **`65,536` 帧**（512 KB，附 `<= 32 samples/col` 密度保护）、包络 Mipmap 上限由 `8,192` 提升至 **`16,384` 列**（384 KB），使前端前瞻缓冲在任意采样率（含 192 kHz / 384 kHz 原始临界点）与 4K 分辨率下均能覆盖 **`1.43×–1.80×` 整页余量**；
+  - 为翻页模式引入独立的 `computeWaveLookaheadSec()` 下一页预取阈值（强制常驻 `≥ 1.0×` 下一页）并在按下播放 / 切换跟随时立即静默预热下一页，彻底消除翻页瞬间右侧落入全曲粗概览 `overviewFrame` 闪出纯色块的现象（前端单测增至 **62/62 通过**）。
+- **Discrete Shortcut Key-Repeat Guard（禁止长按快捷键导致离散模式高频闪烁切换）**：在 `shortcuts.ts` 中对 `Tab`、`Space`、`T`、`R`、`F`、`I/O/P`、`V/C/G/H`、`1/2/3`、`W/A/S/D/X`、`0`、`Ctrl+S`、`Esc` 等离散切换热键拦截 `ev.repeat`，仅保留缩放/平移/快进快退的连续长按响应。
+
+---
+
+## [1.2.6] - 2026-12-25
+
+### Changed
+- **Low-Power Waveform Playhead-Follow Rendering Overhaul（低功耗节能本波形跟随 30×+ 性能优化）**：
+  - 将波形视图重构为 **双层离屏缓存架构**：`staticBgCanvas` 独立缓存背景、Y 轴刻度文字、水平网格、超 `0 dB` 淡红区与右侧 dBFS 图例（水平滚动期间 `0` 次重绘）；`waveStripCanvas` 在播放跟随与水平平移等稳定缩放跨度下将当前波形帧一次性预烘焙至世界锁定离屏条带，后续连续上百帧仅以 **单次 GPU 亚像素 `drawImage()`** 平移；
+  - 新增 `web/tests/waveform-perf.test.mjs` 性能回归单测。
+- **Waveform Renderer Modularization（波形渲染内核模块化拆分）**：将原 1,554 行单体 `waveform_view_layer.ts` 按职责清晰拆分为 `waveform_view_layer.ts`（双层缓存编排）、`waveform_buckets.ts`（三线性父子桶去重归约、斜边多边形与 4× Lanczos 原始折线）与 `waveform_chrome.ts`（声道配色、坐标轴、前景红线与悬停 HUD）。
+
+### Fixed
 - **Waveform Steep-Slope Aliasing & Vertical Cliff Continuity（修复中近景波形斜坡阶梯锯齿与近垂直陡崖断线）**：
   - 将多边形桶顶点由直角平顶台阶改为 **每桶 1 顶点真斜边抗锯齿丝带**（顶点数再减半，彻底消除缩放时类似无抗锯齿的阶梯锯齿感），并引入基于单段最大真实斜率 `max(slopeL, slopeR)` 的法向线宽补偿与包络内侧余量重分配，确保 89° 近垂直陡崖中段保持均匀完整线宽、零断线且绝不撑出真实 `dBFS` 极值；
   - 将原始采样抗锯齿折线（`drawRawPolylineLane`）切入阈值提前至 `samplesPerCssPx <= 6.0`，让 192 kHz 下的 `20–40 ms` 区间直接呈现逐采样点平滑曲线。

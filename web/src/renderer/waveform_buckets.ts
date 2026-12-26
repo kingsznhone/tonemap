@@ -117,13 +117,116 @@ function emitTrilinearPair(
   return n;
 }
 
+export const WAVE_MAX_COLS = 16384;
+export const WAVE_RAW_ENTRY_SAMPLES = 24000;
+export const WAVE_RAW_SAFE_BUDGET = 62000;
+
+export interface WaveFetchWindow {
+  t0: number;
+  t1: number;
+  cols: number;
+  visSamples: number;
+  span: number;
+  rightPad: number;
+  plotPxW: number;
+  dur: number;
+}
+
+/**
+ * Computes the overscanned waveform fetch window `[t0, t1]` and column budget matching C++
+ * `Engine::sample_waveform_range` (65,536 raw PCM samples / 16,384 envelope mipmap buckets).
+ * Guarantees >= 1.4x page forward runway during playback (even on 4K HiDPI and 192 kHz raw edge)
+ * so Page-follow turns (+0.905 * span) NEVER land outside `waveFrame` and flash coarse overview blocks.
+ */
+export function computeWaveFetchWindow(params: {
+  tStart: number;
+  tEnd: number;
+  durationSec: number;
+  sampleRate: number;
+  plotPxW: number;
+  playing: boolean;
+  pageFollow: boolean;
+}): WaveFetchWindow {
+  const dur = Math.max(1e-6, params.durationSec);
+  const span = Math.max(1e-6, params.tEnd - params.tStart);
+  const sr = Math.max(1, params.sampleRate);
+  const visSamples = span * sr;
+  const plotPxW = Math.max(1, params.plotPxW);
+  // Cap visible target columns at 4096 so 4K HiDPI monitors still get up to 2.0x overscan runway
+  // within the 16384-column C++ response cap (still >1.2x physical px / >2.4x CSS px on 4K).
+  const targetVisCols = Math.min(4096, Math.round(plotPxW * 2));
+
+  let leftPad: number;
+  let rightPad: number;
+  if (visSamples <= WAVE_RAW_ENTRY_SAMPLES) {
+    // Raw PCM mode (C++ serves up to 65536 consecutive samples in < 0.4 ms).
+    // Even at the 24000-sample upper raw edge, 38000 samples (~1.58x span) remain for forward lookahead,
+    // easily covering an entire Page-mode jump (+0.905 * span) with >50% spare runway.
+    const availPadSec = Math.max(0, (WAVE_RAW_SAFE_BUDGET - visSamples) / sr);
+    const minGuard = 64 / sr;
+    if (params.playing) {
+      leftPad = Math.min(availPadSec * 0.1, Math.max(span * 0.15, minGuard));
+      const wantRight = Math.max(span * (params.pageFollow ? 2.5 : 2.0), 0.5);
+      rightPad = Math.min(Math.max(0, availPadSec - leftPad), wantRight);
+    } else {
+      const halfPad = Math.min(availPadSec * 0.5, Math.max(span * 0.5, minGuard));
+      leftPad = halfPad;
+      rightPad = halfPad;
+    }
+  } else {
+    const maxTotalOverscan = Math.max(
+      0.5,
+      Math.min(params.playing ? 2.0 : 1.0, WAVE_MAX_COLS / targetVisCols - 1),
+    );
+    const totalPad = span * maxTotalOverscan;
+    if (params.playing) {
+      leftPad = totalPad * 0.1;
+      rightPad = totalPad * 0.9;
+    } else {
+      leftPad = totalPad * 0.5;
+      rightPad = totalPad * 0.5;
+    }
+  }
+
+  const t0 = Math.max(0, params.tStart - leftPad);
+  const t1 = Math.min(dur, params.tEnd + rightPad);
+  const reqSpan = Math.max(1e-6, t1 - t0);
+  const minCols = visSamples <= WAVE_RAW_ENTRY_SAMPLES ? 2048 : 256;
+  const cols = Math.max(minCols, Math.min(WAVE_MAX_COLS, Math.round(targetVisCols * (reqSpan / span))));
+  return { t0, t1, cols, visSamples, span, rightPad, plotPxW, dur };
+}
+
+/**
+ * Computes the minimum forward coverage margin required past `viewport.tEnd` before triggering a
+ * silent background prefetch. In Page follow mode, always keeps >= 1 full next page (+0.98..1.05 * span)
+ * resident ahead of the flip while staying strictly below `rightPad` to prevent refetch loops.
+ */
+export function computeWaveLookaheadSec(params: {
+  playing: boolean;
+  pageFollow: boolean;
+  visSamples: number;
+  span: number;
+  rightPad: number;
+}): number {
+  if (!params.playing) return 0;
+  if (params.pageFollow) {
+    const desired =
+      params.visSamples <= WAVE_RAW_ENTRY_SAMPLES ? Math.max(params.span * 1.0, 0.12) : params.span * 1.05;
+    return Math.min(params.rightPad * 0.78, desired);
+  }
+  if (params.visSamples <= WAVE_RAW_ENTRY_SAMPLES) {
+    return Math.min(params.rightPad * 0.55, Math.max(params.span * 0.75, 0.12));
+  }
+  return Math.min(params.rightPad * 0.45, Math.max(params.span * 0.3, 0.25));
+}
+
 /**
  * Mirrors C++ `Engine::sample_waveform_range`'s exact power-of-2 bucket size selection so
  * `scheduleWaveformFetch` never enters a 240 Hz refetch storm when `pxPerBucket` lands in (0.85, 1.0].
  */
 export function computeExpectedWaveBin(t0: number, t1: number, sampleRate: number, cols: number): number {
   const sr = Math.max(1, sampleRate);
-  const clampedCols = Math.max(64, Math.min(8192, Math.round(cols)));
+  const clampedCols = Math.max(64, Math.min(WAVE_MAX_COLS, Math.round(cols)));
   const s0 = Math.floor(Math.max(0, t0) * sr);
   const s1 = Math.max(s0 + 1, Math.ceil(Math.max(0, t1) * sr));
   const numFrames = s1 - s0;

@@ -63,6 +63,13 @@ int cmd_info_or_analyze(bool do_analyze, const std::vector<std::string>& args) {
     bool json_mode = false;
     bool pretty_json = false;
     bool recursive = false;
+    bool has_range = false;
+    double range_start_sec = 0.0;
+    double range_end_sec = 0.0;
+    bool has_bandpass = false;
+    double bp_low_hz = 0.0;
+    double bp_high_hz = 0.0;
+    uint32_t bp_slope_db = 24u;
     std::string output_path;
     std::vector<std::string> raw_targets;
 
@@ -75,6 +82,48 @@ int cmd_info_or_analyze(bool do_analyze, const std::vector<std::string>& args) {
             pretty_json = true;
         } else if (a == "-r" || a == "--recursive") {
             recursive = true;
+        } else if (a == "--range") {
+            if (i + 1 >= args.size()) {
+                std::cerr << "Error: option --range requires <start>:<end> (seconds).\n";
+                return 2;
+            }
+            const std::string val = args[++i];
+            const size_t colon = val.find(':');
+            if (colon == std::string::npos) {
+                std::cerr << "Error: invalid --range '" << val << "', expected <start>:<end>.\n";
+                return 2;
+            }
+            try {
+                range_start_sec = std::stod(val.substr(0, colon));
+                range_end_sec = std::stod(val.substr(colon + 1));
+                has_range = true;
+            } catch (...) {
+                std::cerr << "Error: invalid numeric values in --range '" << val << "'.\n";
+                return 2;
+            }
+        } else if (a == "--bandpass") {
+            if (i + 1 >= args.size()) {
+                std::cerr << "Error: option --bandpass requires <lo>:<hi>[:<slope>].\n";
+                return 2;
+            }
+            const std::string val = args[++i];
+            const size_t c1 = val.find(':');
+            if (c1 == std::string::npos) {
+                std::cerr << "Error: invalid --bandpass '" << val << "', expected <lo>:<hi>[:<slope>].\n";
+                return 2;
+            }
+            const size_t c2 = val.find(':', c1 + 1);
+            try {
+                bp_low_hz = std::stod(val.substr(0, c1));
+                bp_high_hz = std::stod(c2 == std::string::npos ? val.substr(c1 + 1) : val.substr(c1 + 1, c2 - c1 - 1));
+                if (c2 != std::string::npos) {
+                    bp_slope_db = static_cast<uint32_t>(std::stoul(val.substr(c2 + 1)));
+                }
+                has_bandpass = true;
+            } catch (...) {
+                std::cerr << "Error: invalid numeric values in --bandpass '" << val << "'.\n";
+                return 2;
+            }
         } else if (a == "-o" || a == "--output") {
             if (i + 1 >= args.size()) {
                 std::cerr << "Error: option " << a << " requires a value.\n";
@@ -209,6 +258,7 @@ int cmd_info_or_analyze(bool do_analyze, const std::vector<std::string>& args) {
                 {"maxShortTermLufs", round2(max_st_lufs)},
                 {"truePeakDbtp", round2(m->true_peak_dbfs)},
                 {"samplePeakDbfs", round2(m->sample_peak_dbfs)},
+                {"rmsDbfs", round2(m->rms_dbfs)},
                 {"drScore", round2(m->dr_score)},
                 {"isFloatPcm", m->is_float_pcm},
                 {"clippedSamples", m->clipped_samples},
@@ -231,6 +281,33 @@ int cmd_info_or_analyze(bool do_analyze, const std::vector<std::string>& args) {
             };
             entry["spectralBands"] = bands;
             if (has_side) entry["stereo"] = stereo_summary;
+
+            if (has_range || has_bandpass) {
+                const double sel_t0 = has_range ? range_start_sec : 0.0;
+                const double sel_t1 = has_range ? range_end_sec : meta->duration_sec;
+                const double lo = has_bandpass ? bp_low_hz : 0.0;
+                const double hi = has_bandpass ? bp_high_hz : 0.0;
+                if (auto sm = engine.analyze_selection(meta->doc_id, sel_t0, sel_t1, lo, hi, bp_slope_db)) {
+                    entry["selection"] = {
+                        {"startSec", round3(sm->start_sec)},
+                        {"endSec", round3(sm->end_sec)},
+                        {"durationSec", round3(sm->duration_sec)},
+                        {"integratedLufs", round2(sm->integrated_lufs)},
+                        {"loudnessRangeLu", round2(sm->loudness_range_lu)},
+                        {"truePeakDbtp", round2(sm->true_peak_dbfs)},
+                        {"samplePeakDbfs", round2(sm->sample_peak_dbfs)},
+                        {"rmsDbfs", round2(sm->rms_dbfs)},
+                        {"drScore", round2(sm->dr_score)},
+                        {"hasFreqBand", sm->has_freq_band},
+                        {"bpLowHz", round2(sm->bp_low_hz)},
+                        {"bpHighHz", round2(sm->bp_high_hz)},
+                        {"bpSlopeDb", bp_slope_db},
+                        {"bandLufs", round2(sm->band_lufs)},
+                        {"bandTruePeakDbfs", round2(sm->band_true_peak_dbfs)},
+                        {"bandRmsDbfs", round2(sm->band_rms_dbfs)},
+                    };
+                }
+            }
 
             if (!json_mode) {
                 text_out << std::fixed << std::setprecision(2)

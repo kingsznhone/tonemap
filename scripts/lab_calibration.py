@@ -5,12 +5,16 @@ Tonemap Laboratory Acoustic Calibration & Compliance Suite (Wave 3).
 Runs quantitative metrology checks against `tonemap.exe`:
   Suite A: ITU-R BS.1770-4 / EBU R128 analytical compliance
            (integrated LUFS, K-weighting frequency curve, -70 LUFS / -10 LU gating,
-            EBU Tech 3342 LRA with -20 LU relative gate, 4x True Peak ISP,
+            EBU Tech 3342 LRA with -20 LU relative gate, 8x True Peak ISP,
             sample-rate invariance at 44.1 / 48 / 96 / 192 kHz, L/R channel isolation)
   Suite B: Spectral slope & GPU/CPU parity
            (Pink -3 dB/oct & Brown -6 dB/oct band slopes, CPU vs Vulkan GPU render parity)
   Suite C: Hi-Res / Lossless authenticity benchmark (`materials/authenticity_tests`)
   Suite D: Official EBU Tech 3341 / 3342 WAV test set (`materials/ebu-r128`, auto-detected)
+  Suite E: IEEE Float32 / Float64 hardening (+3 dBFS over-0, NaN/Inf repair, 16-in-32f)
+  Suite F: TT-DR (DR14) analytical bursts, high-freq / seam / EOF True Peak ISP,
+           5.1 BS.1770-4 LFE exclusion & surround weighting, multi-core vs selection parity,
+           and cascaded Butterworth bandpass (12 / 24 / 48 dB/oct) cutoff & roll-off
 """
 
 from __future__ import annotations
@@ -134,8 +138,8 @@ def write_wav_pcm24(path: Path, sr: int, channels: list[list[float]]) -> None:
         wf.writeframes(bytes(data))
 
 
-def run_analyze(paths: list[Path]) -> list[dict]:
-    cmd = [str(CLI_EXE), "analyze", "--json"] + [str(p) for p in paths]
+def run_analyze(paths: list[Path], extra_args: list[str] | None = None) -> list[dict]:
+    cmd = [str(CLI_EXE), "analyze", "--json"] + (extra_args or []) + [str(p) for p in paths]
     res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", check=False)
     if res.returncode not in (0, 1) or not res.stdout.strip():
         raise RuntimeError(f"CLI analyze failed ({res.returncode}): {res.stderr}")
@@ -579,6 +583,159 @@ def run_suite_e(rep: Report, tmpdir: Path) -> None:
     rep.check_str("E-FLOAT", "E4b 16-in-32f Verdict", "suspect_padded_bits", r_e4p["authenticity"]["verdict"])
 
 
+def butterworth_digital_db(freq_hz: float, fc_hz: float, sr: float, order: int, highpass: bool) -> float:
+    """Exact bilinear-transformed Butterworth magnitude response (dB) matching StereoBandpassFilter."""
+    wf = math.tan(math.pi * freq_hz / sr)
+    wc = math.tan(math.pi * fc_hz / sr)
+    ratio = (wc / max(wf, 1e-18)) if highpass else (wf / max(wc, 1e-18))
+    return -10.0 * math.log10(1.0 + (ratio ** (2 * order)))
+
+
+def run_suite_f(rep: Report, tmpdir: Path) -> None:
+    """Suite F: TT-DR calibration, boundary/high-freq ISP, full-vs-selection parity, Butterworth 12/24/48 dB/oct, 5.1 LFE/Surround."""
+    sr = 48000
+    k1k = bs1770_k_weight_db_48k(1000.0)
+    amp_23 = 10.0 ** ((-23.0 + 0.691 - k1k) / 20.0)
+
+    # --- F1: TT-DR (DR14) Analytical Calibration across 48 kHz & 96 kHz ---
+    # TT-DR formula: rms_block = sqrt(2 * mean(x^2)), DR = 20*log10(peak / rms_block).
+    # For a sine of amplitude A with duty cycle D inside each 3 s block:
+    # mean(x^2) = D * A^2 / 2 -> rms_block = sqrt(D) * A -> DR = -10 * log10(D).
+    def gen_dr_burst(sample_rate: int, blocks: int, duty: float, amp: float = 0.5) -> list[float]:
+        block_n = sample_rate * 3
+        active_n = max(1, int(round(block_n * duty)))
+        out = [0.0] * (block_n * blocks)
+        w = 2.0 * math.pi * 1000.0 / sample_rate
+        for b in range(blocks):
+            base = b * block_n
+            for i in range(active_n):
+                out[base + i] = amp * math.sin(w * i)
+        return out
+
+    s_dr0 = gen_sine(sr, 9.0, 1000.0, 0.5)
+    s_dr10_48 = gen_dr_burst(sr, 3, 0.10, 0.5)
+    s_dr20_48 = gen_dr_burst(sr, 3, 0.01, 0.5)
+    s_dr10_96 = gen_dr_burst(96000, 3, 0.10, 0.5)
+
+    p_dr0 = tmpdir / "f1_dr0_48k.wav"
+    p_dr10 = tmpdir / "f1_dr10_48k.wav"
+    p_dr20 = tmpdir / "f1_dr20_48k.wav"
+    p_dr10_96 = tmpdir / "f1_dr10_96k.wav"
+    write_wav_float32(p_dr0, sr, [s_dr0, s_dr0])
+    write_wav_float32(p_dr10, sr, [s_dr10_48, s_dr10_48])
+    write_wav_float32(p_dr20, sr, [s_dr20_48, s_dr20_48])
+    write_wav_float32(p_dr10_96, 96000, [s_dr10_96, s_dr10_96])
+
+    # --- F2: High-Frequency ISP (0.42 fs), 3.000 s Multi-Core Seam ISP, and EOF Final-8-Sample Flush ISP ---
+    # F2a: High-freq 0.42*fs (20.16 kHz @ 48 kHz) @ 45 deg phase, analog peak = 1.0 (0.00 dBTP).
+    # Apply a 5 ms raised-cosine fade-in/fade-out so hard step edges don't induce +0.60 dB Gibbs ringing.
+    n_hf = sr * 2
+    fade_n = sr // 200  # 5 ms = 240 samples
+    w_hf = 2.0 * math.pi * (0.42 * sr) / sr
+    s_hf = [math.sin(w_hf * i + math.pi / 4.0) for i in range(n_hf)]
+    for i in range(fade_n):
+        env = 0.5 * (1.0 - math.cos(math.pi * i / fade_n))
+        s_hf[i] *= env
+        s_hf[n_hf - 1 - i] *= env
+    p_isp_hf = tmpdir / "f2_isp_highfreq_042fs.wav"
+    write_wav_float32(p_isp_hf, sr, [s_hf, s_hf])
+
+    # F2b: 9 s quiet carrier (-20 dBFS) with fs/4 @ 45 deg 0.00 dBTP burst straddling exact 3.000 s seam (sample 144,000)
+    s_seam = gen_sine(sr, 9.0, 1000.0, 0.1)
+    seam_idx = sr * 3
+    for k in range(-12, 12):
+        s_seam[seam_idx + k] = math.sin(0.5 * math.pi * (seam_idx + k) + math.pi / 4.0)
+    p_isp_seam = tmpdir / "f2_isp_3s_seam.wav"
+    write_wav_float32(p_isp_seam, sr, [s_seam, s_seam])
+
+    # F2c: 9 s quiet carrier (-20 dBFS) with fs/4 @ 45 deg 0.00 dBTP burst in the final 8 samples before EOF
+    s_eof = gen_sine(sr, 9.0, 1000.0, 0.1)
+    eof_start = len(s_eof) - 8
+    for k in range(8):
+        s_eof[eof_start + k] = math.sin(0.5 * math.pi * k + math.pi / 4.0)
+    p_isp_eof = tmpdir / "f2_isp_eof_tail.wav"
+    write_wav_float32(p_isp_eof, sr, [s_eof, s_eof])
+
+    # --- F3: BS.1770-4 Multichannel 5.1 LFE Exclusion & Surround (+1.49 dB / 1.41x) Weighting ---
+    # Channel order: 0=L, 1=R, 2=C, 3=LFE, 4=Ls, 5=Rs
+    n_51 = sr * 3
+    zeros_51 = [0.0] * n_51
+    lfe_sine = gen_sine(sr, 3.0, 60.0, 0.9)
+    sur_sine = gen_sine(sr, 3.0, 1000.0, amp_23)
+    p_51_lfe = tmpdir / "f3_51_lfe_only.wav"
+    p_51_sur = tmpdir / "f3_51_surround_only.wav"
+    write_wav_float32(p_51_lfe, sr, [zeros_51, zeros_51, zeros_51, lfe_sine, zeros_51, zeros_51])
+    write_wav_float32(p_51_sur, sr, [zeros_51, zeros_51, zeros_51, zeros_51, sur_sine, sur_sine])
+
+    # --- F4: Full-Track Multi-Core vs A-B Full-Selection Parallel Parity (10 s asymmetric stereo composite) ---
+    n_par = sr * 10
+    par_l = [0.0] * n_par
+    par_r = [0.0] * n_par
+    for i in range(n_par):
+        t = i / sr
+        env = 0.25 + 0.15 * math.sin(2.0 * math.pi * 0.25 * t)
+        par_l[i] = env * (0.65 * math.sin(2.0 * math.pi * 440.0 * t) + 0.35 * math.sin(2.0 * math.pi * 2600.0 * t))
+        par_r[i] = env * (0.55 * math.sin(2.0 * math.pi * 660.0 * t + 0.4) + 0.30 * math.sin(2.0 * math.pi * 3800.0 * t))
+    # Plant a distinct peak right across the 3.000 s boundary
+    for k in range(-4, 4):
+        par_l[sr * 3 + k] = 0.72 * math.sin(0.5 * math.pi * k + math.pi / 4.0)
+    p_parity = tmpdir / "f4_full_vs_sel_10s.wav"
+    write_wav_float32(p_parity, sr, [par_l, par_r])
+
+    # Batch run full-track analyses for F1, F2, F3
+    batch_res = run_analyze([p_dr0, p_dr10, p_dr20, p_dr10_96, p_isp_hf, p_isp_seam, p_isp_eof, p_51_lfe, p_51_sur])
+    by_name = {Path(r["meta"]["path"]).name: r for r in batch_res}
+
+    rep.check("F-DR", "TT-DR Continuous Sine (0.00 DR)", 0.00, by_name[p_dr0.name]["loudness"]["drScore"], 0.10, "DR")
+    rep.check("F-DR", "TT-DR 10% Duty Burst 48k (+10.00 DR)", 10.00, by_name[p_dr10.name]["loudness"]["drScore"], 0.10, "DR")
+    rep.check("F-DR", "TT-DR 10% Duty Burst 96k (+10.00 DR)", 10.00, by_name[p_dr10_96.name]["loudness"]["drScore"], 0.10, "DR")
+    rep.check("F-DR", "TT-DR 1% Duty Burst 48k (+20.00 DR)", 20.00, by_name[p_dr20.name]["loudness"]["drScore"], 0.15, "DR")
+
+    rep.check("F-ISP", "High-Freq ISP 0.42*fs (20.16 kHz @ 48k)", 0.00, by_name[p_isp_hf.name]["loudness"]["truePeakDbtp"], 0.20, "dBTP")
+    rep.check("F-ISP", "Multi-Core 3.000s Seam ISP Detection", 0.00, by_name[p_isp_seam.name]["loudness"]["truePeakDbtp"], 0.20, "dBTP")
+    rep.check("F-ISP", "EOF Final-8-Sample Flush ISP Detection", 0.00, by_name[p_isp_eof.name]["loudness"]["truePeakDbtp"], 0.20, "dBTP")
+
+    exp_sur_lufs = -23.0 + 10.0 * math.log10(1.41)
+    rep.check("F-51", "5.1 Pure LFE Excluded (BS.1770 -> -70)", -70.00, by_name[p_51_lfe.name]["loudness"]["integratedLufs"], 0.05, "LUFS")
+    rep.check("F-51", "5.1 Pure Surround Weight (+1.49 dB)", exp_sur_lufs, by_name[p_51_sur.name]["loudness"]["integratedLufs"], 0.10, "LUFS")
+
+    # Full-track vs Full-selection parity via --range 0:10
+    par_res = run_analyze([p_parity], ["--range", "0:10"])[0]
+    full_l = par_res["loudness"]
+    sel_l = par_res["selection"]
+    rep.check("F-PARITY", "10s Full Multi-Core vs Selection LUFS", full_l["integratedLufs"], sel_l["integratedLufs"], 0.03, "LUFS")
+    rep.check("F-PARITY", "10s Full Multi-Core vs Selection TruePeak", full_l["truePeakDbtp"], sel_l["truePeakDbtp"], 0.03, "dBTP")
+    rep.check("F-PARITY", "10s Full Multi-Core vs Selection RMS", full_l["rmsDbfs"], sel_l["rmsDbfs"], 0.03, "dBFS")
+
+    # --- F5: Cascaded Butterworth Bandpass (12 / 24 / 48 dB/oct) Cutoff & 1-Octave Roll-off ---
+    # Reference tones at 500 Hz, 1000 Hz, 4000 Hz, 8000 Hz (amp = 0.5 -> RMS = -9.03 dBFS)
+    amp_bp = 0.5
+    ref_rms_db = 20.0 * math.log10(amp_bp / math.sqrt(2.0))
+    tone_paths: dict[int, Path] = {}
+    for f_hz in (500, 1000, 4000, 8000):
+        s_t = gen_sine(sr, 2.0, float(f_hz), amp_bp)
+        tp = tmpdir / f"f5_tone_{f_hz}hz.wav"
+        write_wav_float32(tp, sr, [s_t, s_t])
+        tone_paths[f_hz] = tp
+
+    # Bandpass [1000 Hz .. 18000 Hz] isolates HP response at 1000 Hz (cutoff) & 500 Hz (-1 oct)
+    for slope, order in ((12, 2), (24, 4), (48, 8)):
+        r_cut = run_analyze([tone_paths[1000]], ["--range", "0.5:1.8", "--bandpass", f"1000:18000:{slope}"])[0]["selection"]
+        r_stop = run_analyze([tone_paths[500]], ["--range", "0.5:1.8", "--bandpass", f"1000:18000:{slope}"])[0]["selection"]
+        exp_cut = butterworth_digital_db(1000.0, 1000.0, sr, order, True) + butterworth_digital_db(1000.0, 18000.0, sr, order, False)
+        exp_stop = butterworth_digital_db(500.0, 1000.0, sr, order, True) + butterworth_digital_db(500.0, 18000.0, sr, order, False)
+        rep.check("F-BP", f"Butterworth {slope}dB/oct HP @ 1kHz Cutoff", exp_cut, r_cut["bandRmsDbfs"] - ref_rms_db, 0.25, "dB")
+        rep.check("F-BP", f"Butterworth {slope}dB/oct HP @ 500Hz (-1 oct)", exp_stop, r_stop["bandRmsDbfs"] - ref_rms_db, 0.35, "dB")
+
+    # Bandpass [100 Hz .. 4000 Hz] 24 dB/oct isolates LP response at 4000 Hz (cutoff) & 8000 Hz (+1 oct)
+    r_lp_cut = run_analyze([tone_paths[4000]], ["--range", "0.5:1.8", "--bandpass", "100:4000:24"])[0]["selection"]
+    r_lp_stop = run_analyze([tone_paths[8000]], ["--range", "0.5:1.8", "--bandpass", "100:4000:24"])[0]["selection"]
+    exp_lp_cut = butterworth_digital_db(4000.0, 100.0, sr, 4, True) + butterworth_digital_db(4000.0, 4000.0, sr, 4, False)
+    exp_lp_stop = butterworth_digital_db(8000.0, 100.0, sr, 4, True) + butterworth_digital_db(8000.0, 4000.0, sr, 4, False)
+    rep.check("F-BP", "Butterworth 24dB/oct LP @ 4kHz Cutoff", exp_lp_cut, r_lp_cut["bandRmsDbfs"] - ref_rms_db, 0.25, "dB")
+    rep.check("F-BP", "Butterworth 24dB/oct LP @ 8kHz (+1 oct)", exp_lp_stop, r_lp_stop["bandRmsDbfs"] - ref_rms_db, 0.35, "dB")
+
+
 def main() -> int:
     if not CLI_EXE.exists():
         print(f"ERROR: {CLI_EXE} not found. Build tonemap CLI first.", file=sys.stderr)
@@ -587,15 +744,17 @@ def main() -> int:
     rep = Report()
     with tempfile.TemporaryDirectory(prefix="tonemap_lab_") as td:
         tmpdir = Path(td)
-        print("[1/5] Running Suite A (BS.1770-4 / EBU R128 analytical vectors)...")
+        print("[1/6] Running Suite A (BS.1770-4 / EBU R128 analytical vectors)...")
         run_suite_a(rep, tmpdir)
-        print("[2/5] Running Suite B (Pink/Brown spectral slope & GPU/CPU parity)...")
+        print("[2/6] Running Suite B (Pink/Brown spectral slope & GPU/CPU parity)...")
         run_suite_b(rep, tmpdir)
-        print("[3/5] Running Suite E (IEEE Float32 / Float64 hardening & calibration)...")
+        print("[3/6] Running Suite E (IEEE Float32 / Float64 hardening & calibration)...")
         run_suite_e(rep, tmpdir)
-    print("[4/5] Running Suite C (Hi-Res & forgery authenticity benchmark)...")
+        print("[4/6] Running Suite F (TT-DR, Boundary/HF ISP, Parallel Parity, Butterworth & 5.1)...")
+        run_suite_f(rep, tmpdir)
+    print("[5/6] Running Suite C (Hi-Res & forgery authenticity benchmark)...")
     run_suite_c(rep)
-    print("[5/5] Running Suite D (Official EBU Tech 3341/3342 WAV pack if present)...")
+    print("[6/6] Running Suite D (Official EBU Tech 3341/3342 WAV pack if present)...")
     run_suite_d(rep)
     return rep.print_summary()
 

@@ -18,14 +18,14 @@ Verify installation and inspect the auto-probed compute backend:
 
 ```bash
 tonemap version
-# Example output: Tonemap 1.2.6
+# Example output: Tonemap 1.2.7
 
 tonemap version --pretty
 ```
 
 ```json
 {
-  "version": "1.2.6",
+  "version": "1.2.7",
   "backend": {
     "kind": "vulkan_discrete",
     "device": "NVIDIA GeForce RTX 4080",
@@ -109,7 +109,7 @@ tonemap info ./album -r --pretty -o inventory.json
 
 ```json
 {
-  "version": "1.2.6",
+  "version": "1.2.7",
   "command": "info",
   "count": 1,
   "results": [
@@ -155,7 +155,12 @@ Performs a single-pass full-track decode and acoustic audit, reporting EBU R128 
 tonemap analyze <file|dir> [...] [options]
 ```
 
-**Options:** Same as `info` (`--json`, `--pretty`, `-o/--output <path>`, `-r/--recursive`).
+**Options:** Same as `info` (`--json`, `--pretty`, `-o/--output <path>`, `-r/--recursive`), plus optional selection / bandpass audit flags:
+
+| Option | Description |
+| :--- | :--- |
+| `--range <start>:<end>` | Also audit an A-B time selection in seconds (adds `selection` object in JSON output) |
+| `--bandpass <lo>:<hi>[:<slope>]` | Apply cascaded Butterworth bandpass (`slope`: `12` / `24` / `48` dB/oct, default `24`) over `--range` (or full track) and report `bandLufs`, `bandTruePeakDbfs`, and `bandRmsDbfs` inside `selection` |
 
 **Examples:**
 
@@ -296,7 +301,7 @@ tonemap render mix.wav -o chorus_pan.png --channel stereo_pan --bpo 96 --wavelet
 ```json
 {
   "ok": true,
-  "version": "1.2.6",
+  "version": "1.2.7",
   "command": "render",
   "input": "D:\\audio\\Studio_Master_96kHz.flac",
   "output": "spec.png",

@@ -295,7 +295,7 @@ std::vector<uint8_t> Engine::sample_waveform_range(
     s1 = std::clamp<int64_t>(s1, s0 + 1, total);
 
     const uint64_t num_frames = static_cast<uint64_t>(s1 - s0);
-    const uint32_t cols = std::clamp(max_columns, 64u, 8192u);
+    const uint32_t cols = std::clamp(max_columns, 64u, 16384u);
     const bool is_stereo_doc = doc->decoder->channels() >= 2u;
     const bool dual_lane = is_stereo_doc &&
         (channel_mode == ChannelMode::MonoMix || channel_mode == ChannelMode::StereoPan);
@@ -336,9 +336,10 @@ std::vector<uint8_t> Engine::sample_waveform_range(
         return out;
     };
 
-    // Deep zoom: return raw consecutive PCM samples up to 32768 frames (~0.68 s @ 48 kHz, 256 KB max)
-    // so the frontend can do exact 1-px reduction during smooth zoom with zero octave/bucket steps.
-    if (num_frames <= 32768u) {
+    // Deep zoom: return raw consecutive PCM samples up to 65536 frames (~1.36 s @ 48 kHz, ~0.34 s @ 192 kHz,
+    // 512 KB max) when requested density is fine enough (<= 32 samples/col), so coarse low-column envelope
+    // queries stay in world-aligned mipmap mode while deep-zoom page playback gets >1.4x page lookahead.
+    if (num_frames <= 65536u && num_frames <= static_cast<uint64_t>(cols) * 32u) {
         const uint32_t count = static_cast<uint32_t>(num_frames);
         std::vector<float> interleaved(static_cast<size_t>(count) * 2u, 0.0f);
         const size_t got = doc->decoder->read_stereo_interleaved(s0, count, interleaved.data());
@@ -392,7 +393,7 @@ std::vector<uint8_t> Engine::sample_waveform_range(
             static_cast<int64_t>(bin_samples));
     const uint64_t aligned_frames = static_cast<uint64_t>(std::max<int64_t>(1, aligned_s1 - aligned_s0));
     const uint32_t out_cols = static_cast<uint32_t>(
-        std::clamp<uint64_t>((aligned_frames + bin_samples - 1u) / bin_samples, 1u, 8192u));
+        std::clamp<uint64_t>((aligned_frames + bin_samples - 1u) / bin_samples, 1u, 16384u));
 
     // Fast path: global per-document Peak+RMS Mipmap Pyramid built once from cached PCM
     // serves any zoom/pan slice in ~0.05 ms with 100% exact hierarchical min/max/rms (zero
@@ -499,7 +500,7 @@ std::vector<uint8_t> Engine::sample_waveform_range(
         const uint64_t b1 = std::min<uint64_t>(
             lvl.lane0.size(),
             (static_cast<uint64_t>(aligned_s1) + eff_bin - 1u) / eff_bin);
-        if (b1 > b0 && (b1 - b0) <= 8192u) {
+        if (b1 > b0 && (b1 - b0) <= 16384u) {
             const uint32_t mip_cols = static_cast<uint32_t>(b1 - b0);
             for (uint32_t c = 0; c < mip_cols; ++c) {
                 const auto& a0 = lvl.lane0[b0 + c];

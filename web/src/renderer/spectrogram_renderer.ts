@@ -44,7 +44,13 @@ import { type TileFetcher, TileManager } from "./tile_manager";
 import { MARGIN_LEFT, MARGIN_TOP, Viewport } from "./viewport";
 import { ViewportAnimator } from "./viewport_animator";
 import { type OverviewMode, OverviewStripLayer } from "./waveform_strip";
-import { computeExpectedWaveBin } from "./waveform_buckets";
+import {
+  WAVE_RAW_ENTRY_SAMPLES,
+  type WaveFetchWindow,
+  computeExpectedWaveBin,
+  computeWaveFetchWindow,
+  computeWaveLookaheadSec,
+} from "./waveform_buckets";
 import {
   WAVE_AMP_DEFAULT,
   WAVE_AMP_MAX,
@@ -802,60 +808,19 @@ export class SpectrogramRenderer {
       .catch(() => {});
   }
 
-  private computeWaveFetchWindow(): {
-    t0: number;
-    t1: number;
-    cols: number;
-    visSamples: number;
-    span: number;
-    plotPxW: number;
-    dur: number;
-  } {
-    const dur = this.viewport.durationSec;
-    const span = Math.max(1e-6, this.viewport.tEnd - this.viewport.tStart);
-    const sr = Math.max(1, this.doc?.sampleRate ?? 48000);
-    const visSamples = span * sr;
+  private getWaveFetchWindow(): WaveFetchWindow {
     const plot = this.getPlotRect();
     const effDpr = Math.min(this.dpr, 2);
     const plotPxW = Math.max(1, plot.w * effDpr);
-    // Cap visible target columns at 4096 so 4K HiDPI monitors still get full 1.0x overscan runway
-    // within the 8192-column C++ response cap (still >1.2x physical px / >2.4x CSS px on 4K).
-    const targetVisCols = Math.min(4096, Math.round(plotPxW * 2));
-    const playing = this.clock.isPlaying;
-
-    let leftPad: number;
-    let rightPad: number;
-    if (visSamples <= 24000) {
-      // Raw PCM mode (C++ serves up to 32768 consecutive samples in < 1 ms).
-      // Use generous forward lookahead while playing so deep-zoom playhead follow NEVER runs off
-      // the right edge of waveFrame into the coarse full-song overviewFrame.
-      const availPadSec = Math.max(0, (30000 - visSamples) / sr);
-      const minGuard = 64 / sr;
-      if (playing) {
-        rightPad = Math.min(dur * 0.25, Math.min(availPadSec * 0.85, Math.max(span * 2.5, 0.45)));
-        leftPad = Math.min(dur * 0.25, Math.min(availPadSec * 0.15, Math.max(span * 0.25, minGuard)));
-      } else {
-        const halfPad = Math.min(dur * 0.25, Math.min(availPadSec * 0.5, Math.max(span * 0.5, minGuard)));
-        leftPad = halfPad;
-        rightPad = halfPad;
-      }
-    } else {
-      const maxTotalOverscan = Math.max(0.3, Math.min(1.0, 8192 / targetVisCols - 1));
-      const totalPad = Math.min(dur * 0.5, span * maxTotalOverscan);
-      if (playing) {
-        leftPad = totalPad * 0.12;
-        rightPad = totalPad * 0.88;
-      } else {
-        leftPad = totalPad * 0.5;
-        rightPad = totalPad * 0.5;
-      }
-    }
-
-    const t0 = Math.max(0, this.viewport.tStart - leftPad);
-    const t1 = Math.min(dur, this.viewport.tEnd + rightPad);
-    const reqSpan = Math.max(1e-6, t1 - t0);
-    const cols = Math.max(256, Math.min(8192, Math.round(targetVisCols * (reqSpan / span))));
-    return { t0, t1, cols, visSamples, span, plotPxW, dur };
+    return computeWaveFetchWindow({
+      tStart: this.viewport.tStart,
+      tEnd: this.viewport.tEnd,
+      durationSec: this.viewport.durationSec,
+      sampleRate: this.doc?.sampleRate ?? 48000,
+      plotPxW,
+      playing: this.clock.isPlaying,
+      pageFollow: this.followConfig.enabled && this.followConfig.mode === "page",
+    });
   }
 
   private scheduleWaveformFetch(immediate = false): void {
@@ -863,7 +828,16 @@ export class SpectrogramRenderer {
       return;
     }
     const docId = this.doc.docId;
-    const { t0: reqT0, t1: reqT1, cols, visSamples, span, plotPxW, dur } = this.computeWaveFetchWindow();
+    const {
+      t0: reqT0,
+      t1: reqT1,
+      cols,
+      visSamples,
+      span,
+      rightPad,
+      plotPxW,
+      dur,
+    } = this.getWaveFetchWindow();
     const ch = this.params.channelMode;
 
     // Skip refetch when current frame already covers [tStart, tEnd] (plus forward playback
@@ -874,15 +848,17 @@ export class SpectrogramRenderer {
       const f = this.waveFrame;
       const fSpan = Math.max(1e-9, f.endSec - f.startSec);
       const coverTol = Math.min(1e-4, span * 0.02);
-      const lookaheadSec = this.clock.isPlaying
-        ? visSamples <= 24000
-          ? Math.min(0.15, Math.max(span * 0.75, 0.08))
-          : Math.min(0.25, span * 0.2)
-        : 0;
+      const lookaheadSec = computeWaveLookaheadSec({
+        playing: this.clock.isPlaying,
+        pageFollow: this.followConfig.enabled && this.followConfig.mode === "page",
+        visSamples,
+        span,
+        rightPad,
+      });
       const needEnd = Math.min(dur, this.viewport.tEnd + lookaheadSec);
       const covers = f.startSec <= this.viewport.tStart + coverTol && f.endSec >= needEnd - coverTol;
       const pxPerBucket = (plotPxW * (fSpan / Math.max(1, f.count))) / Math.max(1e-9, span);
-      const wantsRaw = visSamples <= 24000 && f.mode !== "raw";
+      const wantsRaw = visSamples <= WAVE_RAW_ENTRY_SAMPLES && f.mode !== "raw";
       const sr = Math.max(1, this.doc.sampleRate);
       const curBin = Math.max(1, Math.round((fSpan / Math.max(1, f.count)) * sr));
       const expectedBin = computeExpectedWaveBin(reqT0, reqT1, sr, cols);
@@ -924,7 +900,7 @@ export class SpectrogramRenderer {
     const fetcher = this.waveFetcher;
     if (!fetcher) return;
 
-    const { t0, t1, cols: liveCols } = this.computeWaveFetchWindow();
+    const { t0, t1, cols: liveCols } = this.getWaveFetchWindow();
 
     const ac = new AbortController();
     this.waveAbort = ac;
@@ -1106,6 +1082,7 @@ export class SpectrogramRenderer {
 
   setPlaybackAnchor(anchor: PlaybackClockAnchor): void {
     if (!this.doc || anchor.docId !== this.doc.docId) return;
+    const wasPlaying = this.clock.isPlaying;
     const result = this.clock.setAnchor(anchor, this.doc.durationSec, performance.now());
     if (result === "ignored") return;
     if (result === "updated") {
@@ -1113,6 +1090,11 @@ export class SpectrogramRenderer {
         this.tileManager.prefetchPlayheadTile(this.clock.playheadSec);
       } else {
         this.tileManager.clearPlayheadPrefetch();
+      }
+      // When playback starts (e.g. pressing Space while paused on Page 1), immediately prefetch
+      // the forward page lookahead before the playhead reaches the 98.5% page-turn trigger.
+      if (anchor.playing && !wasPlaying && this.isWaveformView()) {
+        this.scheduleWaveformFetch(false);
       }
     }
     this.dirty = true;
@@ -1162,6 +1144,9 @@ export class SpectrogramRenderer {
       this.followCatchup = true;
       this.followWheelHoldUntil = 0;
       this.lastFollowNow = performance.now();
+      if (this.isWaveformView() && this.clock.isPlaying) {
+        this.scheduleWaveformFetch(false);
+      }
       this.dirty = true;
       this.ensureLoopRunning();
     } else if (!next.enabled) {

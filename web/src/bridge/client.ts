@@ -325,7 +325,7 @@ export class TonemapClient {
     signal?: AbortSignal,
   ): Promise<WaveformFrame | null> {
     if (!this.isNativeHost) return null;
-    const cols = Math.max(64, Math.min(8192, Math.round(maxColumns)));
+    const cols = Math.max(64, Math.min(16384, Math.round(maxColumns)));
     const url =
       `tonemap://wave/${encodeURIComponent(docId)}` +
       `?t0=${startSec.toFixed(7)}&t1=${endSec.toFixed(7)}&cols=${cols}&ch=${encodeURIComponent(channelMode)}`;

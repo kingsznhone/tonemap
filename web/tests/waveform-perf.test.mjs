@@ -26,7 +26,7 @@ const waveBucketsMod = await import(
 const waveBucketsUrl = JSON.stringify(
   await toDataUrl("../src/renderer/waveform_buckets.ts", { '"./waveform_chrome"': waveChromeUrl }),
 );
-const { computeExpectedWaveBin } = waveBucketsMod;
+const { computeExpectedWaveBin, computeWaveFetchWindow, computeWaveLookaheadSec } = waveBucketsMod;
 const { WaveformViewLayer } = await import(
   await toDataUrl("../src/renderer/waveform_view_layer.ts", {
     '"./waveform_buckets"': waveBucketsUrl,
@@ -275,36 +275,107 @@ test("computeExpectedWaveBin prevents perpetual refetch loops across all zoom sp
   const dur = 240;
   for (const sr of [44100, 48000, 96000, 192000]) {
     for (const plotPxW of [1200, 1900, 2600, 3400, 3600]) {
-      const targetVisCols = Math.min(4096, Math.round(plotPxW * 2));
-      const maxTotalOverscan = Math.max(0.3, Math.min(1.0, 8192 / targetVisCols - 1));
       for (const span of [0.6, 1.0, 1.5, 2.0, 2.5, 3.3, 5.0, 12.0, 45.0, 120.0]) {
-        const totalPad = Math.min(dur * 0.5, span * maxTotalOverscan);
         const tStart = 60.0;
-        const t0 = Math.max(0, tStart - totalPad * 0.12);
-        const t1 = Math.min(dur, tStart + span + totalPad * 0.88);
-        const reqSpan = t1 - t0;
-        const cols = Math.max(256, Math.min(8192, Math.round(targetVisCols * (reqSpan / span))));
+        const w0 = computeWaveFetchWindow({
+          tStart,
+          tEnd: tStart + span,
+          durationSec: dur,
+          sampleRate: sr,
+          plotPxW,
+          playing: true,
+          pageFollow: false,
+        });
 
         // Ensure 4K screens still retain generous forward runway past the lookahead trigger
-        if (tStart + span + totalPad * 0.88 < dur) {
-          const lookahead = Math.min(0.25, span * 0.2);
+        if (tStart + span + w0.rightPad < dur) {
+          const lookahead = computeWaveLookaheadSec({
+            playing: true,
+            pageFollow: false,
+            visSamples: w0.visSamples,
+            span: w0.span,
+            rightPad: w0.rightPad,
+          });
           assert.ok(
-            t1 - (tStart + span) - lookahead >= span * 0.5,
+            w0.t1 - (tStart + span) - lookahead >= span * 0.5,
             `4K overscan starved at plotPxW=${plotPxW} span=${span}`,
           );
         }
 
         // Frame returned by C++ has world-aligned bin_samples = expectedBin
-        const returnedBin = computeExpectedWaveBin(t0, t1, sr, cols);
+        const returnedBin = computeExpectedWaveBin(w0.t0, w0.t1, sr, w0.cols);
         // On the next playback frame (+16 ms), checking expectedBin must match returnedBin (0 refetch!)
         const tStartNext = tStart + 1 / 60;
-        const n0 = Math.max(0, tStartNext - totalPad * 0.12);
-        const n1 = Math.min(dur, tStartNext + span + totalPad * 0.88);
-        const nCols = Math.max(256, Math.min(8192, Math.round(targetVisCols * ((n1 - n0) / span))));
-        const nextExpected = computeExpectedWaveBin(n0, n1, sr, nCols);
+        const w1 = computeWaveFetchWindow({
+          tStart: tStartNext,
+          tEnd: tStartNext + span,
+          durationSec: dur,
+          sampleRate: sr,
+          plotPxW,
+          playing: true,
+          pageFollow: false,
+        });
+        const nextExpected = computeExpectedWaveBin(w1.t0, w1.t1, sr, w1.cols);
         assert.ok(
           returnedBin <= nextExpected,
           `refetch storm at sr=${sr} plotPxW=${plotPxW} span=${span}: returned=${returnedBin} next=${nextExpected}`,
+        );
+      }
+    }
+  }
+});
+
+test("Page-mode playback preloads 100% of next page before flip across 44.1..384 kHz and 1080p..4K", () => {
+  const dur = 240;
+  for (const sr of [44100, 48000, 96000, 192000, 384000]) {
+    for (const plotPxW of [1280, 1920, 2880, 3600]) {
+      // Cover raw deep zoom, the 24000-sample raw/envelope cliff (e.g. 120 ms @ 192 kHz), and envelope zoom
+      for (const span of [0.01, 0.05, 0.12, 0.125, 0.25, 0.5, 1.0, 2.0, 5.0]) {
+        const page1Start = 60.0;
+        const page1End = page1Start + span;
+        const w1 = computeWaveFetchWindow({
+          tStart: page1Start,
+          tEnd: page1End,
+          durationSec: dur,
+          sampleRate: sr,
+          plotPxW,
+          playing: true,
+          pageFollow: true,
+        });
+
+        // Raw request must never exceed C++ 65536-sample raw threshold
+        if (w1.visSamples <= 24000) {
+          const reqSamples = Math.ceil(w1.t1 * sr) - Math.floor(w1.t0 * sr);
+          assert.ok(
+            reqSamples <= 65536,
+            `raw fetch exceeds 65536 cap at sr=${sr} span=${span}: ${reqSamples}`,
+          );
+        }
+
+        // Exact Page-mode jump (+0.905 * span): new page MUST lie 100% inside preloaded [w1.t0, w1.t1]
+        const page2Start = page1Start + span * 0.905;
+        const page2End = page2Start + span;
+        assert.ok(
+          w1.t0 <= page2Start + 1e-6 && w1.t1 >= page2End - 1e-6,
+          `Page 2 right edge uncovered (solid-block flash!) at sr=${sr} plotPxW=${plotPxW} span=${span}: ` +
+            `frame=[${w1.t0.toFixed(4)}, ${w1.t1.toFixed(4)}] vs page2=[${page2Start.toFixed(4)}, ${page2End.toFixed(4)}]`,
+        );
+
+        // Hysteresis check: lookahead must stay strictly below rightPad so Page 1 does not loop-refetch
+        const lookahead = computeWaveLookaheadSec({
+          playing: true,
+          pageFollow: true,
+          visSamples: w1.visSamples,
+          span: w1.span,
+          rightPad: w1.rightPad,
+        });
+        assert.ok(
+          lookahead >= span * 0.905,
+          `lookahead too small to trigger Page N+2 prefetch at sr=${sr} span=${span}: ${lookahead} < ${span * 0.905}`,
+        );
+        assert.ok(
+          w1.t1 - page1End > lookahead + 1e-4,
+          `hysteresis violated (refetch loop) at sr=${sr} span=${span}: runway=${w1.t1 - page1End} <= lookahead=${lookahead}`,
         );
       }
     }

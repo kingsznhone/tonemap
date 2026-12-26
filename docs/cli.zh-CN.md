@@ -18,14 +18,14 @@
 
 ```bash
 tonemap version
-# 输出示例：Tonemap 1.2.6
+# 输出示例：Tonemap 1.2.7
 
 tonemap version --pretty
 ```
 
 ```json
 {
-  "version": "1.2.6",
+  "version": "1.2.7",
   "backend": {
     "kind": "vulkan_discrete",
     "device": "NVIDIA GeForce RTX 4080",
@@ -109,7 +109,7 @@ tonemap info ./album -r --pretty -o inventory.json
 
 ```json
 {
-  "version": "1.2.6",
+  "version": "1.2.7",
   "command": "info",
   "count": 1,
   "results": [
@@ -155,7 +155,12 @@ tonemap info ./album -r --pretty -o inventory.json
 tonemap analyze <file|dir> [...] [options]
 ```
 
-**选项：** 同 `info`（`--json`、`--pretty`、`-o/--output <path>`、`-r/--recursive`）。
+**选项：** 除支持 `info` 全部通用选项（`--json`、`--pretty`、`-o/--output <path>`、`-r/--recursive`）外，还支持局部选区与带通计量选项：
+
+| 选项 | 说明 |
+| :--- | :--- |
+| `--range <start>:<end>` | 额外计算指定起止秒数 A-B 选区指标（JSON 中附带 `selection` 对象） |
+| `--bandpass <lo>:<hi>[:<slope>]` | 对 `--range`（或全曲）施加级联 Butterworth 带通滤波（斜率 `12` / `24` / `48` dB/oct，默认 `24`），在 `selection` 中输出 `bandLufs`、`bandTruePeakDbfs` 与 `bandRmsDbfs` |
 
 **示例：**
 
@@ -296,7 +301,7 @@ tonemap render mix.wav -o chorus_pan.png --channel stereo_pan --bpo 96 --wavelet
 ```json
 {
   "ok": true,
-  "version": "1.2.6",
+  "version": "1.2.7",
   "command": "render",
   "input": "D:\\audio\\Studio_Master_96kHz.flac",
   "output": "spec.png",
