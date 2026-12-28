@@ -166,6 +166,44 @@ std::optional<ConfigureResult> Engine::configure(
     return res;
 }
 
+std::optional<AudioDocumentMeta> Engine::select_stream(
+    const std::string& doc_id,
+    uint32_t stream_index,
+    std::string* error_out) {
+    auto doc = impl_->find_doc(doc_id);
+    if (!doc || doc->closed.load(std::memory_order_acquire)) {
+        if (error_out) *error_out = "Document not found";
+        return std::nullopt;
+    }
+
+    std::lock_guard<std::mutex> lock(doc->state_mutex);
+    if (stream_index != doc->config.stream_index) {
+        impl_->playback.stop_if_document(doc_id);
+        {
+            std::lock_guard<std::mutex> sc_lock(doc->selection_cache.mutex);
+            doc->selection_cache.valid = false;
+            doc->selection_cache.parseval_bins.clear();
+        }
+        {
+            std::lock_guard<std::mutex> wm_lock(doc->wave_mipmap.mutex);
+            doc->wave_mipmap.clear();
+        }
+        if (!doc->decoder->select_stream(stream_index, error_out)) {
+            return std::nullopt;
+        }
+        dsp::vk::invalidate_pcm_cache(doc->decoder->instance_id());
+        doc->config.stream_index = stream_index;
+        doc->config_hash = hash_spectrogram_config(doc->config);
+        doc->lod_levels = dsp::build_lod_pyramid(doc->decoder->total_samples(), doc->decoder->sample_rate(), doc->config);
+    }
+
+    AudioDocumentMeta meta = doc->decoder->meta();
+    meta.doc_id = doc_id;
+    meta.initial_generation_id = doc->active_generation.load(std::memory_order_acquire);
+    meta.lod_levels = doc->lod_levels;
+    return meta;
+}
+
 void Engine::set_active_viewport(
     const std::string& doc_id,
     uint32_t generation_id,

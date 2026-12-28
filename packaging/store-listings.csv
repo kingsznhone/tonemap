@@ -1,291 +1,313 @@
 Field,ID,Type (类型),default,en-us,zh-cn,zh-tw,ja-jp,ko-kr,de-de,fr-fr,es-es
 Description,2,文本,,"See what sound actually looks like.
 
-Tonemap is a next-generation, GPU-accelerated audio spectrogram and mastering analysis tool built for audio engineers, mastering studios, audiophiles, and acoustic researchers.
+Tonemap is a next-generation, GPU-accelerated audio spectrogram, precision waveform, and mastering analysis tool built for audio engineers, mastering studios, audiophiles, and acoustic researchers.
 
-Powered natively by C++20, FFmpeg, Vulkan Compute (VkFFT), AVX2+FMA SIMD, and WebGL2, Tonemap leaves sluggish, pixelated legacy spectrogram tools behind—delivering map-grade smooth zooming, 60–240 fps zero-flicker interaction, and laboratory-calibrated acoustic precision, running 100% offline on your local machine.
+Powered natively by C++20, FFmpeg, Vulkan Compute (VkFFT), AVX2+FMA SIMD, and WebGL2, Tonemap leaves sluggish, pixelated legacy tools behind—delivering map-grade smooth zooming, 60–240 fps zero-flicker interaction, and laboratory-calibrated acoustic precision, running 100% offline on your local machine.
 
 [Vulkan GPU Compute & Four High-Precision Engines]
-• Hardware Vulkan Compute acceleration (VkFFT) with automatic pixel-exact (0.00 MAE) CPU AVX2+FMA fallback.
+• Hardware Vulkan Compute acceleration (VkFFT) with pixel-exact (0.00 MAE) CPU AVX2+FMA fallback, plus live backend switching in Preferences (Auto / Vulkan dGPU / Vulkan iGPU UMA / CPU) without restarting.
 • Synchrosqueezed & 2D Reassigned Wavelet (VQT, up to 96 BPO): Locks complex Morlet energy to 1-pixel harmonic filaments and crisp transients across the full spectrum.
 • Constant-Q Complex Morlet Wavelet: Logarithmic octave-proportional resolution balancing sub-bass pitch clarity with high-frequency transient detail.
 • Adaptive Multi-Resolution STFT & Classic STFT: 128–32768 window lengths, 1×/2×/4×/8× zero padding, 5 classic window functions, and independent 2D time-frequency sharpening.
 
-[Real-Time WebGL2 GPU Tonemapping & Harmonic Analysis]
-• Adjust Floor, Ceiling, Gamma, and 9 scientific & mastering colormaps (Inferno, Magma, Plasma, RX Classic, Viridis, Turbo, Ice, SoX, Grayscale) at zero recomputation latency, and export WYSIWYG PNG spectrograms.
-• Switch between Mel, Linear, and Logarithmic scales (1 / 2 / 3), toggle the coordinate grid (G), and overlay the interactive Harmonic Ruler (H) with 12-TET semitone snap (Ctrl+H) and click-to-pin overtones (Shift+H / Shift+Click).
+[WebGL2 GPU Spectrogram & Main-Stage Precision Waveform]
+• Zero-recompute Floor, Ceiling, Gamma, and 9 scientific & mastering colormaps (Inferno, Magma, Plasma, RX Classic, Viridis, Turbo, Ice, SoX, Grayscale) with WYSIWYG PNG export.
+• Instant Spectrogram ⇄ Waveform switching (Tab or toolbar sliding switch) with shared viewport, playhead, A-B selection, WASDX monitoring, and PNG export.
+• Hardware WebGL2 waveform rendering (TRIANGLE_STRIP + instanced SDF capsules) runs smoothly even on 4K integrated GPUs: Audition-style Peak + adaptive RMS envelope, zero-jump trilinear mipmap pyramid, ±0 dBFS alert rails, toggleable flat-top clip highlights, Alt+Wheel/Alt+Pinch amplitude zoom, and sub-millisecond 4× Lanczos-3 sample-accurate curves.
+• Native Windows Precision Touchpad 4-gesture control (1:1 two-finger pan, 120–240 Hz two-finger pinch & Alt+pinch vertical zoom), progressive responsive toolbar, Mel/Linear/Log scales (1/2/3), grid (G), and Harmonic Ruler (H) with 12-TET semitone snap (Ctrl+H) and pinned overtones (Shift+H / Shift+Click).
 
-[Mastering Stereo Field, Phase & 2D Spectrum Cross-Section]
-• Stereo Pan Coloring (V): Visualize left, center, and right soundstage energy distribution directly through hue.
-• Live Lissajous Vectorscope, phase correlation meter, bottom-aligned stereo level meter, and 3-column WASDX channel monitor (Mix / Left / Right / Mid / Side).
-• Real-time 2D Spectrum Slice: L/R & M/S live modes, Peak/Avg/Side/L/R envelopes, Tilt slope compensation (0 to +7.5 dB/oct) with automatic ±3 dB tonal-balance target corridor, peak frequency pin, Ctrl+Wheel frequency zoom, and cross-track Freeze comparison.
+[Mastering Stereo Field, Aurora Spatial View & 2D Spectrum Slice]
+• Stereo Pan Coloring (V) and Aurora Spatial Spectrogram (C): Visualize L–C–R soundstage energy distribution both on the main spectrogram and as a live spatial ribbon with 3-tier zero-ghosting trails.
+• Live 120 Hz bandpass-linked Lissajous vectorscope, per-frequency phase correlation strip (φ), bottom-aligned stereo level meter, and WASDX 3-column monitor (Mix / Left / Right / Mid / Side).
+• Live 2D Spectrum Slice: Tri-state main curve (live / hover / A-B average), L/R & M/S modes, Peak/Avg/Side/L/R envelopes, Tilt slope compensation (0 to +7.5 dB/oct) with auto ±3 dB target corridor, Top 1–3 peak pins, and cross-track Freeze comparison.
 
-[Unified Overview Rail & Broadcast-Calibrated Track Health]
-• Top overview rail combines spectrogram preview, Peak/RMS waveform, EBU R128 short-term loudness (3s window), and per-channel clipping pins—wheel-zoom, Ctrl+Click to seek and pan, or click any clip pin to jump straight to distortion transients.
-• Fast single-pass track audit: Broadcast-calibrated EBU R128 Integrated Loudness (LUFS) & Loudness Range (LRA, EBU Tech 3341/3342 compliant), 8× 24-tap Kaiser True Peak (dBTP), per-channel L/R peaks & clips, TT-DR dynamic range, and advisory Hi-Res/lossless authenticity checks.
+[Unified Overview Rail & Multi-Core Broadcast-Calibrated Track Health]
+• Top overview rail combines spectrogram preview, Peak/RMS waveform, EBU R128 short-term loudness (3s window), and per-channel clipping pins—click any clip pin or use zoom-preserving < / > jump navigation to inspect distortion transients without losing your zoom level.
+• Multi-core streaming full-track & in-place A-B selection audit: 91/91 lab-calibrated EBU R128 Integrated Loudness (LUFS) & Loudness Range (LRA, EBU Tech 3341/3342 compliant), 8× 24-tap Kaiser True Peak (dBTP), per-channel L/R peaks & clips, TT-DR dynamic range, 5-band energy balance, and advisory Hi-Res/lossless authenticity checks.
 
 [Interactive Auditioning & Stepless Live Bandpass Sweep]
-• Low-latency playback engine with 200% (+6 dB) segmented volume headroom, optional Click Auto-Play mode, A-B loop selection, and selectable 12 / 24 / 48 dB/oct Butterworth bandpass solo.
-• Drag any edge or corner of a selection (Ctrl/Alt) to resize seamlessly without interrupting playback, or drag the bandpass box up and down to sweep frequencies live like an acoustic stethoscope.
+• Low-latency playback engine with 200% (+6 dB) segmented volume headroom, optional Click Auto-Play, A-B loop selection, and selectable 12 / 24 / 48 dB/oct Butterworth bandpass solo.
+• Drag any edge or corner of a selection (Ctrl/Alt) to resize seamlessly without interrupting playback, or drag the bandpass box vertically to sweep frequencies live like an acoustic stethoscope.
 • Live selection HUD calculates exact duration, frequency span, musical intervals, and half-time / double-time 0.1 BPM tempo pairs on the fly.
 
 [AI-Native CLI & Universal 50-Format Offline Support]
-• Installation registers the tonemap CLI in PATH with structured JSON analysis (analyze / info), headless GPU PNG rendering (render), and built-in Agent Skill export (tonemap skill) for AI coding assistants and CI pipelines.
+• Installation registers the tonemap CLI in PATH with structured JSON analysis (analyze with --range, --bandpass & stereo phase correlation / info), headless GPU spectrogram, 4× Lanczos-3 waveform & 2D spectrum slice PNG rendering (render --mode waveform / slice / --backend / --window-fn), and built-in Agent Skill export (tonemap skill) for AI coding assistants and CI pipelines.
 • Built-in 8-language UI with native offline decoding across 39 studio, audiophile, and cinema audio formats (FLAC, WAV, ALAC, APE, WavPack, DSD/DSF/DFF, AIFF, CAF, TAK, TTA, AC3, DTS, MP3, AAC, Opus, OGG, and more) plus 11 video container audio tracks.","看见声音真正的模样。
 
-Tonemap 是一款为音频工程师、母带制作人、音乐发烧友与声音研究者打造的新一代高性能 GPU 音频频谱与母带分析工具。
+Tonemap 是一款为音频工程师、母带制作人、音乐发烧友与声音研究者打造的新一代高性能 GPU 音频频谱、高精度波形与母带分析工具。
 
-基于 C++20、FFmpeg、Vulkan Compute（VkFFT）、AVX2+FMA 与 WebGL2 原生构建，Tonemap 彻底告别传统频谱软件的卡顿与马赛克，带来地图级丝滑缩放、60–240 fps 零闪烁实时交互与实验室标定级声学精度，100% 离线运行于本地设备。
+基于 C++20、FFmpeg、Vulkan Compute（VkFFT）、AVX2+FMA 与 WebGL2 原生构建，Tonemap 彻底告别传统频谱与波形软件的卡顿与马赛克，带来地图级丝滑缩放、60–240 fps 零闪烁实时交互与实验室标定级声学精度，100% 离线运行于本地设备。
 
 【Vulkan GPU 硬件计算与四大高精度引擎】
-• 内置 Vulkan Compute（VkFFT）硬件计算加速，无 GPU 时自动无缝回退至像素级等价（0.00 MAE）的 CPU AVX2+FMA 引擎。
+• 内置 Vulkan Compute（VkFFT）硬件加速与像素级等价（0.00 MAE）CPU AVX2+FMA 回退，并支持在设置中免重启实时热切换后端（自动 / Vulkan 独显 / Vulkan 核显 UMA / 纯 CPU）。
 • 同步压缩与 2D 重分配小波（VQT，最高 96 BPO）：将复 Morlet 小波能量精准收束至 1 像素级锐利谐波细丝与清晰瞬态。
 • 恒 Q 复 Morlet 小波：八度等比对数分辨率，兼顾极低频音高辨识与高频瞬态响应。
 • 自适应多分辨率 STFT 与经典 STFT：支持 128–32768 窗长、1×/2×/4×/8× 零填充、5 种经典窗函数，以及独立记忆的 2D 时频锐化。
 
-【WebGL2 GPU 实时色调映射与谐波泛音标尺】
+【WebGL2 GPU 实时频谱与主舞台高精度波形】
 • 零重算延迟调节动态下限（Floor）、上限（Ceiling）、Gamma 与 9 套科学/母带色板（Inferno、Magma、Plasma、RX Classic、Viridis、Turbo、Ice、SoX、Grayscale），支持所见即所得导出高清 PNG。
-• 一键切换 Mel / 线性 / 对数刻度（1 / 2 / 3）、坐标网格（G）与谐波泛音标尺（H），支持十二平均律半音吸附（Ctrl+H）与钉住参考泛音列（Shift+H / Shift+点击）。
+• 频谱 ⇄ 波形毫秒秒切（Tab 键或顶栏双图标滑动开关）：完全共享时间视野、播放头、A-B 选区、WASDX 声道监听与高清 PNG 导出。
+• 全硬件 WebGL2 波形渲染（TRIANGLE_STRIP + 实例化 SDF 胶囊），4K 核显依然丝滑流畅：Audition 级 Peak + 渐隐 RMS 包络、零跳变三线性 Mipmap 金字塔、±0 dBFS 红色警戒线、可联动开关的平顶削波高亮、Alt+滚轮/Alt+捏合纵轴缩放，以及深缩放 4× Lanczos-3 逐采样点曲线。
+• 原生支持 Windows 精密触控板四手势（双指 1:1 万向平移、120–240 Hz 双指捏合与 Alt+捏合纵轴缩放）、渐进响应式顶栏、Mel/线性/对数刻度（1/2/3）、网格（G）与谐波泛音标尺（H，支持半音吸附 Ctrl+H 与钉住泛音 Shift+H / Shift+点击）。
 
-【母带级声场、相位与 2D 实时频谱断面】
-• 立体声声像彩色视图（V 键一键切换）：以色相直观透视左/中/右声场能量分布。
-• 实时李萨如相位示波器、相位相关性表、底部对齐立体声电平表，以及 WASDX 三列空间声道监听矩阵（混音 / 左 / 右 / Mid / Side）。
-• 实时 2D 频谱断面：支持 L/R 与 M/S 双曲线模式、峰值/均值/Side/L/R 包络、0 至 +7.5 dB/oct Tilt 斜率补偿与自动 ±3 dB 参考目标斜率走廊、频率峰值标注开关、Ctrl+滚轮垂直缩频及跨曲冻结对比（Freeze）。
+【母带级声场、极光空间频谱与 2D 实时断面】
+• 立体声声像彩色视图（V 键）与极光空间频谱（C 键）：在主频谱与右侧空间色带中直观透视 L–C–R 声场能量分布，提供三档零残影余辉。
+• 120 Hz 带通联动李萨如相位示波器、全频段 φ 相位相关性色带、底部对齐立体声电平表，以及 WASDX 三列空间声道监听矩阵（混音 / 左 / 右 / Mid / Side）。
+• 实时 2D 频谱断面：三态主曲线（实时 / 悬停 / A-B 均谱）、L/R 与 M/S 模式、峰值/均值/Side/L/R 包络、0 至 +7.5 dB/oct Tilt 斜率补偿与自动 ±3 dB 参考目标走廊、Top 1–3 多峰标注及跨曲冻结对比（Freeze）。
 
-【全曲综合导览轨与广播级声学体检】
-• 顶部导览轨融合频谱缩略图、Peak/RMS 波形、EBU R128 短期响度与削波红钉；支持滚轮缩放、放大态 Ctrl+点击定位平移，点击任意削波红钉即可一键飞跃锁定失真瞬间。
-• 极速单趟全曲体检：通过 EBU Tech 3341/3342 标定的积分响度（LUFS）与响度范围（LRA）、8× 24 抽头 Kaiser 真实峰值（dBTP）、L/R 分声道峰值与削波统计、TT-DR 动态范围，以及 Hi-Res 与真假无损提示性鉴定。
+【全曲综合导览轨与多核广播级声学体检】
+• 顶部导览轨融合频谱缩略图、Peak/RMS 波形、EBU R128 短期响度与削波红钉；支持点击红钉飞跃与保持当前缩放倍率的前后削波跳转（< / >），放大细查平顶削波不丢视野。
+• 多核流式全曲与原位 A-B 选区体检：通过 91/91 项实验室校准及 EBU Tech 3341/3342 的积分响度（LUFS）与响度范围（LRA）、8× 24 抽头 Kaiser 真实峰值（dBTP）、L/R 分声道峰值与削波统计、TT-DR 动态范围、5 频段能量条，以及 Hi-Res 与真假无损提示性鉴定。
 
 【无级扫频带通听诊与精密选区测量】
-• 低延迟音频引擎：支持 200%（+6 dB）分段增益滑块、可选「点击自动播放」开关、A-B 循环与 12 / 24 / 48 dB/oct 巴特沃斯带通独听。
-• 实时无级扫频听诊：按住 Ctrl/Alt 拖拽已有选区的四边四角或整体平移，播放中绝不打断进度，上下拖动频带即可像听诊器一样实时扫频试听。
+• 低延迟音频引擎：支持 200%（+6 dB）分段增益滑块、可选「点击自动播放」、A-B 循环与 12 / 24 / 48 dB/oct 巴特沃斯带通独听。
+• 按住 Ctrl/Alt 拖拽已有选区的四边四角或整体平移，播放中绝不打断进度，上下拖动频带即可像听诊器一样实时扫频试听。
 • 选区悬浮测量尺实时输出精确时长、频带宽度、音程（半音/八度）以及半速/倍速双显 0.1 BPM 速度估算。
 
 【AI 原生命令行（CLI）与全格式离线直读】
-• 安装后自动注册 tonemap CLI 至系统 PATH，支持毫秒级元数据探测（info）、结构化 JSON 体检报告（analyze）、无头 GPU 渲染高清 PNG（render）与内置官方 Agent Skill 导出（tonemap skill）。
+• 安装后自动注册 tonemap CLI 至系统 PATH，支持毫秒级元数据探测（info）、结构化 JSON 体检报告（analyze，支持 --range / --bandpass 与立体声相位相关度）、无头 GPU 频谱、4× Lanczos-3 波形与 2D 断面 PNG 渲染（render --mode waveform / slice / --backend / --window-fn）以及内置官方 Agent Skill 导出（tonemap skill）。
 • 内置 8 种界面语言，离线原生直读 39 种发烧无损/录音室/影院音频格式（FLAC、WAV、ALAC、APE、WavPack、DSD/DSF/DFF、AIFF、CAF、TAK、TTA、AC3、DTS、MP3、AAC、Opus、OGG 等）与 11 种主流视频容器音轨。","看見聲音真正的模樣。
 
-Tonemap 是一款為音訊工程師、母帶後期製作人、音樂發燒友與聲學研究者打造的新一代高效能 GPU 音訊頻譜與母帶分析工具。
+Tonemap 是一款為音訊工程師、母帶後期製作人、音樂發燒友與聲學研究者打造的新一代高效能 GPU 音訊頻譜、高精度波形與母帶分析工具。
 
-以 C++20、FFmpeg、Vulkan Compute（VkFFT）、AVX2+FMA 與 WebGL2 原生打造，Tonemap 徹底告別傳統頻譜軟體的卡頓與馬賽克，帶來地圖級絲滑縮放、60–240 fps 零閃爍即時互動與實驗室標定級聲學精度，100% 離線執行於本機裝置。
+以 C++20、FFmpeg、Vulkan Compute（VkFFT）、AVX2+FMA 與 WebGL2 原生打造，Tonemap 徹底告別傳統頻譜與波形軟體的卡頓與馬賽克，帶來地圖級絲滑縮放、60–240 fps 零閃爍即時互動與實驗室標定級聲學精度，100% 離線執行於本機裝置。
 
 【Vulkan GPU 硬體計算與四大高精度引擎】
-• 內建 Vulkan Compute（VkFFT）硬體加速，無 GPU 時自動無縫回退至像素級等價（0.00 MAE）的 CPU AVX2+FMA 引擎。
+• 內建 Vulkan Compute（VkFFT）硬體加速與像素級等價（0.00 MAE）CPU AVX2+FMA 回退，並支援於設定中免重啟即時熱切換後端（自動 / Vulkan 獨顯 / Vulkan 內顯 UMA / 純 CPU）。
 • 同步壓縮與 2D 重分配小波（VQT，最高 96 BPO）：將複 Morlet 小波能量精準收束至 1 像素級銳利諧波細絲與清晰暫態。
 • 恆 Q 複 Morlet 小波：八度等比對數解析度，兼顧極低頻音高辨識與高頻暫態響應。
 • 自適應多解析度 STFT 與經典 STFT：支援 128–32768 視窗長度、1×/2×/4×/8× 補零、5 種經典窗函數，以及獨立記憶的 2D 時頻銳化。
 
-【WebGL2 GPU 即時色調映射與諧波泛音標尺】
+【WebGL2 GPU 即時頻譜與主舞台高精度波形】
 • 零重算延遲調整動態下限（Floor）、上限（Ceiling）、Gamma 與 9 套科學/母帶色板（Inferno、Magma、Plasma、RX Classic、Viridis、Turbo、Ice、SoX、Grayscale），支援所見即所得匯出高畫質 PNG。
-• 一鍵切換 Mel / 線性 / 對數刻度（1 / 2 / 3）、座標格線（G）與諧波泛音標尺（H），支援十二平均律半音吸附（Ctrl+H）與釘住參考泛音列（Shift+H / Shift+點擊）。
+• 頻譜 ⇄ 波形毫秒切換（Tab 鍵或頂欄雙圖示滑動開關）：完整共享時間視野、播放頭、A-B 選區、WASDX 聲道監聽與高畫質 PNG 匯出。
+• 全硬體 WebGL2 波形渲染（TRIANGLE_STRIP + 實例化 SDF 膠囊），4K 內顯依然流暢：Audition 級 Peak + 漸隱 RMS 包絡、零跳變三線性 Mipmap 金字塔、±0 dBFS 紅色警戒線、可聯動開關的平頂削波高亮、Alt+滾輪/Alt+雙指捏合縱軸縮放，以及深縮放 4× Lanczos-3 逐取樣點曲線。
+• 原生支援 Windows 精密觸控板四手勢（雙指 1:1 萬向平移、120–240 Hz 雙指捏合與 Alt+捏合縱軸縮放）、漸進響應式頂欄、Mel/線性/對數刻度（1/2/3）、格線（G）與諧波泛音標尺（H，支援半音吸附 Ctrl+H 與釘住泛音 Shift+H / Shift+點擊）。
 
-【母帶級音場、相位與 2D 即時頻譜斷面】
-• 立體聲聲像彩色視圖（V 鍵一鍵切換）：以色相直覺透視左/中/右音場能量分布。
-• 即時李薩如相位示波器、相位相關度表、底部對齊立體聲電平表，以及 WASDX 三欄空間聲道監聽矩陣（混音 / 左 / 右 / Mid / Side）。
-• 即時 2D 頻譜斷面：支援 L/R 與 M/S 雙曲線模式、峰值/均值/Side/L/R 包絡、0 至 +7.5 dB/oct Tilt 斜率補償與自動 ±3 dB 參考目標斜率走廊、頻率峰值標註開關、Ctrl+滾輪垂直縮頻及跨曲凍結對照（Freeze）。
+【母帶級音場、極光空間頻譜與 2D 即時斷面】
+• 立體聲聲像彩色視圖（V 鍵）與極光空間頻譜（C 鍵）：於主頻譜與右側空間色帶直覺透視 L–C–R 音場能量分布，提供三檔零殘影餘暉。
+• 120 Hz 帶通聯動李薩如相位示波器、全頻段 φ 相位相關色帶、底部對齊立體聲電平表，以及 WASDX 三欄空間聲道監聽矩陣（混音 / 左 / 右 / Mid / Side）。
+• 即時 2D 頻譜斷面：三態主曲線（即時 / 懸停 / A-B 均譜）、L/R 與 M/S 模式、峰值/均值/Side/L/R 包絡、0 至 +7.5 dB/oct Tilt 斜率補償與自動 ±3 dB 目標走廊、Top 1–3 多峰標註及跨曲凍結對照（Freeze）。
 
-【全曲綜合導覽軌與廣播級聲學健檢】
-• 頂部導覽軌融合頻譜縮圖、Peak/RMS 波形、EBU R128 短期響度與削波紅釘；支援滾輪縮放、放大態 Ctrl+點擊定位平移，點擊任意削波標記即可一鍵跳轉鎖定失真瞬間。
-• 極速單趟全曲健檢：符合 EBU Tech 3341/3342 標定的積分響度（LUFS）與響度範圍（LRA）、8× 24 抽頭 Kaiser 真實峰值（dBTP）、L/R 分聲道峰值與削波統計、TT-DR 動態範圍，以及 Hi-Res 與真假無損提示性鑑定。
+【全曲綜合導覽軌與多核廣播級聲學健檢】
+• 頂部導覽軌融合頻譜縮圖、Peak/RMS 波形、EBU R128 短期響度與削波紅釘；支援點擊紅釘跳轉與維持目前縮放倍率的前後削波導覽（< / >），放大細查平頂削波不丟失視野。
+• 多核串流全曲與原位 A-B 選區健檢：通過 91/91 項實驗室校準與 EBU Tech 3341/3342 標定的積分響度（LUFS）與響度範圍（LRA）、8× 24 抽頭 Kaiser 真實峰值（dBTP）、L/R 分聲道峰值與削波統計、TT-DR 動態範圍、5 頻段能量條，以及 Hi-Res 與真假無損提示性鑑定。
 
 【無段掃頻帶通聽診與精密選區量測】
-• 低延遲音訊引擎：支援 200%（+6 dB）分段增益滑桿、可選「點擊自動播放」開關、A-B 循環與 12 / 24 / 48 dB/oct 巴特沃斯帶通獨聽。
-• 即時無段掃頻聽診：按住 Ctrl/Alt 拖曳已有選區的四邊四角或整體平移，播放中絕不中斷進度，上下拖動頻帶即可像聽診器般即時掃頻試聽。
+• 低延遲音訊引擎：支援 200%（+6 dB）分段增益滑桿、可選「點擊自動播放」、A-B 循環與 12 / 24 / 48 dB/oct 巴特沃斯帶通獨聽。
+• 按住 Ctrl/Alt 拖曳已有選區的四邊四角或整體平移，播放中絕不中斷進度，上下拖動頻帶即可像聽診器般即時掃頻試聽。
 • 選區懸浮量測尺即時輸出精確時長、頻帶寬度、音程（半音/八度）以及半速/倍速雙顯 0.1 BPM 速度估算。
 
 【AI 原生命令列（CLI）與全格式離線直讀】
-• 安裝後自動註冊 tonemap CLI 至系統 PATH，支援毫秒級中繼資料探測（info）、結構化 JSON 健檢報告（analyze）、無頭 GPU 渲染高畫質 PNG（render）與內建官方 Agent Skill 匯出（tonemap skill）。
+• 安裝後自動註冊 tonemap CLI 至系統 PATH，支援毫秒級中繼資料探測（info）、結構化 JSON 健檢報告（analyze，支援 --range / --bandpass 與立體聲相位相關度）、無頭 GPU 頻譜、4× Lanczos-3 波形與 2D 斷面 PNG 渲染（render --mode waveform / slice / --backend / --window-fn）以及內建官方 Agent Skill 匯出（tonemap skill）。
 • 內建 8 種介面語言，離線原生直讀 39 種發燒無損/錄音室/影院音訊格式（FLAC、WAV、ALAC、APE、WavPack、DSD/DSF/DFF、AIFF、CAF、TAK、TTA、AC3、DTS、MP3、AAC、Opus、OGG 等）與 11 種主流影音容器音軌。","音の本当の姿を、その目で。
 
-Tonemap は、オーディオエンジニア、マスタリング担当者、オーディオファイル、音響研究者のための次世代高性能 GPU オーディオスペクトログラム＆マスタリング解析ツールです。
+Tonemap は、オーディオエンジニア、マスタリング担当者、オーディオファイル、音響研究者のための次世代高性能 GPU オーディオスペクトログラム・高精度波形・マスタリング解析ツールです。
 
-C++20・FFmpeg・Vulkan Compute（VkFFT）・AVX2+FMA・WebGL2 でネイティブ構築。従来の重いスペクトログラムソフトを一掃し、地図のように滑らかなズーム、60〜240 fps のチラつきゼロ操作、研究室レベルの音響精度を 100% オフラインで実現します。
+C++20・FFmpeg・Vulkan Compute（VkFFT）・AVX2+FMA・WebGL2 でネイティブ構築。従来の重い解析ツールを一掃し、地図のように滑らかなズーム、60〜240 fps のチラつきゼロ操作、研究室レベルの音響精度を 100% オフラインで実現します。
 
 【Vulkan GPU 演算＆4 つの高精度解析エンジン】
-• Vulkan Compute（VkFFT）によるハードウェア高速化と、ピクセル完全一致（0.00 MAE）の CPU AVX2+FMA 自動フォールバックを搭載。
+• Vulkan Compute（VkFFT）によるハードウェア高速化とピクセル完全一致（0.00 MAE）の CPU AVX2+FMA 自動フォールバックを搭載。設定から再起動不要でバックエンド（自動／Vulkan 外部 GPU／Vulkan 内蔵 GPU UMA／CPU）を即時切替可能。
 • シンクロスクイージング／2D 再配分ウェーブレット（VQT、最大 96 BPO）：複素 Morlet エネルギーを 1 ピクセル級の鋭い倍音と鮮明なトランジェントに収束。
 • 定 Q 複素 Morlet ウェーブレット：低域のピッチ精度と高域トランジェントを両立する対数解像度。
 • 適応型マルチ解像度 STFT＆クラシック STFT：128〜32768 窓長、1×/2×/4×/8× ゼロパディング、5 種の窓関数、独立記憶の 2D シャープ化に対応。
 
-【WebGL2 GPU リアルタイムトーンマッピング＆倍音ルーラー】
-• Floor・Ceiling・Gamma と 9 種類の科学／マスタリングカラーマップ（Inferno・Magma・Plasma・RX Classic・Viridis・Turbo・Ice・SoX・Grayscale）を再計算ゼロで調整し、そのまま高精細 PNG を出力可能。
-• Mel／リニア／対数スケール（1/2/3）、グリッド表示（G）、倍音ルーラー（H）を搭載。12 平均律半音スナップ（Ctrl+H）と固定ピン（Shift+H / Shift+クリック）に対応。
+【WebGL2 GPU スペクトログラム＆メイン高精度波形ビュー】
+• Floor・Ceiling・Gamma と 9 種類の科学／マスタリングカラーマップを再計算ゼロで調整し、そのまま高精細 PNG を出力可能。
+• スペクトログラム ⇄ 波形を瞬時に切替（Tab キーまたはツールバーのスライドスイッチ）：表示範囲・再生位置・A-B 選択・WASDX 監視・PNG 出力を完全共有。
+• WebGL2 ハードウェア波形描画（TRIANGLE_STRIP＋インスタンシング SDF カプセル）により 4K 内蔵 GPU でも滑らか：Peak＋適応型 RMS エンベロープ、ジャンプゼロのトライリニアミップマップ、±0 dBFS 警戒線、切替可能なクリップ強調、Alt+ホイール／Alt+ピンチ振幅ズーム、サブミリ秒 4× Lanczos-3 サンプル補間曲線を搭載。
+• Windows 高精度タッチパッドのネイティブ 4 ジェスチャー（2 本指 1:1 全方向パン、120〜240 Hz ピンチ＆Alt+ピンチ縦ズーム）、レスポンシブツールバー、Mel／リニア／対数スケール（1/2/3）、グリッド（G）、倍音ルーラー（H・半音スナップ Ctrl+H・ピン固定 Shift+H）に対応。
 
-【マスタリング品質のステレオ音場・位相・2D スペクトル断面】
-• ステレオパン着色ビュー（V キー）：左・中央・右の音場エネルギー分布を色相で可視化。
-• リアルタイムリサジュー位相スコープ、相関メーター、ステレオレベルメーター、WASDX チャンネル監視マトリクス（Mix / L / R / Mid / Side）。
-• リアルタイム 2D スペクトル断面：L/R・M/S モード、ピーク/平均/Side/L/R エンベロープ、Tilt 補正（0〜+7.5 dB/oct）＋自動 ±3 dB 目標スロープ帯、ピーク周波数ピン切替、Ctrl+ホイール縦ズーム、フリーズ比較を搭載。
+【マスタリング品質のステレオ音場・オーロラ空間・2D 断面】
+• ステレオパン着色（V キー）＆オーロラ空間スペクトログラム（C キー）：L–C–R 音場エネルギー分布をメイン図と空間リボンで可視化し、3 段階の無残像残光を提供。
+• 120 Hz 帯域連動リサジュー位相スコープ、全帯域 φ 位相相関バー、ステレオレベルメーター、WASDX チャンネル監視マトリクス（Mix / L / R / Mid / Side）。
+• リアルタイム 2D スペクトル断面：3 状態メイン曲線（リアルタイム／ホバー／A-B 平均）、L/R・M/S モード、各種エンベロープ、Tilt 補正（0〜+7.5 dB/oct）＋自動 ±3 dB 目標スロープ帯、Top 1〜3 ピークピン＆フリーズ比較を搭載。
 
-【統合オーバービュー＆放送規格準拠の全曲解析】
-• オーバービューにスペクトル縮図・波形・EBU R128 短期ラウドネス・クリッピングピンを統合。拡大時の Ctrl+クリック位置移動やピン即ジャンプに対応。
-• 高速単パス全曲診断：EBU Tech 3341/3342 準拠の統合 LUFS・LRA、8× 24 タップ Kaiser True Peak（dBTP）、L/R 個別クリップ統計、TT-DR、ハイレゾ／ロスレス簡易判定を出力。
+【統合オーバービュー＆マルチコア放送規格準拠の全曲解析】
+• オーバービューにスペクトル縮図・波形・EBU R128 短期ラウドネス・クリッピングピンを統合。現在のズーム倍率を維持したまま < / > で前後のクリップ箇所へ瞬時にジャンプ可能。
+• マルチコア並列ストリーミング全曲＆インプレース A-B 選択解析：91/91 項目ラボ校正＆EBU Tech 3341/3342 準拠の LUFS・LRA、8× 24 タップ Kaiser トゥルーピーク（dBTP）、L/R クリップ統計、TT-DR、5 帯域バランス、Hi-Res／ロスレス真偽チェックを搭載。
 
-【シームレス帯域スウィープ試聴＆高精度計測】
-• 200%（+6 dB）段階ボリューム、クリック自動再生オン／オフ、A-B ループ、12/24/48 dB/oct バターワース帯域通過ソロを搭載。
-• 再生を止めずに選択範囲の四辺・四隅をリサイズ、または上下ドラッグで帯域をリアルタイム無段階スウィープ試聴可能。
-• 選択 HUD が時間差・周波数帯・音程および 0.1 BPM のハーフ／ダブルタイム組を即座に算出。
+【無段階帯域スウィープ試聴＆精密選択計測】
+• 低遅延再生エンジン：200%（+6 dB）ボリュームヘッドルーム、クリック自動再生切替、A-B ループ、12/24/48 dB/oct バターワース帯域ソロに対応。
+• Ctrl/Alt ドラッグで再生を止めずに選択範囲を自在にリサイズ・上下スウィープ試聴でき、選択 HUD が時間幅・帯域幅・音程・0.1 BPM（倍速／半速）を即座に算出。
 
-【AI ネイティブ CLI＆50 形式オフラインネイティブ対応】
-• インストール時に tonemap CLI を PATH 自動登録。JSON 解析（analyze / info）、ヘッドレス GPU PNG 出力（render）、AI エージェント向け公式 SKILL.md 出力（tonemap skill）を内蔵。
-• 8 言語 UI に対応し、39 種のロスレス／ハイレゾ／シネマ音声（FLAC・WAV・ALAC・APE・WavPack・DSD/DSF/DFF・AIFF・CAF・TAK・TTA・AC3・DTS 等）＋11 種の動画コンテナ音声を完全オフラインでネイティブ読込。","소리의 진짜 모습을 눈으로 확인하세요.
+【AI ネイティブ CLI＆50 形式オフライン完全対応】
+• インストールで tonemap CLI を PATH 登録。構造化 JSON 解析（--range / --bandpass・ステレオ位相相関対応の analyze・info）、ヘッドレス GPU スペクトログラム・4× Lanczos-3 波形・2D 断面 PNG 描画（render --mode waveform / slice / --backend / --window-fn）、公式 Agent Skill 出力（tonemap skill）を提供。
+• 8 言語 UI を内蔵し、39 種のオーディオ形式（FLAC・WAV・ALAC・APE・WavPack・DSD/DSF/DFF・AIFF・CAF・TAK・TTA・AC3・DTS・MP3・AAC・Opus・OGG 等）＋11 種の動画音声を 100% オフライン直読。","소리의 진짜 모습을 눈으로 확인하세요.
 
-Tonemap은 오디오 엔지니어, 마스터링 스튜디오, 오디오파일 및 음향 연구자를 위한 차세대 고성능 GPU 오디오 스펙트로그램 및 마스터링 분석 도구입니다.
+Tonemap은 오디오 엔지니어, 마스터링 스튜디오, 오디오파일, 음향 연구자를 위해 설계된 차세대 고성능 GPU 오디오 스펙트로그램·고정밀 파형·마스터링 분석 도구입니다.
 
-C++20, FFmpeg, Vulkan Compute(VkFFT), AVX2+FMA, WebGL2로 네이티브 구축되어 기존 스펙트로그램 소프트웨어의 버벅임과 뭉개짐을 없애고, 지도처럼 부드러운 줌, 60–240 fps 깜빡임 없는 인터랙션, 실험실 교정급 음향 정밀도를 100% 오프라인으로 제공합니다.
+C++20, FFmpeg, Vulkan Compute(VkFFT), AVX2+FMA SIMD 및 WebGL2로 네이티브 구축되어 느리고 뭉개지던 기존 분석기의 한계를 넘어 지도처럼 부드러운 줌, 60–240 fps 무깜빡임 인터랙션, 실험실 교정급 음향 정밀도를 100% 오프라인으로 제공합니다.
 
-[Vulkan GPU 연산 및 4가지 고정밀 엔진]
-• Vulkan Compute(VkFFT) 하드웨어 가속과 픽셀 단위 동일(0.00 MAE) CPU AVX2+FMA 자동 폴백 지원.
-• 동기압축 및 2D 재배치 웨이블릿(VQT, 최대 96 BPO): 복소 Morlet 에너지를 1픽셀 수준의 선명한 배음과 트랜지언트로 집중.
-• 정Q 복소 Morlet 웨이블릿: 저역 음정 분해능과 고역 과도응답을 균형 있게 표현하는 로그 해상도.
-• 적응형 다중 해상도 STFT 및 클래식 STFT: 128–32768 윈도우, 1×/2×/4×/8× 제로 패딩, 5종 윈도우 함수, 독립 2D 샤프닝 설정.
+[Vulkan GPU 연산 및 4대 고정밀 분석 엔진]
+• Vulkan Compute(VkFFT) 하드웨어 가속과 픽셀 단위 동일(0.00 MAE) CPU AVX2+FMA 자동 폴백을 제공하며, 환경설정에서 재시작 없이 연산 백엔드(자동 / Vulkan 외장 GPU / Vulkan 내장 GPU UMA / CPU)를 실시간 전환할 수 있습니다.
+• 싱크로스퀴징 & 2D 재배치 웨이블릿(VQT, 최대 96 BPO): 복소 Morlet 에너지를 1픽셀급 선명한 배음선과 또렷한 트랜지언트로 집약합니다.
+• 정Q 복소 Morlet 웨이블릿: 초저역 피치 해상도와 고역 트랜지언트를 균형 있게 표현합니다.
+• 적응형 다중 해상도 STFT & 클래식 STFT: 128–32768 윈도우, 1×/2×/4×/8× 제로 패딩, 5종 윈도우 함수 및 2D 시주파수 샤프닝 지원.
 
-[WebGL2 GPU 실시간 톤매핑 및 배음 눈금자]
-• Floor, Ceiling, Gamma 및 9종 과학·마스터링 컬러맵(Inferno, Magma, Plasma, RX Classic, Viridis, Turbo, Ice, SoX, Grayscale)을 재계산 지연 없이 실시간 조절하고 고해상도 PNG로 내보내기.
-• Mel/선형/로그 스케일(1/2/3), 좌표 격자(G), 배음 눈금자(H) 지원—12평균율 반음 스냅(Ctrl+H) 및 클릭 고정(Shift+H / Shift+클릭) 제공.
+[WebGL2 GPU 스펙트로그램 및 메인 고정밀 파형 뷰]
+• 재연산 지연 없이 Floor, Ceiling, Gamma 및 9종 과학/마스터링 컬러맵을 실시간 조정하고 보이는 그대로 고해상도 PNG로 내보냅니다.
+• 스펙트로그램 ⇄ 파형 즉시 전환(Tab 키 또는 툴바 슬라이딩 스위치): 시간 시야, 재생 헤드, A-B 구간, WASDX 채널 모니터링 및 PNG 내보내기를 완벽히 공유합니다.
+• WebGL2 하드웨어 가속 파형 렌더링(TRIANGLE_STRIP + 인스턴스 SDF 캡슐)으로 4K 내장 GPU에서도 부드럽게 동작: Peak + 적응형 RMS 포락선, 무점프 트리리니어 밉맵, ±0 dBFS 경고선, 토글 가능한 클리핑 강조, Alt+휠/Alt+핀치 진폭 줌, 초정밀 4× Lanczos-3 샘플 보간 곡선을 지원합니다.
+• Windows 정밀 터치패드 네이티브 4제스처(두 손가락 1:1 전방향 팬, 120–240 Hz 핀치 및 Alt+핀치 세로 줌), 반응형 툴바, Mel/선형/로그 눈금(1/2/3), 그리드(G), 배음 눈금자(H, 반음 스냅 Ctrl+H, 배음 고정 Shift+H)를 지원합니다.
 
-[마스터링 스테레오 음장, 위상 및 2D 스펙트럼 단면]
-• 스테레오 팬 컬러 뷰(V): 좌·중앙·우 음장 에너지 분포를 색상으로 직관적으로 시각화.
-• 실시간 리사주 위상 스코프, 위상 상관도 미터, 하단 정렬 스테레오 레벨 미터, WASDX 3열 채널 모니터(Mix / L / R / Mid / Side).
-• 실시간 2D 스펙트럼 단면: L/R 및 M/S 모드, 피크/평균/Side/L/R 포락선, Tilt 보정(0~+7.5 dB/oct) 및 자동 ±3 dB 목표 기울기 기준선, 피크 주파수 라벨 토글, Ctrl+휠 수직 줌, 트랙 간 프리즈 비교.
+[마스터링 스테레오 음장, 오로라 공간 뷰 및 2D 스펙트럼 단면]
+• 스테레오 패닝 색상 뷰(V)와 오로라 공간 스펙트로그램(C): 메인 스펙트로그램과 실시간 공간 리본에서 L–C–R 음장 에너지 분포를 3단계 무잔상 잔광과 함께 시각화합니다.
+• 120 Hz 대역 연동 리사주 위상 스코프, 주파수별 φ 위상 상관 바, 스테레오 레벨 미터 및 WASDX 3열 채널 모니터(Mix / L / R / Mid / Side).
+• 실시간 2D 스펙트럼 단면: 3상태 메인 곡선(실시간 / 호버 / A-B 평균), L/R·M/S 모드, 피크/평균/Side/L/R 포락선, Tilt 보정(0~+7.5 dB/oct) 및 자동 ±3 dB 목표 기준선, Top 1–3 피크 핀, 트랙 간 Freeze 비교 지원.
 
-[통합 오버뷰 레일 및 방송 규격 음향 진단]
-• 상단 오버뷰에 스펙트로그램, Peak/RMS 파형, EBU R128 단기 라우드니스, 클리핑 핀을 통합. 확대 상태 Ctrl+클릭 이동·재생 및 클리핑 지점 즉시 점프 지원.
-• 고속 단일 패스 전곡 분석: EBU Tech 3341/3342 준수 통합 LUFS 및 LRA, 8× 24탭 Kaiser True Peak(dBTP), L/R 채널별 피크/클립 통계, TT-DR, 하이레스/무손실 진위 참고 판별.
+[통합 오버뷰 레일 및 멀티코어 방송 규격 음향 진단]
+• 상단 오버뷰에서 스펙트로그램, 파형, EBU R128 단기 라우드니스, 클리핑 핀을 통합 표시하며 현재 줌 배율을 유지한 채 < / > 버튼으로 전후 클리핑 지점으로 즉시 점프합니다.
+• 멀티코어 스트리밍 전곡 및 인플레이스 A-B 구간 진단: 91/91 실험실 교정 및 EBU Tech 3341/3342 준수 LUFS·LRA, 8× 24탭 Kaiser 트루 피크(dBTP), 채널별 클리핑 통계, TT-DR, 5대역 에너지 바, Hi-Res/무손실 진위 판별 제공.
 
-[무단계 실시간 대역 스윕 청취 및 정밀 측정]
-• 200%(+6 dB) 분할 볼륨 헤드룸, 클릭 자동 재생 토글, A-B 구간 반복, 12/24/48 dB/oct 버터워스 대역통과 솔로 지원.
-• 재생 중단 없이 선택 영역의 네 변과 모서리를 조절하거나, 대역통과 박스를 위아래로 드래그해 실시간 무단계 스윕 청취 가능.
-• 선택 HUD가 시간차, 주파수 대역, 음정 및 0.1 BPM 하프/더블타임 페어를 실시간 표시.
+[무단계 실시간 대역 스윕 청취 및 정밀 구간 측정]
+• 저지연 재생 엔진: 200%(+6 dB) 볼륨 헤드룸, 클릭 자동 재생 토글, A-B 루프 및 12/24/48 dB/oct 버터워스 대역 솔로 지원.
+• Ctrl/Alt 드래그로 재생을 끊지 않고 선택 영역을 조절하거나 상하 스윕 청취할 수 있으며, HUD가 길이·대역폭·음정·0.1 BPM(반속/배속)을 실시간 계산합니다.
 
-[AI 네이티브 CLI 및 50종 포맷 오프라인 네이티브 디코딩]
-• 설치 시 tonemap CLI를 PATH에 자동 등록하며 구조화 JSON 분석(analyze / info), 헤드리스 GPU PNG 렌더링(render), 공식 Agent Skill 내보내기(tonemap skill)를 내장.
-• 8개 언어 UI와 39종 무손실/하이레스/시네마 오디오(FLAC, WAV, ALAC, APE, WavPack, DSD/DSF/DFF, AIFF, CAF, TAK, TTA, AC3, DTS 등) 및 11종 영상 컨테이너 오디오 트랙 완전 오프라인 지원.","Sehen, wie Klang wirklich aussieht.
+[AI 네이티브 CLI 및 50종 포맷 100% 오프라인 지원]
+• 설치 시 tonemap CLI가 PATH에 등록되어 구조화 JSON 분석(--range / --bandpass 및 스테레오 위상 상관도 지원 analyze·info), 헤드리스 GPU 스펙트로그램·4× Lanczos-3 파형·2D 단면 PNG 렌더링(render --mode waveform / slice / --backend / --window-fn), 공식 Agent Skill 내보내기(tonemap skill)를 제공합니다.
+• 8개 언어 UI 내장, 39종 오디오 포맷(FLAC, WAV, ALAC, APE, WavPack, DSD/DSF/DFF, AIFF, CAF, TAK, TTA, AC3, DTS, MP3, AAC, Opus, OGG 등)과 11종 영상 컨테이너 오디오 트랙을 완전 오프라인 지원합니다.","Sehen Sie, wie Klang wirklich aussieht.
 
-Tonemap ist ein hochleistungsfähiger, GPU-beschleunigter Audiospektrogramm- und Mastering-Analyzer für Toningenieure, Mastering-Studios, Audiophile und Akustikforscher.
+Tonemap ist ein GPU-beschleunigtes Audio-Spektrogramm-, Präzisions-Wellenform- und Mastering-Analysewerkzeug der nächsten Generation für Toningenieure, Mastering-Studios, Audiophile und Akustikforscher.
 
-Nativ entwickelt mit C++20, FFmpeg, Vulkan Compute (VkFFT), AVX2+FMA und WebGL2 ersetzt Tonemap träge, verpixelte Legacy-Tools durch kartenflüssiges Zoomen, flackerfreie 60–240 fps Interaktion und laborkalibrierte Präzision – 100 % offline auf Ihrem PC.
+Nativ entwickelt mit C++20, FFmpeg, Vulkan Compute (VkFFT), AVX2+FMA SIMD und WebGL2, bietet Tonemap flüssiges Zoomen auf Kartenniveau, flimmerfreie 60–240-fps-Interaktion und laborkalibrierte akustische Präzision – 100 % offline auf Ihrem PC.
 
-[Vulkan-GPU-Compute & vier Hochpräzisions-Engines]
-• Hardware-Vulkan-Compute-Beschleunigung (VkFFT) mit automatischem, pixelgenauem (0,00 MAE) CPU-AVX2+FMA-Fallback.
-• Synchrosqueezed & 2D-Reassigned Wavelet (VQT, bis 96 BPO): Bündelt komplexe Morlet-Energie auf 1-Pixel-scharfe Obertonlinien und knackige Transienten.
-• Constant-Q Komplex-Morlet-Wavelet: Logarithmische Oktavauflösung für tiefe Tonhöhenpräzision und klare Höhen-Transienten.
-• Adaptives Multi-Resolution-STFT & klassisches STFT: 128–32768 Fenstergrößen, 1×/2×/4×/8× Zero-Padding, 5 Fensterfunktionen und unabhängige 2D-Schärfung.
+[Vulkan GPU Compute & Vier Hochpräzisions-Engines]
+• Hardware-Beschleunigung über Vulkan Compute (VkFFT) mit pixelgenauem (0,00 MAE) CPU-AVX2+FMA-Fallback sowie Live-Backend-Wechsel in den Einstellungen (Auto / Vulkan dGPU / Vulkan iGPU UMA / CPU) ohne Neustart.
+• Synchrosqueezed & 2D-Reassigned Wavelet (VQT, bis 96 BPO): Fokussiert komplexe Morlet-Energie auf 1-Pixel-Obertonfilamente und präzise Transienten.
+• Constant-Q Complex Morlet Wavelet: Logarithmische Auflösung pro Oktave für klare Tiefbässe und scharfe Höhen-Transienten.
+• Adaptives Multi-Resolution-STFT & Klassisches STFT: 128–32768 Fenstergrößen, 1×/2×/4×/8× Zero-Padding, 5 Fensterfunktionen und 2D-Schärfung.
 
-[Echtzeit-WebGL2-Tonemapping & Obertonlineal]
-• Floor, Ceiling, Gamma und 9 wissenschaftliche/Mastering-Farbskalen (Inferno, Magma, Plasma, RX Classic, Viridis, Turbo, Ice, SoX, Grayscale) latenzfrei anpassen und als WYSIWYG-PNG exportieren.
-• Mel-, Linear- und Log-Skala (1/2/3), Koordinatenraster (G) und Obertonlineal (H) mit 12-TET-Halbtonraster (Ctrl+H) und Fixierung per Klick (Shift+H / Shift+Klick).
+[WebGL2-GPU-Spektrogramm & Präzisions-Wellenformansicht]
+• Echtzeit-Anpassung von Floor, Ceiling, Gamma und 9 wissenschaftlichen/Mastering-Farbpaletten ohne Neuberechnung sowie WYSIWYG-PNG-Export.
+• Sofortiger Wechsel Spektrogramm ⇄ Wellenform (Tab oder Schiebeschalter in der Symbolleiste) mit gemeinsamem Zeitbereich, Abspielposition, A-B-Auswahl, WASDX-Monitoring und PNG-Export.
+• Hardware-WebGL2-Wellenform-Rendering (TRIANGLE_STRIP + instanziierte SDF-Kapseln) läuft selbst auf 4K-iGPUs flüssig: Peak + adaptives RMS, sprungfreie trilineare Mipmap-Pyramide, ±0-dBFS-Warnlinien, umschaltbare Clipping-Markierungen, Alt+Rad/Alt+Pinch-Amplitudenzoom und Sub-Millisekunden-4×-Lanczos-3-Kurven.
+• Native Windows-Precision-Touchpad-4-Gesten-Steuerung (1:1-Zwei-Finger-Panning, 120–240-Hz-Pinch & Alt+Pinch-Vertikalzoom), responsive Symbolleiste, Mel-/Linear-/Log-Skalen (1/2/3), Raster (G) und Obertonlineal (H) mit 12-TET-Einrasten (Strg+H).
 
-[Mastering-Stereofeld, Phase & 2D-Spektrumschnitt]
-• Stereo-Pan-Farbansicht (Taste V): Zeigt Links-, Mitte- und Rechts-Energieverteilung direkt über Farbtöne.
-• Live-Lissajous-Phasenoszilloskop, Korrelationsmesser, Stereo-Pegelmesser und 3-Spalten-WASDX-Kanalmatrix (Mix / L / R / Mid / Side).
-• Live-2D-Spektrumschnitt: L/R- & M/S-Modi, Peak-/Avg-/Side-/L/R-Hüllkurven, Tilt-Kompensation (0 bis +7,5 dB/Okt.) mit automatischem ±3-dB-Zielkorridor, Peak-Marker-Schalter, Ctrl+Mausrad-Zoom und Freeze-Vergleich.
+[Mastering-Stereofeld, Aurora-Raumansicht & 2D-Spektrumschnitt]
+• Stereo-Pan-Einfärbung (V) und Aurora-Raumspektrogramm (C): Visualisiert die L–C–R-Energieverteilung im Hauptspektrogramm und als Live-Raumband mit 3-stufigem Nachleuchten ohne Geisterbilder.
+• Bandpass-gekoppeltes 120-Hz-Lissajous-Vektorskop, Frequenz-Phasenkorrelationsstreifen (φ), Pegelmesser und WASDX-Kanalmatrix (Mix / L / R / Mid / Side).
+• Live-2D-Spektrumschnitt: 3-Zustands-Hauptkurve (Live / Hover / A-B-Mittelwert), L/R- & M/S-Modi, Peak/Avg/Side/L/R-Hüllkurven, Tilt-Kompensation (0 bis +7,5 dB/Okt.) mit ±3-dB-Zielkorridor, Top-1–3-Peak-Pins und Freeze-Vergleich.
 
-[Übersichtsleiste & rundfunkkalibrierte Vollanalyse]
-• Die obere Übersicht vereint Spektrogramm, Peak/RMS-Wellenform, EBU-R128-Kurzzeit-LUFS und Clipping-Marker – inkl. Strg+Klick-Positionierung im Zoom und Direkt-Sprung zu Clipping-Spitzen.
-• Schnelle Ein-Pass-Analyse: EBU-Tech-3341/3342-konforme LUFS & LRA, 8× 24-Tap-Kaiser-True-Peak (dBTP), getrennte L/R-Peaks & Clips, TT-DR-Dynamik sowie Hi-Res-/Lossless-Prüfung.
+[Einheitliche Übersicht & Mehrkern-Broadcast-Track-Audit]
+• Obere Übersichtsleiste vereint Spektrogramm, Peak/RMS-Wellenform, EBU-R128-Kurzzeitlautheit und Clipping-Pins – mit zoomerhaltender < / >-Sprungnavigation zu Verzerrungsspitzen.
+• Mehrkern-Streaming-Volltrack- & In-Place-A-B-Audit: 91/91 laborkalibriert nach EBU Tech 3341/3342 (LUFS & LRA), 8× 24-Tap Kaiser True Peak (dBTP), L/R-Clips, TT-DR, 5-Band-Balance und Hi-Res-/Lossless-Echtheitsprüfung.
 
-[Stufenloses Live-Bandpass-Sweeping & Präzisionsmessung]
-• Latenzarme Wiedergabe mit 200 % (+6 dB) Lautstärkereserve, optionalem Auto-Play bei Klick, A-B-Loop und wählbarem 12/24/48 dB/Okt.-Butterworth-Bandpass-Solo.
-• Kanten und Ecken einer Auswahl (Strg/Alt) unterbrechungsfrei anpassen oder das Bandpass-Fenster stufenlos vertikal verschieben, um Frequenzen live abzuhören.
-• Auswahl-HUD berechnet Dauer, Frequenzspanne, Intervalle sowie 0,1-BPM-Halb-/Doppeltempo-Paare in Echtzeit.
+[Interaktives Vorhören & Stufenloses Live-Bandpass-Sweeping]
+• Latenzarme Wiedergabe mit 200 % (+6 dB) Lautstärkespielraum, optionalem Klick-Autoplay, A-B-Loop und 12/24/48-dB/Okt.-Butterworth-Bandpass-Solo.
+• Ziehen Sie Auswahlränder (Strg/Alt) ohne Wiedergabeunterbrechung oder fahren Sie das Bandpass-Fenster live wie ein akustisches Stethoskop über das Spektrum.
+• Live-Auswahl-HUD zeigt Dauer, Frequenzspanne, musikalische Intervalle und 0,1-BPM-Werte (Halb-/Doppeltempo).
 
-[KI-native CLI & 50 Formate nativ offline]
-• Automatische PATH-Registrierung der tonemap-CLI mit JSON-Analysen (analyze / info), Headless-GPU-PNG-Rendering (render) und integriertem Agent Skill (tonemap skill).
-• 8-sprachige Oberfläche mit nativer Offline-Dekodierung für 39 Audioformate (FLAC, WAV, ALAC, APE, WavPack, DSD/DSF/DFF, AIFF, CAF, TAK, TTA, AC3, DTS, MP3, AAC, Opus, OGG u. v. m.) sowie 11 Video-Container-Tonspuren.","Voyez à quoi ressemble vraiment le son.
+[KI-native CLI & 50 Formate 100 % offline]
+• Registriert die tonemap-CLI im PATH mit JSON-Analyse (analyze mit --range, --bandpass & Stereophasenkorrelation / info), Headless-GPU-Spektrogramm-, 4×-Lanczos-3-Wellenform- & 2D-Spektrumschnitt-PNG-Rendering (render --mode waveform / slice / --backend / --window-fn) und integriertem Agent Skill (tonemap skill).
+• 8 UI-Sprachen und native Offline-Dekodierung für 39 Audioformate (FLAC, WAV, ALAC, APE, WavPack, DSD/DSF/DFF, AIFF, CAF, TAK, TTA, AC3, DTS, MP3, AAC, Opus, OGG u. a.) sowie 11 Video-Container.","Voyez vraiment à quoi ressemble le son.
 
-Tonemap est un analyseur de spectrogramme audio et de mastering haute performance accéléré par GPU, conçu pour les ingénieurs du son, studios de mastering, audiophiles et acousticiens.
+Tonemap est un analyseur audio nouvelle génération accéléré par GPU combinant spectrogramme, forme d'onde de précision et outils de mastering pour ingénieurs du son, studios, audiophiles et chercheurs.
 
-Développé nativement en C++20, FFmpeg, Vulkan Compute (VkFFT), AVX2+FMA et WebGL2, Tonemap remplace les outils lents et pixelisés par un zoom fluide à 60–240 ips sans scintillement et une précision calibrée en laboratoire, 100 % hors ligne.
+Conçu nativement en C++20, FFmpeg, Vulkan Compute (VkFFT), AVX2+FMA SIMD et WebGL2, Tonemap offre un zoom fluide digne d'une carte, une interaction sans scintillement à 60–240 fps et une précision acoustique calibrée en laboratoire, 100 % hors ligne.
 
-[Vulkan GPU Compute & quatre moteurs haute précision]
-• Accélération matérielle Vulkan Compute (VkFFT) avec repli CPU AVX2+FMA automatique exact au pixel près (0,00 MAE).
-• Ondelettes synchro-compressées et réassignées 2D (VQT jusqu'à 96 BPO) : concentre l'énergie Morlet en filaments harmoniques d'un pixel et transitoires nets.
-• Ondelette de Morlet à Q constant : résolution logarithmique par octave alliant précision des graves et netteté des aigus.
-• STFT multi-résolution adaptative & STFT classique : fenêtres 128–32768, zero-padding 1×/2×/4×/8×, 5 fenêtres classiques et affinement 2D indépendant.
+[Calcul GPU Vulkan & Quatre Moteurs Haute Précision]
+• Accélération Vulkan Compute (VkFFT) avec repli CPU AVX2+FMA exact au pixel près (0,00 MAE) et changement de moteur à chaud dans les Préférences (Auto / Vulkan dGPU / Vulkan iGPU UMA / CPU) sans redémarrage.
+• Ondelette Synchrosqueezed & Réassignée 2D (VQT, jusqu'à 96 BPO) : concentre l'énergie Morlet en filaments harmoniques d'un pixel et transitoires nets.
+• Ondelette Morlet complexe Constant-Q : résolution logarithmique par octave alliant précision des graves et netteté des aigus.
+• STFT multi-résolution adaptative & STFT classique : fenêtres 128–32768, bourrage 1×/2×/4×/8×, 5 fenêtres classiques et netteté 2D.
 
-[Tone Mapping GPU WebGL2 & Règle d'Harmoniques]
-• Ajustez Floor, Ceiling, Gamma et 9 palettes scientifiques/mastering (Inferno, Magma, Plasma, RX Classic, Viridis, Turbo, Ice, SoX, Grayscale) sans latence et exportez des PNG haute résolution.
-• Échelles Mel, linéaire et logarithmique (1/2/3), grille de coordonnées (G) et règle d'harmoniques (H) avec aimant demi-ton 12-TET (Ctrl+H) et épinglage direct (Shift+H / Shift+Clic).
+[Spectrogramme WebGL2 GPU & Forme d'onde de Précision]
+• Réglage instantané sans recalcul de Floor, Ceiling, Gamma et 9 palettes scientifiques/mastering avec export PNG WYSIWYG.
+• Bascule instantanée Spectrogramme ⇄ Forme d'onde (Tab ou interrupteur coulissant) partageant vue temporelle, tête de lecture, sélection A-B, écoute WASDX et export PNG.
+• Rendu matériel WebGL2 de la forme d'onde (TRIANGLE_STRIP + capsules SDF instanciées), fluide même sur iGPU 4K : enveloppe Peak + RMS adaptatif, mipmap trilinéaire sans saut, rails d'alerte ±0 dBFS, surbrillance d'écrêtage commutable, zoom d'amplitude Alt+Molette/Alt+Pincement et courbe d'échantillons 4× Lanczos-3.
+• 4 gestes natifs Windows Precision Touchpad (panoramique 2 doigts 1:1, pincement 120–240 Hz & Alt+pincement vertical), barre d'outils adaptative, échelles Mel/Linéaire/Log (1/2/3), grille (G) et règle harmonique (H, aimantation 12-TET Ctrl+H).
 
-[Champ stéréo, phase & coupe spectrale 2D]
-• Vue Stereo Pan (touche V) : visualise la répartition gauche/centre/droite par teinte de couleur.
-• Oscilloscope de Lissajous, corrélateur de phase, vu-mètre stéréo et matrice de canaux WASDX (Mix / G / D / Mid / Side).
-• Coupe spectrale 2D en direct : modes L/R & M/S, enveloppes Crête/Moyenne/Side/L/R, compensation Tilt (0 à +7,5 dB/oct) avec couloir cible ±3 dB automatique, repère de pic, zoom Ctrl+Molette et comparaison Freeze.
+[Champ Stéréo, Vue Spatiale Aurora & Coupe Spectrale 2D]
+• Coloration Panoramique Stéréo (V) et Spectrogramme Spatial Aurora (C) : visualisez la répartition L–C–R sur le spectrogramme et en ruban spatial temps réel à 3 niveaux de rémanence sans traînées fantômes.
+• Vectorscope Lissajous 120 Hz lié au passe-bande, bande de corrélation de phase par fréquence (φ), vumètre stéréo et matrice d'écoute WASDX (Mix / G / D / Mid / Side).
+• Coupe spectrale 2D en direct : courbe principale tri-état (direct / survol / moyenne A-B), modes L/R & M/S, enveloppes Crête/Moy/Side/L/R, compensation Tilt (0 à +7,5 dB/oct) avec couloir ±3 dB auto, repères Top 1–3 et comparaison Freeze.
 
-[Rail d'aperçu unifié & audit calibré broadcast]
-• Le rail supérieur combine spectrogramme, forme d'onde Peak/RMS, sonie court terme EBU R128 et marqueurs d'écrêtage, avec Ctrl+Clic en mode zoom et saut direct aux crêtes écrêtées.
-• Audit complet rapide : LUFS intégré & LRA conformes EBU Tech 3341/3342, True Peak Kaiser 8× 24 coefficients (dBTP), crêtes/clips L/R séparés, dynamique TT-DR et vérification Hi-Res/Lossless.
+[Rail d'Aperçu Unifié & Audit Multicœur Normé Broadcast]
+• Le rail supérieur réunit aperçu spectral, forme d'onde Peak/RMS, loudness court terme EBU R128 et épingles d'écrêtage, avec navigation < / > préservant votre niveau de zoom.
+• Audit complet multicœur et sur sélection A-B en place : calibré 91/91 et conforme EBU Tech 3341/3342 (LUFS & LRA), True Peak Kaiser 8× 24-tap (dBTP), pics/clips L/R, dynamique TT-DR, balance 5 bandes et vérification Hi-Res/lossless.
 
-[Balayage passe-bande continu & mesure de précision]
-• Moteur de lecture faible latence avec réserve de volume 200 % (+6 dB), option lecture auto au clic, boucle A-B et solo passe-bande Butterworth 12/24/48 dB/oct.
-• Redimensionnez bords et coins (Ctrl/Alt) sans interrompre la lecture ou faites glisser la bande verticalement pour balayer les fréquences en continu comme un stéthoscope acoustique.
-• La règle HUD affiche durée, bande, intervalles musicaux et tempo 0,1 BPM demi/double-temps en direct.
+[Écoute Interactive & Balayage Passe-Bande Continu]
+• Lecture basse latence avec réserve de volume 200 % (+6 dB), lecture auto au clic, boucle A-B et solo passe-bande Butterworth 12/24/48 dB/oct.
+• Redimensionnez ou déplacez la boîte passe-bande (Ctrl/Alt) sans interrompre la lecture pour balayer les fréquences en direct comme un stéthoscope acoustique.
+• HUD de sélection affichant durée, bande passante, intervalles musicaux et tempo 0,1 BPM (demi/double).
 
-[CLI native IA & 50 formats décodés hors ligne]
-• Enregistrement automatique de la CLI tonemap dans le PATH : JSON structuré (analyze / info), rendu PNG GPU sans tête (render) et Agent Skill intégré (tonemap skill).
-• Interface en 8 langues et décodage natif hors ligne de 39 formats audio (FLAC, WAV, ALAC, APE, WavPack, DSD/DSF/DFF, AIFF, CAF, TAK, TTA, AC3, DTS, MP3, AAC, Opus, OGG…) plus 11 conteneurs vidéo.","Ve cómo es realmente el sonido.
+[CLI Native IA & Prise en Charge Hors Ligne de 50 Formats]
+• Enregistre la CLI tonemap dans le PATH : analyse JSON structurée (analyze avec --range, --bandpass et corrélation de phase / info), rendu PNG GPU sans tête de spectrogramme, forme d'onde 4× Lanczos-3 et coupe 2D (render --mode waveform / slice / --backend / --window-fn) et export Agent Skill intégré (tonemap skill).
+• Interface en 8 langues et décodage natif hors ligne de 39 formats audio (FLAC, WAV, ALAC, APE, WavPack, DSD/DSF/DFF, AIFF, CAF, TAK, TTA, AC3, DTS, MP3, AAC, Opus, OGG…) et 11 conteneurs vidéo.","Vea cómo es realmente el sonido.
 
-Tonemap es un analizador de espectrogramas y masterización acelerado por GPU de nueva generación para ingenieros de sonido, estudios de masterización, audiófilos e investigadores acústicos.
+Tonemap es una herramienta de espectrograma, forma de onda de precisión y análisis de masterización de nueva generación acelerada por GPU, creada para ingenieros de audio, estudios de mastering, audiófilos e investigadores acústicos.
 
-Construido de forma nativa con C++20, FFmpeg, Vulkan Compute (VkFFT), AVX2+FMA y WebGL2, Tonemap deja atrás las herramientas lentas y pixeladas con zoom fluido de 60–240 fps sin parpadeo y precisión calibrada en laboratorio, 100 % sin conexión.
+Construida de forma nativa con C++20, FFmpeg, Vulkan Compute (VkFFT), AVX2+FMA SIMD y WebGL2, Tonemap ofrece zoom fluido tipo mapa, interacción a 60–240 fps sin parpadeos y precisión acústica calibrada en laboratorio, 100 % sin conexión.
 
-[Vulkan GPU Compute y cuatro motores de alta precisión]
-• Aceleración por hardware Vulkan Compute (VkFFT) con respaldo automático CPU AVX2+FMA idéntico al píxel (0,00 MAE).
-• Wavelet Synchrosqueezed y reasignación 2D (VQT hasta 96 BPO): concentra la energía Morlet en filamentos armónicos de 1 píxel y transitorios nítidos.
-• Wavelet complejo de Morlet Q-constante: resolución logarítmica por octava que equilibra precisión en graves y respuesta en agudos.
-• STFT multirresolución adaptativa y STFT clásica: ventanas de 128–32768, zero-padding 1×/2×/4×/8×, 5 funciones de ventana y nitidez 2D independiente.
+[Cómputo GPU Vulkan y Cuatro Motores de Alta Precisión]
+• Aceleración Vulkan Compute (VkFFT) con respaldo CPU AVX2+FMA exacto al píxel (0,00 MAE) y cambio de backend en caliente en Preferencias (Auto / Vulkan dGPU / Vulkan iGPU UMA / CPU) sin reiniciar.
+• Wavelet Synchrosqueezed y Reasignada 2D (VQT, hasta 96 BPO): enfoca la energía Morlet en filamentos armónicos de 1 píxel y transitorios definidos.
+• Wavelet Morlet compleja Constant-Q: resolución logarítmica por octava que equilibra graves claros y transitorios agudos.
+• STFT multirresolución adaptativa y STFT clásica: ventanas de 128–32768, relleno 1×/2×/4×/8×, 5 ventanas clásicas y enfoque 2D.
 
-[Mapeo tonal WebGL2 en GPU y regla de armónicos]
-• Ajusta Floor, Ceiling, Gamma y 9 paletas científicas/mastering (Inferno, Magma, Plasma, RX Classic, Viridis, Turbo, Ice, SoX, Grayscale) sin latencia y exporta PNG de alta resolución.
-• Escalas Mel, lineal y logarítmica (1/2/3), cuadrícula (G) y regla armónica (H) con ajuste a semitonos 12-TET (Ctrl+H) y fijación por clic (Shift+H / Shift+Clic).
+[Espectrograma WebGL2 GPU y Vista de Forma de Onda de Precisión]
+• Ajuste sin recálculo de Floor, Ceiling, Gamma y 9 paletas científicas/mastering con exportación PNG WYSIWYG.
+• Cambio instantáneo Espectrograma ⇄ Forma de onda (Tab o interruptor deslizante en la barra) compartiendo vista temporal, cabezal, selección A-B, monitorización WASDX y exportación PNG.
+• Renderizado WebGL2 por hardware (TRIANGLE_STRIP + cápsulas SDF instanciadas), fluido incluso en iGPU 4K: envolvente Peak + RMS adaptativo, mipmap trilineal sin saltos, líneas de alerta ±0 dBFS, resaltado de recorte conmutable, zoom de amplitud Alt+Rueda/Alt+Pellizco y curva de muestras 4× Lanczos-3.
+• 4 gestos nativos de Windows Precision Touchpad (paneo 1:1 con 2 dedos, pellizco 120–240 Hz y Alt+pellizco vertical), barra adaptable, escalas Mel/Lineal/Log (1/2/3), cuadrícula (G) y regla armónica (H, ajuste 12-TET Ctrl+H).
 
-[Campo estéreo, fase y corte espectral 2D]
-• Vista Stereo Pan (tecla V): visualiza la energía izquierda, centro y derecha mediante color.
-• Osciloscopio Lissajous en vivo, medidor de correlación, vúmetro estéreo y matriz de canales WASDX (Mix / I / D / Mid / Side).
-• Corte espectral 2D en directo: modos L/R y M/S, envolventes Pico/Media/Side/L/R, compensación Tilt (0 a +7,5 dB/oct) con corredor objetivo ±3 dB automático, etiqueta de pico, zoom Ctrl+Rueda y comparación Freeze.
+[Campo Estéreo, Vista Espacial Aurora y Corte Espectral 2D]
+• Coloración Panorámica Estéreo (V) y Espectrograma Espacial Aurora (C): visualiza la distribución L–C–R en el espectrograma y en una cinta espacial en vivo con 3 niveles de estela sin fantasmas.
+• Vectorscopio Lissajous a 120 Hz vinculado al pasa-banda, banda de correlación de fase por frecuencia (φ), medidor estéreo y matriz de monitorización WASDX (Mix / L / R / Mid / Side).
+• Corte espectral 2D en vivo: curva tri-estado (en vivo / cursor / promedio A-B), modos L/R y M/S, envolventes Pico/Media/Side/L/R, compensación Tilt (0 a +7,5 dB/oct) con corredor ±3 dB auto, picos Top 1–3 y comparación Freeze.
 
-[Carril unificado y auditoría calibrada broadcast]
-• Combina espectrograma, onda Peak/RMS, sonoridad a corto plazo EBU R128 y marcadores de recorte; incluye Ctrl+Clic con zoom y salto instantáneo a recortes.
-• Auditoría rápida de una sola pasada: LUFS integrado y LRA conformes a EBU Tech 3341/3342, True Peak Kaiser 8× de 24 taps (dBTP), picos/recortes por canal L/R, rango dinámico TT-DR y verificación Hi-Res/Lossless.
+[Barra de Resumen Unificada y Auditoría Broadcast Multinúcleo]
+• La barra superior integra espectrograma, onda Peak/RMS, sonoridad a corto plazo EBU R128 y pines de clipping, con navegación < / > que conserva tu nivel de zoom al inspeccionar recortes.
+• Auditoría completa multinúcleo y sobre selección A-B in situ: calibrada 91/91 y conforme a EBU Tech 3341/3342 (LUFS y LRA), True Peak Kaiser 8× 24-tap (dBTP), picos/recortes L/R, dinámica TT-DR, balance de 5 bandas y chequeo Hi-Res/lossless.
 
-[Barrido pasa-banda continuo en vivo y medición precisa]
-• Reproducción de baja latencia con margen de volumen 200 % (+6 dB), interruptor de auto-reproducción al clic, bucle A-B y solo pasa-banda Butterworth de 12/24/48 dB/oct.
-• Ajusta bordes y esquinas (Ctrl/Alt) sin cortar la reproducción o desliza la banda verticalmente para barrer frecuencias en vivo como un estetoscopio acústico.
-• HUD de selección con duración, ancho de banda, intervalos musicales y pares de tempo 0,1 BPM a mitad/doble velocidad.
+[Escucha Interactiva y Barrido Pasa-Banda Continuo]
+• Reproducción de baja latencia con volumen hasta 200 % (+6 dB), reproducción automática al clic, bucle A-B y solo pasa-banda Butterworth de 12/24/48 dB/oct.
+• Arrastra los bordes o la caja pasa-banda (Ctrl/Alt) sin detener la reproducción para barrer frecuencias en vivo como un estetoscopio acústico.
+• HUD en vivo con duración exacta, rango de frecuencias, intervalos musicales y tempo 0,1 BPM (mitad/doble).
 
-[CLI nativa para IA y 50 formatos sin conexión]
-• Registra automáticamente la CLI tonemap en PATH con análisis JSON (analyze / info), renderizado PNG GPU sin interfaz (render) y Agent Skill integrado (tonemap skill).
-• Interfaz en 8 idiomas con decodificación nativa sin conexión de 39 formatos de audio (FLAC, WAV, ALAC, APE, WavPack, DSD/DSF/DFF, AIFF, CAF, TAK, TTA, AC3, DTS, MP3, AAC, Opus, OGG y más) y 11 contenedores de vídeo."
-ReleaseNotes,3,文本,,"Tonemap 1.2.0 — Aurora Spatial Spectrogram, Phase Strip, In-Place Selection Analysis & AVX2+FMA/Vulkan Speedup:
-• Aurora Spatial Spectrogram (C): Toggle the 2D pane into a live L–C–R × Frequency spatial ribbon with Frequency Rainbow or L/C/R Pan coloring (matched 1:1 to Stereo Pan heatmap), 3-tier decay, Aurora Glow toggle, and zero-ghosting 240 Hz ping-pong trails (auto-hidden on mono).
-• Per-Frequency Phase Strip, Top 1–3 Peak Pins & Bandpass-Linked Vectorscope: 8 px φ strip aligned with the 2D slice, tri-state 2D main curves (live / hover / A-B average), compact envelope matrix, plus 120 Hz Alt+Drag band-isolated stereo phase, correlation & balance.
-• In-Place A-B Audio Health, Custom AVX2+FMA Engine & Zero-Black-Screen GPU: Full-card A-B selection overwrite (LUFS/LRA/DR/Crest/per-channel RMS & True Peak⇄Peak/5-band bar) with multi-core chunking, custom C++20 AVX2+FMA FFT & SIMD (2.3× faster Hi-Res scans), 512 MB VRAM PCM cache with in-shader stereo mixing, disk VkPipelineCache, and Ctrl+Double-Click full-track select.","Tonemap 1.2.0 — 极光声场、全频段相位色带、原位选区体检与 AVX2+FMA/Vulkan 全面提速：
-• 极光空间频谱（Aurora，快捷键 C）：2D 面板一键切换实时 L–C–R × 频率极光声场，支持频率彩虹 / 声像 L·C·R 双色模式（与主图声像热图同色）、三档无残影余辉与极光辉光开关（单声道自动隐藏）。
-• 全频段相位色带、多峰标注与频带联动示波器：2D 断面新增 1:1 对齐的 φ 相位色带、三态合一主曲线（实时 / 悬停 / A-B 均谱）、Top 1/2/3 多峰标注，120 Hz 示波器同步跟随 Alt+拖拽带通扫频。
-• 原位同构选区体检、自研 AVX2+FMA 核心与零黑屏 GPU：框选 A-B 原位覆写音频体检全卡（含 LRA/DR/分声道 RMS 与真峰值⇄峰值/5 频段彩条）并多核加速；全新自研 AVX2+FMA FFT 与 SIMD 使高采样率体检提速 2.3×；支持 512 MB 显存常驻 PCM 原地混音、双代际零黑屏切图、磁盘 VkPipelineCache 与 Ctrl+双击全选。","Tonemap 1.2.0 — 極光聲場、全頻段相位色帶、原位選區體檢與 AVX2+FMA/Vulkan 全面提速：
-• 極光空間頻譜（Aurora，快速鍵 C）：2D 面板一鍵切換即時 L–C–R × 頻率極光聲場，支援頻率彩虹 / 聲像 L·C·R 雙色模式（與主圖聲像熱圖同色）、三檔無殘影餘暉與極光輝光開關（單聲道自動隱藏）。
-• 全頻段相位色帶、多峰標註與頻帶連動示波器：2D 斷面新增 1:1 對齊的 φ 相位色帶、三態合一主曲線（即時 / 懸停 / A-B 均譜）、Top 1/2/3 多峰標註，120 Hz 示波器同步跟隨 Alt+拖曳帶通掃頻。
-• 原位同構選區體檢、自研 AVX2+FMA 核心與零黑屏 GPU：框選 A-B 原位覆寫音訊健檢全卡（含 LRA/DR/分聲道 RMS 與真實峰值⇄峰值/5 頻段彩條）並多核加速；全新自研 AVX2+FMA FFT 與 SIMD 使高取樣率健檢提速 2.3×；支援 512 MB 顯存常駐 PCM 原地混音、雙代際零黑屏切圖、磁碟 VkPipelineCache 與 Ctrl+雙擊全選。","Tonemap 1.2.0 — オーロラ空間スペクトログラム・位相相関バー・A-B 選択解析＆AVX2+FMA/Vulkan 高速化：
-• オーロラ空間スペクトログラム（C キー）：2D パネルをワンクリックで L–C–R × 周波数の空間リボンへ切替。周波数レインボー／定位 L·C·R 配色、3 段階残光、240Hz 無残像描画に対応（モノラル時は自動非表示）。
-• 全帯域位相相関バー・Top 1–3 ピーク表示＆帯域連動スコープ：2D 断面右端に φ 相関バー、3 状態メイン曲線（リアルタイム／ホバー／A-B 平均）を追加し、120Hz ベクトルスコープが Alt+ドラッグ帯域に追従。
-• インプレース A-B オーディオ診断・独自 AVX2+FMA＆ゼロ黒画面 GPU：A-B 選択で診断カード全体をその場切替（LRA/DR/ch 別 RMS・True Peak/5 帯域）＆マルチコア高速化。独自 AVX2+FMA FFT/SIMD、512MB VRAM PCM 常駐＋インシェーダー混合、ディスク VkPipelineCache 搭載。","Tonemap 1.2.0 — 오로라 공간 스펙트로그램, 위상 상관 바, A-B 구간 진단 및 AVX2+FMA/Vulkan 고속화:
-• 오로라 공간 스펙트로그램(C 키): 2D 패널에서 원클릭으로 L–C–R × 주파수 공간 리본 전환. 주파수 레인보우 / 패닝 L·C·R 색상, 3단계 잔광 및 240Hz 무잔상 렌더링 지원(모노 시 자동 숨김).
-• 주파수별 위상 상관 바, Top 1–3 피크 핀 및 대역 연동 스코프: 2D 단면 우측 φ 상관 바와 3상태 메인 곡선(실시간/호버/A-B 평균) 추가, 120Hz 벡터스코프가 Alt+드래그 대역을 실시간 추적.
-• 인플레이스 A-B 오디오 진단, 자체 AVX2+FMA 및 무깜빡임 GPU: 선택 시 진단 카드 전체를 즉시 덮어쓰며(LRA/DR/채널별 RMS·True Peak/5대역) 멀티코어 가속. 자체 AVX2+FMA FFT/SIMD, 512MB VRAM PCM 캐시·셰이더 믹싱, 무깜빡임 전환 및 VkPipelineCache 적용.","Tonemap 1.2.0 — Aurora-Raumspektrogramm, Phasenleiste, A-B-Analyse & AVX2+FMA/Vulkan-Turbo:
-• Aurora-Raumspektrogramm (C): 2D-Ansicht per Klick auf L–C–R × Frequenz umschalten — mit Frequenz-Regenbogen oder L/C/R-Pan-Färbung, 3 Nachleucht-Stufen und geisterfreiem 240-Hz-Trail (bei Mono ausgeblendet).
-• Phasenkorrelationsleiste, Top-1–3-Peaks & Bandpass-Vektorskop: 8-px-φ-Leiste am 2D-Schnitt, 3-Zustands-Hauptkurve (Live/Hover/A-B-Schnitt) sowie 120-Hz-Phasenanalyse für Alt+Ziehen-Frequenzbänder.
-• In-Place A-B-Audio-Check, AVX2+FMA-Engine & flackerfreie GPU: A-B-Auswahl ersetzt die Diagnosekarte direkt an Ort und Stelle (LUFS/LRA/DR/RMS/True Peak/5-Band) mit Multi-Core-Speedup, eigener AVX2+FMA-FFT, 512-MB-VRAM-PCM-Cache mit In-Shader-Mixing, schwarzbildfreiem Kachelwechsel und VkPipelineCache.","Tonemap 1.2.0 — Spectrogramme Aurora, bande φ, analyse A-B en place et accélération AVX2+FMA/Vulkan :
-• Spectrogramme spatial Aurora (C) : Basculez le panneau 2D en ruban L–C–R × Fréquence avec coloration Arc-en-ciel ou Pan L/C/R, 3 vitesses de persistance et rendu 240 Hz sans rémanence (masqué en mono).
-• Bande φ, pics Top 1–3 et vecteurscope passe-bande : Bande φ alignée au pixel, courbe 2D tri-état (temps réel / survol / moyenne A-B) et vecteurscope 120 Hz suivant les bandes isolées Alt+Glisser.
-• Bilan audio A-B en place, moteur AVX2+FMA et GPU sans écran noir : La sélection A-B remplace la carte bilan sur place (LUFS/LRA/DR/RMS/True Peak/5 bandes) en multi-cœur ; FFT AVX2+FMA maison, cache PCM VRAM 512 Mo avec mixage shader et VkPipelineCache sur disque.","Tonemap 1.2.0 — Espectrograma Aurora, banda φ, análisis A-B in situ y aceleración AVX2+FMA/Vulkan:
-• Espectrograma espacial Aurora (C): Alterna el panel 2D a una cinta L–C–R × Frecuencia con color Arcoíris o Pan L/C/R, 3 niveles de estela y trazado 240 Hz sin fantasmas (oculto en mono).
-• Banda φ, picos Top 1–3 y vectorscopio pasa-banda: Banda φ alineada al píxel, curva 2D tri-estado (vivo / cursor / promedio A-B) y vectorscopio de 120 Hz siguiendo bandas aisladas con Alt+Arrastrar.
-• Diagnóstico A-B in situ, motor AVX2+FMA y GPU sin pantallazos: La selección A-B sobrescribe la tarjeta de diagnóstico en su sitio (LUFS/LRA/DR/RMS/True Peak/5 bandas) en multinúcleo; FFT AVX2+FMA propio, caché PCM VRAM de 512 MB con mezcla en shader y VkPipelineCache en disco."
+[CLI Nativa IA y Soporte Offline de 50 Formatos]
+• Registra la CLI tonemap en PATH con análisis JSON estructurado (analyze con --range, --bandpass y correlación de fase / info), renderizado PNG GPU sin interfaz de espectrograma, onda 4× Lanczos-3 y corte 2D (render --mode waveform / slice / --backend / --window-fn) y exportación integrada de Agent Skill (tonemap skill).
+• Interfaz en 8 idiomas con decodificación offline nativa para 39 formatos de audio (FLAC, WAV, ALAC, APE, WavPack, DSD/DSF/DFF, AIFF, CAF, TAK, TTA, AC3, DTS, MP3, AAC, Opus, OGG…) y 11 contenedores de vídeo."
+ReleaseNotes,3,文本,,"Tonemap 1.3.0 — WebGL2 Precision Waveform View, Native Touchpad Gestures, Live GPU Switch & Full CLI Parity:
+• Main-Stage WebGL2 GPU Waveform View (Tab / Toolbar Sliding Switch): Instant Spectrogram ⇄ Waveform switch with shared viewport, A-B loop, WASDX monitor & PNG export. Hardware TRIANGLE_STRIP + instanced SDF capsules hit 60–240 fps even on 4K iGPUs, with Peak+RMS, ±0 dBFS rails, toggleable clip highlights, zoom-preserving clip jump (< / >), and 4× Lanczos-3 sample curves.
+• Windows Precision Touchpad 4-Gesture Support & Responsive Toolbar: 1:1 two-finger pan, 120–240 Hz two-finger pinch & Alt+pinch vertical zoom, non-canvas pinch/swipe guard, and progressive responsive toolbar iconization.
+• Live Compute Backend Switch & Multi-Core Audit: Hot-switch Auto / Vulkan dGPU / Vulkan iGPU (UMA) / CPU AVX2+FMA in Preferences; multi-core track audit verified by 91/91 lab calibrations (EBU Tech 3341/3342).
+• Full CLI 1.3.0 Parity: New headless waveform & 2D spectrum slice PNG renderers (render --mode waveform / slice with --time, --tilt, φ phase strip & JSON peaks), stereo phase correlation, analyze --range/--bandpass, --backend, --window-fn, and synced Agent Skill.","Tonemap 1.3.0 — WebGL2 高精度波形视图、精密触控板原生手势、热切换计算后端与 CLI 全面对齐：
+• 主舞台 WebGL2 GPU 波形视图（Tab 键 / 顶栏双图标滑动开关）：频谱 ⇄ 波形秒切，共享视野、选区与 PNG 导出；全 GPU 三角带 + 实例化 SDF 胶囊渲染，4K 核显稳跑 60–240 fps；支持 Peak+RMS、±0 dBFS 警戒线、平顶削波高亮开关、保持缩放倍率削波跳转（< / >）及 4× Lanczos-3 采样点曲线。
+• Windows 精密触控板四手势与渐进响应式顶栏：双指 1:1 万向平移、120–240 Hz 双指捏合与 Alt+捏合纵轴缩放，拦截非画布区浏览器缩放/侧滑；窄屏自动渐进图标化。
+• 热切换计算后端与多核全曲体检：高级设置免重启切换自动 / Vulkan 独显 / 核显 UMA / CPU；多核全曲体检通过 91/91 项实验室校准（EBU Tech 3341/3342）。
+• CLI 全面对齐 GUI：新增无头波形与 2D 频谱断面出图（render --mode waveform / slice，支持 4× Lanczos-3、--time、--tilt、φ 相位色带与峰值表）、立体声相位相关度、analyze --range/--bandpass、--backend、--window-fn 与同步内置 Agent Skill。","Tonemap 1.3.0 — WebGL2 高精度波形視圖、精密觸控板原生手勢、熱切換計算後端與 CLI 全面對齊：
+• 主舞台 WebGL2 GPU 波形視圖（Tab 鍵 / 頂欄雙圖示滑動開關）：頻譜 ⇄ 波形秒切，共享視野、選區與 PNG 匯出；全 GPU 三角帶 + 實例化 SDF 膠囊渲染，4K 內顯穩跑 60–240 fps；支援 Peak+RMS、±0 dBFS 警戒線、平頂削波高亮開關、維持縮放倍率削波跳轉（< / >）及 4× Lanczos-3 取樣點曲線。
+• Windows 精密觸控板四手勢與漸進響應式頂欄：雙指 1:1 萬向平移、120–240 Hz 雙指捏合與 Alt+捏合縱軸縮放，攔截非畫布區瀏覽器縮放/側滑；窄屏自動漸進圖示化。
+• 熱切換計算後端與多核全曲健檢：進階設定免重啟切換自動 / Vulkan 獨顯 / 內顯 UMA / CPU；多核全曲健檢通過 91/91 項實驗室校準（EBU Tech 3341/3342）。
+• CLI 全面對齊 GUI：新增無頭波形與 2D 頻譜斷面出圖（render --mode waveform / slice，支援 4× Lanczos-3、--time、--tilt、φ 相位色帶與峰值表）、立體聲相位相關度、analyze --range/--bandpass、--backend、--window-fn 與同步內建 Agent Skill。","Tonemap 1.3.0 — WebGL2 高精度波形ビュー・高精度タッチパッド・GPU 即時切替＆CLI 完全準拠：
+• メイン WebGL2 GPU 波形ビュー（Tab／スライドスイッチ）：スペクトログラム ⇄ 波形を瞬時切替。TRIANGLE_STRIP＋SDF カプセル描画で 4K 内蔵 GPU でも 60〜240 fps。Peak+RMS、±0 dBFS 警戒線、クリップ強調トグル、ズーム維持ジャンプ（< / >）、4× Lanczos-3 曲線搭載。
+• Windows 高精度タッチパッド 4 ジェスチャー＆レスポンシブツールバー：2 本指 1:1 パン、120〜240 Hz ピンチ＆Alt+ピンチ縦ズーム、キャンバス外誤操作防止、段階的アイコン化に対応。
+• 演算バックエンド即時切替＆マルチコア全曲解析：設定から自動／dGPU／iGPU (UMA)／CPU を再起動不要で切替。91/91 項目ラボ校正（EBU Tech 3341/3342）通過。
+• CLI 1.3.0 完全準拠：ヘッドレス波形＆2D 断面 PNG 描画（render --mode waveform / slice・--time / --tilt / φ 位相バー・ピーク出力）、ステレオ位相相関、analyze --range/--bandpass、--backend、--window-fn、内蔵 Agent Skill を全面刷新。","Tonemap 1.3.0 — WebGL2 고정밀 파형 뷰, 정밀 터치패드, GPU 백엔드 전환 및 CLI 전면 정렬:
+• 메인 WebGL2 GPU 파형 뷰(Tab / 슬라이딩 스위치): 스펙트로그램 ⇄ 파형 즉시 전환. TRIANGLE_STRIP + SDF 캡슐 GPU 렌더링으로 4K 내장 GPU에서도 60–240 fps 유지. Peak+RMS, ±0 dBFS 경고선, 클리핑 강조 토글, 줌 유지 점프(< / >), 4× Lanczos-3 곡선 지원.
+• Windows 정밀 터치패드 4제스처 & 반응형 툴바: 두 손가락 1:1 팬, 120–240 Hz 핀치 및 Alt+핀치 세로 줌, 캔버스 외 브라우저 확대/스와이프 차단, 단계적 아이콘화 적용.
+• 연산 백엔드 실시간 전환 & 멀티코어 진단: 설정에서 자동 / dGPU / iGPU(UMA) / CPU 즉시 전환. 91/91 실험실 교정(EBU Tech 3341/3342) 통과.
+• CLI 1.3.0 전면 정렬: 헤드리스 파형 및 2D 단면 PNG 렌더링(render --mode waveform / slice, --time / --tilt / φ 위상 바·피크 출력), 스테레오 위상 상관도, analyze --range/--bandpass, --backend, --window-fn 및 내장 Agent Skill 최신화.","Tonemap 1.3.0 — WebGL2-Wellenform, Native Touchpad-Gesten, Live-GPU-Wechsel & volle CLI-Parität:
+• WebGL2-GPU-Wellenformansicht (Tab / Schiebeschalter): Sofortwechsel Spektrogramm ⇄ Wellenform. TRIANGLE_STRIP + SDF-Kapseln erreichen 60–240 fps selbst auf 4K-iGPUs; mit Peak+RMS, ±0-dBFS-Linien, Clipping-Markierungen, zoomerhaltendem Clip-Sprung (< / >) & 4×-Lanczos-3-Kurve.
+• Windows-Precision-Touchpad (4 Gesten) & Responsive Toolbar: 1:1-Zwei-Finger-Panning, 120–240-Hz-Pinch & Alt+Pinch-Vertikalzoom, Schutz vor Browser-Zoom/Wischen und stufenweise Icon-Kompaktierung.
+• Live-Backend-Wechsel & Mehrkern-Audit: Hot-Switch Auto / dGPU / iGPU (UMA) / CPU in den Einstellungen; Mehrkern-Analyse bestätigt durch 91/91 Laborkalibrierungen (EBU Tech 3341/3342).
+• Volle CLI-Parität: Headless-Wellenform- & 2D-Spektrumschnitt-PNG (render --mode waveform / slice mit --time, --tilt, φ-Streifen & Peaks), Stereophasenkorrelation, analyze --range/--bandpass, --backend, --window-fn & aktualisierter Agent Skill.","Tonemap 1.3.0 — Forme d'onde WebGL2, Gestes Pavé Tactile, Changement GPU à Chaud & Parité CLI :
+• Vue Forme d'onde WebGL2 GPU (Tab / Interrupteur) : bascule instantanée Spectrogramme ⇄ Forme d'onde. TRIANGLE_STRIP + capsules SDF à 60–240 fps même sur iGPU 4K, avec Peak+RMS, rails ±0 dBFS, écrêtage commutable, saut de clip sans perte de zoom (< / >) et courbe 4× Lanczos-3.
+• 4 Gestes Windows Precision Touchpad & Barre Adaptative : panoramique 2 doigts 1:1, pincement 120–240 Hz et Alt+pincement vertical, blocage hors canevas et icônisation progressive.
+• Changement de Backend à Chaud & Audit Multicœur : bascule Auto / dGPU / iGPU (UMA) / CPU sans redémarrer ; audit multicœur validé 91/91 (EBU Tech 3341/3342).
+• Parité CLI 1.3.0 : rendu PNG forme d'onde et coupe 2D sans tête (render --mode waveform / slice avec --time, --tilt, bande φ et pics), corrélation de phase, analyze --range/--bandpass, --backend, --window-fn et Agent Skill synchronisé.","Tonemap 1.3.0 — Forma de Onda WebGL2, Gestos Táctiles, Cambio GPU en Caliente y Paridad CLI:
+• Vista de Forma de Onda WebGL2 GPU (Tab / Interruptor): cambio instantáneo Espectrograma ⇄ Onda. TRIANGLE_STRIP + cápsulas SDF a 60–240 fps incluso en iGPU 4K, con Peak+RMS, líneas ±0 dBFS, recorte conmutable, salto de clip sin perder zoom (< / >) y curva 4× Lanczos-3.
+• 4 Gestos Windows Precision Touchpad y Barra Adaptable: paneo 1:1 con 2 dedos, pellizco 120–240 Hz y Alt+pellizco vertical, bloqueo fuera del lienzo e iconización progresiva.
+• Cambio de Backend en Caliente y Auditoría Multinúcleo: alterna Auto / dGPU / iGPU (UMA) / CPU en Preferencias; análisis multinúcleo verificado 91/91 (EBU Tech 3341/3342).
+• Paridad CLI 1.3.0: renderizado PNG de onda y corte 2D sin interfaz (render --mode waveform / slice con --time, --tilt, banda φ y picos), correlación de fase, analyze --range/--bandpass, --backend, --window-fn y Agent Skill actualizado."
 Title,4,文本,,Tonemap,Tonemap,Tonemap,Tonemap,Tonemap,Tonemap,Tonemap,Tonemap
 ShortTitle,5,文本,,,,,,,,,
 SortTitle,6,文本,,,,,,,,,
 VoiceTitle,7,文本,,,,,,,,,
-ShortDescription,8,文本,,"See what sound actually looks like. Vulkan GPU spectrogram & mastering analyzer with 2D-reassigned VQT, 9 palettes, EBU R128/8× True Peak, stepless live bandpass sweep, 50-format decoding, and AI-native CLI.",看见声音真正的模样。Vulkan GPU 加速音频频谱与母带分析工具，集 2D 重分配小波、9 套色板、EBU R128 与 8× 真峰值、无级扫频听诊、50 种影音格式直读与 AI 原生 CLI 于一体。,看見聲音真正的模樣。Vulkan GPU 加速音訊頻譜與母帶分析工具，整合 2D 重分配小波、9 套色板、EBU R128 與 8× 真實峰值、無段掃頻聽診、50 種影音格式直讀與 AI 原生 CLI。,音の本当の姿を可視化。Vulkan GPU 加速スペクトログラム＆マスタリング解析。2D再配分VQT、9色板、EBU R128＆8×True Peak、無段階帯域スウィープ、50形式対応、AIネイティブCLI内蔵。,"소리의 진짜 모습을 보세요. Vulkan GPU 스펙트로그램·마스터링 분석기: 2D 재배치 VQT, 9종 컬러맵, EBU R128·8× True Peak, 무단계 실시간 대역 스윕, 50종 포맷 디코딩 및 AI 네이티브 CLI 내장.","Sehen, wie Klang wirklich aussieht. Vulkan-GPU-Spektrogramm- & Mastering-Analyzer mit 2D-VQT, 9 Farbskalen, EBU R128/8× True Peak, stufenlosem Bandpass-Sweep, 50 Formaten und KI-nativer CLI.","Voyez à quoi ressemble vraiment le son. Spectrogramme & analyseur mastering Vulkan GPU : VQT 2D, 9 palettes, EBU R128/True Peak 8×, balayage passe-bande continu, 50 formats et CLI native IA.","Ve cómo es realmente el sonido. Analizador GPU Vulkan de espectrogramas y masterización: VQT 2D, 9 paletas, EBU R128/True Peak 8×, barrido pasa-banda continuo, 50 formatos y CLI nativa IA."
+ShortDescription,8,文本,,"See what sound actually looks like. Vulkan GPU spectrogram, WebGL2 precision waveform & mastering analyzer with 2D-reassigned VQT, Aurora spatial view, EBU R128/8× True Peak, touchpad gestures, 50 formats & AI CLI.",看见声音真正的模样。Vulkan GPU 频谱、WebGL2 高精度波形与母带分析工具，集 2D 重分配小波、极光声场、EBU R128 与 8× 真峰值、触控板原生手势、50 种格式直读与 AI 原生 CLI 于一体。,看見聲音真正的模樣。Vulkan GPU 頻譜、WebGL2 高精度波形與母帶分析工具，集 2D 重分配小波、極光聲場、EBU R128 與 8× 真峰值、觸控板原生手勢、50 種格式直讀與 AI 原生 CLI 於一體。,音の本当の姿をその目で。Vulkan GPU スペクトログラム・WebGL2 高精度波形・マスタリング解析ツール。2D 再配分小波・オーロラ音場・EBU R128＆8× 真ピーク・タッチパッド・50 形式・AI CLI 搭載。,"소리의 진짜 모습을 확인하세요. Vulkan GPU 스펙트로그램·WebGL2 고정밀 파형·마스터링 분석기. 2D 재배치 VQT, 오로라 음장, EBU R128/8× 트루피크, 터치패드 제스처, 50종 포맷, AI CLI 지원.","Vulkan-GPU-Spektrogramm, WebGL2-Wellenform & Mastering-Analyzer: 2D-Reassigned VQT, Aurora-Raumansicht, EBU R128/8× True Peak, Touchpad-Gesten, 50 Offline-Formate & KI-CLI.","Spectrogramme GPU Vulkan, forme d'onde WebGL2 et analyseur mastering : VQT 2D, vue Aurora, EBU R128/True Peak 8×, gestes pavé tactile, 50 formats hors ligne et CLI IA.","Espectrograma GPU Vulkan, forma de onda WebGL2 y analizador mastering: VQT 2D, vista Aurora, EBU R128/True Peak 8×, gestos touchpad, 50 formatos offline y CLI IA."
 DevStudio,9,文本,,KingsZNHONE,KingsZNHONE,KingsZNHONE,KingsZNHONE,KingsZNHONE,KingsZNHONE,KingsZNHONE,KingsZNHONE
 CopyrightTrademarkInformation,12,文本,,© 2026 KingsZNHONE,© 2026 KingsZNHONE,© 2026 KingsZNHONE,© 2026 KingsZNHONE,© 2026 KingsZNHONE,© 2026 KingsZNHONE,© 2026 KingsZNHONE,© 2026 KingsZNHONE
 AdditionalLicenseTerms,13,文本,,Tonemap is released as open-source software under the GNU General Public License v3.0 (GPLv3). Purchasing Tonemap on the Microsoft Store supports ongoing development and provides automatic updates plus one-click PATH integration for the tonemap CLI. Source code and third-party license notices: https://github.com/kingsznhone/tonemap,Tonemap 基于 GNU General Public License v3.0 (GPLv3) 开源协议发布。在 Microsoft Store 购买本应用即支持项目的持续开发，并享有自动更新与一键命令行集成体验。源代码与开源组件声明请访问：https://github.com/kingsznhone/tonemap,Tonemap 依據 GNU General Public License v3.0 (GPLv3) 開源授權條款發布。透過 Microsoft Store 購買本應用即可支持專案持續開發，並享有自動更新與自動註冊命令列工具的便利體驗。原始碼與開源元件聲明請見：https://github.com/kingsznhone/tonemap,Tonemap は GNU General Public License v3.0 (GPLv3) に基づくオープンソースソフトウェアです。Microsoft Store でのご購入は継続的な開発への支援となり、自動アップデートおよび CLI の自動 PATH 登録をご利用いただけます。ソースコードおよびサードパーティライセンス表記：https://github.com/kingsznhone/tonemap,Tonemap은 GNU General Public License v3.0 (GPLv3) 오픈소스 라이선스로 배포됩니다. Microsoft Store에서 구매하시면 지속적인 개발을 후원할 수 있으며 자동 업데이트와 CLI 자동 PATH 등록 기능을 이용할 수 있습니다. 소스 코드 및 오픈소스 라이선스 안내: https://github.com/kingsznhone/tonemap,Tonemap ist Open-Source-Software unter der GNU General Public License v3.0 (GPLv3). Mit dem Kauf im Microsoft Store unterstützen Sie die Weiterentwicklung und erhalten automatische Updates sowie eine vorkonfigurierte PATH-Integration der tonemap-CLI. Quellcode und Lizenzhinweise: https://github.com/kingsznhone/tonemap,Tonemap est un logiciel libre distribué sous licence GNU General Public License v3.0 (GPLv3). L'achat sur le Microsoft Store soutient le développement continu et offre les mises à jour automatiques ainsi que l'intégration automatique de la CLI tonemap dans le PATH. Code source et licences tierces : https://github.com/kingsznhone/tonemap,Tonemap es software de código abierto publicado bajo la licencia GNU General Public License v3.0 (GPLv3). Comprar Tonemap en Microsoft Store apoya su desarrollo continuo y ofrece actualizaciones automáticas junto con la integración directa de la CLI tonemap en el PATH. Código fuente y licencias: https://github.com/kingsznhone/tonemap
@@ -583,16 +605,16 @@ XboxFeaturedPromo1080x1080,610,相对路径(或指向合作伙伴中心文件的
 OptionalPromo358x358,611,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
 OptionalPromo1000x800,612,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
 OptionalPromo414x180,613,相对路径(或指向合作伙伴中心文件的 URL),,,,,,,,,
-Feature1,700,文本,,"Vulkan Compute GPU acceleration (VkFFT) with pixel-exact CPU fallback across 4 engines: 2D-Reassigned VQT, Morlet Wavelet, Multi-Res STFT & STFT",Vulkan Compute（VkFFT）GPU 硬件加速与像素级等价 CPU 回退，驱动 2D 重分配小波、Morlet 小波、多分辨率与经典 STFT 四大引擎,Vulkan Compute（VkFFT）GPU 硬體加速與像素級等價 CPU 回退，驅動 2D 重分配小波、Morlet 小波、多解析度與經典 STFT 四大引擎,Vulkan Compute（VkFFT）GPU 高速化＆ピクセル一致 CPU フォールバック：2D 再配分 VQT・Morlet・マルチ解像度 STFT・STFT,"Vulkan Compute(VkFFT) GPU 가속 및 픽셀 동일 CPU 폴백 기반 4종 엔진: 2D 재배치 VQT, Morlet 웨이블릿, 다중 해상도 STFT, STFT","Vulkan-Compute-GPU-Beschleunigung (VkFFT) mit pixelgenauem CPU-Fallback für 2D-VQT, Morlet-Wavelet, Multi-Res-STFT & STFT","Accélération Vulkan Compute (VkFFT) et repli CPU exact pour 4 moteurs : VQT réassigné 2D, Morlet, STFT multi-résolution et STFT","Aceleración GPU Vulkan Compute (VkFFT) y respaldo CPU exacto en 4 motores: VQT reasignado 2D, Morlet, STFT multirresolución y STFT"
+Feature1,700,文本,,"Vulkan Compute GPU acceleration (VkFFT) with pixel-exact CPU fallback & live Auto/dGPU/iGPU/CPU switch across 4 engines (VQT, Morlet, Multi-Res & STFT)",Vulkan Compute（VkFFT）GPU 硬件加速、像素级等价 CPU 回退与免重启热切换（独显/核显/CPU），驱动四大高精度时频引擎,Vulkan Compute（VkFFT）GPU 硬體加速、像素級等價 CPU 回退與免重啟熱切換（獨顯/內顯/CPU），驅動四大高精度時頻引擎,Vulkan Compute（VkFFT）高速化＋ピクセル完全一致 CPU 回退＆GPU/CPU 即時切替で 4 大解析エンジンを駆動,"Vulkan Compute(VkFFT) GPU 가속, 픽셀 동일 CPU 폴백 및 실시간 dGPU/iGPU/CPU 전환으로 4대 정밀 엔진 구동",Vulkan Compute (VkFFT) GPU-Beschleunigung mit pixelgenauem CPU-Fallback & Live-Switch (Auto/dGPU/iGPU/CPU) für 4 Engines,"Accélération GPU Vulkan Compute (VkFFT), repli CPU exact et bascule à chaud (Auto/dGPU/iGPU/CPU) sur 4 moteurs haute précision","Aceleración GPU Vulkan Compute (VkFFT), respaldo CPU exacto y cambio en caliente (Auto/dGPU/iGPU/CPU) en 4 motores"
 Feature2,701,文本,,"Zero-flicker 60–240 fps WebGL2 GPU tonemapping with live Floor, Ceiling, Gamma, and 9 scientific & mastering colormaps",WebGL2 GPU 60–240 fps 零闪烁缩放与实时色调映射，零重算延迟调节动态范围、Gamma 与 9 套科学/母带色板,WebGL2 GPU 60–240 fps 零閃爍縮放與即時色調映射，零重算延遲調整動態範圍、Gamma 與 9 套科學/母帶色板,60〜240 fps チラつきゼロの WebGL2 GPU トーンマッピング：ダイナミックレンジ・Gamma・9 種の科学／マスタリング色板を即時調整,"60–240 fps 깜빡임 없는 WebGL2 GPU 톤매핑: 다이내믹 레인지, Gamma 및 9종 과학·마스터링 컬러맵 무지연 조절","Flackerfreies 60–240 fps WebGL2-GPU-Tonemapping für Floor, Ceiling, Gamma und 9 wissenschaftliche/Mastering-Farbskalen","Tone mapping GPU WebGL2 à 60–240 ips sans scintillement : Floor, Ceiling, Gamma et 9 palettes scientifiques/mastering","Mapeo tonal WebGL2 en GPU a 60–240 fps sin parpadeo con Floor, Ceiling, Gamma y 9 paletas científicas/mastering en vivo"
-Feature3,702,文本,,"Mastering stereo tools: Stereo Pan view (V), live Lissajous phase vectorscope, correlation meter, and 3-column WASDX channel monitor",母带级声场工具：V 键声像彩色视图、实时李萨如相位示波器、相关性表与 WASDX 三列空间声道监听矩阵,母帶級音場工具：V 鍵聲像彩色視圖、即時李薩如相位示波器、相關度表與 WASDX 三欄空間聲道監聽矩陣,マスタリング音場ツール：V キー・ステレオパン着色、リアルタイムリサジュー位相スコープ、相関計、WASDX チャンネル監視,"마스터링 음장 도구: V 키 스테레오 팬 뷰, 실시간 리사주 위상 스코프, 상관도 미터 및 WASDX 3열 채널 모니터","Mastering-Stereotools: Stereo-Pan-Ansicht (V), Live-Lissajous-Phasenoszilloskop, Korrelationsmesser & WASDX-Kanalmatrix","Outils stéréo de mastering : vue Stereo Pan (V), oscilloscope Lissajous, corrélation de phase et matrice WASDX","Herramientas estéreo de masterización: vista Stereo Pan (V), osciloscopio Lissajous, correlación de fase y matriz WASDX"
-Feature4,703,文本,,"Broadcast-calibrated EBU R128 audit (EBU Tech 3341/3342): Integrated/Short-Term LUFS, LRA, 8× 24-tap True Peak, TT-DR & L/R clip pins",广播级 EBU R128 校准体检（通过 EBU Tech 3341/3342）：积分/短期 LUFS、LRA、8× 24 抽头真峰值、TT-DR 与 L/R 削波钉定位,廣播級 EBU R128 校準健檢（通過 EBU Tech 3341/3342）：積分/短期 LUFS、LRA、8× 24 抽頭真實峰值、TT-DR 與 L/R 削波釘定位,EBU Tech 3341/3342 準拠 EBU R128 解析：統合/短期 LUFS、LRA、8× 24 タップ True Peak、TT-DR、L/R 別クリッピングピン,"EBU Tech 3341/3342 준수 EBU R128 분석: 통합/단기 LUFS, LRA, 8× 24탭 True Peak, TT-DR 및 L/R 채널별 클리핑 핀","Rundfunkkalibriertes EBU R128 (Tech 3341/3342): LUFS, LRA, 8× 24-Tap-True-Peak, TT-DR & L/R-Clipping-Marker","Audit EBU R128 calibré (Tech 3341/3342) : LUFS intégré/court terme, LRA, True Peak 8× 24 taps, TT-DR et repères L/R","Auditoría EBU R128 calibrada (Tech 3341/3342): LUFS, LRA, True Peak 8× de 24 taps, dinámica TT-DR y marcadores L/R"
+Feature3,702,文本,,"Mastering stereo tools: Stereo Pan view (V), Aurora Spatial Spectrogram (C), φ phase strip, 120 Hz Lissajous vectorscope & WASDX monitor",母带级声场工具：V 键声像彩图、C 键极光空间频谱、φ 全频段相位色带、120 Hz 李萨如示波器与 WASDX 声道监听矩阵,母帶級音場工具：V 鍵聲像彩圖、C 鍵極光空間頻譜、φ 全頻段相位色帶、120 Hz 李薩如示波器與 WASDX 聲道監聽矩陣,マスタリング音場解析：ステレオパン（V）、オーロラ空間（C）、φ 位相バー、120 Hz 帯域連動リサジュー＆WASDX 監視,"마스터링 음장 도구: 패닝 뷰(V), 오로라 공간 스펙트로그램(C), φ 위상 바, 120 Hz 리사주 스코프 및 WASDX 모니터","Mastering-Stereotools: Stereo-Pan (V), Aurora-Raumspektrogramm (C), φ-Phasenstreifen, 120-Hz-Vektorskop & WASDX-Matrix","Outils stéréo mastering : vue Pan (V), spectrogramme spatial Aurora (C), bande φ, vectorscope 120 Hz et matrice WASDX","Herramientas estéreo: vista Pan (V), espectrograma espacial Aurora (C), banda φ, vectorscopio 120 Hz y matriz WASDX"
+Feature4,703,文本,,"Multi-core EBU R128 & A-B audit (91/91 lab-calibrated, EBU Tech 3341/3342): LUFS, LRA, 8× Kaiser True Peak, TT-DR & zoom-preserving clip jump",多核 EBU R128 全曲与原位 A-B 体检（91/91 实验室校准）：LUFS、LRA、8× 真峰值、TT-DR 与保持缩放倍率削波跳转,多核 EBU R128 全曲與原位 A-B 健檢（91/91 實驗室校準）：LUFS、LRA、8× 真峰值、TT-DR 與維持縮放倍率削波跳轉,マルチコア EBU R128 全曲＆A-B 解析（91/91 ラボ校正）：LUFS・LRA・8× 真ピーク・TT-DR＆ズーム維持クリップジャンプ,"멀티코어 EBU R128 전곡·A-B 진단(91/91 실험실 교정): LUFS, LRA, 8× 트루피크, TT-DR 및 줌 유지 클리핑 점프","Mehrkern-EBU-R128- & A-B-Audit (91/91 laborkalibriert): LUFS, LRA, 8× True Peak, TT-DR & zoomerhaltender Clip-Sprung","Audit multicœur EBU R128 & A-B (calibré 91/91) : LUFS, LRA, True Peak 8×, TT-DR et saut de clip préservant le zoom","Auditoría multinúcleo EBU R128 y A-B (91/91 calibrada): LUFS, LRA, True Peak 8×, TT-DR y salto de clip sin perder zoom"
 Feature5,704,文本,,"Hi-Res & lossless authenticity checks: measured bandwidth, brickwall cutoff detection, effective bit depth & ultrasonic peak scan",Hi-Res 与真假无损提示性鉴定：实测频响带宽、砖墙切频识别、有效位深量化检测与超声峰值分析,Hi-Res 與真假無損提示性鑑定：實測頻寬、磚牆切頻辨識、有效位元深度量化檢測與超音波峰值分析,ハイレゾ／ロスレス簡易判定：実測帯域幅、ブリックウォール遮断検出、実効ビット深度、超音波ピーク解析,"하이레스 및 무손실 진위 참고 판별: 실측 대역폭, 브릭월 컷오프 탐지, 유효 비트 심도 및 초음파 피크 분석","Hi-Res- & Lossless-Prüfung: reale Bandbreite, Brickwall-Cutoff-Erkennung, effektive Bittiefe & Ultraschallanalyse","Vérification Hi-Res et Lossless : bande passante mesurée, coupure brickwall, bits effectifs et pics ultrasonores","Verificación Hi-Res y Lossless: ancho de banda real, detección brickwall, bits efectivos y análisis ultrasónico"
 Feature6,705,文本,,"Stepless live bandpass sweep (12/24/48 dB/oct), seamless selection resizing, 200% (+6 dB) volume, 0.1 BPM HUD & Harmonic Ruler (H)",无级实时扫频带通听诊（12/24/48 dB/oct）、不断播选区缩放、200%（+6 dB）音量、半/倍速 0.1 BPM 浮窗与谐波泛音标尺（H）,無段即時掃頻帶通聽診（12/24/48 dB/oct）、不斷播選區縮放、200%（+6 dB）音量、半/倍速 0.1 BPM 浮窗與諧波泛音標尺（H）,無段階帯域スウィープ試聴（12/24/48 dB/oct）、途切れない選択編集、200%（+6 dB）音量、0.1 BPM HUD＆倍音ルーラー（H）,"무단계 실시간 대역 스윕(12/24/48 dB/oct), 끊김 없는 선택 편집, 200%(+6 dB) 볼륨, 0.1 BPM HUD 및 배음 눈금자(H)","Stufenloses Live-Bandpass-Sweeping (12/24/48 dB/Okt.), unterbrechungsfreie Auswahlbearbeitung, 200 % Volumen, 0,1-BPM-HUD & Obertonlineal","Balayage passe-bande continu (12/24/48 dB/oct), édition sans coupure, volume 200 % (+6 dB), HUD 0,1 BPM et règle harmonique (H)","Barrido pasa-banda continuo (12/24/48 dB/oct), edición sin cortes, volumen 200 % (+6 dB), HUD 0,1 BPM y regla armónica (H)"
 Feature7,706,文本,,"Live 2D spectrum slice: L/R & M/S modes, Peak/Avg/Side/L/R envelopes, Tilt (+7.5 dB/oct) with auto ±3 dB slope corridor & Freeze",实时 2D 频谱断面：L/R 与 M/S 模式、峰值/均值/Side/L/R 包络、Tilt 斜率补偿与自动 ±3 dB 目标走廊及跨曲冻结对比,即時 2D 頻譜斷面：L/R 與 M/S 模式、峰值/均值/Side/L/R 包絡、Tilt 斜率補償與自動 ±3 dB 目標走廊及跨曲凍結對照,リアルタイム 2D スペクトル断面：L/R・M/S モード、各種エンベロープ、Tilt 補正＋自動 ±3 dB 目標スロープ帯＆フリーズ比較,"실시간 2D 스펙트럼 단면: L/R·M/S 모드, 피크/평균/Side/L/R 포락선, Tilt 보정 및 자동 ±3 dB 목표 기준선, 프리즈 비교","Live-2D-Spektrumschnitt: L/R- & M/S-Modi, Peak/Avg/Side/L/R-Hüllkurven, Tilt (+7,5 dB/Okt.) mit ±3-dB-Zielkorridor & Freeze","Coupe spectrale 2D : modes L/R & M/S, enveloppes Crête/Moy/Side/L/R, Tilt (+7,5 dB/oct) avec couloir ±3 dB auto et Freeze","Corte espectral 2D en vivo: modos L/R y M/S, envolventes Pico/Media/Side/L/R, Tilt (+7,5 dB/oct) con corredor ±3 dB y Freeze"
-Feature8,707,文本,,"AI-native tonemap CLI (analyze / info / render / skill): structured JSON reports, headless GPU PNG renders & embedded Agent Skill",AI 原生 tonemap CLI（analyze / info / render / skill）：毫秒级结构化 JSON 体检、无头 GPU 高清出图与内置官方 Agent Skill,AI 原生 tonemap CLI（analyze / info / render / skill）：毫秒級結構化 JSON 健檢、無頭 GPU 高畫質出圖與內建官方 Agent Skill,AI ネイティブ tonemap CLI（analyze / info / render / skill）：構造化 JSON 解析・ヘッドレス GPU PNG 描画・公式 Agent Skill 内蔵,"AI 네이티브 tonemap CLI(analyze / info / render / skill): 구조화 JSON 분석, 헤드리스 GPU PNG 렌더링 및 내장 Agent Skill","KI-native tonemap-CLI (analyze / info / render / skill): JSON-Berichte, Headless-GPU-PNG-Rendering & integrierter Agent Skill","CLI tonemap native IA (analyze / info / render / skill) : rapports JSON, rendu PNG GPU sans tête et Agent Skill intégré","CLI tonemap nativa IA (analyze / info / render / skill): informes JSON, renderizado PNG GPU sin interfaz y Agent Skill"
+Feature8,707,文本,,"AI-native tonemap CLI: JSON analysis (--range, --bandpass, phase correlation), headless spectrogram & 4× Lanczos-3 waveform PNG & Agent Skill",AI 原生 tonemap CLI：JSON 体检（--range/--bandpass/相位相关度）、无头频谱与 4× Lanczos-3 波形 PNG 出图及内置 Agent Skill,AI 原生 tonemap CLI：JSON 健檢（--range/--bandpass/相位相關度）、無頭頻譜與 4× Lanczos-3 波形 PNG 出圖及內建 Agent Skill,AI ネイティブ tonemap CLI：JSON 解析（--range/--bandpass・位相相関）、無頭スペクトログラム＆4× Lanczos-3 波形 PNG・Agent Skill,"AI 네이티브 tonemap CLI: JSON 분석(--range/--bandpass·위상 상관), 헤드리스 스펙트로그램·4× Lanczos-3 파형 PNG 및 Agent Skill","KI-native tonemap-CLI: JSON-Audit (--range/--bandpass/Phase), Headless-Spektrogramm- & 4×-Lanczos-3-Wellenform-PNG & Agent Skill","CLI tonemap IA : audit JSON (--range/--bandpass/phase), PNG spectrogramme et forme d'onde 4× Lanczos-3 sans tête et Agent Skill","CLI tonemap IA: auditoría JSON (--range/--bandpass/fase), PNG espectrograma y onda 4× Lanczos-3 sin interfaz y Agent Skill"
 Feature9,708,文本,,"100% offline native decoding for 39 audio formats (FLAC, WAV, ALAC, DSD/DSF/DFF, WavPack, APE, AIFF, CAF, AC3, DTS…) & 11 video containers",100% 离线原生直读 39 种无损/发烧/影院音频格式（FLAC、WAV、ALAC、DSD/DSF/DFF、WavPack、APE、AIFF、CAF、DTS 等）与 11 种视频音轨,100% 離線原生直讀 39 種無損/發燒/影院音訊格式（FLAC、WAV、ALAC、DSD/DSF/DFF、WavPack、APE、AIFF、CAF、DTS 等）與 11 種影音軌,39 種の音声形式（FLAC・WAV・ALAC・DSD/DSF/DFF・WavPack・APE・AIFF・CAF・AC3・DTS 等）＋11 種の動画音声を完全オフライン直読,"39종 오디오 포맷(FLAC, WAV, ALAC, DSD/DSF/DFF, WavPack, APE, AIFF, CAF, AC3, DTS 등) 및 11종 영상 트랙 100% 오프라인 지원","100 % Offline-Dekodierung für 39 Audioformate (FLAC, WAV, ALAC, DSD/DSF/DFF, WavPack, APE, AIFF, CAF, AC3, DTS…) & 11 Video-Container","Décodage natif 100 % hors ligne de 39 formats audio (FLAC, WAV, ALAC, DSD/DSF/DFF, WavPack, APE, AIFF, CAF, DTS…) et 11 conteneurs vidéo","Decodificación nativa 100 % offline de 39 formatos de audio (FLAC, WAV, ALAC, DSD/DSF/DFF, WavPack, APE, AIFF, CAF, DTS…) y 11 vídeos"
-Feature10,709,文本,,,,,,,,,
+Feature10,709,文本,,"Main-stage WebGL2 GPU waveform (Tab switch, Peak+RMS, 4× Lanczos-3 samples, ±0 dBFS clips) & native 4-gesture Windows Precision Touchpad",主舞台 WebGL2 GPU 高精度波形（Tab 秒切、Peak+RMS、4× Lanczos-3 采样点与削波高亮）及 Windows 精密触控板原生四手势,主舞台 WebGL2 GPU 高精度波形（Tab 秒切、Peak+RMS、4× Lanczos-3 取樣點與削波高亮）及 Windows 精密觸控板原生四手勢,メイン WebGL2 GPU 波形ビュー（Tab 即時切替・Peak+RMS・4× Lanczos-3 曲線・クリップ強調）＆Windows 高精度タッチパッド 4 ジェスチャー,"메인 WebGL2 GPU 고정밀 파형(Tab 전환, Peak+RMS, 4× Lanczos-3 샘플, 클리핑 강조) 및 Windows 정밀 터치패드 네이티브 4제스처","WebGL2-GPU-Wellenform (Tab-Wechsel, Peak+RMS, 4×-Lanczos-3-Samples, ±0-dBFS-Clips) & native 4-Gesten-Touchpad-Steuerung","Forme d'onde WebGL2 GPU (Tab, Peak+RMS, courbe 4× Lanczos-3, clips ±0 dBFS) et 4 gestes natifs Windows Precision Touchpad","Forma de onda WebGL2 GPU (Tab, Peak+RMS, curva 4× Lanczos-3, clips ±0 dBFS) y 4 gestos nativos Windows Precision Touchpad"
 Feature11,710,文本,,,,,,,,,
 Feature12,711,文本,,,,,,,,,
 Feature13,712,文本,,,,,,,,,

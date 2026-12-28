@@ -64,6 +64,9 @@ std::optional<AudioMetrics> compute_audio_metrics(
     uint64_t clipped_samples = 0u;
     std::vector<float> ch_sample_peak(ch, 0.0f);
     std::vector<double> ch_sum_sq(ch, 0.0);
+    double total_lr_dot = 0.0;
+    double min_block_corr = 1.0;
+    bool has_active_corr_block = false;
     std::vector<uint64_t> ch_clipped_samples(ch, 0u);
     uint64_t total_frames_seen = 0u;
     std::vector<double> raw_clip_times;
@@ -143,6 +146,9 @@ std::optional<AudioMetrics> compute_audio_metrics(
             std::vector<float> tp_ch_max_peak;
             std::vector<float> ch_sample_peak;
             std::vector<double> ch_sum_sq;
+            double lr_dot = 0.0;
+            double min_block_corr = 1.0;
+            bool has_active_corr_block = false;
             uint64_t clipped_samples = 0u;
             std::vector<uint64_t> ch_clipped_samples;
             std::vector<double> clip_times;
@@ -229,6 +235,8 @@ std::optional<AudioMetrics> compute_audio_metrics(
                 Biquad hp0 = w_hp[0], hp1 = w_hp[1];
                 float pk0 = 0.0f, pk1 = 0.0f;
                 double sq0 = 0.0, sq1 = 0.0;
+                double lr_dot = 0.0;
+                double sub_lr = 0.0, sub_l2 = 0.0, sub_r2 = 0.0;
                 uint64_t cl0 = 0u, cl1 = 0u;
                 double se0 = 0.0, se1 = 0.0;
                 double dsq0 = 0.0, dsq1 = 0.0;
@@ -276,10 +284,15 @@ std::optional<AudioMetrics> compute_audio_metrics(
 
                     const double d20 = ds0 * ds0;
                     const double d21 = ds1 * ds1;
+                    const double dlr = ds0 * ds1;
                     dsq0 += d20;
                     dsq1 += d21;
                     sq0 += d20;
                     sq1 += d21;
+                    lr_dot += dlr;
+                    sub_lr += dlr;
+                    sub_l2 += d20;
+                    sub_r2 += d21;
                     const double ads0 = static_cast<double>(a0);
                     const double ads1 = static_cast<double>(a1);
                     if (ads0 > dpk0) dpk0 = ads0;
@@ -316,6 +329,17 @@ std::optional<AudioMetrics> compute_audio_metrics(
                         r.sub_block_mean_sq.push_back((se0 + se1) * inv_sc);
                         se0 = 0.0;
                         se1 = 0.0;
+                        const double active_thresh = 1e-10 * static_cast<double>(w_sub_count);
+                        if (sub_l2 > active_thresh && sub_r2 > active_thresh) {
+                            const double bc = std::clamp(sub_lr / std::sqrt(sub_l2 * sub_r2), -1.0, 1.0);
+                            if (!r.has_active_corr_block || bc < r.min_block_corr) {
+                                r.min_block_corr = bc;
+                                r.has_active_corr_block = true;
+                            }
+                        }
+                        sub_lr = 0.0;
+                        sub_l2 = 0.0;
+                        sub_r2 = 0.0;
                         w_sub_count = 0u;
                     }
 
@@ -338,6 +362,7 @@ std::optional<AudioMetrics> compute_audio_metrics(
                 r.ch_sample_peak[1] = pk1;
                 r.ch_sum_sq[0] = sq0;
                 r.ch_sum_sq[1] = sq1;
+                r.lr_dot = lr_dot;
                 r.ch_clipped_samples[0] = cl0;
                 r.ch_clipped_samples[1] = cl1;
             } else {
@@ -345,6 +370,7 @@ std::optional<AudioMetrics> compute_audio_metrics(
                 std::vector<double> w_se(ch, 0.0);
                 std::vector<double> w_dsq(ch, 0.0);
                 std::vector<double> w_dpk(ch, 0.0);
+                double sub_lr = 0.0, sub_l2 = 0.0, sub_r2 = 0.0;
 
                 for (uint32_t i = 0; i < u.owned_len; ++i) {
                     if ((i & 4095u) == 0u && cancel_flag.load(std::memory_order_relaxed)) {
@@ -385,6 +411,15 @@ std::optional<AudioMetrics> compute_audio_metrics(
                         const double ads = std::abs(ds);
                         if (ads > w_dpk[c]) w_dpk[c] = ads;
                     }
+                    if (ch >= 2u) {
+                        const double dl = static_cast<double>(u.planes[0][src_i]);
+                        const double dr = static_cast<double>(u.planes[1][src_i]);
+                        const double dlr = dl * dr;
+                        r.lr_dot += dlr;
+                        sub_lr += dlr;
+                        sub_l2 += dl * dl;
+                        sub_r2 += dr * dr;
+                    }
 
                     if (frame_clip_mask != 0u) {
                         const double t_sec = static_cast<double>(u.start_frame + i) * inv_sr;
@@ -421,6 +456,19 @@ std::optional<AudioMetrics> compute_audio_metrics(
                             weighted_sum += g * mean_sq;
                         }
                         r.sub_block_mean_sq.push_back(weighted_sum);
+                        if (ch >= 2u) {
+                            const double active_thresh = 1e-10 * static_cast<double>(w_sub_count);
+                            if (sub_l2 > active_thresh && sub_r2 > active_thresh) {
+                                const double bc = std::clamp(sub_lr / std::sqrt(sub_l2 * sub_r2), -1.0, 1.0);
+                                if (!r.has_active_corr_block || bc < r.min_block_corr) {
+                                    r.min_block_corr = bc;
+                                    r.has_active_corr_block = true;
+                                }
+                            }
+                            sub_lr = 0.0;
+                            sub_l2 = 0.0;
+                            sub_r2 = 0.0;
+                        }
                         w_sub_count = 0u;
                     }
 
@@ -732,6 +780,13 @@ std::optional<AudioMetrics> compute_audio_metrics(
                     dr_peak_blocks[c].end(), ur.dr_peak_blocks[c].begin(), ur.dr_peak_blocks[c].end());
             }
             clipped_samples += ur.clipped_samples;
+            total_lr_dot += ur.lr_dot;
+            if (ur.has_active_corr_block) {
+                if (!has_active_corr_block || ur.min_block_corr < min_block_corr) {
+                    min_block_corr = ur.min_block_corr;
+                    has_active_corr_block = true;
+                }
+            }
 
             for (size_t i = 0; i < ur.clip_times.size(); ++i) {
                 const double t_sec = ur.clip_times[i];
@@ -819,6 +874,13 @@ std::optional<AudioMetrics> compute_audio_metrics(
     // Integrated LUFS (ITU-R BS.1770-4) and Dynamic Range (TT-DR 20%)
     m.integrated_lufs = compute_bs1770_lufs_from_subblocks(sub_block_mean_sq);
     m.dr_score = compute_tt_dr(dr_rms_blocks, dr_peak_blocks).value_or(0.0);
+    if (ch >= 2u && ch_sum_sq[0] > 1e-14 && ch_sum_sq[1] > 1e-14) {
+        m.phase_correlation = std::clamp(total_lr_dot / std::sqrt(ch_sum_sq[0] * ch_sum_sq[1]), -1.0, 1.0);
+        m.min_phase_correlation = has_active_corr_block ? min_block_corr : m.phase_correlation;
+    } else {
+        m.phase_correlation = 1.0;
+        m.min_phase_correlation = 1.0;
+    }
 
     // Convert linear-power peak envelopes to dBFS once after full scan (monotone -> bit-identical peak!)
     constexpr float kMinPowF = 1e-16f;

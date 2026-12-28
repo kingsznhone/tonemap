@@ -18,14 +18,14 @@ Verify installation and inspect the auto-probed compute backend:
 
 ```bash
 tonemap version
-# Example output: Tonemap 1.2.9
+# Example output: Tonemap 1.3.0
 
 tonemap version --pretty
 ```
 
 ```json
 {
-  "version": "1.2.9",
+  "version": "1.3.0",
   "backend": {
     "kind": "vulkan_discrete",
     "device": "NVIDIA GeForce RTX 4080",
@@ -109,7 +109,7 @@ tonemap info ./album -r --pretty -o inventory.json
 
 ```json
 {
-  "version": "1.2.9",
+  "version": "1.3.0",
   "command": "info",
   "count": 1,
   "results": [
@@ -159,8 +159,9 @@ tonemap analyze <file|dir> [...] [options]
 
 | Option | Description |
 | :--- | :--- |
-| `--range <start>:<end>` | Also audit an A-B time selection in seconds (adds `selection` object in JSON output) |
-| `--bandpass <lo>:<hi>[:<slope>]` | Apply cascaded Butterworth bandpass (`slope`: `12` / `24` / `48` dB/oct, default `24`) over `--range` (or full track) and report `bandLufs`, `bandTruePeakDbfs`, and `bandRmsDbfs` inside `selection` |
+| `--stream <index>` | Select a specific audio stream index in multi-track containers (from `tonemap info`'s `streams[].index`) |
+| `--range <start>:<end>` | Also audit an A-B time selection in seconds (adds `selection` object with `crestDb` and 5-band `bandEnergyPct` in JSON output) |
+| `--bandpass <lo>:<hi>[:<slope>]` | Apply cascaded Butterworth bandpass (`slope`: `12` / `24` / `48` dB/oct, default `24`) over `--range` (or full track) and report `bandLufs`, `bandTruePeakDbfs`, `bandRmsDbfs`, and `bandPhaseCorrelation` inside `selection` |
 
 **Examples:**
 
@@ -184,8 +185,13 @@ tonemap analyze ./masters -r --pretty -o report.json
     "loudnessRangeLu": 6.45,
     "maxShortTermLufs": -7.8,
     "truePeakDbtp": 0.05,
+    "samplePeakDbfs": 0.0,
+    "rmsDbfs": -12.41,
+    "crestDb": 12.41,
     "drScore": 8.33,
+    "isFloatPcm": false,
     "clippedSamples": 19,
+    "nonfiniteSamples": 0,
     "clippedEvents": 17,
     "clippedTimesSec": [48.125, 62.41],
     "clippedChannels": ["L", "L+R"],
@@ -216,6 +222,8 @@ tonemap analyze ./masters -r --pretty -o report.json
     "ultrasonic_20k_plus": { "avgDb": -68.9, "peakDb": -61.7, "sideAvgDb": -71.5 }
   },
   "stereo": {
+    "phaseCorrelation": 0.854,
+    "minPhaseCorrelation": 0.218,
     "lowEndAvgDb": -26.2,
     "lowEndSideAvgDb": -40.5,
     "lowEndSideMinusMidDb": -14.3
@@ -244,9 +252,9 @@ tonemap analyze ./masters -r --pretty -o report.json
 
 ---
 
-### 3.3 `tonemap render` — Headless Spectrogram PNG Renderer
+### 3.3 `tonemap render` — Headless Spectrogram, Waveform & 2D Slice PNG Renderer
 
-Renders `libpng`-compressed RGB24 spectrogram images directly from the multi-LOD tile engine with no GUI window required (automatically accelerates on hardware Vulkan Discrete/Integrated GPUs when present — verified at **0.00 pixel MAE** against the CPU FFT backend — with seamless CPU fallback or explicit `--cpu` override).
+Renders `libpng`-compressed RGB24 spectrogram, precision time-domain waveform, or 2D spectrum cross-section images directly from the native engine with no GUI window required (spectrogram mode automatically accelerates on hardware Vulkan Discrete/Integrated GPUs when present — verified at **0.00 pixel MAE** against the CPU FFT backend — with seamless CPU fallback or explicit `--backend auto|dgpu|igpu|cpu` override).
 
 ```text
 tonemap render <file> -o <out.png> [options]
@@ -257,9 +265,15 @@ tonemap render <file> -o <out.png> [options]
 | Option | Values / Range | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `-o, --output <png>` | File path | **Required** | Output PNG path (auto-creates parent dirs) |
-| `--mode <name>` | `reassigned` (`sswt`) \| `wavelet` \| `multires` \| `stft` | `reassigned` | Time-frequency transform engine |
+| `--stream <index>` | Integer stream index | Auto (default stream) | Select a specific audio stream in multi-track containers (`tonemap info`) |
+| `--mode <name>` | `reassigned` (`sswt`) \| `wavelet` \| `multires` \| `stft` \| `waveform` (`wave`) \| `slice` (`2d`, `rta`) | `reassigned` | Time-frequency transform engine, time-domain waveform, or 2D spectrum cross-section |
+| `--time <sec>` | `≥ 0` (alias `--at`) | — | Instantaneous timestamp for `--mode slice` (emits `φ` phase strip + live `meters` + `peaks`; omit and pass `--start`/`--end` for A-B averaged 2D slice) |
+| `--tilt <dB/oct>` | `0` – `7.5` | `0` | 2D slice slope compensation pivoted at 1 kHz (auto-draws `±3 dB` reference target corridor when `> 0`) |
+| `--amp <val>` | `(0, 16]` linear ceiling | Auto (`1.05` / float headroom) | Waveform Y-axis amplitude ceiling (`--mode waveform`) |
+| `--no-clip-markers` | Flag | Off | Disable red/orange clipping & over-0 dBFS peak/dot highlights in waveform mode |
 | `--window-size <N>` | Power of two `128` – `32768` (alias `--fft-size`) | Auto (~85 ms by sample rate) | Nominal STFT / 3-band Multi-Res window size |
 | `--zero-pad <N>` | `1` \| `2` \| `4` \| `8` | `1` | STFT / Multi-Res zero-padding factor (up to 262144 FFT via compact 2048-row Mel tiles) |
+| `--window-fn <name>` | `hann` \| `hamming` \| `blackman_harris` (`bh`) \| `kaiser` \| `flattop` | `hann` | STFT / Multi-Res analysis window function |
 | `--adaptive` | Flag | Off | Enable Per-LOD zoom-adaptive STFT / Multi-Res window sizing |
 | `--adaptive-bias <mode>` | `balanced` \| `transient` \| `frequency` | `balanced` | Adaptive priority (`transient`: ÷2, `frequency`: ×2; implies `--adaptive`) |
 | `--reassigned-2d` | Flag (alias `--2d`) | **On** | Enable symmetric 2D time-frequency reassignment for Wavelet / STFT / Multi-Res (default ON in v1.1.0, aligned with GUI) |
@@ -267,7 +281,8 @@ tonemap render <file> -o <out.png> [options]
 | `--bpo <N>` | `48` \| `72` \| `96` (alias `--wavelet-bpo`) | `72` | Wavelet pitch grid density in bins per octave |
 | `--wavelet-q <Q>` | `4` – `48` | `24` | Wavelet Q factor (GUI presets: `12 / 16 / 24 / 32 / 48`) |
 | `--vqt-gamma <Hz>` | `0` – `40` | `12` | Full-band dual-bounded VQT aggressiveness (`0` = Off / Constant-Q, `6` = Mild, `12` = Balanced, `20` = Aggressive) |
-| `--cpu` | Flag | Off | Force CPU FFT backend (AVX2+FMA / vDSP / PFFFT; skip Vulkan GPU auto-probe) |
+| `--backend <name>` | `auto` \| `dgpu` \| `igpu` \| `cpu` | `auto` | Select compute backend (`dgpu` = Vulkan Discrete, `igpu` = Vulkan Integrated UMA, `cpu` = AVX2+FMA/PFFFT) |
+| `--cpu` | Flag | Off | Alias for `--backend cpu` |
 | `--scale <name>` | `mel` \| `linear` (`lin`) \| `log` | `mel` | Vertical frequency scale |
 | `--palette <name>` | `inferno` \| `magma` \| `plasma` \| `rx_classic` (`rx`) \| `viridis` \| `turbo` \| `ice` \| `sox` \| `grayscale` (`gray`) | `inferno` | Color palette |
 | `--channel <name>` | `mono` (`mono_mix`) \| `stereo_pan` (`pan`) \| `mid` \| `side` \| `left` (`l`) \| `right` (`r`) | `mono` | Channel / soundstage rendering mode (`stereo_pan` maps L/C/R to cyan/gold/magenta) |
@@ -294,6 +309,12 @@ tonemap render suspect.flac -o hf_check.png --mode stft --no-reassigned-2d --sca
 
 # 3. Stereo Pan soundstage crop (30s–60s chorus, ultra-dense 96 BPO wavelet) with JSON receipt
 tonemap render mix.wav -o chorus_pan.png --channel stereo_pan --bpo 96 --wavelet-q 32 --start 30 --end 60 --width 1920 --height 800 --json
+
+# 4. Inspect flat-top clipping transient at sample resolution (4× Lanczos-3 curve + red clipped dots)
+tonemap render hot_master.flac -o clip_zoom.png --mode waveform --start 48.120 --end 48.130 --width 1280 --height 480 --json
+
+# 5. Instant 2D spectrum cross-section at 45.2s (+4.5 dB/oct mastering tilt, ±3 dB corridor, φ phase strip & JSON peak table)
+tonemap render master.flac -o slice_45s.png --mode slice --time 45.2 --tilt 4.5 --json
 ```
 
 **`--json` Receipt Example:**
@@ -301,7 +322,7 @@ tonemap render mix.wav -o chorus_pan.png --channel stereo_pan --bpo 96 --wavelet
 ```json
 {
   "ok": true,
-  "version": "1.2.9",
+  "version": "1.3.0",
   "command": "render",
   "input": "D:\\audio\\Studio_Master_96kHz.flac",
   "output": "spec.png",

@@ -13,7 +13,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/kingsznhone/tonemap/releases"><img src="https://img.shields.io/badge/version-v1.2.9-f59e0b?style=flat-square" alt="Version v1.2.9" /></a>
+    <a href="https://github.com/kingsznhone/tonemap/releases"><img src="https://img.shields.io/badge/version-v1.3.0-f59e0b?style=flat-square" alt="Version v1.3.0" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-10b981?style=flat-square" alt="License GPLv3" /></a>
     <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0284c7?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11" />
     <img src="https://img.shields.io/badge/Linux-x64%20CLI-475569?style=flat-square&logo=linux&logoColor=white" alt="Linux x64 CLI" />
@@ -36,19 +36,29 @@
 ---
 
 <div align="center">
-  <img src="./docs/images/overview.webp" alt="Tonemap 主界面：SSWT 超分辨频谱、全曲响度导览轨、削波红钉与 Hi-Res 体检" width="100%" />
-  <p><sub>WebGL2 240 fps 实时频谱全景 · 同步压缩小波（SSWT）· 合一响度导览轨与 17 处削波红钉 · Hi-Res 真无损体检</sub></p>
+  <img src="./docs/images/overview.webp" alt="Tonemap 主界面：2D 重分配小波频谱、带 Tilt 目标走廊的 2D 断面、φ 相位色带与 EBU R128 体检" width="100%" />
+  <p><sub>Vulkan + WebGL2 240 fps 实时频谱全景 · 2D 重分配 VQT · 实时 2D 断面与 φ 相位色带 · 91/91 实验室校准 EBU R128 体检</sub></p>
 </div>
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/images/hires-harmonics.webp" alt="真假 Hi-Res 与无损鉴伪及谐波泛音游标" width="100%" /><br />
-      <sub><strong>真假 Hi-Res / 无损鉴伪 &amp; 谐波游标（H）</strong><br />一眼识破 24.7 kHz 升频断崖切频，实时叠加 ½f–8f 泛音列与音高读数</sub>
+      <img src="./docs/images/waveform.webp" alt="全硬件 WebGL2 高精度波形视图、dBFS 纵轴与极光空间频谱" width="100%" /><br />
+      <sub><strong>WebGL2 高精度波形视图（Tab）&amp; 极光空间频谱</strong><br />零 dFdx 抖动 GPU 波形、线性/dBFS 纵轴自适应刻度、4× Lanczos-3 采样点与削波高亮</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/images/stereo-pan.webp" alt="立体声声像着色与李萨如相位示波器" width="100%" /><br />
-      <sub><strong>立体声声像着色 &amp; 李萨如相位示波器</strong><br />左青 / 中金 / 右品红透视声场能量分布，联动实时相位相关度与 2D 断面</sub>
+      <img src="./docs/images/stereo-pan.webp" alt="立体声声像着色、极光空间频谱与李萨如相位示波器" width="100%" /><br />
+      <sub><strong>立体声声像着色（V）&amp; 李萨如相位示波器</strong><br />左青 / 中金 / 右品红透视声场能量分布，联动 240 Hz 极光声场与相位相关性</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/images/hires-harmonics.webp" alt="真假 Hi-Res 与无损鉴伪及 2D 断面多峰标注" width="100%" /><br />
+      <sub><strong>真假 Hi-Res / 无损鉴伪 &amp; 2D 多峰标注</strong><br />一眼识破 24.7 kHz 升频断崖切频，支持 Top 1–3 实时峰值追踪</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/images/bandpass-solo.webp" alt="48 dB/oct 实时带通扫频独听、0.1 BPM 选区浮窗与 96 BPO 小波" width="100%" /><br />
+      <sub><strong>无级扫频带通独听 &amp; 0.1 BPM 选区测量尺</strong><br />12/24/48 dB/oct 实时频带听诊，联动 A-B 均谱 2D 断面与 96 BPO VQT</sub>
     </td>
   </tr>
 </table>
@@ -141,7 +151,7 @@ tonemap skill -o ~/.agents/skills/tonemap/SKILL.md
 | [通信协议规范](./docs/protocol.md) | 控制面 JSON-RPC 与 `tonemap://` 二进制瓦片 / 表头 / 波形（`TMT1` / `TMT2` / `TMS1` / `TMR1` / `TMW1`）协议 |
 | [CLI 使用指南](./docs/cli.zh-CN.md) | `analyze` / `info` / `render` / `open` / `skill` / `version` 完整用法、JSON Schema 与 AI Agent 集成 |
 | [编码规范](./docs/coding-standards.md) | C++20 / TypeScript 规范、跨平台边界与测试基线 |
-| [更新日志](./CHANGELOG.md) | 从 v1.0.0 至 v1.2.9 的完整版本变更记录 |
+| [更新日志](./CHANGELOG.md) | 从 v1.0.0 至 v1.3.0 的完整版本变更记录 |
 | [后续规划备忘录](./docs/roadmap.md) | 候选演进方向备忘（A/B 对比、5.1/7.1 多声道监听、批量质检、macOS/Linux 宿主，不承诺版本号） |
 
 ---

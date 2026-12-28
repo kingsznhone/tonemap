@@ -210,6 +210,8 @@ struct AudioMetrics {
     double rms_dbfs = -160.0;
     double crest_db = 0.0;
     double dr_score = 0.0;
+    double phase_correlation = 1.0;      // Global L·R / sqrt(ΣL² ΣR²) in [-1, +1] (1.0 for mono/silence)
+    double min_phase_correlation = 1.0;  // Minimum active 100 ms stereo block correlation in [-1, +1]
     bool is_float_pcm = false;
     uint64_t clipped_samples = 0;
     uint64_t nonfinite_samples = 0;
@@ -248,6 +250,8 @@ struct SelectionMetrics {
     double rms_dbfs = -160.0;
     double crest_db = 0.0;
     double dr_score = -1.0;           // >= 0 when selection >= 3 s; -1.0 if too short for TT-DR
+    double phase_correlation = 1.0;
+    double min_phase_correlation = 1.0;
     bool is_float_pcm = false;
     uint64_t clipped_samples = 0;
     std::vector<ChannelAudioMetrics> channel_metrics;
@@ -264,6 +268,7 @@ struct SelectionMetrics {
     double band_lufs = -70.0;
     double band_true_peak_dbfs = -160.0;
     double band_rms_dbfs = -160.0;
+    double band_phase_correlation = 1.0;
 
     // Selection RMS power-averaged spectrum curves (linear 0..Nyquist grid matching RTA)
     double nyquist_hz = 0.0;

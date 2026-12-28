@@ -52,6 +52,7 @@ import {
   computeWaveLookaheadSec,
 } from "./waveform_buckets";
 import {
+  type WaveYAxisUnit,
   WAVE_AMP_DEFAULT,
   WAVE_AMP_MAX,
   WAVE_AMP_MIN,
@@ -84,6 +85,7 @@ export type {
   SlicePeakPinCount,
   SliceTilt,
   SliceViewMode,
+  WaveYAxisUnit,
 };
 
 export interface ToneMapParams {
@@ -116,6 +118,7 @@ export interface ToneMapParams {
   sliceTilt: SliceTilt;
   overviewMode: OverviewMode;
   showOverviewClips: boolean;
+  waveYAxisUnit: WaveYAxisUnit;
 }
 
 export interface CrosshairReadout {
@@ -232,6 +235,7 @@ export class SpectrogramRenderer {
     sliceTilt: 0,
     overviewMode: "all",
     showOverviewClips: true,
+    waveYAxisUnit: "linear",
   };
 
   private activeSelection: SelectionBox | null = null;
@@ -456,14 +460,38 @@ export class SpectrogramRenderer {
         let snap: CrosshairReadout | null = null;
         if (this.doc && mx >= 0 && mx <= plot.w && my >= 0 && my <= plot.h) {
           const t = this.viewport.plotXToTime(mx, plot.w);
-          const hz = this.viewport.screenYToFreq(my, plot.h);
-          snap = {
-            active: true,
-            timeSec: t,
-            freqHz: hz,
-            db: this.tileManager.sampleDbAt(t, hz, this.viewport.nyquistHz),
-            pitch: formatPitchNote(hz),
-          };
+          if (this.isWaveformView()) {
+            const isStereoDoc = this.doc.channels >= 2;
+            const wh = this.waveLayer.sampleHoverInfo(
+              this.waveFrame ?? this.waveOverviewFrame,
+              t,
+              my,
+              plot.h,
+              this.params.channelMode,
+              isStereoDoc,
+            );
+            const absVal = wh ? Math.abs(wh.value) : null;
+            snap = {
+              active: true,
+              timeSec: t,
+              freqHz: 0,
+              db: absVal !== null && absVal > 1e-7 ? 20 * Math.log10(absVal) : null,
+              pitch: "—",
+              waveAmp: wh ? wh.value : null,
+              waveLane: wh?.laneLabel,
+              waveIsRaw: wh?.isRaw,
+              waveClipped: wh?.clipped,
+            };
+          } else {
+            const hz = this.viewport.screenYToFreq(my, plot.h);
+            snap = {
+              active: true,
+              timeSec: t,
+              freqHz: hz,
+              db: this.tileManager.sampleDbAt(t, hz, this.viewport.nyquistHz),
+              pitch: formatPitchNote(hz),
+            };
+          }
         }
         this.callbacks.onContextMenu?.(cx, cy, snap);
       },
@@ -1678,6 +1706,7 @@ export class SpectrogramRenderer {
             this.waveOverviewFrame,
             gpuWave,
             !gpuWave,
+            this.params.waveYAxisUnit,
           );
           if (this.doc) {
             this.overlay.drawTimeAxisForExport(ctx, plot, this.dpr, this.viewport, this.params.showGrid);
@@ -1991,6 +2020,7 @@ export class SpectrogramRenderer {
         false,
         this.waveOverviewFrame,
         gpuWave,
+        this.params.waveYAxisUnit,
       );
     } else {
       if (this.glDirty) {

@@ -70,6 +70,8 @@ int cmd_info_or_analyze(bool do_analyze, const std::vector<std::string>& args) {
     double bp_low_hz = 0.0;
     double bp_high_hz = 0.0;
     uint32_t bp_slope_db = 24u;
+    bool has_stream = false;
+    uint32_t stream_index = 0u;
     std::string output_path;
     std::vector<std::string> raw_targets;
 
@@ -124,6 +126,15 @@ int cmd_info_or_analyze(bool do_analyze, const std::vector<std::string>& args) {
                 std::cerr << "Error: invalid numeric values in --bandpass '" << val << "'.\n";
                 return 2;
             }
+        } else if (a == "--stream") {
+            if (i + 1 >= args.size()) {
+                std::cerr << "Error: option --stream requires an audio stream index.\n";
+                return 2;
+            }
+            if (!parse_uint_flag("--stream", args[++i], stream_index, 0u, 1024u)) {
+                return 2;
+            }
+            has_stream = true;
         } else if (a == "-o" || a == "--output") {
             if (i + 1 >= args.size()) {
                 std::cerr << "Error: option " << a << " requires a value.\n";
@@ -174,10 +185,29 @@ int cmd_info_or_analyze(bool do_analyze, const std::vector<std::string>& args) {
             continue;
         }
 
+        if (has_stream) {
+            std::string serr;
+            auto updated_meta = engine.select_stream(meta->doc_id, stream_index, &serr);
+            if (!updated_meta.has_value()) {
+                engine.close_document(meta->doc_id);
+                ++failures;
+                if (json_mode) {
+                    results.push_back({{"ok", false}, {"path", fpath}, {"error", serr.empty() ? "Failed to select stream" : serr}});
+                } else {
+                    text_out << "[FAIL] " << fpath << ": " << (serr.empty() ? "failed to select stream" : serr) << "\n";
+                }
+                continue;
+            }
+            meta = std::move(updated_meta);
+        }
+
         json entry = {
             {"ok", true},
             {"meta", build_meta_json(*meta)},
         };
+        if (has_stream) {
+            entry["streamIndex"] = stream_index;
+        }
 
         if (do_analyze) {
             auto m = engine.compute_metrics_sync(meta->doc_id);
@@ -244,6 +274,8 @@ int cmd_info_or_analyze(bool do_analyze, const std::vector<std::string>& args) {
                 const double low_mid_db = band_mean_db(m->avg_spectrum_db, nyq, 20.0, 120.0);
                 const double low_side_db = band_mean_db(m->side_spectrum_db, nyq, 20.0, 120.0);
                 stereo_summary = {
+                    {"phaseCorrelation", round3(m->phase_correlation)},
+                    {"minPhaseCorrelation", round3(m->min_phase_correlation)},
                     {"lowEndAvgDb", round2(low_mid_db)},
                     {"lowEndSideAvgDb", round2(low_side_db)},
                     {"lowEndSideMinusMidDb", round2(low_side_db - low_mid_db)},
@@ -259,6 +291,7 @@ int cmd_info_or_analyze(bool do_analyze, const std::vector<std::string>& args) {
                 {"truePeakDbtp", round2(m->true_peak_dbfs)},
                 {"samplePeakDbfs", round2(m->sample_peak_dbfs)},
                 {"rmsDbfs", round2(m->rms_dbfs)},
+                {"crestDb", round2(m->crest_db)},
                 {"drScore", round2(m->dr_score)},
                 {"isFloatPcm", m->is_float_pcm},
                 {"clippedSamples", m->clipped_samples},
@@ -288,7 +321,7 @@ int cmd_info_or_analyze(bool do_analyze, const std::vector<std::string>& args) {
                 const double lo = has_bandpass ? bp_low_hz : 0.0;
                 const double hi = has_bandpass ? bp_high_hz : 0.0;
                 if (auto sm = engine.analyze_selection(meta->doc_id, sel_t0, sel_t1, lo, hi, bp_slope_db)) {
-                    entry["selection"] = {
+                    json sel_j = {
                         {"startSec", round3(sm->start_sec)},
                         {"endSec", round3(sm->end_sec)},
                         {"durationSec", round3(sm->duration_sec)},
@@ -297,15 +330,32 @@ int cmd_info_or_analyze(bool do_analyze, const std::vector<std::string>& args) {
                         {"truePeakDbtp", round2(sm->true_peak_dbfs)},
                         {"samplePeakDbfs", round2(sm->sample_peak_dbfs)},
                         {"rmsDbfs", round2(sm->rms_dbfs)},
+                        {"crestDb", round2(sm->crest_db)},
                         {"drScore", round2(sm->dr_score)},
+                        {"bandEnergyPct", {
+                            {"sub_20_60", round2(sm->band_energy_pct[0])},
+                            {"bass_60_250", round2(sm->band_energy_pct[1])},
+                            {"mid_250_2k", round2(sm->band_energy_pct[2])},
+                            {"high_2k_8k", round2(sm->band_energy_pct[3])},
+                            {"air_8k_20k", round2(sm->band_energy_pct[4])},
+                        }},
                         {"hasFreqBand", sm->has_freq_band},
                         {"bpLowHz", round2(sm->bp_low_hz)},
                         {"bpHighHz", round2(sm->bp_high_hz)},
                         {"bpSlopeDb", bp_slope_db},
+                        {"bandEnergyPctBox", round2(sm->band_energy_pct_box)},
                         {"bandLufs", round2(sm->band_lufs)},
                         {"bandTruePeakDbfs", round2(sm->band_true_peak_dbfs)},
                         {"bandRmsDbfs", round2(sm->band_rms_dbfs)},
                     };
+                    if (sm->channels >= 2u) {
+                        sel_j["phaseCorrelation"] = round3(sm->phase_correlation);
+                        sel_j["minPhaseCorrelation"] = round3(sm->min_phase_correlation);
+                        if (sm->has_freq_band) {
+                            sel_j["bandPhaseCorrelation"] = round3(sm->band_phase_correlation);
+                        }
+                    }
+                    entry["selection"] = std::move(sel_j);
                 }
             }
 
@@ -332,7 +382,9 @@ int cmd_info_or_analyze(bool do_analyze, const std::vector<std::string>& args) {
                     const auto& cl = m->channel_metrics[0];
                     const auto& cr = m->channel_metrics[1];
                     text_out << "     Channels: L=" << cl.true_peak_dbfs << " dBTP (" << cl.clipped_samples << " clip)"
-                             << " | R=" << cr.true_peak_dbfs << " dBTP (" << cr.clipped_samples << " clip)\n";
+                             << " | R=" << cr.true_peak_dbfs << " dBTP (" << cr.clipped_samples << " clip)"
+                             << " | PhaseCorr=" << std::showpos << m->phase_correlation
+                             << " (min " << m->min_phase_correlation << ")" << std::noshowpos << "\n";
                 }
                 text_out << "     Auth: verdict=" << to_string(a.verdict)
                          << " | effBit=" << a.effective_bit_depth << "/" << a.reported_bit_depth

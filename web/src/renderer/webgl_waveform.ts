@@ -7,15 +7,35 @@ import { lanePaletteFor } from "./waveform_chrome";
 const RIBBON_VS = `#version 300 es
 precision highp float;
 precision highp int;
-layout(location = 0) in vec2 a_pos;
-layout(location = 1) in vec2 a_bounds;
+layout(location = 0) in vec4 a_p0;
+layout(location = 1) in vec2 a_p1;
 uniform vec2 u_canvasSize;
 out vec2 v_bounds;
+flat out vec4 v_aa;
 void main() {
-  float ndcX = (a_pos.x / u_canvasSize.x) * 2.0 - 1.0;
-  float ndcY = 1.0 - (a_pos.y / u_canvasSize.y) * 2.0;
+  float x0 = a_p0.x;
+  float yT0 = a_p0.y;
+  float yB0 = a_p0.z;
+  float x1 = a_p0.w;
+  float yT1 = a_p1.x;
+  float yB1 = a_p1.y;
+  float dx = max(1e-4, x1 - x0);
+  float gTop = length(vec2(1.0, (yT1 - yT0) / dx));
+  float gBot = length(vec2(1.0, (yB1 - yB0) / dx));
+  float minYT = min(yT0, yT1);
+  float maxYB = max(yB0, yB1);
+
+  float isRight = float(gl_VertexID & 1);
+  float isBot = float((gl_VertexID >> 1) & 1);
+  float px = mix(x0, x1, isRight);
+  float py = mix(minYT - 1.0, maxYB + 1.0, isBot);
+
+  v_bounds = vec2(mix(yT0, yT1, isRight), mix(yB0, yB1, isRight));
+  v_aa = vec4(gTop, gBot, minYT, maxYB);
+
+  float ndcX = (px / u_canvasSize.x) * 2.0 - 1.0;
+  float ndcY = 1.0 - (py / u_canvasSize.y) * 2.0;
   gl_Position = vec4(ndcX, ndcY, 0.0, 1.0);
-  v_bounds = a_bounds;
 }
 `;
 
@@ -23,17 +43,18 @@ const RIBBON_FS = `#version 300 es
 precision highp float;
 precision highp int;
 in vec2 v_bounds;
+flat in vec4 v_aa;
 uniform float u_canvasH;
 uniform vec4 u_color;
 out vec4 fragColor;
 void main() {
   float py = u_canvasH - gl_FragCoord.y;
-  float dTop = py - v_bounds.x;
-  float dBot = v_bounds.y - py;
-  float gTop = max(1.0, length(vec2(dFdx(dTop), dFdy(dTop))));
-  float gBot = max(1.0, length(vec2(dFdx(dBot), dFdy(dBot))));
-  float cTop = clamp(dTop / gTop + 0.5, 0.0, 1.0);
-  float cBot = clamp(dBot / gBot + 0.5, 0.0, 1.0);
+  float cTopEdge = clamp((py - v_bounds.x) / v_aa.x + 0.5, 0.0, 1.0);
+  float cBotEdge = clamp((v_bounds.y - py) / v_aa.y + 0.5, 0.0, 1.0);
+  float cTopPeak = clamp(py - v_aa.z + 0.5, 0.0, 1.0);
+  float cBotPeak = clamp(v_aa.w - py + 0.5, 0.0, 1.0);
+  float cTop = min(cTopEdge, cTopPeak);
+  float cBot = min(cBotEdge, cBotPeak);
   float cov = max(0.0, cTop + cBot - 1.0);
   if (cov <= 0.001) discard;
   fragColor = vec4(u_color.rgb, u_color.a * cov);
@@ -232,9 +253,11 @@ export class WebGLWaveformRenderer {
       gl.bindVertexArray(this.ribbonVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.ribbonVbo);
       gl.enableVertexAttribArray(0);
-      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0);
+      gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 24, 0);
+      gl.vertexAttribDivisor(0, 1);
       gl.enableVertexAttribArray(1);
-      gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
+      gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 24, 16);
+      gl.vertexAttribDivisor(1, 1);
       gl.bindVertexArray(null);
 
       this.capsuleProg = link(gl, CAPSULE_VS, CAPSULE_FS);
@@ -291,13 +314,13 @@ export class WebGLWaveformRenderer {
   private drawRibbon(
     cw: number,
     ch: number,
-    vertexCount: number,
+    segmentCount: number,
     data: Float32Array,
     color: [number, number, number, number],
   ): void {
-    if (vertexCount < 4) return;
+    if (segmentCount <= 0) return;
     const gl = this.gl;
-    const needed = vertexCount * 4;
+    const needed = segmentCount * 6;
     gl.useProgram(this.ribbonProg);
     gl.bindVertexArray(this.ribbonVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.ribbonVbo);
@@ -310,7 +333,7 @@ export class WebGLWaveformRenderer {
     gl.uniform2f(this.uRibCanvasSize, cw, ch);
     gl.uniform1f(this.uRibCanvasH, ch);
     gl.uniform4f(this.uRibColor, color[0], color[1], color[2], color[3]);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, vertexCount);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, segmentCount);
     gl.bindVertexArray(null);
   }
 
@@ -423,7 +446,9 @@ export class WebGLWaveformRenderer {
     const minPeakH = Math.max(1, 1.2 * dpr);
     const clipW = Math.max(1, Math.round(1.5 * dpr));
     const minClipH = Math.max(2, Math.round(2 * dpr));
-    const minBucketPx = Math.max(0.75, 0.5 * dpr);
+    // Keep bucket width >= 1.5 physical px (>= 1.0 CSS px) to eliminate sub-pixel Nyquist
+    // picket-fence tooth shimmering during continuous playhead-follow scrolling.
+    const minBucketPx = Math.max(1.5, 1.0 * dpr);
     const rmsWeight = Math.min(1, Math.max(0, (samplesPerCssPx - 6) / 26));
 
     for (let li = 0; li < lanes; li++) {
@@ -616,29 +641,23 @@ export class WebGLWaveformRenderer {
     );
     if (n < 2) return;
 
-    const { colX, colMn, colMx, colRms, colYTop, colYBot, colSlope } = this.scratch;
+    const { colX, colMn, colMx, colRms, colYTop, colYBot } = this.scratch;
     const laneMidPx = laneTopPx + laneHPx * 0.5;
     const scaleY = (laneHPx * 0.5) / ampMax;
-    const maxPad = laneHPx * 0.5;
+    const segCount = n - 1;
 
-    // Pass 1: Peak antialiased triangle strip
-    const rib = this.ensureRibbonBuf(n * 8);
+    // Pass 1: Peak analytic instanced-trapezoid ribbon (zero dFdx 2x2 quad flicker)
+    const rib = this.ensureRibbonBuf(segCount * 6);
     let o = 0;
-    for (let k = 0; k < n; k++) {
-      const x = colX[k]!;
-      const yT = colYTop[k]!;
-      const yB = colYBot[k]!;
-      const pad = Math.min(maxPad, Math.max(1.5, 0.85 * Math.hypot(1, colSlope[k]!)));
-      rib[o++] = x;
-      rib[o++] = yT - pad;
-      rib[o++] = yT;
-      rib[o++] = yB;
-      rib[o++] = x;
-      rib[o++] = yB + pad;
-      rib[o++] = yT;
-      rib[o++] = yB;
+    for (let k = 0; k < segCount; k++) {
+      rib[o++] = colX[k]!;
+      rib[o++] = colYTop[k]!;
+      rib[o++] = colYBot[k]!;
+      rib[o++] = colX[k + 1]!;
+      rib[o++] = colYTop[k + 1]!;
+      rib[o++] = colYBot[k + 1]!;
     }
-    this.drawRibbon(cw, ch, n * 2, rib, peakColor);
+    this.drawRibbon(cw, ch, segCount, rib, peakColor);
 
     // Pass 2: Smoothly dissolving RMS core strictly clamped inside [mn, mx]
     if (rmsWeight > 0.01) {
@@ -658,21 +677,15 @@ export class WebGLWaveformRenderer {
         }
       }
       o = 0;
-      for (let k = 0; k < n; k++) {
-        const x = colX[k]!;
-        const yT = colYTop[k]!;
-        const yB = colYBot[k]!;
-        const pad = Math.min(maxPad, Math.max(1.5, 0.85 * Math.hypot(1, colSlope[k]!)));
-        rib[o++] = x;
-        rib[o++] = yT - pad;
-        rib[o++] = yT;
-        rib[o++] = yB;
-        rib[o++] = x;
-        rib[o++] = yB + pad;
-        rib[o++] = yT;
-        rib[o++] = yB;
+      for (let k = 0; k < segCount; k++) {
+        rib[o++] = colX[k]!;
+        rib[o++] = colYTop[k]!;
+        rib[o++] = colYBot[k]!;
+        rib[o++] = colX[k + 1]!;
+        rib[o++] = colYTop[k + 1]!;
+        rib[o++] = colYBot[k + 1]!;
       }
-      this.drawRibbon(cw, ch, n * 2, rib, rmsColor);
+      this.drawRibbon(cw, ch, segCount, rib, rmsColor);
     }
 
     // Pass 3: Over-0 dBFS excursions (> +1.0 / < -1.0) & hard clips (>= 0.9999)

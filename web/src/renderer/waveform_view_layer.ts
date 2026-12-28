@@ -4,11 +4,14 @@ import type { Viewport } from "./viewport";
 import { WaveBucketScratch, drawRawPolylineLane, drawWorldLockedPolygon } from "./waveform_buckets";
 import {
   type LanePalette,
+  type WaveYAxisUnit,
   type WaveformHoverInfo,
+  type WaveformYAxisTick,
   WAVE_AMP_DEFAULT,
   WAVE_AMP_MAX,
   WAVE_AMP_MIN,
   computeDefaultWaveAmpMax,
+  computeWaveformYAxisTicks,
   drawWaveformCrosshairHud,
   drawWaveformForegroundOverlays,
   drawWaveformStaticBackground,
@@ -20,11 +23,14 @@ import {
 } from "./waveform_chrome";
 
 export {
+  type WaveYAxisUnit,
   type WaveformHoverInfo,
+  type WaveformYAxisTick,
   WAVE_AMP_DEFAULT,
   WAVE_AMP_MAX,
   WAVE_AMP_MIN,
   computeDefaultWaveAmpMax,
+  computeWaveformYAxisTicks,
   formatAmpDbfs,
   formatLinearAmp,
 };
@@ -77,6 +83,7 @@ export class WaveformViewLayer {
     overviewFrame: WaveformFrame | null = null,
     gpuWaveform = false,
     clearTarget = true,
+    yAxisUnit: WaveYAxisUnit = "linear",
   ): void {
     const pw = Math.max(1, Math.round(cssWidth * dpr));
     const ph = Math.max(1, Math.round(cssHeight * dpr));
@@ -93,7 +100,7 @@ export class WaveformViewLayer {
       `${pw}|${ph}|${plot.x}|${plot.y}|${plot.w}|${plot.h}|${ampMax.toFixed(5)}|` +
       `${lanes}|${channelMode}|${isStereoDoc ? 1 : 0}|${isFloatPcm ? 1 : 0}|` +
       `${showGrid ? 1 : 0}|${hasDoc ? 1 : 0}|${frame?.mode ?? "none"}|${frame?.hasClip ? 1 : 0}|` +
-      `${gpuWaveform ? 1 : 0}`;
+      `${gpuWaveform ? 1 : 0}|${yAxisUnit}`;
 
     let drewBgFromCache = false;
     if (typeof document !== "undefined") {
@@ -127,6 +134,7 @@ export class WaveformViewLayer {
             gpuWaveform,
             channelMode,
             isStereoDoc,
+            yAxisUnit,
           );
         }
         ctx.save();
@@ -157,6 +165,7 @@ export class WaveformViewLayer {
         gpuWaveform,
         channelMode,
         isStereoDoc,
+        yAxisUnit,
       );
     }
 

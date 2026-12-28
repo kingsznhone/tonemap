@@ -152,6 +152,14 @@ int cmd_version(const std::vector<std::string>& args) {
     }
     if (json_mode) {
         const auto bi = tonemap::dsp::compute_backend_info();
+        nlohmann::json avail = nlohmann::json::array();
+        for (const auto& b : tonemap::dsp::available_compute_backends()) {
+            avail.push_back({
+                {"kind", tonemap::cli::backend_kind_to_string(b.kind)},
+                {"device", b.device_name},
+                {"apiVersion", b.api_version},
+            });
+        }
         nlohmann::json j = {
             {"version", TONEMAP_VERSION_STRING},
             {"backend", {
@@ -159,6 +167,7 @@ int cmd_version(const std::vector<std::string>& args) {
                 {"device", bi.device_name},
                 {"apiVersion", bi.api_version},
             }},
+            {"availableBackends", std::move(avail)},
         };
         std::cout << (pretty_json ? j.dump(2) : j.dump()) << "\n";
     } else {

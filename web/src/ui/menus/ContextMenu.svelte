@@ -1,12 +1,13 @@
 <script lang="ts">
   import { formatFreqHz, formatTimeSec, formatTimestampFull } from "../../bridge/protocol";
   import { i18n } from "../../i18n/i18n.svelte";
-  import type { CrosshairReadout } from "../../renderer/spectrogram_renderer";
+  import type { CrosshairReadout, WaveYAxisUnit } from "../../renderer/spectrogram_renderer";
 
   interface Props {
     hasSolo: boolean;
     hasPinnedHarmonic: boolean;
     isWaveformMode?: boolean;
+    waveYAxisUnit?: WaveYAxisUnit;
     onPlayFrom: (timeSec: number) => void;
     onCopyTimestamp: (timeSec: number) => void;
     onCopyReadout: (readout: CrosshairReadout) => void;
@@ -17,6 +18,7 @@
     onExportPng: () => void;
     onCopyImage: () => void;
     onToggleMainViewMode?: () => void;
+    onToggleWaveYAxisUnit?: () => void;
     onFitView: () => void;
   }
 
@@ -24,6 +26,7 @@
     hasSolo,
     hasPinnedHarmonic,
     isWaveformMode = false,
+    waveYAxisUnit = "linear",
     onPlayFrom,
     onCopyTimestamp,
     onCopyReadout,
@@ -34,6 +37,7 @@
     onExportPng,
     onCopyImage,
     onToggleMainViewMode,
+    onToggleWaveYAxisUnit,
     onFitView,
   }: Props = $props();
 
@@ -45,16 +49,17 @@
     if (!readout) return "";
     if (isWaveformMode) {
       const hasAmp = readout.waveAmp !== undefined && readout.waveAmp !== null;
-      const ampStr = hasAmp
-        ? `${readout.waveLane ? `${readout.waveLane} ` : ""}${readout.waveAmp! > 0 ? "+" : ""}${readout.waveAmp!.toFixed(4)}`
-        : "—";
       const dbStr =
         readout.db !== null
           ? `${readout.db > 0 ? "+" : ""}${readout.db.toFixed(1)} dBFS`
           : hasAmp
             ? "-∞ dBFS"
             : "— dBFS";
-      return i18n.t("ctx.copyWaveReadout", { amp: ampStr, db: dbStr });
+      if (hasAmp) {
+        const ampStr = `${readout.waveLane ? `${readout.waveLane} ` : ""}${readout.waveAmp! > 0 ? "+" : ""}${readout.waveAmp!.toFixed(4)}`;
+        return i18n.t("ctx.copyWaveReadout", { amp: ampStr, db: dbStr });
+      }
+      return i18n.t("ctx.copyWaveReadoutDbOnly", { db: dbStr });
     }
     return i18n.t("ctx.copyReadout", {
       freq: formatFreqHz(readout.freqHz),
@@ -262,6 +267,20 @@
     </button>
 
     <div role="separator" class="my-1 mx-1.5 border-t border-slate-400/15"></div>
+
+    {#if isWaveformMode && onToggleWaveYAxisUnit}
+      <button
+        type="button"
+        role="menuitem"
+        class={itemCls}
+        onclick={() => {
+          close();
+          onToggleWaveYAxisUnit();
+        }}
+      >
+        {i18n.t(waveYAxisUnit === "dbfs" ? "ctx.waveYAxisToLinear" : "ctx.waveYAxisToDbfs")}
+      </button>
+    {/if}
 
     {#if onToggleMainViewMode}
       <button

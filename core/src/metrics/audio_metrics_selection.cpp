@@ -174,6 +174,7 @@ std::optional<SelectionMetrics> compute_selection_metrics(
             cached_out.band_lufs = -70.0;
             cached_out.band_true_peak_dbfs = -160.0;
             cached_out.band_rms_dbfs = -160.0;
+            cached_out.band_phase_correlation = 1.0;
 
             if (!has_bp) {
                 return cached_out;
@@ -197,6 +198,9 @@ std::optional<SelectionMetrics> compute_selection_metrics(
                 std::vector<double> bp_sub_block_mean_sq;
                 double bp_total_kw_energy = 0.0;
                 double bp_sum_sq = 0.0;
+                double bp_lr_dot = 0.0;
+                double bp_l2 = 0.0;
+                double bp_r2 = 0.0;
                 float bp_max_peak = 0.0f;
                 uint64_t frames_done = 0u;
             };
@@ -225,16 +229,21 @@ std::optional<SelectionMetrics> compute_selection_metrics(
                         float bl = data[i * 2u];
                         float br = data[i * 2u + 1u];
                         bp_filter.process_frame(bl, br);
-                        r.bp_sum_sq += static_cast<double>(bl) * static_cast<double>(bl);
+                        const double dbl = static_cast<double>(bl);
+                        r.bp_sum_sq += dbl * dbl;
                         bp_tp.push(0u, bl);
-                        const double bkw0 = bp_hp[0].process(bp_shelf[0].process(static_cast<double>(bl)));
+                        const double bkw0 = bp_hp[0].process(bp_shelf[0].process(dbl));
                         const double bkw0_2 = bkw0 * bkw0;
                         bp_sub_energy[0] += bkw0_2;
                         r.bp_total_kw_energy += bkw0_2;
                         if (is_stereo) {
-                            r.bp_sum_sq += static_cast<double>(br) * static_cast<double>(br);
+                            const double dbr = static_cast<double>(br);
+                            r.bp_sum_sq += dbr * dbr;
+                            r.bp_lr_dot += dbl * dbr;
+                            r.bp_l2 += dbl * dbl;
+                            r.bp_r2 += dbr * dbr;
                             bp_tp.push(1u, br);
-                            const double bkw1 = bp_hp[1].process(bp_shelf[1].process(static_cast<double>(br)));
+                            const double bkw1 = bp_hp[1].process(bp_shelf[1].process(dbr));
                             const double bkw1_2 = bkw1 * bkw1;
                             bp_sub_energy[1] += bkw1_2;
                             r.bp_total_kw_energy += bkw1_2;
@@ -289,6 +298,9 @@ std::optional<SelectionMetrics> compute_selection_metrics(
             std::vector<double> bp_sub_block_mean_sq;
             double bp_total_kw_energy = 0.0;
             double bp_sum_sq = 0.0;
+            double bp_lr_dot = 0.0;
+            double bp_l2 = 0.0;
+            double bp_r2 = 0.0;
             float bp_max_peak = 0.0f;
             uint64_t frames_done = 0u;
             for (const auto& r : bp_res) {
@@ -296,6 +308,9 @@ std::optional<SelectionMetrics> compute_selection_metrics(
                     bp_sub_block_mean_sq.end(), r.bp_sub_block_mean_sq.begin(), r.bp_sub_block_mean_sq.end());
                 bp_total_kw_energy += r.bp_total_kw_energy;
                 bp_sum_sq += r.bp_sum_sq;
+                bp_lr_dot += r.bp_lr_dot;
+                bp_l2 += r.bp_l2;
+                bp_r2 += r.bp_r2;
                 if (r.bp_max_peak > bp_max_peak) bp_max_peak = r.bp_max_peak;
                 frames_done += r.frames_done;
             }
@@ -309,6 +324,10 @@ std::optional<SelectionMetrics> compute_selection_metrics(
                 cached_out.band_true_peak_dbfs = 20.0 * std::log10(std::max<double>(bp_max_peak, 1e-8));
                 const double bp_rms_lin = std::sqrt(bp_sum_sq / static_cast<double>(frames_done * eff_ch));
                 cached_out.band_rms_dbfs = 20.0 * std::log10(std::max(bp_rms_lin, 1e-8));
+                cached_out.band_phase_correlation =
+                    (is_stereo && bp_l2 > 1e-14 && bp_r2 > 1e-14)
+                        ? std::clamp(bp_lr_dot / std::sqrt(bp_l2 * bp_r2), -1.0, 1.0)
+                        : 1.0;
             }
             return cached_out;
         }
@@ -356,6 +375,9 @@ std::optional<SelectionMetrics> compute_selection_metrics(
         std::array<float, 2> ch_sample_peak{0.0f, 0.0f};
         std::array<double, 2> ch_sum_sq{0.0, 0.0};
         std::array<uint64_t, 2> ch_clipped{0u, 0u};
+        double lr_dot = 0.0;
+        double min_block_corr = 1.0;
+        bool has_active_corr_block = false;
 
         // Per-100ms DR sub-block summaries (30 consecutive sub-blocks merge into exact 3.0 s TT-DR blocks)
         std::array<std::vector<double>, 2> sub_dr_sq;
@@ -366,6 +388,9 @@ std::optional<SelectionMetrics> compute_selection_metrics(
         std::vector<double> bp_sub_block_mean_sq;
         double bp_total_kw_energy = 0.0;
         double bp_sum_sq = 0.0;
+        double bp_lr_dot = 0.0;
+        double bp_l2 = 0.0;
+        double bp_r2 = 0.0;
         float bp_tp_max_peak = 0.0f;
 
         // Spectrum accumulators
@@ -441,6 +466,7 @@ std::optional<SelectionMetrics> compute_selection_metrics(
         std::array<double, 2> sub_energy{0.0, 0.0};
         std::array<double, 2> sub_dr_sq_acc{0.0, 0.0};
         std::array<double, 2> sub_dr_pk_acc{0.0, 0.0};
+        double sub_lr_acc = 0.0;
         uint32_t sub_count = 0u;
 
         std::array<double, 2> bp_sub_energy{0.0, 0.0};
@@ -556,8 +582,11 @@ std::optional<SelectionMetrics> compute_selection_metrics(
                     }
                     const double dr = static_cast<double>(rr);
                     const double dr2 = dr * dr;
+                    const double dlr = static_cast<double>(l) * dr;
                     r.sum_sq += dr2;
                     r.ch_sum_sq[1] += dr2;
+                    r.lr_dot += dlr;
+                    sub_lr_acc += dlr;
                     sub_dr_sq_acc[1] += dr2;
                     if (static_cast<double>(ar) > sub_dr_pk_acc[1]) sub_dr_pk_acc[1] = static_cast<double>(ar);
                     tp.push(1u, rr);
@@ -575,6 +604,18 @@ std::optional<SelectionMetrics> compute_selection_metrics(
                     sub_energy[1] = 0.0;
 
                     r.sub_dr_frames.push_back(sub_count);
+                    if (is_stereo) {
+                        const double active_thresh = 1e-10 * static_cast<double>(sub_count);
+                        if (sub_dr_sq_acc[0] > active_thresh && sub_dr_sq_acc[1] > active_thresh) {
+                            const double bc = std::clamp(
+                                sub_lr_acc / std::sqrt(sub_dr_sq_acc[0] * sub_dr_sq_acc[1]), -1.0, 1.0);
+                            if (!r.has_active_corr_block || bc < r.min_block_corr) {
+                                r.min_block_corr = bc;
+                                r.has_active_corr_block = true;
+                            }
+                        }
+                        sub_lr_acc = 0.0;
+                    }
                     r.sub_dr_sq[0].push_back(sub_dr_sq_acc[0]);
                     r.sub_dr_peak[0].push_back(sub_dr_pk_acc[0]);
                     sub_dr_sq_acc[0] = 0.0;
@@ -592,16 +633,21 @@ std::optional<SelectionMetrics> compute_selection_metrics(
                     float bl = l;
                     float br = rr;
                     bp_filter.process_frame(bl, br);
-                    r.bp_sum_sq += static_cast<double>(bl) * static_cast<double>(bl);
+                    const double dbl = static_cast<double>(bl);
+                    r.bp_sum_sq += dbl * dbl;
                     bp_tp.push(0u, bl);
-                    const double bkw0 = bp_hp[0].process(bp_shelf[0].process(static_cast<double>(bl)));
+                    const double bkw0 = bp_hp[0].process(bp_shelf[0].process(dbl));
                     const double bkw0_2 = bkw0 * bkw0;
                     bp_sub_energy[0] += bkw0_2;
                     r.bp_total_kw_energy += bkw0_2;
                     if (is_stereo) {
-                        r.bp_sum_sq += static_cast<double>(br) * static_cast<double>(br);
+                        const double dbr = static_cast<double>(br);
+                        r.bp_sum_sq += dbr * dbr;
+                        r.bp_lr_dot += dbl * dbr;
+                        r.bp_l2 += dbl * dbl;
+                        r.bp_r2 += dbr * dbr;
                         bp_tp.push(1u, br);
-                        const double bkw1 = bp_hp[1].process(bp_shelf[1].process(static_cast<double>(br)));
+                        const double bkw1 = bp_hp[1].process(bp_shelf[1].process(dbr));
                         const double bkw1_2 = bkw1 * bkw1;
                         bp_sub_energy[1] += bkw1_2;
                         r.bp_total_kw_energy += bkw1_2;
@@ -739,6 +785,9 @@ std::optional<SelectionMetrics> compute_selection_metrics(
     std::array<float, 2> ch_sample_peak{0.0f, 0.0f};
     std::array<double, 2> ch_sum_sq{0.0, 0.0};
     std::array<uint64_t, 2> ch_clipped{0u, 0u};
+    double total_lr_dot = 0.0;
+    double min_block_corr = 1.0;
+    bool has_active_corr_block = false;
 
     std::array<std::vector<double>, 2> all_sub_dr_sq;
     std::array<std::vector<double>, 2> all_sub_dr_pk;
@@ -747,6 +796,9 @@ std::optional<SelectionMetrics> compute_selection_metrics(
     std::vector<double> bp_sub_block_mean_sq;
     double bp_total_kw_energy = 0.0;
     double bp_sum_sq = 0.0;
+    double bp_lr_dot = 0.0;
+    double bp_l2 = 0.0;
+    double bp_r2 = 0.0;
     float bp_tp_max_peak = 0.0f;
 
     size_t valid_frames = 0u;
@@ -763,6 +815,13 @@ std::optional<SelectionMetrics> compute_selection_metrics(
         if (r.sample_peak > sample_peak) sample_peak = r.sample_peak;
         sum_sq += r.sum_sq;
         clipped_samples += r.clipped_samples;
+        total_lr_dot += r.lr_dot;
+        if (r.has_active_corr_block) {
+            if (!has_active_corr_block || r.min_block_corr < min_block_corr) {
+                min_block_corr = r.min_block_corr;
+                has_active_corr_block = true;
+            }
+        }
         if (r.tp_max_peak > tp_max_peak) tp_max_peak = r.tp_max_peak;
         for (uint32_t c = 0; c < eff_ch; ++c) {
             if (r.ch_tp_peak[c] > ch_tp_peak[c]) ch_tp_peak[c] = r.ch_tp_peak[c];
@@ -779,6 +838,9 @@ std::optional<SelectionMetrics> compute_selection_metrics(
                 bp_sub_block_mean_sq.end(), r.bp_sub_block_mean_sq.begin(), r.bp_sub_block_mean_sq.end());
             bp_total_kw_energy += r.bp_total_kw_energy;
             bp_sum_sq += r.bp_sum_sq;
+            bp_lr_dot += r.bp_lr_dot;
+            bp_l2 += r.bp_l2;
+            bp_r2 += r.bp_r2;
             if (r.bp_tp_max_peak > bp_tp_max_peak) bp_tp_max_peak = r.bp_tp_max_peak;
         }
 
@@ -837,6 +899,13 @@ std::optional<SelectionMetrics> compute_selection_metrics(
     out.crest_db = std::max(0.0, out.sample_peak_dbfs - out.rms_dbfs);
     out.is_float_pcm = is_float_pcm;
     out.clipped_samples = clipped_samples;
+    if (is_stereo && ch_sum_sq[0] > 1e-14 && ch_sum_sq[1] > 1e-14) {
+        out.phase_correlation = std::clamp(total_lr_dot / std::sqrt(ch_sum_sq[0] * ch_sum_sq[1]), -1.0, 1.0);
+        out.min_phase_correlation = has_active_corr_block ? min_block_corr : out.phase_correlation;
+    } else {
+        out.phase_correlation = 1.0;
+        out.min_phase_correlation = 1.0;
+    }
 
     out.channel_metrics.resize(eff_ch);
     const double frames_d = static_cast<double>(std::max<uint64_t>(1u, frames_done));
@@ -866,6 +935,10 @@ std::optional<SelectionMetrics> compute_selection_metrics(
         out.band_true_peak_dbfs = 20.0 * std::log10(std::max<double>(bp_tp_max_peak, 1e-8));
         const double bp_rms_lin = std::sqrt(bp_sum_sq / static_cast<double>(frames_done * eff_ch));
         out.band_rms_dbfs = 20.0 * std::log10(std::max(bp_rms_lin, 1e-8));
+        out.band_phase_correlation =
+            (is_stereo && bp_l2 > 1e-14 && bp_r2 > 1e-14)
+                ? std::clamp(bp_lr_dot / std::sqrt(bp_l2 * bp_r2), -1.0, 1.0)
+                : 1.0;
     }
 
     out.avg_spectrum_db.resize(bins, kDbMin);

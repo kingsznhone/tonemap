@@ -390,6 +390,134 @@ def main() -> int:
 
             suite.check(f"render {label}", _test_edge_render)
 
+        # ------------------------------------------------------------------
+        # 4. CLI 1.3.0 Parity: Waveform PNG, --backend, --window-fn, Phase Correlation
+        # ------------------------------------------------------------------
+        print("\n[4/4] CLI 1.3.0 Parity (Waveform PNG, Backend, Window-Fn, Phase Correlation)")
+
+        def _test_version_available_backends() -> None:
+            v = run_cli_json(cli, ["version", "--json"])
+            assert "availableBackends" in v and isinstance(v["availableBackends"], list)
+
+        suite.check("version --json availableBackends", _test_version_available_backends)
+
+        def _test_stereo_phase_correlation() -> None:
+            fp = FIXTURES_DIR / "05_flac_24bit_96k_ultrasonic.flac"
+            j = run_cli_json(cli, ["analyze", str(fp), "--range", "0.2:1.2", "--bandpass", "200:4000:24", "--json"])
+            r0 = j["results"][0]
+            assert r0["ok"]
+            st = r0["stereo"]
+            assert -1.0 <= st["phaseCorrelation"] <= 1.0
+            assert -1.0 <= st["minPhaseCorrelation"] <= st["phaseCorrelation"] + 1e-3
+            sel = r0["selection"]
+            assert -1.0 <= sel["phaseCorrelation"] <= 1.0
+            assert -1.0 <= sel["bandPhaseCorrelation"] <= 1.0
+
+        suite.check("analyze stereo phaseCorrelation & selection bandpass", _test_stereo_phase_correlation)
+
+        def _test_waveform_envelope_png() -> None:
+            fp = FIXTURES_DIR / "05_flac_24bit_96k_ultrasonic.flac"
+            out_png = tmp / "wave_env.png"
+            info = run_cli_json(cli, [
+                "render", str(fp), "-o", str(out_png),
+                "--mode", "waveform", "--width", "640", "--height", "320", "--json",
+            ])
+            assert info["ok"] and info["mode"] == "waveform" and info["waveMode"] == "envelope"
+            assert info["lanes"] == 2
+            w, h, rgb = read_png_rgb24(out_png)
+            assert (w, h) == (640, 320) and max(rgb) > 100
+
+        suite.check("render --mode waveform (stereo envelope)", _test_waveform_envelope_png)
+
+        def _test_waveform_deep_zoom_raw_png() -> None:
+            fp = FIXTURES_DIR / "06_wav_f32_over0db_nan_inf.wav"
+            out_png = tmp / "wave_raw.png"
+            info = run_cli_json(cli, [
+                "render", str(fp), "-o", str(out_png),
+                "--mode", "waveform", "--start", "0.10", "--end", "0.103",
+                "--amp", "2.0", "--width", "640", "--height", "320", "--json",
+            ])
+            assert info["ok"] and info["mode"] == "waveform" and info["waveMode"] == "raw"
+            assert info["hasClip"] is True and info["samplesOrCols"] > 100
+            assert abs(info["ampMax"] - 2.0) < 1e-3
+            w, h, rgb = read_png_rgb24(out_png)
+            assert (w, h) == (640, 320) and max(rgb) > 100
+
+        suite.check("render --mode waveform (deep-zoom raw Lanczos-3 + over0dB clip + --amp)", _test_waveform_deep_zoom_raw_png)
+
+        def _test_render_backend_and_window_fn() -> None:
+            fp = FIXTURES_DIR / "05_flac_24bit_96k_ultrasonic.flac"
+            out_png = tmp / "stft_bh_cpu.png"
+            info = run_cli_json(cli, [
+                "render", str(fp), "-o", str(out_png),
+                "--mode", "stft", "--window-fn", "blackman_harris",
+                "--backend", "cpu", "--width", "320", "--height", "200", "--json",
+            ])
+            assert info["ok"] and info["backend"]["kind"] == "cpu"
+            w, h, rgb = read_png_rgb24(out_png)
+            assert (w, h) == (320, 200) and max(rgb) > 20
+
+        suite.check("render --backend cpu --window-fn blackman_harris", _test_render_backend_and_window_fn)
+
+        def _test_slice_snapshot_png() -> None:
+            fp = FIXTURES_DIR / "05_flac_24bit_96k_ultrasonic.flac"
+            out_png = tmp / "slice_snap.png"
+            info = run_cli_json(cli, [
+                "render", str(fp), "-o", str(out_png),
+                "--mode", "slice", "--time", "0.5", "--tilt", "4.5",
+                "--width", "640", "--height", "320", "--json",
+            ])
+            assert info["ok"] and info["mode"] == "slice" and info["sliceKind"] == "snapshot"
+            assert abs(info["timeSec"] - 0.5) < 1e-2 and abs(info["tiltDbPerOct"] - 4.5) < 1e-2
+            assert "meters" in info and -1.0 <= info["meters"]["correlation"] <= 1.0
+            assert len(info["peaks"]) >= 1
+            w, h, rgb = read_png_rgb24(out_png)
+            assert (w, h) == (640, 320) and max(rgb) > 100
+
+        suite.check("render --mode slice --time 0.5 --tilt 4.5 (snapshot + meters + peaks)", _test_slice_snapshot_png)
+
+        def _test_slice_selection_avg_png() -> None:
+            fp = FIXTURES_DIR / "05_flac_24bit_96k_ultrasonic.flac"
+            out_png = tmp / "slice_avg.png"
+            info = run_cli_json(cli, [
+                "render", str(fp), "-o", str(out_png),
+                "--mode", "slice", "--start", "0.2", "--end", "1.0",
+                "--channel", "stereo_pan", "--width", "640", "--height", "320", "--json",
+            ])
+            assert info["ok"] and info["mode"] == "slice" and info["sliceKind"] == "selection_avg"
+            assert len(info["peaks"]) >= 1
+            w, h, rgb = read_png_rgb24(out_png)
+            assert (w, h) == (640, 320) and max(rgb) > 100
+
+        suite.check("render --mode slice --start/--end (A-B selection average L/R)", _test_slice_selection_avg_png)
+
+        def _test_multistream_and_crest_band_energy() -> None:
+            fp = FIXTURES_DIR / "10_mkv_dual_audio_offset.mkv"
+            # Stream 0 = AAC 2ch stereo, Stream 1 = Opus 1ch mono
+            j0 = run_cli_json(cli, ["analyze", str(fp), "--stream", "0", "--range", "0.2:1.2", "--bandpass", "200:2000:24", "--json"])
+            r0 = j0["results"][0]
+            assert r0["ok"] and r0["streamIndex"] == 0 and r0["meta"]["codec"] == "aac" and r0["meta"]["channels"] == 2
+            assert r0["loudness"]["crestDb"] >= 0.0
+            sel0 = r0["selection"]
+            assert sel0["crestDb"] >= 0.0 and "bandEnergyPct" in sel0 and "bandEnergyPctBox" in sel0
+            pct_sum = sum(sel0["bandEnergyPct"].values())
+            assert 99.0 <= pct_sum <= 101.0, f"5-band pct sum={pct_sum}"
+
+            j1 = run_cli_json(cli, ["analyze", str(fp), "--stream", "1", "--json"])
+            r1 = j1["results"][0]
+            assert r1["ok"] and r1["streamIndex"] == 1 and r1["meta"]["codec"] == "opus" and r1["meta"]["channels"] == 1
+
+            # Render secondary stream 1 in waveform + 2D slice modes (mono -> 1 lane)
+            w_png = tmp / "mkv_s1_wave.png"
+            wi = run_cli_json(cli, ["render", str(fp), "-o", str(w_png), "--stream", "1", "--mode", "waveform", "--width", "320", "--height", "160", "--json"])
+            assert wi["ok"] and wi["streamIndex"] == 1 and wi["lanes"] == 1
+
+            s_png = tmp / "mkv_s1_slice.png"
+            si = run_cli_json(cli, ["render", str(fp), "-o", str(s_png), "--stream", "1", "--mode", "slice", "--time", "1.0", "--width", "320", "--height", "160", "--json"])
+            assert si["ok"] and si["streamIndex"] == 1
+
+        suite.check("multi-stream --stream 0/1 (analyze + render) & crestDb/bandEnergyPct", _test_multistream_and_crest_band_energy)
+
     print()
     print(f"Summary: {suite.passed} passed, {suite.failed} failed")
     if suite.failures:

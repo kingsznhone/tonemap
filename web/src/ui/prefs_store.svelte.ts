@@ -27,6 +27,7 @@ import type {
   SliceTilt,
   SliceViewMode,
   ToneMapParams,
+  WaveYAxisUnit,
 } from "../renderer/spectrogram_renderer";
 
 export interface PrefsResetOptions {
@@ -74,6 +75,7 @@ export class PrefsStore {
   showOverview = $state(DEFAULT_PREFS.showOverview);
   overviewMode = $state<OverviewMode>(DEFAULT_PREFS.overviewMode);
   showOverviewClips = $state(DEFAULT_PREFS.showOverviewClips);
+  waveYAxisUnit = $state<WaveYAxisUnit>(DEFAULT_PREFS.waveYAxisUnit);
   showSlice = $state(DEFAULT_PREFS.showSlice);
   showInspector = $state(DEFAULT_PREFS.showInspector);
   collapsedPanels = $state<CollapsedPanels>({ ...DEFAULT_COLLAPSED_PANELS });
@@ -127,6 +129,7 @@ export class PrefsStore {
     this.showOverview = loaded.showOverview;
     this.overviewMode = loaded.overviewMode;
     this.showOverviewClips = loaded.showOverviewClips;
+    this.waveYAxisUnit = loaded.waveYAxisUnit;
     this.showSlice = loaded.showSlice;
     this.showInspector = loaded.showInspector;
     this.collapsedPanels = { ...loaded.collapsedPanels };
@@ -193,6 +196,7 @@ export class PrefsStore {
       showOverview: this.showOverview,
       overviewMode: this.overviewMode,
       showOverviewClips: this.showOverviewClips,
+      waveYAxisUnit: this.waveYAxisUnit,
       showSlice: this.showSlice,
       showInspector: this.showInspector || inspectorAutoHidden,
       collapsedPanels: { ...this.collapsedPanels },
@@ -277,6 +281,7 @@ export class PrefsStore {
       sliceTilt: this.sliceTilt,
       overviewMode: this.overviewMode,
       showOverviewClips: this.showOverviewClips,
+      waveYAxisUnit: this.waveYAxisUnit,
       channelMode: this.stft.channelMode,
       stereoPanMode: this.stft.channelMode === "stereo_pan",
     };

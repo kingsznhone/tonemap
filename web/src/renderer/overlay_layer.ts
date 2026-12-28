@@ -11,7 +11,7 @@ import {
 import { type PlotRect, drawColorbar, drawFrequencyAxis, drawTimeAxis } from "./axis_drawing";
 import type { CrosshairReadout } from "./spectrogram_renderer";
 import type { Viewport } from "./viewport";
-import type { WaveformHoverInfo, WaveformViewLayer } from "./waveform_view_layer";
+import type { WaveYAxisUnit, WaveformHoverInfo, WaveformViewLayer } from "./waveform_view_layer";
 
 export interface DragVisualState {
   active: boolean;
@@ -661,6 +661,7 @@ export class OverlayLayer {
     forExport = false,
     overviewFrame: WaveformFrame | null = null,
     gpuWaveform = false,
+    waveYAxisUnit: WaveYAxisUnit = "linear",
   ): void {
     const ctx = this.ctx;
     waveLayer.render(
@@ -680,6 +681,8 @@ export class OverlayLayer {
       showClipHighlights,
       overviewFrame,
       gpuWaveform,
+      true,
+      waveYAxisUnit,
     );
     if (!hasDoc) return;
 

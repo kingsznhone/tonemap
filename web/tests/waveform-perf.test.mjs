@@ -27,11 +27,14 @@ const waveBucketsUrl = JSON.stringify(
   await toDataUrl("../src/renderer/waveform_buckets.ts", { '"./waveform_chrome"': waveChromeUrl }),
 );
 const { computeExpectedWaveBin, computeWaveFetchWindow, computeWaveLookaheadSec } = waveBucketsMod;
-const { WaveformViewLayer } = await import(
+const { WaveformViewLayer, computeWaveformYAxisTicks } = await import(
   await toDataUrl("../src/renderer/waveform_view_layer.ts", {
     '"./waveform_buckets"': waveBucketsUrl,
     '"./waveform_chrome"': waveChromeUrl,
   })
+);
+const { formatCrosshairReadoutText } = await import(
+  await toDataUrl("../src/ui/export_actions.ts", { '"../bridge/protocol"': protocolUrl })
 );
 
 function createMockCanvas(width = 1600, height = 800) {
@@ -380,4 +383,65 @@ test("Page-mode playback preloads 100% of next page before flip across 44.1..384
       }
     }
   }
+});
+
+test("computeWaveformYAxisTicks adapts tick density to lane pixel height and switches Linear / dBFS cleanly", () => {
+  // Linear mode: pure numeric labels (+1.00 / +0.50 / 0, never mixed 0dB)
+  const linCompact = computeWaveformYAxisTicks(1.08, 190, "linear", true);
+  const linTall = computeWaveformYAxisTicks(1.08, 760, "linear", false);
+  assert.ok(linCompact.some((t) => t.label === "+1.00") && linCompact.some((t) => t.label === "0"));
+  assert.ok(!linCompact.some((t) => t.label.includes("dB")), "linear mode must not mix dB labels");
+  assert.ok(
+    linTall.length > linCompact.length,
+    `taller lane (${linTall.length}) should produce denser ticks than compact lane (${linCompact.length})`,
+  );
+  // Minimum pixel spacing respected everywhere
+  for (let i = 1; i < linTall.length; i++) {
+    assert.ok(linTall[i].y - linTall[i - 1].y >= 17.9, "linear ticks must not overlap");
+  }
+
+  // dBFS mode: 0dB / -6dB / -12dB / -∞ in compact dual lane, richer levels when taller or zoomed in
+  const dbCompact = computeWaveformYAxisTicks(1.08, 220, "dbfs", true);
+  const dbTall = computeWaveformYAxisTicks(1.08, 760, "dbfs", false);
+  const dbZoomed = computeWaveformYAxisTicks(0.25, 320, "dbfs", false);
+  const dbFloat = computeWaveformYAxisTicks(2.5, 420, "dbfs", false);
+
+  assert.ok(dbCompact.some((t) => t.label === "0dB"), "dBFS compact should include 0dB");
+  assert.ok(dbCompact.some((t) => t.label === "-6dB"), "dBFS compact should include -6dB");
+  assert.ok(dbCompact.some((t) => t.label === "-∞"), "dBFS compact should include -∞");
+  assert.ok(
+    dbTall.length > dbCompact.length,
+    `taller dBFS lane (${dbTall.length}) should reveal more ticks than compact (${dbCompact.length})`,
+  );
+  // Ensure dBFS ticks keep airy studio spacing (no cramped -2dB/-3dB clutter)
+  for (let i = 1; i < dbCompact.length; i++) {
+    assert.ok(dbCompact[i].y - dbCompact[i - 1].y >= 27.9, "compact dBFS ticks must keep >= 28 px spacing");
+  }
+  assert.ok(!dbTall.some((t) => t.label === "-2dB" || t.label === "-1dB"), "avoid awkward -1dB/-2dB crowding");
+  assert.ok(
+    dbZoomed.some((t) => t.label === "-18dB") && !dbZoomed.some((t) => t.label === "0dB"),
+    "vertically zoomed dBFS axis should reveal -18dB and omit off-screen 0dB",
+  );
+  assert.ok(dbFloat.some((t) => t.label === "+6dB"), "float headroom should label +6dB");
+});
+
+test("formatCrosshairReadoutText omits placeholder dash when waveAmp is missing and formats full waveform readout cleanly", () => {
+  const fullWave = formatCrosshairReadoutText(
+    { active: true, timeSec: 36.107, freqHz: 0, db: -6.02, pitch: "—", waveAmp: 0.5, waveLane: "L" },
+    true,
+  );
+  assert.equal(fullWave, "00:36.107 | L: +0.5000 | -6.0 dBFS");
+
+  const dbOnlyFallback = formatCrosshairReadoutText(
+    { active: true, timeSec: 36.107, freqHz: 0, db: -63.7, pitch: "—", waveAmp: null },
+    true,
+  );
+  assert.equal(dbOnlyFallback, "00:36.107 | -63.7 dBFS");
+  assert.ok(!dbOnlyFallback.includes("—"), "must never emit empty dash segment in waveform copy");
+
+  const timeOnlyFallback = formatCrosshairReadoutText(
+    { active: true, timeSec: 36.107, freqHz: 0, db: null, pitch: "—", waveAmp: null },
+    true,
+  );
+  assert.equal(timeOnlyFallback, "00:36.107");
 });

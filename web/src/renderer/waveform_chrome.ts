@@ -1,6 +1,18 @@
 import { type ChannelMode, type WaveformFrame, formatTimeSec } from "../bridge/protocol";
 import type { PlotRect } from "./axis_drawing";
 
+export type WaveYAxisUnit = "linear" | "dbfs";
+
+export interface WaveformYAxisTick {
+  /** Signed linear amplitude in [-ampMax, +ampMax]. */
+  amp: number;
+  /** Screen Y offset inside the lane (0 = top of lane, laneH = bottom of lane). */
+  y: number;
+  label: string;
+  isZero: boolean;
+  isZeroDb: boolean;
+}
+
 export interface WaveformHoverInfo {
   laneLabel: string;
   /** Exact sample value in raw mode, or signed peak excursion in envelope mode. */
@@ -129,13 +141,164 @@ export function lanePaletteFor(
   };
 }
 
-function chooseAmpTickStep(ampMax: number): number {
-  const target = ampMax / 2.2;
-  const candidates = [0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.25, 0.5, 1.0, 2.0, 4.0];
+function chooseLinearAmpTickStep(ampMax: number, halfH: number, compact: boolean): number {
+  const targetPxSpacing = compact ? 38 : 46;
+  const maxHalfTicks = Math.max(1, Math.min(10, Math.floor(halfH / targetPxSpacing)));
+  const target = ampMax / maxHalfTicks;
+  const candidates = [
+    0.0005, 0.001, 0.002, 0.0025, 0.005, 0.01, 0.02, 0.025, 0.05, 0.1, 0.2, 0.25, 0.5, 1.0, 2.0, 4.0,
+  ];
   for (const c of candidates) {
     if (c >= target) return c;
   }
   return 4.0;
+}
+
+/**
+ * Computes pixel-density-adaptive waveform Y-axis ticks for a single lane.
+ * - `"linear"`: pure signed linear amplitude ticks (`+1.00`, `+0.50`, `0`, `-0.50`, `-1.00`),
+ *   stepping dynamically with `laneH` so tall/single-lane views show finer divisions and
+ *   compact dual-lane views stay uncluttered.
+ * - `"dbfs"`: dBFS scale markers (`0dB`, `-3dB`, `-6dB`, `-12dB`, `-18dB`, `-24dB`, `-∞`)
+ *   placed at their true linear amplitude coordinates (`±10^(dB/20)`), progressively revealing
+ *   finer dB levels as lane pixel height or vertical zoom increases.
+ */
+export function computeWaveformYAxisTicks(
+  ampMax: number,
+  laneH: number,
+  unit: WaveYAxisUnit = "linear",
+  compact = false,
+): WaveformYAxisTick[] {
+  if (!Number.isFinite(ampMax) || ampMax <= 0 || !Number.isFinite(laneH) || laneH <= 12) {
+    return [];
+  }
+  const halfH = laneH * 0.5;
+  const ampToLocalY = (a: number) => halfH - (a / ampMax) * halfH;
+  const minLabelGap = compact ? 15 : 18;
+  const pad = 5;
+
+  interface Candidate {
+    amp: number;
+    label: string;
+    priority: number;
+    isZero: boolean;
+    isZeroDb: boolean;
+  }
+
+  const candidates: Candidate[] = [];
+
+  if (unit === "dbfs") {
+    candidates.push({ amp: 0, label: "-∞", priority: 0, isZero: true, isZeroDb: false });
+    if (ampMax >= 1.0) {
+      candidates.push(
+        { amp: 1.0, label: "0dB", priority: 0, isZero: false, isZeroDb: true },
+        { amp: -1.0, label: "0dB", priority: 0, isZero: false, isZeroDb: true },
+      );
+    }
+
+    // Positive float headroom landmarks above 0 dBFS
+    const posDbTiers: Array<[number, number]> = [
+      [6, 1],
+      [12, 1],
+      [18, 1],
+      [3, 2],
+    ];
+    for (const [db, pri] of posDbTiers) {
+      const a = Math.pow(10, db / 20);
+      if (a <= ampMax * 0.992) {
+        const lbl = `+${db}dB`;
+        candidates.push(
+          { amp: a, label: lbl, priority: pri, isZero: false, isZeroDb: false },
+          { amp: -a, label: lbl, priority: pri, isZero: false, isZeroDb: false },
+        );
+      }
+    }
+
+    // Negative dBFS landmarks ordered by visual priority (clean 6 dB -> 3 dB mastering progression)
+    // so lanes stay airy & rhythmic (~30-42 px spacing) and progressively reveal deeper levels when zoomed.
+    const negDbTiers: Array<[number, number]> = [
+      [-6, 1],
+      [-12, 1],
+      [-24, 1],
+      [-48, 1],
+      [-3, 2],
+      [-18, 2],
+      [-36, 2],
+      [-60, 2],
+      [-9, 3],
+      [-15, 3],
+      [-30, 3],
+      [-42, 3],
+      [-54, 3],
+    ];
+    for (const [db, pri] of negDbTiers) {
+      const a = Math.pow(10, db / 20);
+      if (a <= ampMax * 0.992) {
+        const lbl = `${db}dB`;
+        candidates.push(
+          { amp: a, label: lbl, priority: pri, isZero: false, isZeroDb: false },
+          { amp: -a, label: lbl, priority: pri, isZero: false, isZeroDb: false },
+        );
+      }
+    }
+  } else {
+    const step = chooseLinearAmpTickStep(ampMax, halfH, compact);
+    const seen = new Set<number>();
+    const pushLinear = (v: number, priority: number) => {
+      const key = Math.round(v * 1e6);
+      if (seen.has(key)) return;
+      seen.add(key);
+      const isZero = Math.abs(v) < 1e-6;
+      const isZeroDb = Math.abs(Math.abs(v) - 1.0) < 1e-4;
+      candidates.push({
+        amp: v,
+        label: isZero ? "0" : formatLinearAmp(v, ampMax),
+        priority,
+        isZero,
+        isZeroDb,
+      });
+    };
+
+    pushLinear(0, 0);
+    if (ampMax >= 1.0) {
+      pushLinear(1.0, 0);
+      pushLinear(-1.0, 0);
+    }
+    const maxSteps = Math.min(64, Math.floor((ampMax * 0.992) / step));
+    for (let k = 1; k <= maxSteps; k++) {
+      const v = k * step;
+      if (Math.abs(v - 1.0) < 1e-4) continue;
+      pushLinear(v, 1);
+      pushLinear(-v, 1);
+    }
+  }
+
+  candidates.sort((a, b) => a.priority - b.priority || Math.abs(a.amp) - Math.abs(b.amp));
+
+  // Adaptive density floor: match linear axis breathing room (~30-42 CSS px between dBFS ticks)
+  const effectiveGap =
+    unit === "dbfs"
+      ? compact
+        ? Math.max(28, Math.min(38, halfH * 0.16))
+        : Math.max(32, Math.min(44, halfH * 0.14))
+      : minLabelGap;
+  const accepted: WaveformYAxisTick[] = [];
+
+  for (const c of candidates) {
+    const y = ampToLocalY(c.amp);
+    if (y < pad || y > laneH - pad) continue;
+    if (accepted.some((t) => Math.abs(t.y - y) < effectiveGap)) continue;
+    accepted.push({
+      amp: c.amp,
+      y,
+      label: c.label,
+      isZero: c.isZero,
+      isZeroDb: c.isZeroDb,
+    });
+  }
+
+  accepted.sort((a, b) => a.y - b.y);
+  return accepted;
 }
 
 function drawLaneYAxisAndGrid(
@@ -146,11 +309,9 @@ function drawLaneYAxisAndGrid(
   ampMax: number,
   showGrid: boolean,
   compact: boolean,
+  yAxisUnit: WaveYAxisUnit,
 ): void {
   const laneMid = laneTop + laneH * 0.5;
-  const halfH = laneH * 0.5;
-  const ampToY = (a: number) => laneMid - (a / ampMax) * halfH;
-
   const y0 = Math.round(laneMid) + 0.5;
   ctx.strokeStyle = "rgba(148, 163, 184, 0.30)";
   ctx.lineWidth = 1;
@@ -159,34 +320,15 @@ function drawLaneYAxisAndGrid(
   ctx.lineTo(plot.x + plot.w, y0);
   ctx.stroke();
 
-  const step = chooseAmpTickStep(ampMax);
-  const ticks: number[] = [0];
-  for (let v = step; v <= ampMax * 0.985; v += step) {
-    ticks.push(v, -v);
-  }
-  if (ampMax >= 1.0 && !ticks.some((t) => Math.abs(t - 1.0) < step * 0.35)) {
-    ticks.push(1.0, -1.0);
-  }
+  const ticks = computeWaveformYAxisTicks(ampMax, laneH, yAxisUnit, compact);
 
   ctx.font = "10.5px 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
-  const minLabelGap = compact ? 15 : 18;
-  const drawnYs: number[] = [];
 
-  ticks.sort((a, b) => {
-    const pa = Math.abs(Math.abs(a) - 1.0) < 1e-4 ? 0 : Math.abs(a) < 1e-6 ? 1 : 2;
-    const pb = Math.abs(Math.abs(b) - 1.0) < 1e-4 ? 0 : Math.abs(b) < 1e-6 ? 1 : 2;
-    return pa - pb || Math.abs(a) - Math.abs(b);
-  });
-
-  for (const v of ticks) {
-    const y = ampToY(v);
-    if (y < laneTop + 5 || y > laneTop + laneH - 5) continue;
-    const isZeroDb = Math.abs(Math.abs(v) - 1.0) < 1e-4;
-    const isZero = Math.abs(v) < 1e-6;
-
-    if (showGrid && !isZero && !isZeroDb) {
+  for (const tick of ticks) {
+    const y = laneTop + tick.y;
+    if (showGrid && !tick.isZero && !tick.isZeroDb) {
       const gy = Math.round(y) + 0.5;
       ctx.strokeStyle = "rgba(148, 163, 184, 0.11)";
       ctx.lineWidth = 1;
@@ -196,19 +338,15 @@ function drawLaneYAxisAndGrid(
       ctx.stroke();
     }
 
-    if (drawnYs.some((py) => Math.abs(py - y) < minLabelGap)) continue;
-    drawnYs.push(y);
-
-    ctx.strokeStyle = isZeroDb ? "rgba(239, 68, 68, 0.85)" : "rgba(148, 163, 184, 0.45)";
+    ctx.strokeStyle = tick.isZeroDb ? "rgba(239, 68, 68, 0.85)" : "rgba(148, 163, 184, 0.45)";
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(plot.x - 4, Math.round(y) + 0.5);
     ctx.lineTo(plot.x, Math.round(y) + 0.5);
     ctx.stroke();
 
-    ctx.fillStyle = isZeroDb ? "#f87171" : isZero ? "#cbd5e1" : "#94a3b8";
-    const text = isZeroDb ? (v > 0 ? "+0dB" : "−0dB") : isZero ? "0" : formatLinearAmp(v, ampMax);
-    ctx.fillText(text, plot.x - 7, y);
+    ctx.fillStyle = tick.isZeroDb ? "#f87171" : tick.isZero ? "#cbd5e1" : "#94a3b8";
+    ctx.fillText(tick.label, plot.x - 7, y);
   }
 }
 
@@ -257,6 +395,7 @@ export function drawWaveformStaticBackground(
   transparentPlot = false,
   channelMode: ChannelMode = "mono_mix",
   isStereoDoc = false,
+  yAxisUnit: WaveYAxisUnit = "linear",
 ): void {
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -298,7 +437,7 @@ export function drawWaveformStaticBackground(
       }
     }
 
-    drawLaneYAxisAndGrid(ctx, plot, laneTop, laneH, ampMax, showGrid, lanes === 2);
+    drawLaneYAxisAndGrid(ctx, plot, laneTop, laneH, ampMax, showGrid, lanes === 2, yAxisUnit);
 
     if (ampMax > 1.0) {
       ctx.save();

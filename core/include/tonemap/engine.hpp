@@ -65,6 +65,13 @@ public:
         const SpectrogramConfig& config,
         std::string* error_out = nullptr);
 
+    /// Switches the active audio stream (by FFmpeg stream index from `meta.streams[i].index`),
+    /// invalidating per-stream caches and returning the updated document metadata.
+    [[nodiscard]] std::optional<AudioDocumentMeta> select_stream(
+        const std::string& doc_id,
+        uint32_t stream_index,
+        std::string* error_out = nullptr);
+
     /// Updates the active visible tile window so in-flight tiles from skipped zoom LODs
     /// or scrolled-off regions abort immediately without saturating CPU/IPC/GPU.
     void set_active_viewport(

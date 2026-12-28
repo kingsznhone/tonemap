@@ -65,30 +65,35 @@ export async function copyTimestamp(timeSec: number, t: TranslateFn): Promise<st
   }
 }
 
+/** Formats a crosshair readout into clipboard text (pure helper exported for unit tests). */
+export function formatCrosshairReadoutText(readout: CrosshairReadout, isWaveformMode = false): string {
+  const hasAmp = readout.waveAmp !== undefined && readout.waveAmp !== null;
+  if (isWaveformMode || hasAmp) {
+    const timeStr = formatTimeSec(readout.timeSec, true);
+    const dbStr =
+      readout.db !== null
+        ? `${readout.db > 0 ? "+" : ""}${readout.db.toFixed(1)} dBFS`
+        : hasAmp
+          ? "-∞ dBFS"
+          : null;
+    if (hasAmp) {
+      const lane = readout.waveLane ? `${readout.waveLane}: ` : "";
+      const ampStr = `${readout.waveAmp! > 0 ? "+" : ""}${readout.waveAmp!.toFixed(4)}`;
+      return `${timeStr} | ${lane}${ampStr} | ${dbStr ?? "-∞ dBFS"}`;
+    }
+    return dbStr ? `${timeStr} | ${dbStr}` : timeStr;
+  }
+  const dbStr = readout.db !== null ? `${readout.db.toFixed(1)} dBFS` : "— dBFS";
+  return `${formatTimeSec(readout.timeSec, true)} | ${formatFreqHz(readout.freqHz)} (${readout.pitch}) | ${dbStr}`;
+}
+
 /** Copies the formatted crosshair readout to the system clipboard (amplitude+dBFS in waveform mode, freq+pitch+dBFS in spectrogram mode). */
 export async function copyReadout(
   readout: CrosshairReadout,
   t: TranslateFn,
   isWaveformMode = false,
 ): Promise<string> {
-  let text: string;
-  if (isWaveformMode || (readout.waveAmp !== undefined && readout.waveAmp !== null)) {
-    const lane = readout.waveLane ? `${readout.waveLane}: ` : "";
-    const ampStr =
-      readout.waveAmp !== undefined && readout.waveAmp !== null
-        ? `${readout.waveAmp > 0 ? "+" : ""}${readout.waveAmp.toFixed(4)}`
-        : "—";
-    const dbStr =
-      readout.db !== null
-        ? `${readout.db > 0 ? "+" : ""}${readout.db.toFixed(1)} dBFS`
-        : readout.waveAmp !== undefined && readout.waveAmp !== null
-          ? "-∞ dBFS"
-          : "— dBFS";
-    text = `${formatTimeSec(readout.timeSec, true)} | ${lane}${ampStr} | ${dbStr}`;
-  } else {
-    const dbStr = readout.db !== null ? `${readout.db.toFixed(1)} dBFS` : "— dBFS";
-    text = `${formatTimeSec(readout.timeSec, true)} | ${formatFreqHz(readout.freqHz)} (${readout.pitch}) | ${dbStr}`;
-  }
+  const text = formatCrosshairReadoutText(readout, isWaveformMode);
   try {
     await navigator.clipboard.writeText(text);
     return t("status.readoutCopied");

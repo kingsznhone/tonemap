@@ -13,7 +13,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/kingsznhone/tonemap/releases"><img src="https://img.shields.io/badge/version-v1.2.9-f59e0b?style=flat-square" alt="Version v1.2.9" /></a>
+    <a href="https://github.com/kingsznhone/tonemap/releases"><img src="https://img.shields.io/badge/version-v1.3.0-f59e0b?style=flat-square" alt="Version v1.3.0" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-10b981?style=flat-square" alt="License GPLv3" /></a>
     <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0284c7?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11" />
     <img src="https://img.shields.io/badge/Linux-x64%20CLI-475569?style=flat-square&logo=linux&logoColor=white" alt="Linux x64 CLI" />
@@ -36,19 +36,29 @@
 ---
 
 <div align="center">
-  <img src="./docs/images/overview.webp" alt="Tonemap main view: SSWT super-resolution spectrogram, unified loudness rail, clipping pins, and Hi-Res check" width="100%" />
-  <p><sub>60–240 fps WebGL2 Spectrogram · Synchrosqueezed Wavelet (SSWT) · Unified EBU R128 Rail &amp; Clipping Pins · Hi-Res Authenticity Check</sub></p>
+  <img src="./docs/images/overview.webp" alt="Tonemap main view: 2D Reassigned VQT spectrogram, 2D spectrum slice with Tilt corridor, φ phase strip, and EBU R128 health" width="100%" />
+  <p><sub>60–240 fps Vulkan + WebGL2 Spectrogram · 2D Reassigned VQT · Live 2D Slice &amp; φ Phase Strip · 91/91 Lab-Calibrated EBU R128 Health</sub></p>
 </div>
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/images/hires-harmonics.webp" alt="Hi-Res & lossless authenticity check with harmonic overtone cursor" width="100%" /><br />
-      <sub><strong>Hi-Res / Lossless Check &amp; Harmonic Cursor (H)</strong><br />Spot 24.7 kHz upsampled brickwall cutoffs instantly with live ½f–8f overtone tracking</sub>
+      <img src="./docs/images/waveform.webp" alt="Hardware WebGL2 precision waveform with dBFS axis, Peak+RMS, and Aurora spatial view" width="100%" /><br />
+      <sub><strong>WebGL2 Precision Waveform (Tab) &amp; Aurora Spatial View</strong><br />Zero-dFdx GPU waveform with Linear/dBFS axis, 4× Lanczos-3 sample zoom &amp; clip highlights</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/images/stereo-pan.webp" alt="Stereo Pan soundstage coloring and live Lissajous phase vectorscope" width="100%" /><br />
-      <sub><strong>Stereo Pan Coloring &amp; Lissajous Phase Scope</strong><br />Left-cyan / center-gold / right-magenta soundstage hue with phase correlation &amp; 2D slice</sub>
+      <img src="./docs/images/stereo-pan.webp" alt="Stereo Pan soundstage coloring, Aurora spatial ribbon, and live Lissajous phase vectorscope" width="100%" /><br />
+      <sub><strong>Stereo Pan Coloring (V) &amp; Lissajous Phase Scope</strong><br />Left-cyan / center-gold / right-magenta soundstage hue with 240 Hz Aurora spatial ribbon</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/images/hires-harmonics.webp" alt="Hi-Res & lossless authenticity check with brickwall cutoff detection and 2D peak pins" width="100%" /><br />
+      <sub><strong>Hi-Res / Lossless Check &amp; 2D Peak Pins</strong><br />Spot 24.7 kHz upsampled brickwall cutoffs instantly with Top 1–3 peak tracking</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/images/bandpass-solo.webp" alt="Live 48 dB/oct bandpass solo sweep with 0.1 BPM selection HUD and 96 BPO VQT" width="100%" /><br />
+      <sub><strong>Stepless Bandpass Solo &amp; 0.1 BPM Selection HUD</strong><br />12/24/48 dB/oct live frequency stethoscope with A-B averaged 2D slice &amp; 96 BPO VQT</sub>
     </td>
   </tr>
 </table>
@@ -141,7 +151,7 @@ All engineering specifications, build instructions, and architecture notes live 
 | [Wire & RPC Protocol](./docs/protocol.md) | JSON-RPC control plane and `tonemap://` binary tile / meter / waveform (`TMT1` / `TMT2` / `TMS1` / `TMR1` / `TMW1`) specifications |
 | [CLI Guide](./docs/cli.md) | Complete `analyze` / `info` / `render` / `open` / `skill` / `version` usage, JSON schemas, and AI Agent workflows |
 | [Coding Standards](./docs/coding-standards.md) | C++20 / TypeScript conventions, cross-platform boundaries, and testing baselines |
-| [Changelog](./CHANGELOG.md) | Release history from v1.0.0 to v1.2.9 |
+| [Changelog](./CHANGELOG.md) | Release history from v1.0.0 to v1.3.0 |
 | [Roadmap & Backlog](./docs/roadmap.md) | Candidate future ideas & backlog (A/B compare, 5.1/7.1 surround monitor, Batch QC, macOS/Linux — unscheduled) |
 
 ---

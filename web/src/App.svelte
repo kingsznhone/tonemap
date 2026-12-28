@@ -114,6 +114,11 @@
     renderer?.setMainViewMode(mainViewMode);
   }
 
+  function toggleWaveYAxisUnit(): void {
+    prefs.waveYAxisUnit = prefs.waveYAxisUnit === "dbfs" ? "linear" : "dbfs";
+    renderer?.updateParams({ waveYAxisUnit: prefs.waveYAxisUnit });
+  }
+
   function toggleTransformFamily(): void {
     const isWavelet = prefs.stft.transformMode === "wavelet" || prefs.stft.transformMode === "reassigned";
     if (isWavelet) {
@@ -1424,6 +1429,7 @@
             hasSolo={Boolean(soloBox)}
             hasPinnedHarmonic={pinnedHarmonicHz !== null}
             isWaveformMode={mainViewMode !== "spectrogram"}
+            waveYAxisUnit={prefs.waveYAxisUnit}
             onPlayFrom={(tSec) => playOrSeek(tSec)}
             onCopyTimestamp={handleCopyTimestamp}
             onCopyReadout={handleCopyReadout}
@@ -1434,6 +1440,7 @@
             onExportPng={handleExportPng}
             onCopyImage={handleCopyImage}
             onToggleMainViewMode={toggleMainViewMode}
+            onToggleWaveYAxisUnit={toggleWaveYAxisUnit}
             onFitView={() => renderer?.resetZoom()}
           />
         </div>

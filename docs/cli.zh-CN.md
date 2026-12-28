@@ -18,14 +18,14 @@
 
 ```bash
 tonemap version
-# 输出示例：Tonemap 1.2.9
+# 输出示例：Tonemap 1.3.0
 
 tonemap version --pretty
 ```
 
 ```json
 {
-  "version": "1.2.9",
+  "version": "1.3.0",
   "backend": {
     "kind": "vulkan_discrete",
     "device": "NVIDIA GeForce RTX 4080",
@@ -109,7 +109,7 @@ tonemap info ./album -r --pretty -o inventory.json
 
 ```json
 {
-  "version": "1.2.9",
+  "version": "1.3.0",
   "command": "info",
   "count": 1,
   "results": [
@@ -159,8 +159,9 @@ tonemap analyze <file|dir> [...] [options]
 
 | 选项 | 说明 |
 | :--- | :--- |
-| `--range <start>:<end>` | 额外计算指定起止秒数 A-B 选区指标（JSON 中附带 `selection` 对象） |
-| `--bandpass <lo>:<hi>[:<slope>]` | 对 `--range`（或全曲）施加级联 Butterworth 带通滤波（斜率 `12` / `24` / `48` dB/oct，默认 `24`），在 `selection` 中输出 `bandLufs`、`bandTruePeakDbfs` 与 `bandRmsDbfs` |
+| `--stream <index>` | 指定多音轨容器中的目标音轨索引（对应 `tonemap info` 输出的 `streams[].index`） |
+| `--range <start>:<end>` | 额外计算指定起止秒数 A-B 选区指标（JSON 中附带含 `crestDb` 与 5 频段 `bandEnergyPct` 的 `selection` 对象） |
+| `--bandpass <lo>:<hi>[:<slope>]` | 对 `--range`（或全曲）施加级联 Butterworth 带通滤波（斜率 `12` / `24` / `48` dB/oct，默认 `24`），在 `selection` 中输出 `bandLufs`、`bandTruePeakDbfs`、`bandRmsDbfs` 与 `bandPhaseCorrelation` |
 
 **示例：**
 
@@ -184,8 +185,13 @@ tonemap analyze ./masters -r --pretty -o report.json
     "loudnessRangeLu": 6.45,
     "maxShortTermLufs": -7.8,
     "truePeakDbtp": 0.05,
+    "samplePeakDbfs": 0.0,
+    "rmsDbfs": -12.41,
+    "crestDb": 12.41,
     "drScore": 8.33,
+    "isFloatPcm": false,
     "clippedSamples": 19,
+    "nonfiniteSamples": 0,
     "clippedEvents": 17,
     "clippedTimesSec": [48.125, 62.41],
     "clippedChannels": ["L", "L+R"],
@@ -216,6 +222,8 @@ tonemap analyze ./masters -r --pretty -o report.json
     "ultrasonic_20k_plus": { "avgDb": -68.9, "peakDb": -61.7, "sideAvgDb": -71.5 }
   },
   "stereo": {
+    "phaseCorrelation": 0.854,
+    "minPhaseCorrelation": 0.218,
     "lowEndAvgDb": -26.2,
     "lowEndSideAvgDb": -40.5,
     "lowEndSideMinusMidDb": -14.3
@@ -244,9 +252,9 @@ tonemap analyze ./masters -r --pretty -o report.json
 
 ---
 
-### 3.3 `tonemap render` — 无头频谱图 PNG 渲染
+### 3.3 `tonemap render` — 无头频谱图、波形与 2D 断面 PNG 渲染
 
-调用核心多级 LOD 瓦片引擎直接生成 `libpng` 压缩的 RGB24 频谱图，无需启动窗口（存在原生 Vulkan 独显/核显时自动 GPU 加速——与 CPU 引擎实测 **像素 MAE = 0.00**——否则无缝回退 CPU，或用 `--cpu` 显式强制 CPU）。
+调用核心原生引擎直接生成 `libpng` 压缩的 RGB24 频谱图、高精度时域波形图或 2D 频谱断面图，无需启动窗口（频谱模式存在原生 Vulkan 独显/核显时自动 GPU 加速——与 CPU 引擎实测 **像素 MAE = 0.00**——否则无缝回退 CPU，或用 `--backend auto|dgpu|igpu|cpu` 显式指定）。
 
 ```text
 tonemap render <file> -o <out.png> [options]
@@ -257,9 +265,15 @@ tonemap render <file> -o <out.png> [options]
 | 选项 | 可选值 / 范围 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `-o, --output <png>` | 文件路径 | **必填** | 输出 PNG 路径（自动创建父目录） |
-| `--mode <name>` | `reassigned` (`sswt`) \| `wavelet` \| `multires` \| `stft` | `reassigned` | 时频变换引擎 |
+| `--stream <index>` | 音轨索引整数 | 自动（默认音轨） | 指定多音轨容器中的目标音轨（对应 `tonemap info` 的 `streams[].index`） |
+| `--mode <name>` | `reassigned` (`sswt`) \| `wavelet` \| `multires` \| `stft` \| `waveform` (`wave`) \| `slice` (`2d`, `rta`) | `reassigned` | 时频变换引擎、高精度时域波形或 2D 频谱断面渲染模式 |
+| `--time <sec>` | `≥ 0`（别名 `--at`） | — | `--mode slice` 的单时间点瞬时 2D 断面（带 `φ` 全频段相位色带、瞬时电平与 Top 峰值；不传并配合 `--start`/`--end` 则输出 A-B 选区均谱断面） |
+| `--tilt <dB/oct>` | `0` – `7.5` | `0` | 2D 断面斜率补偿（以 1 kHz 为支点，`> 0` 时自动叠画 `±3 dB` 参考目标走廊） |
+| `--amp <val>` | `(0, 16]` 线性振幅上限 | 自动（`1.05` 或浮点余量） | 波形模式纵轴线性振幅上限（`--mode waveform`） |
+| `--no-clip-markers` | 开关 | 关 | 波形模式下关闭红色/橙色削波及超 0 dBFS 高亮标记 |
 | `--window-size <N>` | `128` – `32768` 的 2 的幂（别名 `--fft-size`） | 按采样率自动归一化（约 85 ms） | STFT / 三段多分辨率的名义窗长 |
 | `--zero-pad <N>` | `1` \| `2` \| `4` \| `8` | `1` | STFT / 多分辨率零填充倍率（最高 262144 点 FFT，经紧凑 2048 行 Mel 瓦片投影） |
+| `--window-fn <name>` | `hann` \| `hamming` \| `blackman_harris` (`bh`) \| `kaiser` \| `flattop` | `hann` | STFT / 多分辨率分析窗函数 |
 | `--adaptive` | 开关 | 关 | 开启 Per-LOD 缩放自适应 STFT / 多分辨率窗长 |
 | `--adaptive-bias <mode>` | `balanced` \| `transient` \| `frequency` | `balanced` | 自适应偏好（`transient` ÷2、`frequency` ×2，隐含 `--adaptive`） |
 | `--reassigned-2d` | 开关（别名 `--2d`） | **开** | 开启对称 2D 时频重分配（Wavelet / STFT / 多分辨率均支持；v1.1.0 与 GUI 同步默认开启） |
@@ -267,7 +281,8 @@ tonemap render <file> -o <out.png> [options]
 | `--bpo <N>` | `48` \| `72` \| `96`（别名 `--wavelet-bpo`） | `72` | Wavelet 音高网格密度（bins/八度） |
 | `--wavelet-q <Q>` | `4` – `48` | `24` | Wavelet Q 值（GUI 预设：`12 / 16 / 24 / 32 / 48`） |
 | `--vqt-gamma <Hz>` | `0` – `40` | `12` | 全频带双界 VQT 激进档位（`0` = 关闭/恒 Q、`6` = 温和、`12` = 均衡、`20` = 激进） |
-| `--cpu` | 开关 | 关 | 强制使用 CPU FFT 后端（AVX2+FMA / vDSP / PFFFT；跳过 Vulkan GPU 自动探测） |
+| `--backend <name>` | `auto` \| `dgpu` \| `igpu` \| `cpu` | `auto` | 指定计算后端（`dgpu` = Vulkan 独显、`igpu` = Vulkan 核显 UMA、`cpu` = AVX2+FMA/PFFFT） |
+| `--cpu` | 开关 | 关 | `--backend cpu` 的兼容别名 |
 | `--scale <name>` | `mel` \| `linear` (`lin`) \| `log` | `mel` | 纵轴频率刻度 |
 | `--palette <name>` | `inferno` \| `magma` \| `plasma` \| `rx_classic` (`rx`) \| `viridis` \| `turbo` \| `ice` \| `sox` \| `grayscale` (`gray`) | `inferno` | 色调映射色板 |
 | `--channel <name>` | `mono` (`mono_mix`) \| `stereo_pan` (`pan`) \| `mid` \| `side` \| `left` (`l`) \| `right` (`r`) | `mono` | 声道/声像渲染模式（`stereo_pan` 采用左青/中金/右品红着色） |
@@ -294,6 +309,12 @@ tonemap render suspect.flac -o hf_check.png --mode stft --no-reassigned-2d --sca
 
 # 3. 声场定位审查（立体声声像着色 + 超密 96 BPO 小波 + 30s~60s 副歌片段）
 tonemap render mix.wav -o chorus_pan.png --channel stereo_pan --bpo 96 --wavelet-q 32 --start 30 --end 60 --width 1920 --height 800 --json
+
+# 4. 逐采样点放大查看平顶削波瞬态（4× Lanczos-3 曲线 + 红色削波采样点）
+tonemap render hot_master.flac -o clip_zoom.png --mode waveform --start 48.120 --end 48.130 --width 1280 --height 480 --json
+
+# 5. 导出 45.2s 瞬时 2D 频谱断面（+4.5 dB/oct 母带斜率补偿、±3 dB 目标走廊、φ 相位色带与 JSON 峰值表）
+tonemap render master.flac -o slice_45s.png --mode slice --time 45.2 --tilt 4.5 --json
 ```
 
 **`--json` 回执示例：**
@@ -301,7 +322,7 @@ tonemap render mix.wav -o chorus_pan.png --channel stereo_pan --bpo 96 --wavelet
 ```json
 {
   "ok": true,
-  "version": "1.2.9",
+  "version": "1.3.0",
   "command": "render",
   "input": "D:\\audio\\Studio_Master_96kHz.flac",
   "output": "spec.png",

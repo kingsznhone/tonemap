@@ -19,6 +19,7 @@ import type {
   SlicePeakPinCount,
   SliceTilt,
   SliceViewMode,
+  WaveYAxisUnit,
 } from "../renderer/spectrogram_renderer";
 
 const PREFS_KEY = "tonemap.prefs.v1";
@@ -50,6 +51,7 @@ export interface PersistedPrefs {
   showOverview: boolean;
   overviewMode: OverviewMode;
   showOverviewClips: boolean;
+  waveYAxisUnit: WaveYAxisUnit;
   showSlice: boolean;
   showInspector: boolean;
   collapsedPanels: CollapsedPanels;
@@ -106,6 +108,7 @@ export const DEFAULT_PREFS: PersistedPrefs = {
   showOverview: true,
   overviewMode: "all",
   showOverviewClips: true,
+  waveYAxisUnit: "linear",
   showSlice: true,
   showInspector: true,
   collapsedPanels: { ...DEFAULT_COLLAPSED_PANELS },
@@ -163,6 +166,7 @@ const VALID_COLORMAPS = new Set<ColormapId>([
 ]);
 const VALID_SCALES = new Set<FrequencyScale>(["linear", "log", "mel"]);
 const VALID_OVERVIEW = new Set<OverviewMode>(["all", "wave", "lufs", "spec"]);
+const VALID_WAVE_Y_UNIT = new Set<WaveYAxisUnit>(["linear", "dbfs"]);
 const VALID_LIVE_MODE = new Set<SliceLiveMode>(["single", "lr", "ms"]);
 const VALID_VIEW_MODE = new Set<SliceViewMode>(["rta", "nebula"]);
 const VALID_NEBULA_COLOR = new Set<NebulaColorMode>(["freq", "pan"]);
@@ -257,6 +261,9 @@ export function parsePrefsJson(raw: string | null): PersistedPrefs {
         ? (p["overviewMode"] as OverviewMode)
         : DEFAULT_PREFS.overviewMode,
       showOverviewClips: bool(p["showOverviewClips"], DEFAULT_PREFS.showOverviewClips),
+      waveYAxisUnit: VALID_WAVE_Y_UNIT.has(p["waveYAxisUnit"] as WaveYAxisUnit)
+        ? (p["waveYAxisUnit"] as WaveYAxisUnit)
+        : DEFAULT_PREFS.waveYAxisUnit,
       showSlice: bool(p["showSlice"], DEFAULT_PREFS.showSlice),
       showInspector: bool(p["showInspector"], DEFAULT_PREFS.showInspector),
       collapsedPanels,

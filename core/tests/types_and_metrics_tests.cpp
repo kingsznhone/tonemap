@@ -261,3 +261,108 @@ TEST_CASE("Float32/Float64 hardening: NaN/Inf neighbor interpolation, Over-0dBFS
         std::filesystem::remove(tmp, ec);
     }
 }
+
+TEST_CASE("Stereo phase correlation detects in-phase, anti-phase, quadrature, and momentary dips", "[metrics][phase]") {
+    constexpr uint32_t kSr = 48000u;
+    constexpr size_t kFrames = kSr * 2u;  // 2.0 s
+    constexpr double kPi = 3.14159265358979323846;
+
+    auto write_stereo_wav = [&](const std::string& tag, const std::vector<float>& interleaved) {
+        const auto tmp = std::filesystem::temp_directory_path() / ("tonemap_phase_" + tag + ".wav");
+        std::vector<int16_t> pcm(interleaved.size());
+        for (size_t i = 0; i < interleaved.size(); ++i) {
+            pcm[i] = static_cast<int16_t>(std::lround(std::clamp(interleaved[i], -1.0f, 1.0f) * 32767.0f));
+        }
+        const uint32_t data_bytes = static_cast<uint32_t>(pcm.size() * sizeof(int16_t));
+        const uint32_t riff_size = 36u + data_bytes;
+        const uint16_t audio_fmt = 1u;
+        const uint16_t num_ch = 2u;
+        const uint32_t byte_rate = kSr * num_ch * 2u;
+        const uint16_t block_align = num_ch * 2u;
+        const uint16_t bps = 16u;
+        std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
+        ofs.write("RIFF", 4);
+        ofs.write(reinterpret_cast<const char*>(&riff_size), 4);
+        ofs.write("WAVEfmt ", 8);
+        const uint32_t fmt_size = 16u;
+        ofs.write(reinterpret_cast<const char*>(&fmt_size), 4);
+        ofs.write(reinterpret_cast<const char*>(&audio_fmt), 2);
+        ofs.write(reinterpret_cast<const char*>(&num_ch), 2);
+        ofs.write(reinterpret_cast<const char*>(&kSr), 4);
+        ofs.write(reinterpret_cast<const char*>(&byte_rate), 4);
+        ofs.write(reinterpret_cast<const char*>(&block_align), 2);
+        ofs.write(reinterpret_cast<const char*>(&bps), 2);
+        ofs.write("data", 4);
+        ofs.write(reinterpret_cast<const char*>(&data_bytes), 4);
+        ofs.write(reinterpret_cast<const char*>(pcm.data()), static_cast<std::streamsize>(data_bytes));
+        ofs.close();
+        return tmp;
+    };
+
+    // 1. In-phase 1 kHz (0..1.5 s) + inverted 1 kHz dip (1.5..2.0 s)
+    std::vector<float> mixed(kFrames * 2u, 0.0f);
+    for (size_t i = 0; i < kFrames; ++i) {
+        const float s = 0.5f * static_cast<float>(std::sin(2.0 * kPi * 1000.0 * static_cast<double>(i) / kSr));
+        const bool inverted = (i >= kSr * 3u / 2u);
+        mixed[i * 2u + 0u] = s;
+        mixed[i * 2u + 1u] = inverted ? -s : s;
+    }
+    const auto p_mix = write_stereo_wav("dip", mixed);
+
+    // 2. Two-band stereo: 200 Hz in-phase (+1.0) + 4 kHz anti-phase (-1.0)
+    std::vector<float> split_band(kFrames * 2u, 0.0f);
+    for (size_t i = 0; i < kFrames; ++i) {
+        const double t = static_cast<double>(i) / kSr;
+        const float lo = 0.35f * static_cast<float>(std::sin(2.0 * kPi * 200.0 * t));
+        const float hi = 0.35f * static_cast<float>(std::sin(2.0 * kPi * 4000.0 * t));
+        split_band[i * 2u + 0u] = lo + hi;
+        split_band[i * 2u + 1u] = lo - hi;
+    }
+    const auto p_band = write_stereo_wav("split_band", split_band);
+
+    tonemap::Engine engine;
+    {
+        auto meta = engine.open_document(p_mix.string(), nullptr, false);
+        REQUIRE(meta.has_value());
+        auto m = engine.compute_metrics_sync(meta->doc_id);
+        REQUIRE(m.has_value());
+        // Global correlation: 75% (+1) + 25% (-1) = +0.50
+        REQUIRE(m->phase_correlation == Catch::Approx(0.50).margin(0.02));
+        // Momentary dip in last 0.5 s hits -1.00
+        REQUIRE(m->min_phase_correlation == Catch::Approx(-1.00).margin(0.02));
+
+        // Selection over first 1.0 s should be +1.00; last 0.5 s should be -1.00
+        auto s_in = engine.analyze_selection(meta->doc_id, 0.0, 1.0);
+        REQUIRE(s_in.has_value());
+        REQUIRE(s_in->phase_correlation == Catch::Approx(1.0).margin(0.01));
+        REQUIRE(s_in->min_phase_correlation == Catch::Approx(1.0).margin(0.01));
+
+        auto s_out = engine.analyze_selection(meta->doc_id, 1.5, 2.0);
+        REQUIRE(s_out.has_value());
+        REQUIRE(s_out->phase_correlation == Catch::Approx(-1.0).margin(0.01));
+        REQUIRE(s_out->min_phase_correlation == Catch::Approx(-1.0).margin(0.01));
+        engine.close_document(meta->doc_id);
+    }
+    {
+        auto meta = engine.open_document(p_band.string(), nullptr, false);
+        REQUIRE(meta.has_value());
+        auto m = engine.compute_metrics_sync(meta->doc_id);
+        REQUIRE(m.has_value());
+        // Equal-energy in-phase low + anti-phase high cancels globally to ~0.0
+        REQUIRE(m->phase_correlation == Catch::Approx(0.0).margin(0.02));
+
+        // Bandpass isolating 200 Hz -> +1.0; isolating 4 kHz -> -1.0
+        auto s_lo = engine.analyze_selection(meta->doc_id, 0.2, 1.8, 100.0, 400.0, 24u);
+        REQUIRE(s_lo.has_value());
+        REQUIRE(s_lo->band_phase_correlation == Catch::Approx(1.0).margin(0.03));
+
+        auto s_hi = engine.analyze_selection(meta->doc_id, 0.2, 1.8, 2500.0, 6000.0, 24u);
+        REQUIRE(s_hi.has_value());
+        REQUIRE(s_hi->band_phase_correlation == Catch::Approx(-1.0).margin(0.03));
+        engine.close_document(meta->doc_id);
+    }
+
+    std::error_code ec;
+    std::filesystem::remove(p_mix, ec);
+    std::filesystem::remove(p_band, ec);
+}

@@ -5,6 +5,41 @@ For candidate future ideas and unscheduled backlog items, see [docs/roadmap.md](
 
 ---
 
+## [1.3.0] - 2026-12-28
+
+### Added
+- **CLI Headless Precision Waveform PNG Renderer（`tonemap render --mode waveform` 无头高精度波形出图）**：
+  - `tonemap render` 新增 `--mode waveform`（别名 `wave`），直接复用 C++ 核心 `sample_waveform_range`（`TMW1`）生成与 GUI 视觉对齐的高精度 RGB24 波形 PNG：
+    - 宽跨度自动绘制 **Peak 外包络 + 自适应 RMS 核 + 抗锯齿轮廓线**，双声道自动呈青/粉双轨布局；
+    - 深缩放切片（如削波点附近 `±5 ms`）自动切换至 **4× Lanczos-3 抗锯齿插值曲线 + 独立采样点圆点**，配合虚线 `±0 dBFS` 警戒线及可开关的平顶红/浮点橙削波高亮；
+    - 新增 `--amp <val>`（纵轴线性振幅上限 `(0, 16]`，默认自动适配 `1.05` 或浮点超 0 dBFS 余量）与 `--no-clip-markers` 开关，并在 `--json` 回执中输出 `mode`、`waveMode`、`lanes`、`samplesOrCols`、`peakLinear`、`hasClip`、`ampMax`。
+- **Full-Track, Selection & Bandpass Stereo Phase Correlation（全曲、选区与带通立体声相位相关度指标）**：
+  - `AudioMetrics` 与 `SelectionMetrics` 新增 `phase_correlation`（全区间 `L·R / sqrt(ΣL²·ΣR²)`，范围 `[-1, +1]`）、`min_phase_correlation`（活跃 100 ms 窗口最差瞬时相位相关度，精准捕捉短暂反相）及 `band_phase_correlation`（带通频段内相位相关度）；
+  - `tonemap analyze` 在 `stereo` JSON 中输出 `phaseCorrelation` / `minPhaseCorrelation`，在 `selection` JSON 中同步输出选区及带通相位相关度，并新增 Catch2 `[phase]` 单元测试覆盖同相/反相/双频段混相与瞬时反相跌落。
+- **CLI Compute Backend Selector & STFT Window Function（CLI 计算后端指定与 5 种窗函数对齐 GUI）**：
+  - `tonemap render` 新增 `--backend <auto|dgpu|igpu|cpu>`（保留 `--cpu` 为 `--backend cpu` 兼容别名）与 `--window-fn <hann|hamming|blackman_harris|kaiser|flattop>`，与 GUI 高级设置及 STFT 面板全面对齐；
+  - `tonemap version --json` 新增 `availableBackends` 数组，列出本机探测到的全部硬件 Vulkan 独显/核显设备。
+- **CLI Headless 2D Spectrum Slice PNG Renderer（`tonemap render --mode slice` 无头 2D 频谱断面出图）**：
+  - `tonemap render` 新增 `--mode slice`（别名 `2d` / `rta`），直接复用核心 `sample_stereo_rta`（`TMR1`）与 `analyze_selection` 渲染高可读 2D 频谱断面 PNG：
+    - 传入 `--time <sec>`（别名 `--at`）输出指定时刻瞬时 2D 断面（含 **Mid/Side** 或 `--channel stereo_pan` **L/R 双曲线**、底部 **全频段 `φ` 相位相关度色带**与 **Top 1–3 峰值金钉**），并在 `--json` 回执中同步输出该时刻瞬时 L/R/M/S 峰值与 RMS、相位相关性、声像平衡及 Top 1–5 精确 `(hz, db)` 峰值表；
+    - 传入 `--start`/`--end`（不传 `--time`）输出 A-B 选区（或全曲）功率均值 2D 断面；
+    - 新增 `--tilt <0..7.5>` 斜率补偿（以 `1 kHz` 为支点，自动叠画 `±3 dB` 母带目标走廊），默认 `log` 刻度（支持 `--scale log|mel|linear`）。
+- **Multi-Stream Container Selection & Complete Analysis JSON（多音轨容器 `--stream <index>` 指定与完整体检 JSON 透出）**：
+  - `tonemap analyze` 与 `tonemap render`（频谱 / 波形 / 2D 断面全模式）新增 `--stream <index>`，支持直接分析或渲染 MKV / MP4 等多音轨容器中的任意音轨；
+  - `tonemap analyze` JSON 补齐透出全曲与选区的波峰因数 `crestDb`、选区 5 频段能量占比 `bandEnergyPct`（`sub_20_60` / `bass_60_250` / `mid_250_2k` / `high_2k_8k` / `air_8k_20k`）及带通能量占比 `bandEnergyPctBox`。
+- **Embedded Agent Skill & CLI Docs Parity（内置 `tonemap skill` 与中英文 CLI 文档全面同步）**：
+  - 同步更新随 `tonemap.exe` 内置编译的 `skills/tonemap/SKILL.md` 及 `docs/cli.md` / `docs/cli.zh-CN.md`，补齐 `--stream`、`--range`、`--bandpass`、`--mode waveform`、`--mode slice`、`--time`、`--tilt`、`--amp`、`--backend`、`--window-fn` 与完整 JSON Schema；`scripts/weird_samples_test.py` 扩充至 **47/47 项**端到端回归校验。
+
+- **Waveform Y-Axis Scale Switch (`Linear` ⇄ `dBFS`) & Pixel-Density Adaptive Ticks（波形纵轴线性/分贝切换与像素密度自适应刻度）**：
+  - 波形模式右键菜单新增「纵轴刻度：切换为 dBFS (`0dB / -6dB / -12dB / -∞`) ⇄ 线性 (`+1.00 / +0.50 / 0`)」一键切换（全 8 语种 + 本地持久化）；
+  - 纵轴刻度步进改为根据轨道实际 CSS 像素高度与当前振幅缩放实时自适应：矮双轨紧凑收敛防重叠，大屏/单轨或纵轴放大后自动加密展示更细刻度。
+
+### Fixed
+- **Waveform Right-Click Readout Sampling & Copy Format（修复波形模式右键菜单复制读数串台频谱 dBFS 并出现 `| — |` 的问题）**：修正 `SpectrogramRenderer` 的 `onRightClick` 在波形模式下误采样后台隐藏频谱图 `tileManager.sampleDbAt()` 且遗漏 `waveAmp` 的缺陷，改为直接采样当前波形轨道真实振幅与真实 dBFS（如 `00:36.107 | L: +0.6240 | -4.1 dBFS`），同时兜底消除数据未就绪时的 `| — |` 空占位符。
+- **Waveform Scroll Tooth Shimmering（消除波形中近景跟踪播放时的竖齿闪烁/抖动）**：将 WebGL2 波形丝带由 `TRIANGLE_STRIP + dFdx/dFdy` 升级为 **零 `dFdx` 解析实例化梯形着色器**（按单段精确解析斜率抗锯齿并严格钳位峰值顶底，彻底消除硬件 2×2 像素块差分在尖峰处奇偶像素翻跳导致的明暗频闪），并将最小桶宽下限由 `0.5× dpr` 提升至 `max(1.5 px, 1.0× dpr)` 根除亚像素空间混叠。
+
+---
+
 ## [1.2.9] - 2026-12-28
 
 ### Added
