@@ -406,9 +406,18 @@ test("computeWaveformYAxisTicks adapts tick density to lane pixel height and swi
   const dbZoomed = computeWaveformYAxisTicks(0.25, 320, "dbfs", false);
   const dbFloat = computeWaveformYAxisTicks(2.5, 420, "dbfs", false);
 
-  assert.ok(dbCompact.some((t) => t.label === "0dB"), "dBFS compact should include 0dB");
-  assert.ok(dbCompact.some((t) => t.label === "-6dB"), "dBFS compact should include -6dB");
-  assert.ok(dbCompact.some((t) => t.label === "-∞"), "dBFS compact should include -∞");
+  assert.ok(
+    dbCompact.some((t) => t.label === "0dB"),
+    "dBFS compact should include 0dB",
+  );
+  assert.ok(
+    dbCompact.some((t) => t.label === "-6dB"),
+    "dBFS compact should include -6dB",
+  );
+  assert.ok(
+    dbCompact.some((t) => t.label === "-∞"),
+    "dBFS compact should include -∞",
+  );
   assert.ok(
     dbTall.length > dbCompact.length,
     `taller dBFS lane (${dbTall.length}) should reveal more ticks than compact (${dbCompact.length})`,
@@ -417,12 +426,18 @@ test("computeWaveformYAxisTicks adapts tick density to lane pixel height and swi
   for (let i = 1; i < dbCompact.length; i++) {
     assert.ok(dbCompact[i].y - dbCompact[i - 1].y >= 27.9, "compact dBFS ticks must keep >= 28 px spacing");
   }
-  assert.ok(!dbTall.some((t) => t.label === "-2dB" || t.label === "-1dB"), "avoid awkward -1dB/-2dB crowding");
+  assert.ok(
+    !dbTall.some((t) => t.label === "-2dB" || t.label === "-1dB"),
+    "avoid awkward -1dB/-2dB crowding",
+  );
   assert.ok(
     dbZoomed.some((t) => t.label === "-18dB") && !dbZoomed.some((t) => t.label === "0dB"),
     "vertically zoomed dBFS axis should reveal -18dB and omit off-screen 0dB",
   );
-  assert.ok(dbFloat.some((t) => t.label === "+6dB"), "float headroom should label +6dB");
+  assert.ok(
+    dbFloat.some((t) => t.label === "+6dB"),
+    "float headroom should label +6dB",
+  );
 });
 
 test("formatCrosshairReadoutText omits placeholder dash when waveAmp is missing and formats full waveform readout cleanly", () => {
