@@ -1275,8 +1275,13 @@
         pointerActiveSelect = null;
       }
     };
+    const onWindowWheel = (ev: WheelEvent) => {
+      // Block browser-level page zoom from touchpad pinch (ctrlKey+wheel) or Ctrl+scroll outside canvas.
+      if (ev.ctrlKey) ev.preventDefault();
+    };
 
     window.addEventListener("contextmenu", onContextMenu);
+    window.addEventListener("wheel", onWindowWheel, { passive: false });
     window.addEventListener("dragenter", onDragEnter);
     window.addEventListener("dragover", onDragOver);
     window.addEventListener("dragleave", onDragLeave);
@@ -1297,6 +1302,7 @@
       resizeObserver = null;
       for (const off of unsubs) off();
       window.removeEventListener("contextmenu", onContextMenu);
+      window.removeEventListener("wheel", onWindowWheel);
       window.removeEventListener("dragenter", onDragEnter);
       window.removeEventListener("dragover", onDragOver);
       window.removeEventListener("dragleave", onDragLeave);
@@ -1439,7 +1445,7 @@
           onContextMenu={(cx, cy) => sliceContextMenu.openAt(cx, cy)}
           onPointerMove={(x, y) => renderer?.setSliceHover(x, y)}
           onPointerLeave={() => renderer?.clearSliceHover()}
-          onFreqWheel={(cy, dy) => renderer?.zoomFreqAtClientY(cy, dy)}
+          onFreqWheel={(cy, dy, ws) => renderer?.zoomFreqAtClientY(cy, dy, ws)}
           onFreqPanStart={() => renderer?.beginSliceFreqPan()}
           onFreqPanDrag={(dy) => renderer?.dragSliceFreqPan(dy)}
           onBandpassHitTest={(cy) => renderer?.hitTestSliceBandpass(cy) ?? "none"}

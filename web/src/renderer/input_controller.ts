@@ -2,6 +2,7 @@ import type { PlotRect } from "./axis_drawing";
 import type { DragVisualState } from "./overlay_layer";
 import type { SelectionBox } from "./spectrogram_renderer";
 import type { Viewport } from "./viewport";
+import { WheelGestureClassifier, computePinchZoomFactor, isContinuousPinchDelta } from "./wheel_gesture.ts";
 
 export type ViewportChangeKind = "pan_both" | "pan_time" | "freq_only";
 
@@ -17,6 +18,8 @@ interface InputHost {
   onSmoothPanTime(deltaSec: number): void;
   onSmoothZoomTime(factor: number, anchorSec: number, lockPlayhead: boolean): void;
   onSmoothZoomFreq(factor: number, anchorHz: number): void;
+  onDirectZoomTime(factor: number, anchorSec: number, lockPlayhead: boolean): void;
+  onDirectZoomFreq(factor: number, anchorHz: number): void;
   onSmoothBoxZoom(t0: number, t1: number, fLo: number, fHi: number): void;
   onPointerHover(plotX: number, plotY: number): void;
   onPointerLeave(): void;
@@ -160,6 +163,8 @@ export class InputController {
   private moveCurSel: SelectionBox | null = null;
   private dragMoved = false;
   private selectionModHeld = false;
+  private altKeyHeld = false;
+  private readonly wheelClassifier = new WheelGestureClassifier();
   private readonly listenerAbort = new AbortController();
 
   readonly dragVisual: DragVisualState = {
@@ -205,9 +210,11 @@ export class InputController {
   private bindWindowModifiers(): void {
     const { signal } = this.listenerAbort;
     const syncFromKey = (ev: KeyboardEvent) => {
+      this.altKeyHeld = ev.altKey;
       this.setSelectionModHeld(ev.ctrlKey || ev.metaKey || ev.altKey);
     };
     const clearMod = () => {
+      this.altKeyHeld = false;
       this.setSelectionModHeld(false);
     };
     window.addEventListener("keydown", syncFromKey, { signal });
@@ -419,15 +426,71 @@ export class InputController {
         const vp = this.host.getViewport();
         const mx = ev.clientX - rect.left - plot.x;
         const my = ev.clientY - rect.top - plot.y;
+        const isWave = Boolean(this.host.isWaveformMode?.());
 
-        if (ev.shiftKey && !ev.altKey && !ev.ctrlKey) {
+        const legacyEv = ev as WheelEvent & { wheelDeltaX?: number; wheelDeltaY?: number };
+        const kind = this.wheelClassifier.classify(
+          {
+            deltaX: ev.deltaX,
+            deltaY: ev.deltaY,
+            deltaMode: ev.deltaMode,
+            ctrlKey: ev.ctrlKey,
+            wheelDeltaX: legacyEv.wheelDeltaX,
+            wheelDeltaY: legacyEv.wheelDeltaY,
+          },
+          performance.now(),
+        );
+
+        // Windows DirectManipulation synthetic touchpad pinch events often strip `ev.altKey`
+        // (hardcoding only `ctrlKey: true`), so combine with physically tracked `altKeyHeld`.
+        const altActive = ev.altKey || this.altKeyHeld;
+
+        // 1) Precision Touchpad 2-finger pinch (ctrlKey: true) or physical Ctrl+wheel
+        if (kind === "pinch") {
+          if (Math.abs(ev.deltaY) < 1e-4) return;
+          const continuous = isContinuousPinchDelta(ev);
+          const factor = continuous ? computePinchZoomFactor(ev.deltaY) : ev.deltaY > 0 ? 1.22 : 1 / 1.22;
+          if (altActive || mx < 0) {
+            const anchorHz = vp.screenYToFreq(Math.min(plot.h, Math.max(0, my)), plot.h);
+            if (continuous) this.host.onDirectZoomFreq(factor, anchorHz);
+            else this.host.onSmoothZoomFreq(factor, anchorHz);
+          } else {
+            const lockedAnchor = this.host.getTimeZoomAnchorSec();
+            const anchorT =
+              lockedAnchor !== null
+                ? lockedAnchor
+                : vp.plotXToTime(Math.min(plot.w, Math.max(0, mx)), plot.w);
+            if (continuous) this.host.onDirectZoomTime(factor, anchorT, lockedAnchor !== null);
+            else this.host.onSmoothZoomTime(factor, anchorT, lockedAnchor !== null);
+          }
+          return;
+        }
+
+        // 2) Precision Touchpad 2-finger horizontal / vertical / omnidirectional pan
+        if (kind === "touchpad_pan") {
+          const panX = ev.deltaX;
+          const panY = isWave ? 0 : ev.deltaY;
+          if (Math.abs(panX) < 1e-4 && Math.abs(panY) < 1e-4) return;
+          vp.panFromOrigin(vp.tStart, vp.tEnd, vp.fMin, vp.fMax, -panX, -panY, plot.w, plot.h);
+          const changeKind: ViewportChangeKind =
+            Math.abs(panX) > 1e-4 && Math.abs(panY) > 1e-4
+              ? "pan_both"
+              : Math.abs(panX) > 1e-4
+                ? "pan_time"
+                : "freq_only";
+          this.host.onViewportChanged(changeKind);
+          return;
+        }
+
+        // 3) Discrete physical mouse wheel (unchanged: Shift=pan time, Alt/Y-axis=zoom Y, bare=zoom time)
+        if (ev.shiftKey && !altActive && !ev.ctrlKey) {
           const delta = (ev.deltaY > 0 ? 1 : -1) * (vp.tEnd - vp.tStart) * 0.12;
           this.host.onSmoothPanTime(delta);
           return;
         }
 
         const factor = ev.deltaY > 0 ? 1.22 : 1 / 1.22;
-        if (ev.altKey || mx < 0) {
+        if (altActive || mx < 0) {
           const anchorHz = vp.screenYToFreq(Math.min(plot.h, Math.max(0, my)), plot.h);
           this.host.onSmoothZoomFreq(factor, anchorHz);
         } else {

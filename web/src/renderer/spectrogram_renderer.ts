@@ -60,6 +60,7 @@ import {
 } from "./waveform_view_layer";
 import { WebGLLayer } from "./webgl_layer";
 import { WebGLWaveformRenderer } from "./webgl_waveform";
+import type { WheelSample } from "./wheel_gesture";
 
 export type MainViewMode = "spectrogram" | "waveform";
 export type WaveformFetcher = (
@@ -387,6 +388,7 @@ export class SpectrogramRenderer {
       onLoopBandSelect: (box, isEdit) => this.callbacks.onLoopBandSelect?.(box, isEdit),
       onCancelFreqAnim: () => this.vpAnim.cancelFreq(),
       onSmoothZoomFreq: (factor, anchorHz) => this.handleSmoothZoomFreq(factor, anchorHz, true),
+      onDirectZoomFreq: (factor, anchorHz) => this.handleDirectZoomFreq(factor, anchorHz, true),
       onViewportChanged: () => this.invalidateViewport(),
     });
 
@@ -406,7 +408,10 @@ export class SpectrogramRenderer {
       onSmoothPanTime: (deltaSec) => this.handleSmoothPanTime(deltaSec),
       onSmoothZoomTime: (factor, anchorSec, lockPlayhead) =>
         this.handleSmoothZoomTime(factor, anchorSec, lockPlayhead),
-      onSmoothZoomFreq: (factor, anchorHz) => this.handleSmoothZoomFreq(factor, anchorHz, true),
+      onSmoothZoomFreq: (factor, anchorHz) => this.handleSmoothZoomFreq(factor, anchorHz, false),
+      onDirectZoomTime: (factor, anchorSec, lockPlayhead) =>
+        this.handleDirectZoomTime(factor, anchorSec, lockPlayhead),
+      onDirectZoomFreq: (factor, anchorHz) => this.handleDirectZoomFreq(factor, anchorHz, false),
       onSmoothBoxZoom: (t0, t1, fLo, fHi) => this.handleSmoothBoxZoom(t0, t1, fLo, fHi),
       onPointerHover: (mx, my) => {
         this.pointerPlotX = mx;
@@ -1280,6 +1285,83 @@ export class SpectrogramRenderer {
     this.invalidateViewport();
   }
 
+  private handleDirectZoomTime(factor: number, anchorSec: number, lockPlayhead: boolean): void {
+    if (!this.doc) return;
+    this.vpAnim.cancelTime();
+    let effectiveAnchor = anchorSec;
+    if (!lockPlayhead && this.followConfig.enabled) {
+      const minSpan = this.viewport.minTimeSpanSec;
+      const curSpan = Math.max(minSpan, this.viewport.tEnd - this.viewport.tStart);
+      const nextSpan = Math.min(this.viewport.durationSec, Math.max(minSpan, curSpan * factor));
+      const ratio = (anchorSec - this.viewport.tStart) / Math.max(1e-9, curSpan);
+      const nextStart = Math.max(
+        0,
+        Math.min(this.viewport.durationSec - nextSpan, anchorSec - ratio * nextSpan),
+      );
+      const nextEnd = nextStart + nextSpan;
+      const ph = this.clock.playheadSec;
+      const playheadOutOfView = ph < nextStart - 1e-4 || ph > nextEnd + 1e-4;
+      if (playheadOutOfView) {
+        if (this.followConfig.mode === "page" && this.clock.isPlaying) {
+          const alignedStart = Math.max(
+            0,
+            Math.min(this.viewport.durationSec - nextSpan, ph - nextSpan * 0.08),
+          );
+          this.viewport.tStart = alignedStart;
+          this.viewport.tEnd = alignedStart + nextSpan;
+          this.viewport.clamp();
+          this.followWheelHoldUntil = 0;
+          this.followCatchup = false;
+          this.lastFollowNow = performance.now();
+          this.invalidateTimeViewport();
+          return;
+        }
+        this.yieldFollow();
+      } else if (this.followConfig.mode !== "page") {
+        this.followWheelHoldUntil = performance.now() + 140;
+        this.followCatchup = true;
+        this.lastFollowNow = performance.now();
+      }
+    } else if (lockPlayhead) {
+      const minSpan = this.viewport.minTimeSpanSec;
+      const curSpan = Math.max(minSpan, this.viewport.tEnd - this.viewport.tStart);
+      const nextSpan = Math.min(this.viewport.durationSec, Math.max(minSpan, curSpan * factor));
+      const lockedStart = Math.max(
+        0,
+        Math.min(
+          this.viewport.durationSec - nextSpan,
+          effectiveAnchor - this.followConfig.lockRatio * nextSpan,
+        ),
+      );
+      this.viewport.tStart = lockedStart;
+      this.viewport.tEnd = lockedStart + nextSpan;
+      this.viewport.clamp();
+      this.followWheelHoldUntil = 0;
+      this.followCatchup = false;
+      this.lastFollowNow = performance.now();
+      this.invalidateTimeViewport();
+      return;
+    }
+    this.viewport.zoomTime(factor, effectiveAnchor);
+    this.invalidateTimeViewport();
+  }
+
+  private handleDirectZoomFreq(factor: number, anchorHz: number, forceFreqAxis = false): void {
+    if (!this.doc) return;
+    if (this.isWaveformView() && !forceFreqAxis) {
+      const next = Math.max(WAVE_AMP_MIN, Math.min(WAVE_AMP_MAX, this.waveAmpMax * factor));
+      this.waveAmpUserAdjusted = true;
+      this.waveAmpMax = next;
+      this.waveAmpTarget = next;
+      this.waveAmpAnimActive = false;
+      this.dirty = true;
+      return;
+    }
+    this.vpAnim.cancelFreq();
+    this.viewport.zoomFreq(factor, anchorHz);
+    this.invalidateViewport();
+  }
+
   private handleSmoothBoxZoom(t0: number, t1: number, fLo: number, fHi: number): void {
     if (!this.doc) return;
     if (this.followConfig.enabled) {
@@ -1505,8 +1587,8 @@ export class SpectrogramRenderer {
     this.sliceInteraction.dragFreqPan(dyPx);
   }
 
-  zoomFreqAtClientY(clientY: number, deltaY: number): void {
-    this.sliceInteraction.zoomFreqAtClientY(clientY, deltaY);
+  zoomFreqAtClientY(clientY: number, deltaY: number, wheelSample?: WheelSample): void {
+    this.sliceInteraction.zoomFreqAtClientY(clientY, deltaY, wheelSample);
   }
 
   zoomToSelection(): void {

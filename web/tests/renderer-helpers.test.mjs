@@ -12,6 +12,11 @@ import { hzToMel, hzToScaleCoord, melToHz, scaleCoordToHz } from "../src/rendere
 import { PlaybackClock } from "../src/renderer/playback_clock.ts";
 import { RtaFeedController } from "../src/renderer/rta_feed.ts";
 import { SliceInteractionController } from "../src/renderer/slice_interaction.ts";
+import {
+  WheelGestureClassifier,
+  computePinchZoomFactor,
+  isContinuousPinchDelta,
+} from "../src/renderer/wheel_gesture.ts";
 
 const protocolUrl = JSON.stringify(new URL("../src/bridge/protocol.ts", import.meta.url).href);
 const freqScaleUrl = JSON.stringify(new URL("../src/renderer/freq_scale.ts", import.meta.url).href);
@@ -271,4 +276,55 @@ test("decomposeMidiPitch powers both standard and tabular pitch formatting, and 
     drawnTexts.map((d) => d.text),
     ["440.0  Hz", "A4   +0¢", "-12.0 dB", "φ +0.95"],
   );
+});
+
+test("WheelGestureClassifier cleanly separates Windows Precision Touchpad 4 gestures from HiDPI mouse wheels", () => {
+  const clf = new WheelGestureClassifier();
+
+  // G1: Physical mouse wheel across 100% / 125% / 150% / 200% DPI (including 150% 5-line ±166.67)
+  for (const [dY, wdY] of [
+    [-166.67, 120],
+    [166.67, -120],
+    [100, -120],
+    [80, -120],
+    [66.67, -120],
+    [50, -120],
+  ]) {
+    clf.reset();
+    assert.equal(
+      clf.classify({ deltaX: 0, deltaY: dY, deltaMode: 0, ctrlKey: false, wheelDeltaY: wdY }, 1000),
+      "mouse_wheel",
+      `expected mouse_wheel for dY=${dY} wdY=${wdY}`,
+    );
+  }
+
+  // G2/G3: Touchpad 2-finger pure vertical slide (pixel-matched wheelDeltaY === -deltaY)
+  clf.reset();
+  for (let i = 0; i < 4; i++) {
+    const dY = [6, 8, 16, 19][i];
+    assert.equal(
+      clf.classify({ deltaX: 0, deltaY: dY, deltaMode: 0, ctrlKey: false, wheelDeltaY: -dY }, 2000 + i * 10),
+      "touchpad_pan",
+    );
+  }
+
+  // G4/G5: Touchpad 2-finger horizontal & diagonal omnidirectional pan
+  clf.reset();
+  assert.equal(
+    clf.classify({ deltaX: -29, deltaY: 0, deltaMode: 0, ctrlKey: false, wheelDeltaY: 0 }, 3000),
+    "touchpad_pan",
+  );
+  assert.equal(
+    clf.classify({ deltaX: -15, deltaY: 5, deltaMode: 0, ctrlKey: false, wheelDeltaY: -5 }, 3010),
+    "touchpad_pan",
+  );
+
+  // G6/G7: Touchpad 2-finger pinch (ctrlKey=true, fractional dY, wdY=±120)
+  clf.reset();
+  const pinchSample = { deltaX: 0, deltaY: -6.71, deltaMode: 0, ctrlKey: true, wheelDeltaY: 120 };
+  assert.equal(clf.classify(pinchSample, 4000), "pinch");
+  assert.equal(isContinuousPinchDelta(pinchSample), true);
+  assert.ok(computePinchZoomFactor(-6.71) < 1.0 && computePinchZoomFactor(4.93) > 1.0);
+  // Physical Ctrl+MouseWheel stays discrete (not continuous pinch)
+  assert.equal(isContinuousPinchDelta({ deltaY: 166.67, deltaMode: 0 }), false);
 });

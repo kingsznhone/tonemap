@@ -5,6 +5,21 @@ For candidate future ideas and unscheduled backlog items, see [docs/roadmap.md](
 
 ---
 
+## [1.2.9] - 2026-12-28
+
+### Added
+- **Windows Precision Touchpad Native 4-Gesture Support（笔记本精密触控板原生四手势交互）**：
+  - 新增 `wheel_gesture.ts`（`WheelGestureClassifier`），基于 100%–200% DPI 实机指纹精确区分物理鼠标滚轮（`±120` 硬件刻度且 `wheelDeltaY ≠ -deltaY`）与触控板双指手势（含 `180 ms` 手势会话滞回与实机回放回归单测，前端单测增至 **63/63 通过**）：
+    - **双指横向 / 纵向 / 万向滑**：1:1 零滞后跟手平移时间轴与频率轴（波形模式仅水平平移时间轴；右侧 2D 断面支持双指纵滑平移频率轴）；
+    - **双指捏合 / 张开**：120–240 Hz 连续指数缩放时间轴；结合 `window keydown/keyup` 物理 `Alt` 状态追踪绕开 Windows DirectManipulation 合成事件丢弃 `ev.altKey` 的限制，支持 **`Alt + 双指捏合`**（或在左侧纵轴上捏合）连续缩放频率轴与波形振幅；
+    - **物理鼠标滚轮**保持原有阻尼缩放与 `Shift` / `Alt` 行为零变化。
+
+### Fixed
+- **Waveform Y-Axis Wheel Routing（修复波形模式纵坐标滚轮无法缩放波形反带动右侧 2D 断面）**：修正 `SpectrogramRenderer` 中主图 `InputController` 的 `onSmoothZoomFreq` 误传 `forceFreqAxis = true` 的问题，确保波形模式下左侧纵坐标滚轮、`Alt+滚轮`、`Alt+捏合` 与 `Alt+↑↓` 均正确缩放波形振幅，同时保持右侧 2D 断面滚轮/捏合独立缩放频率轴。
+- **Non-Canvas Browser Pinch-Zoom & Swipe Navigation Guard（禁用非画布区浏览器级页面缩放与滑动导航）**：在 Win32 WebView2 宿主关闭 `ICoreWebView2Settings6::IsSwipeNavigationEnabled`，同时保留原生捏合事件送达画布，并配合前端全局 `window` `Ctrl+wheel` 拦截、`overscroll-behavior: none` 与 `touch-action: none`（侧边栏 `.scroller` 保留 `pan-y`），彻底杜绝在顶栏/侧边栏双指捏合导致整页放大拖动。
+
+---
+
 ## [1.2.8] - 2026-12-27
 
 ### Added

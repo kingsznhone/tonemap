@@ -574,10 +574,16 @@ struct AppState : std::enable_shared_from_this<AppState> {
             settings->put_IsStatusBarEnabled(FALSE);
             settings->put_IsZoomControlEnabled(FALSE);
             settings->put_AreDevToolsEnabled(options.dev_url.empty() ? FALSE : TRUE);
-            // Disable Edge browser hotkeys (Ctrl+R reload, F5, Ctrl+F/G/J/P/U, Alt+Left/Right)
-            // so Tonemap behaves as a pure native desktop app.
+            // Disable Edge browser hotkeys (Ctrl+R reload, F5, Ctrl+F/G/J/P/U, Alt+Left/Right) and
+            // horizontal swipe navigation so Tonemap behaves as a pure native desktop app.
+            // Keep IsPinchZoomEnabled at its default (TRUE) so WebView2 delivers Precision Touchpad
+            // pinch events (`wheel` with `ctrlKey: true`) to the spectrogram/waveform canvas; browser
+            // page zoom outside the canvas is blocked by global `window` `wheel` + `touch-action` in CSS/JS.
             if (auto settings3 = settings.try_query<ICoreWebView2Settings3>()) {
                 settings3->put_AreBrowserAcceleratorKeysEnabled(FALSE);
+            }
+            if (auto settings6 = settings.try_query<ICoreWebView2Settings6>()) {
+                settings6->put_IsSwipeNavigationEnabled(FALSE);
             }
         }
 

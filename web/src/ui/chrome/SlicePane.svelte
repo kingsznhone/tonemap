@@ -1,13 +1,14 @@
 <script lang="ts">
   import { i18n } from "../../i18n/i18n.svelte";
   import type { SliceBandpassAction, SliceBandpassHit } from "../../renderer/spectrogram_renderer";
+  import type { WheelSample } from "../../renderer/wheel_gesture";
 
   interface Props {
     visible: boolean;
     onContextMenu?: (clientX: number, clientY: number) => void;
     onPointerMove?: (cssX: number, cssY: number) => void;
     onPointerLeave?: () => void;
-    onFreqWheel?: (clientY: number, deltaY: number) => void;
+    onFreqWheel?: (clientY: number, deltaY: number, wheelSample?: WheelSample) => void;
     onFreqPanStart?: () => void;
     onFreqPanDrag?: (dyPx: number) => void;
     onBandpassHitTest?: (clientY: number) => SliceBandpassHit;
@@ -77,7 +78,15 @@
     if (!el) return;
     const onWheel = (ev: WheelEvent) => {
       ev.preventDefault();
-      onFreqWheel?.(ev.clientY, ev.deltaY);
+      const legacyEv = ev as WheelEvent & { wheelDeltaX?: number; wheelDeltaY?: number };
+      onFreqWheel?.(ev.clientY, ev.deltaY, {
+        deltaX: ev.deltaX,
+        deltaY: ev.deltaY,
+        deltaMode: ev.deltaMode,
+        ctrlKey: ev.ctrlKey,
+        wheelDeltaX: legacyEv.wheelDeltaX,
+        wheelDeltaY: legacyEv.wheelDeltaY,
+      });
     };
     const onModKey = (ev: KeyboardEvent) => {
       if (ev.key === "Control" || ev.key === "Alt" || ev.key === "Meta") {

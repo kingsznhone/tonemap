@@ -24,6 +24,8 @@ body,
   padding: 0;
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
   background: var(--color-canvas);
   color: #e6eaf2;
   font-family:
@@ -44,6 +46,7 @@ body,
 .scroller {
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   scrollbar-width: thin;
+  touch-action: pan-y;
 }
 
 @supports not (scrollbar-color: auto) {

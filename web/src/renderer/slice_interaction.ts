@@ -1,6 +1,12 @@
 import type { PlotRect } from "./axis_drawing";
 import type { SelectionBox } from "./spectrogram_renderer";
 import type { Viewport } from "./viewport";
+import {
+  WheelGestureClassifier,
+  type WheelSample,
+  computePinchZoomFactor,
+  isContinuousPinchDelta,
+} from "./wheel_gesture.ts";
 
 export type SliceBandpassHit = "none" | "top" | "bottom" | "move";
 export type SliceBandpassAction = "create" | "top" | "bottom" | "move";
@@ -17,6 +23,7 @@ export interface SliceInteractionHost {
   onLoopBandSelect(box: SelectionBox, isEdit: boolean): void;
   onCancelFreqAnim(): void;
   onSmoothZoomFreq(factor: number, anchorHz: number): void;
+  onDirectZoomFreq?(factor: number, anchorHz: number): void;
   onViewportChanged(): void;
 }
 
@@ -35,6 +42,7 @@ export class SliceInteractionController {
   private bandStartClientY = 0;
   private bandOrigYTop = 0;
   private bandOrigYBot = 0;
+  private readonly wheelClassifier = new WheelGestureClassifier();
 
   constructor(host: SliceInteractionHost) {
     this.host = host;
@@ -175,12 +183,33 @@ export class SliceInteractionController {
     this.host.onViewportChanged();
   }
 
-  zoomFreqAtClientY(clientY: number, deltaY: number): void {
+  zoomFreqAtClientY(clientY: number, deltaY: number, wheelSample?: WheelSample): void {
     if (this.host.getDurationSec() === null) return;
     const rect = this.host.getOverlayRect();
     const plot = this.host.getPlotRect();
     const my = Math.min(plot.h, Math.max(0, clientY - rect.top - plot.y));
-    const anchorHz = this.host.getViewport().screenYToFreq(my, plot.h);
+    const vp = this.host.getViewport();
+
+    if (wheelSample) {
+      const kind = this.wheelClassifier.classify(wheelSample, performance.now());
+      if (kind === "touchpad_pan") {
+        if (Math.abs(wheelSample.deltaY) < 1e-4 || plot.h <= 1) return;
+        this.host.onCancelFreqAnim();
+        vp.panFromOrigin(vp.tStart, vp.tEnd, vp.fMin, vp.fMax, 0, -wheelSample.deltaY, plot.w, plot.h);
+        this.host.onViewportChanged();
+        return;
+      }
+      if (kind === "pinch" && isContinuousPinchDelta(wheelSample)) {
+        if (Math.abs(wheelSample.deltaY) < 1e-4) return;
+        const anchorHz = vp.screenYToFreq(my, plot.h);
+        const factor = computePinchZoomFactor(wheelSample.deltaY);
+        if (this.host.onDirectZoomFreq) this.host.onDirectZoomFreq(factor, anchorHz);
+        else this.host.onSmoothZoomFreq(factor, anchorHz);
+        return;
+      }
+    }
+
+    const anchorHz = vp.screenYToFreq(my, plot.h);
     const factor = deltaY > 0 ? 1.22 : 1 / 1.22;
     this.host.onSmoothZoomFreq(factor, anchorHz);
   }
