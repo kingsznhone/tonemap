@@ -18,14 +18,14 @@ Verify installation and inspect the auto-probed compute backend:
 
 ```bash
 tonemap version
-# Example output: Tonemap 1.3.0
+# Example output: Tonemap 1.3.1
 
 tonemap version --pretty
 ```
 
 ```json
 {
-  "version": "1.3.0",
+  "version": "1.3.1",
   "backend": {
     "kind": "vulkan_discrete",
     "device": "NVIDIA GeForce RTX 4080",
@@ -109,7 +109,7 @@ tonemap info ./album -r --pretty -o inventory.json
 
 ```json
 {
-  "version": "1.3.0",
+  "version": "1.3.1",
   "command": "info",
   "count": 1,
   "results": [
@@ -322,7 +322,7 @@ tonemap render master.flac -o slice_45s.png --mode slice --time 45.2 --tilt 4.5 
 ```json
 {
   "ok": true,
-  "version": "1.3.0",
+  "version": "1.3.1",
   "command": "render",
   "input": "D:\\audio\\Studio_Master_96kHz.flac",
   "output": "spec.png",

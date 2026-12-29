@@ -356,8 +356,6 @@ export const KO_DICT: Record<TranslationKey, string> = {
   "ctx.waveYAxisToDbfs": "세로축 눈금: dBFS (0dB / -6dB)",
   "ctx.waveYAxisToLinear": "세로축 눈금: 선형 (+1.00 / +0.50)",
   "sc.waveView": "스펙트로그램 / 고해상도 파형 전환",
-  "wave.badge": "파형",
-  "wave.backShort": "스펙트로그램 (Tab)",
   "status.timestampCopied": "타임스탬프가 복사되었습니다: {time}",
   "status.readoutCopied": "측정값이 클립보드에 복사되었습니다",
   "status.imageCopied": "스펙트로그램 이미지가 클립보드에 복사되었습니다",

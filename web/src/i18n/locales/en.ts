@@ -360,8 +360,6 @@ export const EN_DICT = {
   "ctx.waveYAxisToDbfs": "Y-Axis Scale: dBFS (0dB / -6dB)",
   "ctx.waveYAxisToLinear": "Y-Axis Scale: Linear (+1.00 / +0.50)",
   "sc.waveView": "Switch Spectrogram / Waveform",
-  "wave.badge": "Waveform",
-  "wave.backShort": "Spectrogram (Tab)",
   "status.timestampCopied": "Copied timestamp: {time}",
   "status.readoutCopied": "Copied readout to clipboard",
   "status.imageCopied": "Copied spectrogram image to clipboard",

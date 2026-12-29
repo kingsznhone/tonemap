@@ -361,8 +361,6 @@ export const ES_DICT: Record<TranslationKey, string> = {
   "ctx.waveYAxisToDbfs": "Escala Y: dBFS (0dB / -6dB)",
   "ctx.waveYAxisToLinear": "Escala Y: Lineal (+1.00 / +0.50)",
   "sc.waveView": "Alternar espectrograma / forma de onda",
-  "wave.badge": "Forma de onda",
-  "wave.backShort": "Espectrograma (Tab)",
   "status.timestampCopied": "Marca de tiempo copiada: {time}",
   "status.readoutCopied": "Lectura copiada al portapapeles",
   "status.imageCopied": "Imagen del espectrograma copiada",

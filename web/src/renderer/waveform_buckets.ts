@@ -21,7 +21,6 @@ export class WaveBucketScratch {
   colRms = new Float32Array(0);
   colYTop = new Float32Array(0);
   colYBot = new Float32Array(0);
-  colSlope = new Float32Array(0);
 
   ensure(cols: number): void {
     if (this.capacity >= cols) return;
@@ -33,7 +32,6 @@ export class WaveBucketScratch {
     this.colRms = new Float32Array(cap);
     this.colYTop = new Float32Array(cap);
     this.colYBot = new Float32Array(cap);
-    this.colSlope = new Float32Array(cap);
   }
 }
 
@@ -260,7 +258,11 @@ export function collectWorldBuckets(
 
   const sr = Math.max(1, frame.sampleRate);
   const invSpanCols = colsPx / tSpan;
-  const maxMorphPx = minBucketPx * 2.0;
+  // Narrow the trilinear morph band to [minBucketPx, 1.45 * minBucketPx] with smoothstep so the
+  // upper 55% of every zoom octave stays 100% un-merged (razor-sharp fine peaks) while keeping
+  // every 2x stride handoff strictly C0-continuous (blend=1 at 1.0x matches parent's blend=0 at 2.0x).
+  const morphSpanPx = minBucketPx * 0.45;
+  const maxMorphPx = minBucketPx + morphSpanPx;
 
   if (frame.mode === "raw") {
     const samples = frame.samples[laneIdx];
@@ -272,8 +274,9 @@ export function collectWorldBuckets(
       stride <<= 1;
     }
     const effBucketPxW = samplePxW * stride;
-    const blend =
-      effBucketPxW < maxMorphPx ? Math.max(0, Math.min(1, (maxMorphPx - effBucketPxW) / minBucketPx)) : 0;
+    const rawBlend =
+      effBucketPxW < maxMorphPx ? Math.max(0, Math.min(1, (maxMorphPx - effBucketPxW) / morphSpanPx)) : 0;
+    const blend = rawBlend * rawBlend * (3 - 2 * rawBlend);
     const parentStride = stride << 1;
 
     const frameStartSample = Math.round(frame.startSec * sr);
@@ -329,8 +332,9 @@ export function collectWorldBuckets(
     stride <<= 1;
   }
   const effBucketPxW = rawBucketPxW * stride;
-  const blend =
-    effBucketPxW < maxMorphPx ? Math.max(0, Math.min(1, (maxMorphPx - effBucketPxW) / minBucketPx)) : 0;
+  const rawBlend =
+    effBucketPxW < maxMorphPx ? Math.max(0, Math.min(1, (maxMorphPx - effBucketPxW) / morphSpanPx)) : 0;
+  const blend = rawBlend * rawBlend * (3 - 2 * rawBlend);
   const parentStride = stride << 1;
 
   // Align parent pairs strictly to world bucket indices so zoom morphing & scrolling stay deterministic
@@ -384,8 +388,8 @@ export function collectWorldBuckets(
 
 /**
  * Collects world-locked trilinear buckets and computes slope-aware perpendicular thickness
- * compensated `(colX, colYTop, colYBot, colSlope)` in physical device pixels.
- * Shared by both the WebGL2 GPU triangle-strip renderer and the Canvas2D fallback renderer.
+ * compensated `(colX, colYTop, colYBot)` in physical device pixels.
+ * Shared by both the WebGL2 GPU envelope renderer and the Canvas2D fallback renderer.
  */
 export function prepareSlopeCompensatedRibbon(
   scratch: WaveBucketScratch,
@@ -413,7 +417,7 @@ export function prepareSlopeCompensatedRibbon(
   );
   if (n === 0) return { count: 0, effBucketPxW };
 
-  const { colX, colMn, colMx, colYTop, colYBot, colSlope } = scratch;
+  const { colX, colMn, colMx, colYTop, colYBot } = scratch;
   const laneMidPx = laneTopPx + laneHPx * 0.5;
   const scaleY = (laneHPx * 0.5) / ampMax;
   const halfMinPeak = minPeakH * 0.5;
@@ -428,7 +432,6 @@ export function prepareSlopeCompensatedRibbon(
     }
     colYTop[k] = yTop;
     colYBot[k] = yBot;
-    colSlope[k] = 0;
   }
 
   // Slope-aware perpendicular thickness compensation: 1-vertex diagonal edges render with
@@ -453,7 +456,6 @@ export function prepareSlopeCompensatedRibbon(
       const slopeR =
         k + 1 < n ? Math.abs(0.5 * (nextTop + nextBot) - yMid) / Math.max(0.25, colX[k + 1]! - colX[k]!) : 0;
       const maxSlope = slopeL > slopeR ? slopeL : slopeR;
-      colSlope[k] = maxSlope;
       const reqH = minPeakH * Math.hypot(1, maxSlope);
       const deficit = reqH - curH;
       if (deficit > 0) {

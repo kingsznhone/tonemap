@@ -356,8 +356,6 @@ export const ZH_TW_DICT: Record<TranslationKey, string> = {
   "ctx.waveYAxisToDbfs": "縱軸刻度：切換為 dBFS (0dB / -6dB)",
   "ctx.waveYAxisToLinear": "縱軸刻度：切換為線性 (+1.00 / +0.50)",
   "sc.waveView": "切換頻譜 / 高精度波形檢視",
-  "wave.badge": "波形",
-  "wave.backShort": "返回頻譜 (Tab)",
   "status.timestampCopied": "已複製時間戳記：{time}",
   "status.readoutCopied": "已複製頻譜讀數至剪貼簿",
   "status.imageCopied": "已複製完整頻譜圖至剪貼簿",

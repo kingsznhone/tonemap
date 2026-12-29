@@ -26,7 +26,13 @@ const waveBucketsMod = await import(
 const waveBucketsUrl = JSON.stringify(
   await toDataUrl("../src/renderer/waveform_buckets.ts", { '"./waveform_chrome"': waveChromeUrl }),
 );
-const { computeExpectedWaveBin, computeWaveFetchWindow, computeWaveLookaheadSec } = waveBucketsMod;
+const {
+  WaveBucketScratch,
+  collectWorldBuckets,
+  computeExpectedWaveBin,
+  computeWaveFetchWindow,
+  computeWaveLookaheadSec,
+} = waveBucketsMod;
 const { WaveformViewLayer, computeWaveformYAxisTicks } = await import(
   await toDataUrl("../src/renderer/waveform_view_layer.ts", {
     '"./waveform_buckets"': waveBucketsUrl,
@@ -459,4 +465,62 @@ test("formatCrosshairReadoutText omits placeholder dash when waveAmp is missing 
     true,
   );
   assert.equal(timeOnlyFallback, "00:36.107");
+});
+
+test("collectWorldBuckets keeps sharp un-merged spikes in upper octave, stays C0-continuous, and emits uniform colX", () => {
+  const count = 2048;
+  const env = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    // Alternating sharp spike and quiet valley to verify peaks are not prematurely smeared
+    const spike = i % 2 === 0 ? 0.95 : 0.1;
+    env[i * 3] = -spike;
+    env[i * 3 + 1] = spike;
+    env[i * 3 + 2] = spike * 0.4;
+  }
+  const frame = {
+    mode: "envelope",
+    lanes: 1,
+    isFloatPcm: false,
+    hasClip: false,
+    count,
+    sampleRate: 48000,
+    startSec: 0,
+    endSec: 10,
+    maxAbsPeak: 0.95,
+    envelopes: [env],
+    samples: [],
+  };
+
+  const scratch = new WaveBucketScratch();
+  const minBucketPx = 0.75;
+
+  // At colsPx = 1200 over 10s, rawBucketPxW = 1200 / 2048 = 0.586 -> stride=2, effBucketPxW = 1.172 (> 1.45 * 0.75 = 1.0875)
+  // Upper 55% of octave must keep blend=0 (no smearing into parent) and strictly uniform colX spacing
+  const res = collectWorldBuckets(scratch, frame, 0, 1.0, 9.0, 64, 960, minBucketPx);
+  assert.ok(res.count > 100);
+  const stepX = (scratch.colX[res.count - 1] - scratch.colX[0]) / (res.count - 1);
+  for (let k = 1; k < res.count; k++) {
+    const dx = scratch.colX[k] - scratch.colX[k - 1];
+    assert.ok(Math.abs(dx - stepX) < 1e-3, `non-uniform colX step at k=${k}: ${dx} vs ${stepX}`);
+  }
+
+  // Test sharp spike preservation when rawBucketPxW = 1.25 px (stride=1, effBucketPxW = 1.25 > 1.0875 -> blend=0)
+  const sharp = collectWorldBuckets(scratch, frame, 0, 1.0, 5.0, 64, 1024, minBucketPx);
+  assert.ok(sharp.effBucketPxW >= minBucketPx * 1.45);
+  let sawHigh = false;
+  let sawLow = false;
+  for (let k = 0; k < sharp.count; k++) {
+    if (scratch.colMx[k] > 0.9) sawHigh = true;
+    if (scratch.colMx[k] < 0.2) sawLow = true;
+  }
+  assert.ok(sawHigh && sawLow, "sharp alternating spikes must remain crisp without premature blending");
+
+  // Just above handoff (effBucketPxW = 0.7501 -> blend ~ 1.0) must match parent envelope (max=0.95)
+  const handoff = collectWorldBuckets(scratch, frame, 0, 0, 10, 64, Math.ceil(count * 0.7501), minBucketPx);
+  for (let k = 2; k < handoff.count - 2; k++) {
+    assert.ok(
+      scratch.colMx[k] > 0.94,
+      `expected C0 handoff merge near minBucketPx, got colMx=${scratch.colMx[k]}`,
+    );
+  }
 });

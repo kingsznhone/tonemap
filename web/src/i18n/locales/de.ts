@@ -361,8 +361,6 @@ export const DE_DICT: Record<TranslationKey, string> = {
   "ctx.waveYAxisToDbfs": "Y-Achsenskala: dBFS (0dB / -6dB)",
   "ctx.waveYAxisToLinear": "Y-Achsenskala: Linear (+1.00 / +0.50)",
   "sc.waveView": "Spektrogramm / Wellenform umschalten",
-  "wave.badge": "Wellenform",
-  "wave.backShort": "Spektrogramm (Tab)",
   "status.timestampCopied": "Zeitstempel kopiert: {time}",
   "status.readoutCopied": "Messwert in Zwischenablage kopiert",
   "status.imageCopied": "Spektrogramm-Bild in Zwischenablage kopiert",

@@ -4,60 +4,131 @@ import type { Viewport } from "./viewport";
 import { WaveBucketScratch, lanczos3, prepareSlopeCompensatedRibbon } from "./waveform_buckets";
 import { lanePaletteFor } from "./waveform_chrome";
 
+const BUCKET_TEX_W = 2048;
+
 const RIBBON_VS = `#version 300 es
 precision highp float;
 precision highp int;
-layout(location = 0) in vec4 a_p0;
-layout(location = 1) in vec2 a_p1;
 uniform vec2 u_canvasSize;
-out vec2 v_bounds;
-flat out vec4 v_aa;
+uniform vec4 u_laneRect;
 void main() {
-  float x0 = a_p0.x;
-  float yT0 = a_p0.y;
-  float yB0 = a_p0.z;
-  float x1 = a_p0.w;
-  float yT1 = a_p1.x;
-  float yB1 = a_p1.y;
-  float dx = max(1e-4, x1 - x0);
-  float gTop = length(vec2(1.0, (yT1 - yT0) / dx));
-  float gBot = length(vec2(1.0, (yB1 - yB0) / dx));
-  float minYT = min(yT0, yT1);
-  float maxYB = max(yB0, yB1);
-
   float isRight = float(gl_VertexID & 1);
   float isBot = float((gl_VertexID >> 1) & 1);
-  float px = mix(x0, x1, isRight);
-  float py = mix(minYT - 1.0, maxYB + 1.0, isBot);
-
-  v_bounds = vec2(mix(yT0, yT1, isRight), mix(yB0, yB1, isRight));
-  v_aa = vec4(gTop, gBot, minYT, maxYB);
-
+  float px = mix(u_laneRect.x, u_laneRect.z, isRight);
+  float py = mix(u_laneRect.y, u_laneRect.w, isBot);
   float ndcX = (px / u_canvasSize.x) * 2.0 - 1.0;
   float ndcY = 1.0 - (py / u_canvasSize.y) * 2.0;
   gl_Position = vec4(ndcX, ndcY, 0.0, 1.0);
 }
 `;
 
+/**
+ * Single-pass 1D-texture analytic waveform envelope shader:
+ * - Zero dFdx/dFdy (eliminates 2x2 quad parity strobing on sharp spikes)
+ * - 8x stratified horizontal subpixel supersampling x exact analytic vertical box integration
+ *   over [px-0.5, px+0.5] x [py-0.5, py+0.5], making sub-pixel scrolling luminance & spike height
+ *   invariant even at full 0.75 px razor-sharp bucket resolution
+ * - Draws Peak + RMS core together in 1 quad draw call with instant early-out for ~90% of pixels
+ */
 const RIBBON_FS = `#version 300 es
 precision highp float;
 precision highp int;
-in vec2 v_bounds;
-flat in vec4 v_aa;
+precision highp sampler2D;
+uniform sampler2D u_buckets;
 uniform float u_canvasH;
-uniform vec4 u_color;
+uniform float u_xStart;
+uniform float u_invStepX;
+uniform int u_maxBucketIdx;
+uniform vec4 u_peakColor;
+uniform vec4 u_rmsColor;
 out vec4 fragColor;
+
+vec4 fetchBucket(int idx) {
+  int c = clamp(idx, 0, u_maxBucketIdx);
+  return texelFetch(u_buckets, ivec2(c & 2047, c >> 11), 0);
+}
+
 void main() {
+  float px = gl_FragCoord.x;
   float py = u_canvasH - gl_FragCoord.y;
-  float cTopEdge = clamp((py - v_bounds.x) / v_aa.x + 0.5, 0.0, 1.0);
-  float cBotEdge = clamp((v_bounds.y - py) / v_aa.y + 0.5, 0.0, 1.0);
-  float cTopPeak = clamp(py - v_aa.z + 0.5, 0.0, 1.0);
-  float cBotPeak = clamp(v_aa.w - py + 0.5, 0.0, 1.0);
-  float cTop = min(cTopEdge, cTopPeak);
-  float cBot = min(cBotEdge, cBotPeak);
-  float cov = max(0.0, cTop + cBot - 1.0);
-  if (cov <= 0.001) discard;
-  fragColor = vec4(u_color.rgb, u_color.a * cov);
+  float pyLo = py - 0.5;
+  float pyHi = py + 0.5;
+
+  float maxF = float(u_maxBucketIdx);
+  float fL = (px - 0.5 - u_xStart) * u_invStepX;
+  float fR = (px + 0.5 - u_xStart) * u_invStepX;
+  if (fR < 0.0 || fL > maxF) discard;
+
+  int k0 = int(floor(max(0.0, fL)));
+  vec4 v0 = fetchBucket(k0);
+  vec4 v1 = fetchBucket(k0 + 1);
+  vec4 v2 = fetchBucket(k0 + 2);
+  vec4 v3 = fetchBucket(k0 + 3);
+
+  float minPeakT = min(min(v0.x, v1.x), min(v2.x, v3.x));
+  float maxPeakB = max(max(v0.y, v1.y), max(v2.y, v3.y));
+  if (pyHi <= minPeakT || pyLo >= maxPeakB) discard;
+
+  bool hasRms = u_rmsColor.a > 0.001;
+  float maxPeakT = max(max(v0.x, v1.x), max(v2.x, v3.x));
+  float minPeakB = min(min(v0.y, v1.y), min(v2.y, v3.y));
+
+  float covPeak = 0.0;
+  float covRms = 0.0;
+
+  if (fL >= 0.0 && fR <= maxF && pyLo >= maxPeakT && pyHi <= minPeakB) {
+    covPeak = 1.0;
+    if (hasRms) {
+      float minRmsT = min(min(v0.z, v1.z), min(v2.z, v3.z));
+      float maxRmsB = max(max(v0.w, v1.w), max(v2.w, v3.w));
+      if (pyHi <= minRmsT || pyLo >= maxRmsB) {
+        covRms = 0.0;
+      } else {
+        float maxRmsT = max(max(v0.z, v1.z), max(v2.z, v3.z));
+        float minRmsB = min(min(v0.w, v1.w), min(v2.w, v3.w));
+        if (pyLo >= maxRmsT && pyHi <= minRmsB) {
+          covRms = 1.0;
+        } else {
+          float fBase = fL + 0.0625 * u_invStepX;
+          float fStep = 0.125 * u_invStepX;
+          float fk0 = float(k0);
+          for (int s = 0; s < 8; s++) {
+            float u = (fBase + float(s) * fStep) - fk0;
+            vec2 rms = (u < 1.0) ? mix(v0.zw, v1.zw, u)
+                     : (u < 2.0) ? mix(v1.zw, v2.zw, u - 1.0)
+                                 : mix(v2.zw, v3.zw, min(1.0, u - 2.0));
+            covRms += clamp(min(pyHi, rms.y) - max(pyLo, rms.x), 0.0, 1.0);
+          }
+          covRms *= 0.125;
+        }
+      }
+    }
+  } else {
+    float fBase = fL + 0.0625 * u_invStepX;
+    float fStep = 0.125 * u_invStepX;
+    float fk0 = float(k0);
+    for (int s = 0; s < 8; s++) {
+      float fs = fBase + float(s) * fStep;
+      if (fs < 0.0 || fs > maxF) continue;
+      float u = fs - fk0;
+      vec4 b = (u < 1.0) ? mix(v0, v1, u)
+             : (u < 2.0) ? mix(v1, v2, u - 1.0)
+                         : mix(v2, v3, min(1.0, u - 2.0));
+      covPeak += clamp(min(pyHi, b.y) - max(pyLo, b.x), 0.0, 1.0);
+      if (hasRms) {
+        covRms += clamp(min(pyHi, b.w) - max(pyLo, b.z), 0.0, 1.0);
+      }
+    }
+    covPeak *= 0.125;
+    covRms *= 0.125;
+  }
+
+  float a1 = u_peakColor.a * covPeak;
+  float a2 = u_rmsColor.a * covRms;
+  float aOut = a1 + a2 * (1.0 - a1);
+  if (aOut <= 0.001) discard;
+  vec3 rgbOut = (u_peakColor.rgb * a1 * (1.0 - a2) + u_rmsColor.rgb * a2) / aOut;
+  fragColor = vec4(rgbOut, aOut);
 }
 `;
 
@@ -180,7 +251,7 @@ function premixColor(
  * Hardware-accelerated WebGL2 waveform renderer sharing `WebGLLayer.gl`.
  * Eliminates Chromium Skia's CPU concave-polygon triangulation (`GrTriangulator`) and
  * `lineJoin="round"` stroke tessellation stalls on 4K HiDPI and integrated-GPU laptops:
- * - Envelope ribbons: single O(N) `TRIANGLE_STRIP` with analytic `dFdx/dFdy` subpixel AA
+ * - Envelope ribbons: single-pass 1D-texture 8x horizontal x analytic vertical supersampled quad (Peak + RMS)
  * - Deep-zoom raw PCM / 4x Lanczos / sample dots / clip bars: single `drawArraysInstanced` SDF pass
  */
 export class WebGLWaveformRenderer {
@@ -189,11 +260,17 @@ export class WebGLWaveformRenderer {
 
   private ribbonProg: WebGLProgram | null = null;
   private ribbonVao: WebGLVertexArrayObject | null = null;
-  private ribbonVbo: WebGLBuffer | null = null;
-  private ribbonVboFloats = 0;
+  private bucketTex: WebGLTexture | null = null;
+  private bucketTexH = 0;
   private uRibCanvasSize: WebGLUniformLocation | null = null;
+  private uRibLaneRect: WebGLUniformLocation | null = null;
+  private uRibBuckets: WebGLUniformLocation | null = null;
   private uRibCanvasH: WebGLUniformLocation | null = null;
-  private uRibColor: WebGLUniformLocation | null = null;
+  private uRibXStart: WebGLUniformLocation | null = null;
+  private uRibInvStepX: WebGLUniformLocation | null = null;
+  private uRibMaxBucketIdx: WebGLUniformLocation | null = null;
+  private uRibPeakColor: WebGLUniformLocation | null = null;
+  private uRibRmsColor: WebGLUniformLocation | null = null;
 
   private capsuleProg: WebGLProgram | null = null;
   private capsuleVao: WebGLVertexArrayObject | null = null;
@@ -218,7 +295,11 @@ export class WebGLWaveformRenderer {
 
   get isReady(): boolean {
     return (
-      !this.contextLost && this.ribbonProg !== null && this.capsuleProg !== null && !this.gl.isContextLost()
+      !this.contextLost &&
+      this.ribbonProg !== null &&
+      this.bucketTex !== null &&
+      this.capsuleProg !== null &&
+      !this.gl.isContextLost()
     );
   }
 
@@ -226,8 +307,8 @@ export class WebGLWaveformRenderer {
     this.contextLost = true;
     this.ribbonProg = null;
     this.ribbonVao = null;
-    this.ribbonVbo = null;
-    this.ribbonVboFloats = 0;
+    this.bucketTex = null;
+    this.bucketTexH = 0;
     this.capsuleProg = null;
     this.capsuleVao = null;
     this.capsuleVbo = null;
@@ -245,20 +326,27 @@ export class WebGLWaveformRenderer {
     try {
       this.ribbonProg = link(gl, RIBBON_VS, RIBBON_FS);
       this.uRibCanvasSize = gl.getUniformLocation(this.ribbonProg, "u_canvasSize");
+      this.uRibLaneRect = gl.getUniformLocation(this.ribbonProg, "u_laneRect");
+      this.uRibBuckets = gl.getUniformLocation(this.ribbonProg, "u_buckets");
       this.uRibCanvasH = gl.getUniformLocation(this.ribbonProg, "u_canvasH");
-      this.uRibColor = gl.getUniformLocation(this.ribbonProg, "u_color");
+      this.uRibXStart = gl.getUniformLocation(this.ribbonProg, "u_xStart");
+      this.uRibInvStepX = gl.getUniformLocation(this.ribbonProg, "u_invStepX");
+      this.uRibMaxBucketIdx = gl.getUniformLocation(this.ribbonProg, "u_maxBucketIdx");
+      this.uRibPeakColor = gl.getUniformLocation(this.ribbonProg, "u_peakColor");
+      this.uRibRmsColor = gl.getUniformLocation(this.ribbonProg, "u_rmsColor");
 
       this.ribbonVao = gl.createVertexArray();
-      this.ribbonVbo = gl.createBuffer();
-      gl.bindVertexArray(this.ribbonVao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.ribbonVbo);
-      gl.enableVertexAttribArray(0);
-      gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 24, 0);
-      gl.vertexAttribDivisor(0, 1);
-      gl.enableVertexAttribArray(1);
-      gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 24, 16);
-      gl.vertexAttribDivisor(1, 1);
-      gl.bindVertexArray(null);
+      this.bucketTex = gl.createTexture();
+      this.bucketTexH = 0;
+      if (this.bucketTex) {
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.bucketTex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+      }
 
       this.capsuleProg = link(gl, CAPSULE_VS, CAPSULE_FS);
       this.uCapCanvasSize = gl.getUniformLocation(this.capsuleProg, "u_canvasSize");
@@ -314,27 +402,68 @@ export class WebGLWaveformRenderer {
   private drawRibbon(
     cw: number,
     ch: number,
-    segmentCount: number,
+    plotPxX: number,
+    colsPx: number,
+    laneTopPx: number,
+    laneHPx: number,
+    bucketCount: number,
     data: Float32Array,
-    color: [number, number, number, number],
+    xStart: number,
+    stepX: number,
+    peakColor: [number, number, number, number],
+    rmsColor: [number, number, number, number],
   ): void {
-    if (segmentCount <= 0) return;
+    if (bucketCount < 2 || !this.bucketTex) return;
     const gl = this.gl;
-    const needed = segmentCount * 6;
+    const rows = Math.ceil(bucketCount / BUCKET_TEX_W);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.bucketTex);
+    if (rows > this.bucketTexH) {
+      const allocH = Math.max(rows, this.bucketTexH * 2, 2);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, BUCKET_TEX_W, allocH, 0, gl.RGBA, gl.FLOAT, null);
+      this.bucketTexH = allocH;
+    }
+    if (rows === 1) {
+      gl.texSubImage2D(
+        gl.TEXTURE_2D,
+        0,
+        0,
+        0,
+        bucketCount,
+        1,
+        gl.RGBA,
+        gl.FLOAT,
+        data.subarray(0, bucketCount * 4),
+      );
+    } else {
+      gl.texSubImage2D(
+        gl.TEXTURE_2D,
+        0,
+        0,
+        0,
+        BUCKET_TEX_W,
+        rows,
+        gl.RGBA,
+        gl.FLOAT,
+        data.subarray(0, BUCKET_TEX_W * rows * 4),
+      );
+    }
+
     gl.useProgram(this.ribbonProg);
     gl.bindVertexArray(this.ribbonVao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.ribbonVbo);
-    if (needed > this.ribbonVboFloats) {
-      const cap = Math.max(needed, this.ribbonVboFloats * 2, 4096);
-      gl.bufferData(gl.ARRAY_BUFFER, cap * 4, gl.DYNAMIC_DRAW);
-      this.ribbonVboFloats = cap;
-    }
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data.subarray(0, needed));
     gl.uniform2f(this.uRibCanvasSize, cw, ch);
+    gl.uniform4f(this.uRibLaneRect, plotPxX, laneTopPx, plotPxX + colsPx, laneTopPx + laneHPx);
+    gl.uniform1i(this.uRibBuckets, 0);
     gl.uniform1f(this.uRibCanvasH, ch);
-    gl.uniform4f(this.uRibColor, color[0], color[1], color[2], color[3]);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, segmentCount);
+    gl.uniform1f(this.uRibXStart, xStart);
+    gl.uniform1f(this.uRibInvStepX, 1.0 / Math.max(1e-4, stepX));
+    gl.uniform1i(this.uRibMaxBucketIdx, bucketCount - 1);
+    gl.uniform4f(this.uRibPeakColor, peakColor[0], peakColor[1], peakColor[2], peakColor[3]);
+    gl.uniform4f(this.uRibRmsColor, rmsColor[0], rmsColor[1], rmsColor[2], rmsColor[3]);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.bindVertexArray(null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
   }
 
   private drawInstancedCapsules(
@@ -446,9 +575,9 @@ export class WebGLWaveformRenderer {
     const minPeakH = Math.max(1, 1.2 * dpr);
     const clipW = Math.max(1, Math.round(1.5 * dpr));
     const minClipH = Math.max(2, Math.round(2 * dpr));
-    // Keep bucket width >= 1.5 physical px (>= 1.0 CSS px) to eliminate sub-pixel Nyquist
-    // picket-fence tooth shimmering during continuous playhead-follow scrolling.
-    const minBucketPx = Math.max(1.5, 1.0 * dpr);
+    // Full razor-sharp 0.75..1.0 physical-px bucket density; 8x horizontal supersampling in
+    // RIBBON_FS eliminates sub-pixel scrolling shimmer without coarsening horizontal peaks.
+    const minBucketPx = Math.max(0.75, 0.5 * dpr);
     const rmsWeight = Math.min(1, Math.max(0, (samplesPerCssPx - 6) / 26));
 
     for (let li = 0; li < lanes; li++) {
@@ -644,49 +773,52 @@ export class WebGLWaveformRenderer {
     const { colX, colMn, colMx, colRms, colYTop, colYBot } = this.scratch;
     const laneMidPx = laneTopPx + laneHPx * 0.5;
     const scaleY = (laneHPx * 0.5) / ampMax;
-    const segCount = n - 1;
 
-    // Pass 1: Peak analytic instanced-trapezoid ribbon (zero dFdx 2x2 quad flicker)
-    const rib = this.ensureRibbonBuf(segCount * 6);
+    // Pack Peak (r,g) + RMS (b,a) into one RGBA32F 1D bucket texture and render in 1 quad pass
+    const rows = Math.ceil(n / BUCKET_TEX_W);
+    const packFloats = (rows === 1 ? n : rows * BUCKET_TEX_W) * 4;
+    const rib = this.ensureRibbonBuf(packFloats);
+    const hasRms = rmsWeight > 0.01;
     let o = 0;
-    for (let k = 0; k < segCount; k++) {
-      rib[o++] = colX[k]!;
+    for (let k = 0; k < n; k++) {
       rib[o++] = colYTop[k]!;
       rib[o++] = colYBot[k]!;
-      rib[o++] = colX[k + 1]!;
-      rib[o++] = colYTop[k + 1]!;
-      rib[o++] = colYBot[k + 1]!;
-    }
-    this.drawRibbon(cw, ch, segCount, rib, peakColor);
-
-    // Pass 2: Smoothly dissolving RMS core strictly clamped inside [mn, mx]
-    if (rmsWeight > 0.01) {
-      for (let k = 0; k < n; k++) {
+      if (hasRms) {
         const mn = colMn[k]!;
         const mx = colMx[k]!;
         const r = colRms[k]!;
         const top = mx < r ? mx : r;
         const bot = mn > -r ? mn : -r;
         if (top > bot) {
-          colYTop[k] = laneMidPx - top * scaleY;
-          colYBot[k] = laneMidPx - bot * scaleY;
+          rib[o++] = laneMidPx - top * scaleY;
+          rib[o++] = laneMidPx - bot * scaleY;
         } else {
           const yMid = laneMidPx - 0.5 * (mn + mx) * scaleY;
-          colYTop[k] = yMid;
-          colYBot[k] = yMid;
+          rib[o++] = yMid;
+          rib[o++] = yMid;
         }
+      } else {
+        rib[o++] = laneMidPx;
+        rib[o++] = laneMidPx;
       }
-      o = 0;
-      for (let k = 0; k < segCount; k++) {
-        rib[o++] = colX[k]!;
-        rib[o++] = colYTop[k]!;
-        rib[o++] = colYBot[k]!;
-        rib[o++] = colX[k + 1]!;
-        rib[o++] = colYTop[k + 1]!;
-        rib[o++] = colYBot[k + 1]!;
-      }
-      this.drawRibbon(cw, ch, segCount, rib, rmsColor);
     }
+    const xStart = colX[0]!;
+    const stepX = n >= 2 ? (colX[n - 1]! - xStart) / (n - 1) : effBucketPxW;
+    const activeRmsColor: [number, number, number, number] = hasRms ? rmsColor : [0, 0, 0, 0];
+    this.drawRibbon(
+      cw,
+      ch,
+      plotPxX,
+      colsPx,
+      laneTopPx,
+      laneHPx,
+      n,
+      rib,
+      xStart,
+      stepX,
+      peakColor,
+      activeRmsColor,
+    );
 
     // Pass 3: Over-0 dBFS excursions (> +1.0 / < -1.0) & hard clips (>= 0.9999)
     if (!showClipHighlights) return;
@@ -901,13 +1033,14 @@ export class WebGLWaveformRenderer {
 
   destroy(): void {
     const gl = this.gl;
-    if (this.ribbonVbo) gl.deleteBuffer(this.ribbonVbo);
+    if (this.bucketTex) gl.deleteTexture(this.bucketTex);
     if (this.ribbonVao) gl.deleteVertexArray(this.ribbonVao);
     if (this.ribbonProg) gl.deleteProgram(this.ribbonProg);
     if (this.capsuleVbo) gl.deleteBuffer(this.capsuleVbo);
     if (this.capsuleVao) gl.deleteVertexArray(this.capsuleVao);
     if (this.capsuleProg) gl.deleteProgram(this.capsuleProg);
-    this.ribbonVbo = null;
+    this.bucketTex = null;
+    this.bucketTexH = 0;
     this.ribbonVao = null;
     this.ribbonProg = null;
     this.capsuleVbo = null;

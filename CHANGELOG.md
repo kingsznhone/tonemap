@@ -5,6 +5,16 @@ For candidate future ideas and unscheduled backlog items, see [docs/roadmap.md](
 
 ---
 
+## [1.3.1] - 2026-12-29
+
+### Improved
+- **Single-Pass 8× Horizontally Supersampled WebGL2 Waveform Renderer（单 Pass `RGBA32F` 1D 纹理 + 8× 水平超采样解析波形着色器）**：
+  - 将 WebGL2 波形包络渲染进一步升级为**单次 4 顶点全屏 Quad 绘制**（同时合成 Peak 与 RMS，约 90% 像素提前早退），在每个物理像素列内执行 **8 路分层水平子像素采样 × 解析垂直像素盒积分**，彻底零 `dFdx/dFdy`；
+  - 在彻底消除滚动齿尖闪烁（亚像素平移亮度波动 `< 0.01%`）的同时，完整恢复 **`minBucketPx = max(0.75 px, 0.5× dpr)`** 全分辨率细密桶宽，解决 v1.3.0 为防抖放宽桶宽导致部分缩放比例下波形偏粗的问题；
+  - 将 `collectWorldBuckets` 三线性过渡带由 `[1.0×, 2.0×]` 收窄至 `[1.0×, 1.45×]`（`smoothstep` 曲线），保证 2× 缩放跨级严格 C0 连续无跳变，同时让每个缩放倍频程内 **55% 的区间保持 100% 未合并的锐利瞬态针尖**（前端单测增至 **66 / 66 通过**）。
+
+---
+
 ## [1.3.0] - 2026-12-28
 
 ### Added

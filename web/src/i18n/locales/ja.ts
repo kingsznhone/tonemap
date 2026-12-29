@@ -358,8 +358,6 @@ export const JA_DICT: Record<TranslationKey, string> = {
   "ctx.waveYAxisToDbfs": "縦軸スケール：dBFS (0dB / -6dB)",
   "ctx.waveYAxisToLinear": "縦軸スケール：リニア (+1.00 / +0.50)",
   "sc.waveView": "スペクトログラム / 波形を切替",
-  "wave.badge": "波形",
-  "wave.backShort": "スペクトログラム (Tab)",
   "status.timestampCopied": "タイムスタンプをコピーしました: {time}",
   "status.readoutCopied": "計測値をクリップボードにコピーしました",
   "status.imageCopied": "スペクトログラム画像をコピーしました",
